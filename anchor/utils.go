@@ -1,4 +1,4 @@
-package cli
+package anchor
 
 import (
 	"bytes"
@@ -11,7 +11,16 @@ import (
 	"runtime"
 )
 
-type Config struct {
+type ConfluxConfig struct {
+	ConfluxID string `json:"conflux_id" validate:"required"`
+	Token    string `json:"conflux_token" validate:"required"`
+	Guardian string `json:"guardian" validate:"required"`
+	Veil     string `json:"veil" validate:"required"`
+	VeilPort int    `json:"veil_port" validate:"required"`
+	Portal   bool   `json:"portal" validate:"required"`
+}
+
+type ResgitrationRequest struct {
 	RegistrationToken string `json:"registration_token" validate:"required"`
 	Guardian          string `json:"guardian" validate:"required"`
 	Veil              string `json:"veil" validate:"required"`
@@ -20,14 +29,6 @@ type Config struct {
 	Teams             string `json:"teams"`
 	Tag               string `json:"tag"`
 	Cidr              string `json:"cidr"`
-}
-
-type ConfluxConfig struct {
-	Token    string `json:"conflux_token" validate:"required"`
-	Guardian string `json:"guardian" validate:"required"`
-	Veil     string `json:"veil" validate:"required"`
-	VeilPort int    `json:"veil_port" validate:"required"`
-	Portal   bool   `json:"portal" validate:"required"`
 }
 
 type RegistrationResponse struct {
@@ -54,7 +55,7 @@ func GetConfigDir() (string, error) {
 	return configDir, nil
 }
 
-func LoadConfig() (*Config, error) {
+func LoadConfig() (*ConfluxConfig, error) {
 	configDir, err := GetConfigDir()
 	if err != nil {
 		return nil, err
@@ -64,7 +65,7 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	config := &Config{}
+	config := &ConfluxConfig{}
 	err = json.Unmarshal(configFile, config)
 	if err != nil {
 		return nil, err
@@ -72,7 +73,7 @@ func LoadConfig() (*Config, error) {
 	return config, nil
 }
 
-func SaveConfig(config *Config) error {
+func SaveConfig(config *ConfluxConfig) error {
 	configDir, err := GetConfigDir()
 	if err != nil {
 		return err
@@ -98,7 +99,7 @@ func DeleteConfig() error {
 	return os.Remove(configFilePath)
 }
 
-func RegisterConflux(config *Config) (*RegistrationResponse, error) {
+func RegisterConflux(config *ResgitrationRequest) (*RegistrationResponse, error) {
 	// Marshal the request body
 	body, err := json.Marshal(config)
 	if err != nil {
@@ -147,15 +148,15 @@ func RegisterConflux(config *Config) (*RegistrationResponse, error) {
 	return &state, nil
 }
 
-func UnregisterConflux(config *Config, confluxID string) error {
+func UnregisterConflux(registrationToken string, config *ConfluxConfig) error {
 	// Create the request
-	url := fmt.Sprintf("%s/conflux/unregister?conflux_id=%s", config.Guardian, confluxID)
+	url := fmt.Sprintf("%s/conflux/unregister?conflux_id=%s", config.Guardian, config.ConfluxID)
 	req, err := http.NewRequest("DELETE", url, nil)
 	if err != nil {
 		return err
 	}
 	// Set the Authorization header
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", config.RegistrationToken))
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", registrationToken))
 	req.Header.Set("Content-Type", "application/json")
 
 	// Make the request

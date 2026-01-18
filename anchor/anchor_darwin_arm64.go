@@ -1,7 +1,6 @@
-//go:build linux
-// +build linux
+//go:build darwin && arm64
 
-package api
+package anchor
 
 import (
 	_ "embed"
@@ -10,42 +9,39 @@ import (
 	"path/filepath"
 
 	"github.com/hashicorp/go-plugin"
-	"github.com/veil-net/conflux/anchor"
-	"github.com/veil-net/conflux/logger"
 )
 
-//go:embed veilnet
+//go:embed bin/anchor-darwin-10.12-arm64
 var anchorPlugin []byte
 
-func (a *API) anchor() error {
+func NewAnchor() (Anchor, *plugin.Client, error) {
 	// Extract the embedded file to a temporary directory
-	pluginPath := filepath.Join(os.TempDir(), "veilnet")
+	pluginPath := filepath.Join(os.TempDir(), "anchor")
 	if err := os.WriteFile(pluginPath, anchorPlugin, 0755); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// Load the plugin
-	a.plugin = plugin.NewClient(&plugin.ClientConfig{
+	client := plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig: handshakeConfig,
 		Plugins:         pluginMap,
 		Cmd:             exec.Command(pluginPath),
-		Logger:          logger.HCLogger,
+		Logger:          HCLogger,
 	})
 
 	// Connect via RPC
-	rpcClient, err := a.plugin.Client()
+	rpcClient, err := client.Client()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// Request the plugin
 	raw, err := rpcClient.Dispense("anchor")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// Cast the raw interface to the anchor interface
-	anchor := raw.(anchor.Anchor)
-	a.anchorInterface = anchor
-	return nil
+	anchor := raw.(Anchor)
+	return anchor, client, nil
 }

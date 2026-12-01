@@ -78,7 +78,7 @@ func IsLiveReady(d paths.Dirs) bool {
 // that moment, writes after the waiter cleared the record. The two times are wall-clock times
 // from two processes, so a clock stepped back between the restart and the new supervisor's start
 // costs the waiter the record, and it waits out its timeout as it did before there was one; the
-// clear before the restart keeps an older record from being read either way.
+// clear before the restart keeps a record written before it from being read either way.
 func MarkRefused(d paths.Dirs, started time.Time, why error) error {
 	line := started.UTC().Format(time.RFC3339Nano) + "\n" + why.Error() + "\n"
 

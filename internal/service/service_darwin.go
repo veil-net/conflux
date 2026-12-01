@@ -5,7 +5,6 @@ package service
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -143,7 +142,7 @@ func bootstrapHint() string {
 func (l launchd) Remove() error {
 	errs := []error{run("launchctl", "bootout", target)}
 
-	if err := os.Remove(plistPath); err != nil && !os.IsNotExist(err) {
+	if err := config.RemoveIfThere(plistPath); err != nil {
 		errs = append(errs, err)
 	}
 

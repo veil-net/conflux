@@ -196,8 +196,9 @@ func (d Dirs) ReadyFile() string { return filepath.Join(d.RunDir(), "ready") }
 
 // RefusedFile is written by a supervisor that gave up on a start refused for good, with why,
 // for whatever waits for the anchor to say instead of waiting it out; see
-// internal/daemon/ready.go. In RunDir with the marker, and for its reason: the next
-// supervisor empties RunDir as it starts, so it never outlives the refusal it records.
+// internal/daemon/ready.go. In RunDir with the marker: it lasts until the next supervisor
+// empties RunDir as it starts, and only a waiter that restarted the service, clearing it
+// first, reads it.
 func (d Dirs) RefusedFile() string { return filepath.Join(d.RunDir(), "refused") }
 
 // EnsureAll creates the root, and RunDir inside it, at the modes they need.

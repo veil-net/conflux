@@ -100,20 +100,21 @@ for all fourteen in turn — about six seconds rather than forty — and the `ok
 arrive in the order the files finish.
 
 The tag moves: `latest` always names anchor's newest release build, which is the intent —
-conflux ships the newest anchor, not a remembered one. anchor releases every build of its
-`main` twice, with the same assets: at `latest`, and at a dated tag, `YYYYMMDD-HHMMSS`, which
-stays, and whose notes say what changed since the build before. Every build of its `dev` is
-the pre-release `dev-latest`, which the next replaces. `ANCHOR_TAG=` fetches another:
+conflux ships the newest anchor, not a remembered one. anchor releases its `main` when
+its owner asks, twice, with the same assets: at `latest`, and at a dated tag,
+`YYYYMMDD-HHMMSS`, which stays, and whose notes say what changed since the build before. A dev
+build of one of its branches, asked for the same way, is the pre-release `dev-latest`, which the
+next replaces. `ANCHOR_TAG=` fetches another:
 
 ```console
-$ make anchor-bins FETCH=1 ANCHOR_TAG=dev-latest      # anchor's dev build, as conflux's dev embeds
+$ make anchor-bins FETCH=1 ANCHOR_TAG=dev-latest      # anchor's dev build, as conflux's dev builds embed
 $ make anchor-bins FETCH=1 ANCHOR_TAG=20261019-023301 # one dated release
 ```
 
-Which one CI and a release use follows the branch: conflux's `version3`, and a pull request into
-it, embed anchor's `latest`; conflux's `dev`, and every pull request into it, embed anchor's
-`dev-latest`, so the two dev branches are built and tested together
-([testing.md](testing.md#branches)).
+Which one CI and a build use follows the channel: a release of `version3`, and every pull
+request into it, embed anchor's `latest`; a dev build of a branch, and a hand-run of CI with
+`channel=dev-latest`, embed anchor's `dev-latest`, so the two dev builds are built and tested
+together ([testing.md](testing.md#branches)).
 
 `ANCHOR_REPO=`, `ANCHOR_TAG=` and `ANCHOR_API=` point it elsewhere. The fetcher is
 `cmd/anchor-fetch` over `internal/anchorrelease` — Go rather than curl and a JSON parser, because
@@ -347,17 +348,17 @@ on first use, at the cost of reading the pair once per process.
 
 The file rather than a tag, deliberately: a tag is a claim about a commit, and the file is
 a claim about the tree — and it is the tree that gets built. It names the release; it does
-not decide whether one happens. `release.yml` publishes every pull request's merge into
-`version3`, and **every merge builds and publishes twice**, with the same artifacts and the
-same notes: at the tag this file names, verbatim, and at `latest`, which moves to every newer
-build and is the repository's Latest release. A merge into `dev` publishes neither: it builds the
-pre-release `dev-latest`, whose title names this file's version beside the commit. A commit
-pushed to either branch directly publishes nothing ([testing.md](testing.md), "The release").
+not decide whether one happens. `release.yml` publishes a release only when the owner asks for
+one, of `version3`'s tip once CI has passed on it, and **every release builds and publishes
+twice**, with the same artifacts and the same notes: at the tag this file names, verbatim, and at `latest`, which moves to every newer
+build and is the repository's Latest release. A dev build of a branch, asked for, publishes neither: it
+builds the pre-release `dev-latest`, whose title names this file's version beside the commit. A
+merge or a push publishes nothing ([testing.md](testing.md), "The release").
 
 **Each maintenance pass moves the version on.** A major new feature from anchor, which the
 pass finds when it diffs anchor's surface against what conflux uses, makes a new major:
 `1.4.0` becomes `2.0.0`. Any other pass makes a new minor: `1.4.0` becomes `1.5.0`. So bumping `VERSION` is
-how a merge becomes a *new* release rather than a rebuild of the current one.
+how the next release is a *new* one rather than a rebuild of the current one.
 
 Leaving it alone is not "do not release" — it is "release this again, with what just
 landed". Both releases are deleted, tags included, and released again from the merged

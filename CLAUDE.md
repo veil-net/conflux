@@ -1,25 +1,31 @@
 # conflux: branches and releases
 
-These hold for every change, by anyone, and the maintenance skill
-(`.claude/skills/conflux-maintenance`) follows them too. docs/testing.md, "Branches", has the
-why.
+These hold for every change, by anyone, and the skills follow them too. docs/testing.md,
+"Branches", has the why.
 
-- **Branch from `dev`.** A feature or maintenance branch is cut from an up-to-date `dev`
-  (`git switch dev && git pull --ff-only origin dev`), never from `version3` and never from
-  `main`, which exists on the remote and is not used.
-- **Open the pull request against `dev`**, naming the base: `gh pr create --base dev`.
-  `version3` is the default branch, so a pull request that names none lands on `version3`, and
-  `branch-flow` fails it there.
-- **Merge into `dev` only when CI is green.** CI on a pull request into `dev` embeds anchor's
-  dev build, `dev-latest`, so the two dev branches are tested together. The merge publishes
-  conflux's own dev build: the pre-release `dev-latest`, which the next merge into `dev`
-  replaces and which nothing installs unless asked for it by name.
-- **Never open or merge a pull request into `version3`.** `version3` takes `dev` and nothing
-  else, by a pull request the owner opens; that merge is the release (`VERSION`'s tag and
-  `latest`, with anchor's `latest` embedded), and `release.yml` then merges `version3` back into
-  `dev`.
-- **`dev` stays ahead of `version3`.** Nothing is pushed to `version3` directly. A `branch-flow`
-  failure saying `dev` is behind `version3` means the last back-merge did not land: merge
-  `version3` into `dev` by pull request.
-- **`dev` is the branch, `dev-latest` the pre-release**, here and in anchor. Name the branch in
-  full where a command could take either: `origin/dev`, `refs/heads/dev`.
+**Skills.** The maintenance, feature and release skills are shared by every VeilNet repository:
+`veilnet:maintenance`, `veilnet:feature` and `veilnet:release`, from the `veilnet` plugin in
+veil-net/claude-skills, which `.claude/settings.json` enables. What is conflux's own is in
+`.claude/project/`: `context.md` (the project context and rules), `standards.md` (the audit
+goals, CI/CD rules and invariants), `reference.md` (layout, commands, the anchor surface, CI, the
+live API, the probe node), `workflow.md` (conflux's maintenance steps, which hold where they say
+more than the shared skill) and `release.md` (builds and releases). Where they say more than a
+shared skill, or otherwise, they hold. A change a shared skill needs goes to
+veil-net/claude-skills by pull request.
+
+- **`version3` is the one long-lived branch.** Every other branch is cut from an up-to-date
+  `version3` (`git switch version3 && git pull --ff-only origin version3`) and ends at its pull
+  request. `main` exists on the remote and is not used.
+- **Open the pull request against `version3`** (`gh pr create --base version3`). `ci.yml` and
+  `branch-flow` run on it; `branch-flow` fails one into any other base, and one from a fork.
+- **CI green before a merge, and the merge is the owner's.** A merge publishes nothing.
+- **Build only when asked**, through the release skill with `.claude/project/release.md`. A
+  release of `version3`'s tip (`VERSION`'s tag and `latest`, with anchor's `latest` embedded)
+  only on the owner's word; a dev build of any other branch, with or without a pull request (the
+  pre-release `dev-latest`, with anchor's `dev-latest` embedded, which nothing installs unless
+  asked for it by name) only when the owner asks. Either only of a commit CI has passed.
+- **Nothing is pushed to `version3` directly.**
+- **Name refs in full** where a command could take a branch or a tag: `refs/heads/version3`,
+  `refs/tags/latest`. `latest` and `dev-latest` are releases, here and in anchor, not branches.
+- **Dependencies move in the maintenance pass**, on a branch from `version3`, like any other
+  change. No bot proposes them.

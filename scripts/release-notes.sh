@@ -3,27 +3,27 @@
 # previous version.
 #
 #   GH_TOKEN=… ./scripts/release-notes.sh 1.0.0 > notes.md
-#   GH_TOKEN=… BRANCH=dev ./scripts/release-notes.sh 1.0.0 > notes.md
+#   GH_TOKEN=… CHANNEL=dev BRANCH=feature/x ./scripts/release-notes.sh 1.0.0 > notes.md
 #
-# The argument is the version the VERSION file names. BRANCH is the branch built: version3, the
-# release, unless it says dev, whose builds are the pre-release `dev-latest`.
+# The argument is the version the VERSION file names. CHANNEL is the build: a release of
+# version3, unless it says dev, a dev build of BRANCH, the pre-release `dev-latest`.
 #
-# "The previous version" is the nearest version tag behind HEAD. On version3 it is found along
+# "The previous version" is the nearest version tag behind HEAD. For a release it is found along
 # version3's own first parent, other than this one, so every rebuild of a version summarises
-# everything that version has gathered so far; on dev along any parent, since release.yml merges
-# version3 back into dev after a release and that merge may not be dev's first parent. Neither
-# `latest` nor `dev-latest`, which move, is ever the base. With none, it summarises the most recent
-# pull requests instead and says so.
+# everything that version has gathered so far; for a dev build along any parent, since the
+# branch has taken version3 by a merge that need not be its first parent. Neither `latest` nor
+# `dev-latest`, which move, is ever the base. With none, it summarises the most recent pull
+# requests instead and says so.
 #
-# What changed is what dev merged. Every change reaches version3 through dev, so a release is a
-# merge of dev, and version3's own first parent holds nothing but such merges: the notes walk the
-# dev side of it, its second parent, and list the pull requests dev merged since the previous
-# version. A dev build walks dev's own history the same way, so the two read alike.
+# What changed is what version3 merged. Every change reaches version3 by a pull request, so its
+# own first parent holds those merges: the notes list the pull requests merged since the
+# previous version. A dev build walks its branch's first parent the same way, so the two read
+# alike.
 #
 # A summary, not a commit log. Each pull request is its title and the opening paragraph of its
 # description, which is where a pull request says what it does; a commit pushed to the branch on
 # its own, with no pull request to speak for it, is its subject line, and a merge that is no pull
-# request's -- version3 merged back into dev -- is nothing. Titles and descriptions come from the
+# request's -- version3 merged into a branch -- is nothing. Titles and descriptions come from the
 # API, with GH_TOKEN if it is set. Where the API answers nothing, a pull request is its title
 # alone, as its merge commit records it, and the notes are still written.
 #
@@ -35,6 +35,7 @@
 set -euo pipefail
 
 TAG=${1:?usage: release-notes.sh <version>}
+CHANNEL=${CHANNEL:-release}
 BRANCH=${BRANCH:-version3}
 
 REPO=${GITHUB_REPOSITORY:-veil-net/conflux}
@@ -54,28 +55,27 @@ die() { echo "release-notes: $*" >&2; exit 1; }
 [ "$(git rev-parse --is-shallow-repository)" = false ] ||
   die "this is a shallow clone, so the changes since the last version cannot be read; check out with fetch-depth 0"
 
-case "$BRANCH" in
-  version3 | dev) ;;
-  *) die "BRANCH is \"$BRANCH\"; a release is built from version3 or dev" ;;
+case "$CHANNEL:$BRANCH" in
+  release:version3) ;;
+  release:*) die "BRANCH is \"$BRANCH\"; a release is built from version3" ;;
+  dev:version3 | dev:) die "a dev build is of a branch other than version3, and BRANCH is \"$BRANCH\"" ;;
+  dev:*) ;;
+  *) die "CHANNEL is \"$CHANNEL\"; a build is a release or a dev build" ;;
 esac
 
-if [ "$BRANCH" = version3 ]; then
+if [ "$CHANNEL" = release ]; then
   prev=$(git describe --tags --abbrev=0 --first-parent --match "$VERSIONS" --exclude "$TAG" HEAD 2>/dev/null) || prev=""
 else
   prev=$(git describe --tags --abbrev=0 --match "$VERSIONS" HEAD 2>/dev/null) || prev=""
 fi
 
-# The history the changes are read from: on version3, the dev side of the merge that released
-# it, where there is one; otherwise the branch's own.
+# The history the changes are read from: the branch's own first parent.
 walk=HEAD
-if [ "$BRANCH" = version3 ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
-  walk='HEAD^2'
-fi
 
 # What the links name, and whose anchor is inside: a version's tag and anchor's release, or a
 # dev build's commit and anchor's dev build.
 ref=$TAG anchor="anchor's newest release build"
-if [ "$BRANCH" = dev ]; then
+if [ "$CHANNEL" = dev ]; then
   ref=$SHA anchor="anchor's newest dev build, \`dev-latest\`,"
 fi
 
@@ -115,8 +115,8 @@ for block in re.split(r"\n[ \t]*\n", body):
 
 echo "conflux $TAG, built from \`$SHA\` on \`$BRANCH\`, with $anchor embedded."
 echo
-if [ "$BRANCH" = dev ]; then
-  echo "A dev build: the pre-release at \`dev-latest\`, which the next merge into dev replaces. A release is \`latest\`."
+if [ "$CHANNEL" = dev ]; then
+  echo "A dev build: the pre-release at \`dev-latest\`, which the next dev build asked for replaces. A release is \`latest\`."
   echo
 fi
 
@@ -130,8 +130,8 @@ else
   echo "No earlier version is behind this commit, so these are the most recent pull requests."
 fi
 
-# dev's history, newest first: its merge commits are the pull requests, a merge that is no pull
-# request's is version3 merged back after a release, and anything else was pushed there directly,
+# The branch's history, newest first: its merge commits are the pull requests, a merge that is
+# no pull request's is version3 merged into a branch, and anything else was pushed there directly,
 # which only a range with a version behind it lists. One refusal from the API and it is not asked
 # again.
 prs=0 direct=() api=1
@@ -171,14 +171,6 @@ while IFS=$'\t' read -r hash parents subject; do
     direct+=("- $subject (${hash:0:7})")
   fi
 done < <(git log --first-parent --format='%H%x09%P%x09%s' "$range")
-
-# And on version3, anything pushed to it directly since the previous version, beside the merges
-# of dev: nothing should be, and a release that carries one says so.
-if [ "$walk" != HEAD ] && [ -n "$prev" ]; then
-  while IFS=$'\t' read -r hash subject; do
-    direct+=("- $subject (${hash:0:7}, on version3)")
-  done < <(git log --first-parent --no-merges --format='%H%x09%s' "$prev..HEAD^")
-fi
 
 if [ "$prs" -gt "$MAX" ]; then
   echo

@@ -56,8 +56,8 @@ $ curl -fsSL https://raw.githubusercontent.com/veil-net/conflux/HEAD/install.sh 
 `CONFLUX_VERSION` names a release tag rather than `latest`. On Windows it is
 `$env:CONFLUX_VERSION`, set before the `irm`.
 
-`CONFLUX_VERSION=dev-latest` installs the newest dev build: the pre-release every merge into
-conflux's `dev` replaces, with anchor's own dev build inside it, for trying what the next
+`CONFLUX_VERSION=dev-latest` installs the newest dev build: the pre-release every dev build of a
+conflux branch replaces, with anchor's own dev build inside it, for trying what the next
 release holds before it is released. Nothing installs it unless asked to by name. Its anchor is
 pinned to the dev tree, which only `https://api-dev.veilnet.com.au` enrols in, so it is brought
 up with `--api https://api-dev.veilnet.com.au`. `conflux update --dev` replaces it with the

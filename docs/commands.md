@@ -550,8 +550,8 @@ file says it is when run for its `version`, or that nothing is, or that it does 
 when typed: nothing checks on a schedule, so a machine changes version when somebody decides it
 should.
 
-`--dev` takes the newest dev build instead: the pre-release `dev-latest`, built from conflux's
-`dev` branch with anchor's dev build inside it. Its anchor is pinned to the dev tree
+`--dev` takes the newest dev build instead: the pre-release `dev-latest`, built from a conflux
+branch, asked for, with anchor's dev build inside it. Its anchor is pinned to the dev tree
 (`https://api-dev.veilnet.com.au`), so a credential from the production tree, which a release
 enrols in, does not work with it ([testing.md](testing.md#the-genesis-node)). So `--dev` asks
 first: at a terminal it says what a dev build is and asks `Install the dev build? [y/N]`, where

@@ -87,6 +87,16 @@ clears it *before* restarting, so the marker that appears afterwards can only ha
 written by the instance that restart started — otherwise `up` could report success for an
 anchor that was seconds from being torn down.
 
+A supervisor that gives the anchor up — a start refused for good three times in a row, or
+beside the observer the watcher's three (below) — writes why at `<run>/refused`, in the words
+it ends on, anchor's among them. Whatever waits for the anchor reads it: `conflux up`,
+`start` and `install` fail at once with those words, where they would otherwise wait out
+ninety seconds for an anchor nothing will start, or on Linux say only that `systemctl
+restart` failed, as `Type=notify` makes it when the unit ends before it is ready. A refusal
+of a TUN on a host without IPv6 adds what to run, `conflux up --ipv4 ADDRESS`. It lives in
+`run/` with the marker, and for its reason, and every path that restarts the service clears
+it with the marker first, so what a waiter reads can only be the new supervisor's.
+
 Shutdown runs in one order everywhere: stop the renewal timer, withdraw the readiness
 marker, close the anchor so it says goodbye, and only then let the daemon go. The close
 is the important step — an announced departure saves every peer from working it out by

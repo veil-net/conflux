@@ -241,7 +241,9 @@ too few to derive without collisions; the IPv6 address comes from the machine's
 identity and needs no answer. Blank is a valid answer, and a common one, and conflux
 remembers it. A second `conflux up` reads the existing configuration and prompts for
 nothing — conflux will never change a machine's address just because a command got
-run again.
+run again. A host whose kernel has no IPv6 is the exception to blank: its interface can
+hold only an IPv4, so `conflux up` there fails without one and says to run
+`conflux up --ipv4 ADDRESS` ([modes.md](docs/modes.md#tun--conflux-up)).
 
 **The taint decides who can reach you.** conflux generates one for the first machine
 of a network, because the alternative isn't "no restriction" — an anchor with no

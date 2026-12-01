@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +22,10 @@ type fakeManager struct {
 
 	restarts     int
 	markedAtCall bool
+
+	refusedAtCall bool  // whether a refusal was recorded when Restart was called
+	fail          bool  // Restart fails, as systemctl's does when the unit ends before it is ready
+	record        error // what the supervisor records as it gives up before then, or nil
 }
 
 func (m *fakeManager) Stop() error              { return nil }
@@ -27,6 +34,18 @@ func (m *fakeManager) Installed() (bool, error) { return true, nil }
 func (m *fakeManager) Restart() error {
 	m.restarts++
 	m.markedAtCall = daemon.IsReady(m.d)
+	_, _, m.refusedAtCall = daemon.Refused(m.d)
+
+	if m.record != nil {
+		if err := daemon.MarkRefused(m.d, time.Now(), m.record); err != nil {
+			return err
+		}
+	}
+
+	if m.fail {
+		return errors.New("systemctl restart conflux: Job for conflux.service failed because the control " +
+			"process exited with error code.")
+	}
 
 	return nil
 }
@@ -59,7 +78,7 @@ func TestRestartWithClearsTheMarkerFirst(t *testing.T) {
 
 	mgr := &fakeManager{d: d}
 
-	if err := restartWith(d, mgr); err != nil {
+	if _, err := restartWith(d, mgr); err != nil {
 		t.Fatalf("restartWith: %v", err)
 	}
 
@@ -83,7 +102,7 @@ func TestRestartWithWorksWithNoMarker(t *testing.T) {
 	d := testDirs(t)
 	mgr := &fakeManager{d: d}
 
-	if err := restartWith(d, mgr); err != nil {
+	if _, err := restartWith(d, mgr); err != nil {
 		t.Fatalf("restartWith with no marker: %v", err)
 	}
 
@@ -122,5 +141,138 @@ func TestBringWritesTheConfigurationUnderTheLock(t *testing.T) {
 
 	if _, err := config.Load(d); err != nil {
 		t.Errorf("no configuration was written once the lock was free: %v", err)
+	}
+}
+
+// A refusal the last supervisor recorded goes before the restart, as the marker does: left,
+// waitFor would fail the new start with the old one's refusal, before the new supervisor had
+// tried, and a machine given what it lacked would be told it still lacks it.
+func TestRestartWithClearsARecordedRefusalFirst(t *testing.T) {
+	d := testDirs(t)
+
+	if err := daemon.MarkRefused(d, time.Now(), errors.New("anchord will not start with this configuration: the last one's")); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := &fakeManager{d: d}
+
+	if _, err := restartWith(d, mgr); err != nil {
+		t.Fatalf("restartWith: %v", err)
+	}
+
+	if mgr.refusedAtCall {
+		t.Error("the last supervisor's refusal was still recorded when Restart was called")
+	}
+}
+
+// A start the service manager says failed, where the supervisor recorded why it gave up, fails
+// with the supervisor's reason, anchor's words: systemd's Type=notify makes `systemctl restart`
+// fail when the supervisor ends before the anchor is up, and what it says -- the job failed, see
+// systemctl status -- is not why. A start that failed with no refusal recorded says what the
+// service manager said, as before.
+func TestARefusedStartSaysWhy(t *testing.T) {
+	why := errors.New("anchord will not start with this configuration: anchorctl start: anchor: refused for good")
+
+	for name, tc := range map[string]struct {
+		record error
+		want   string
+	}{
+		"refused for good":      {record: why, want: why.Error()},
+		"refused, and not said": {want: "Job for conflux.service failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDirs(t)
+
+			_, err := restartWith(d, &fakeManager{d: d, fail: true, record: tc.record})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("restartWith = %v, want it to say %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// waitFor stops waiting the moment the supervisor records that it gave the anchor up, and
+// fails with its words, rather than waiting out its ninety seconds for an anchor nothing will
+// start -- launchd, rc and the Windows SCM give no sign the service ended.
+func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
+	d := testDirs(t)
+	why := "anchord will not start with this configuration: anchorctl start -tun=true: anchorctl: starting: " +
+		"anchor: this host has no IPv6, so its interface can hold only an IPv4, and the anchor was given none"
+
+	since := time.Now()
+
+	if err := daemon.MarkRefused(d, since, errors.New(why)); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since)
+	if err == nil || !strings.HasPrefix(err.Error(), why) || !strings.Contains(err.Error(), againUp) {
+		t.Errorf("waitFor = %v, want it to fail at once with %q and %q", err, why, againUp)
+	}
+}
+
+// A start anchor refused because its host has no IPv6 and the machine no IPv4 says what to run:
+// conflux's own command, with an IPv4, which is all the host lacks -- `conflux up --ipv4` where up,
+// start or install waited, and for an ephemeral run, which prints the refusal itself, the run
+// again with one. Every other refusal says only its own words.
+func TestARefusalForWantOfAnIPv4SaysToGiveOne(t *testing.T) {
+	noIPv6 := "anchord will not start with this configuration: anchorctl start -tun=true: anchorctl: starting: " +
+		"anchor: this host has no IPv6, so its interface can hold only an IPv4, and the anchor was given none: ...\n" +
+		"  the daemon's host has no IPv6, so its interface can hold only an IPv4: ..."
+	other := "anchord will not start with this configuration: anchorctl start: anchor: this host will not give " +
+		"this process a TUN device: ..."
+
+	for name, tc := range map[string]struct {
+		why, again, want string
+	}{
+		"up, no IPv6, no IPv4":        {why: noIPv6, again: againUp, want: "give this machine an IPv4:  conflux up --ipv4 ADDRESS"},
+		"ephemeral, no IPv6, no IPv4": {why: noIPv6, again: againEphemeral, want: "give the run an IPv4:  run it again with --ipv4 ADDRESS"},
+		"another refusal":             {why: other, again: againUp},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := refusal(tc.why, tc.again).Error()
+
+			if !strings.HasPrefix(got, tc.why) {
+				t.Errorf("the refusal says %q, which does not begin with the supervisor's words", got)
+			}
+
+			if tc.want == "" && got != tc.why {
+				t.Errorf("the refusal says %q, adding to %q", got, tc.why)
+			}
+
+			if tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Errorf("the refusal says %q, which does not name %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A refusal recorded by a supervisor that started before this restart is not this start's: on
+// launchd, rc and the Windows SCM the restart returns before the new supervisor empties run/,
+// and the old one, giving up in that moment, writes after restartWith cleared the record. Read,
+// it would fail a start that `conflux up --ipv4` had just put right with the old reason. Only a
+// supervisor started since counts.
+func TestARefusalFromBeforeTheRestartIsNotThisStarts(t *testing.T) {
+	d := testDirs(t)
+
+	since, err := restartWith(d, &fakeManager{d: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := errors.New("anchord will not start with this configuration: the old one's")
+	if err := daemon.MarkRefused(d, since.Add(-time.Second), old); err != nil {
+		t.Fatal(err)
+	}
+
+	// waitFor looks for a refusal on its first pass, so a short wait asks the same.
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	if _, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("waitFor = %v, want it still waiting for this start's supervisor", err)
 	}
 }

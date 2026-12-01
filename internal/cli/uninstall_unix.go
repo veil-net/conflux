@@ -5,11 +5,11 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 
+	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -28,10 +28,10 @@ func removeInstallation() error {
 // link to exe -- the one install.sh makes for sudo -- leaving a file or a link of that name
 // that is somebody else's.
 func removeInstalled(exe, link string) error {
-	errs := []error{removeIfThere(exe)}
+	errs := []error{config.RemoveIfThere(exe)}
 
 	if linksTo(link, exe) {
-		errs = append(errs, removeIfThere(link))
+		errs = append(errs, config.RemoveIfThere(link))
 	}
 
 	return errors.Join(errs...)
@@ -44,14 +44,6 @@ func linksTo(link, exe string) bool {
 	target, err := os.Readlink(link)
 
 	return err == nil && target == exe
-}
-
-func removeIfThere(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-
-	return nil
 }
 
 // putOnPath has root find exe, a conflux an update installed where there was none, by name, as
@@ -91,7 +83,7 @@ func putOnPath(exe string) error {
 		}
 	}
 
-	return errors.Join(missed(found, link, exe), removeIfThere(link))
+	return errors.Join(missed(found, link, exe), config.RemoveIfThere(link))
 }
 
 // relink is the way out where root's PATH finds a conflux that is not exe in place of it: that

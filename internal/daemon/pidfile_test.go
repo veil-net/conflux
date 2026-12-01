@@ -246,7 +246,7 @@ func TestAStartEmptiesTheRunDirectory(t *testing.T) {
 	d := dirs(t)
 	_, exited := orphan(t, d, "serve", os.Args[0])
 
-	for _, name := range []string{"ready", "token", "stray"} {
+	for _, name := range []string{"ready", "refused", "token", "stray"} {
 		if err := os.WriteFile(filepath.Join(d.RunDir(), name), []byte("left"), 0o600); err != nil {
 			t.Fatal(err)
 		}

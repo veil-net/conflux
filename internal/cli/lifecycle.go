@@ -115,11 +115,12 @@ func startFromConfig(ctx context.Context, d paths.Dirs, mgr service.Manager, cfg
 	// Through restartWith rather than mgr.Restart, so this path clears the readiness
 	// marker like every other one does. Calling Restart directly here is exactly how a
 	// marker comes to be trustworthy on one path and stale on another.
-	if err := restartWith(d, mgr); err != nil {
+	since, err := restartWith(d, mgr)
+	if err != nil {
 		return fail(err)
 	}
 
-	st, err := waitFor(ctx, d, cfg)
+	st, err := waitFor(ctx, d, cfg, since)
 	if err != nil {
 		return fail(err)
 	}

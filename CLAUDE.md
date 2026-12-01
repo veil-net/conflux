@@ -13,19 +13,19 @@ more than the shared skill) and `release.md` (builds and releases). Where they s
 shared skill, or otherwise, they hold. A change a shared skill needs goes to
 veil-net/claude-skills by pull request.
 
-- **`version3` is the one long-lived branch.** Every other branch is cut from an up-to-date
-  `version3` (`git switch version3 && git pull --ff-only origin version3`) and ends at its pull
-  request. `main` exists on the remote and is not used.
-- **Open the pull request against `version3`** (`gh pr create --base version3`). `ci.yml` and
+- **`main` is the one long-lived branch.** Every other branch is cut from an up-to-date
+  `main` (`git switch main && git pull --ff-only origin main`) and ends at its pull
+  request.
+- **Open the pull request against `main`** (`gh pr create --base main`). `ci.yml` and
   `branch-flow` run on it; `branch-flow` fails one into any other base, and one from a fork.
 - **CI green before a merge, and the merge is the owner's.** A merge publishes nothing.
 - **Build only when asked**, through the release skill with `.claude/project/release.md`. A
-  release of `version3`'s tip (`VERSION`'s tag and `latest`, with anchor's `latest` embedded)
+  release of `main`'s tip (`VERSION`'s tag and `latest`, with anchor's `latest` embedded)
   only on the owner's word; a dev build of any other branch, with or without a pull request (the
   pre-release `dev-latest`, with anchor's `dev-latest` embedded, which nothing installs unless
   asked for it by name) only when the owner asks. Either only of a commit CI has passed.
-- **Nothing is pushed to `version3` directly.**
-- **Name refs in full** where a command could take a branch or a tag: `refs/heads/version3`,
+- **Nothing is pushed to `main` directly.**
+- **Name refs in full** where a command could take a branch or a tag: `refs/heads/main`,
   `refs/tags/latest`. `latest` and `dev-latest` are releases, here and in anchor, not branches.
-- **Dependencies move in the maintenance pass**, on a branch from `version3`, like any other
+- **Dependencies move in the maintenance pass**, on a branch from `main`, like any other
   change. No bot proposes them.

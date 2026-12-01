@@ -2,10 +2,10 @@ name: ci
 
 # Pull requests, and a hand-run. Nothing else.
 #
-# This is where a change is tested: on the branch, before it is merged. Work goes into version3,
+# This is where a change is tested: on the branch, before it is merged. Work goes into main,
 # the one branch, by a pull request (branch-flow.yml), which runs this in full. GitHub tests
-# refs/pull/N/merge, the branch already merged into version3, so a green pull request is a green
-# merge result. What makes that a guarantee rather than a hope is branch protection on version3:
+# refs/pull/N/merge, the branch already merged into main, so a green pull request is a green
+# merge result. What makes that a guarantee rather than a hope is branch protection on main:
 # require a pull request, require these checks and branch-flow's, and require the branch to be
 # up to date before merging.
 #

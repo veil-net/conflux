@@ -3,22 +3,22 @@ name: release
 # Runs only when the owner asks, through the release skill (`veilnet:release`, with
 # .claude/project/release.md): a merge publishes nothing, and neither does a push.
 #
-# version3 is the one long-lived branch: every change reaches it by a pull request CI has
+# main is the one long-lived branch: every change reaches it by a pull request CI has
 # passed, which the owner merges (docs/testing.md, "Branches"); main carries no workflows at all.
 # So there are two channels, each asked for by a hand-run:
 #
-#   release   `-f release=true`, on version3: its tip, once a run of ci.yml passed on it, twice,
+#   release   `-f release=true`, on main: its tip, once a run of ci.yml passed on it, twice,
 #             with the same artifacts and the same notes: once at the tag the VERSION file
 #             names, verbatim; and once at `latest`, which moves to every newer build and is the
 #             repository's Latest release, built with anchor's `latest`.
 #   dev       `-f branch=<name>`: a pre-release at `dev-latest`, of the head of a branch of this
-#             repository other than version3, with or without a pull request, and only of a
+#             repository other than main, with or without a pull request, and only of a
 #             head a run of ci.yml passed. Built with anchor's `dev-latest`, replaced by the
 #             next dev build, never the repository's Latest.
 #
 # VERSION names the release, and a maintenance pass moves it on: a new major for a major new
 # feature from anchor, a new minor otherwise. A release that leaves it alone is a rebuild of that
-# version: both releases are deleted, tags included, and released again from version3's tip, so a
+# version: both releases are deleted, tags included, and released again from main's tip, so a
 # version's tag always names the commit its artifacts were built from. install.sh and
 # install.ps1 read `latest` by name, unless CONFLUX_VERSION names another, and `conflux update`
 # reads `latest`, unless --dev asks for `dev-latest`. So a dev build reaches nobody who did not
@@ -32,12 +32,12 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Publish version3's tip as VERSION's release and latest (run on version3).
+        description: Publish main's tip as VERSION's release and latest (run on main).
         type: boolean
         default: false
       branch:
         description: >-
-          A branch of this repository, other than version3, to publish a dev build of at
+          A branch of this repository, other than main, to publish a dev build of at
           dev-latest.
         type: string
         required: false
@@ -56,9 +56,9 @@ concurrency:
 jobs:
   # What this run publishes: which channel, and of which commit.
   #
-  # `release` publishes version3's tip, and only from a run on version3. `branch` asks for a dev
+  # `release` publishes main's tip, and only from a run on main. `branch` asks for a dev
   # build of its head, and gets one only where the branch is this repository's and not
-  # version3, its head holds version3's tip, so that the build lacks nothing the release holds.
+  # main, its head holds main's tip, so that the build lacks nothing the release holds.
   # Either way a run of ci.yml must have succeeded on the commit built: a pull request's, or a
   # hand-run's on the branch. Each refusal says why and what to do. On a hosted runner, so a
   # refusal holds no self-hosted machine.
@@ -93,29 +93,29 @@ jobs:
             })).data.workflow_runs[0];
 
             if (release === (branch !== '')) {
-              core.setFailed('ask for one thing: -f release=true (on version3) for a release, or -f branch=<name> for a dev build');
+              core.setFailed('ask for one thing: -f release=true (on main) for a release, or -f branch=<name> for a dev build');
               return;
             }
 
             if (release) {
-              if (context.ref !== 'refs/heads/version3') {
-                core.setFailed(`a release is of version3, and this run is on ${context.ref}. Run it on version3: gh workflow run release.yml --ref version3 -f release=true`);
+              if (context.ref !== 'refs/heads/main') {
+                core.setFailed(`a release is of main, and this run is on ${context.ref}. Run it on main: gh workflow run release.yml --ref main -f release=true`);
                 return;
               }
               const sha = context.sha;
               const run = await passed(sha);
               if (!run) {
-                core.setFailed(`no run of ci.yml succeeded on version3's tip, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref version3), and once it is green, ask again`);
+                core.setFailed(`no run of ci.yml succeeded on main's tip, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref main), and once it is green, ask again`);
                 return;
               }
-              core.info(`version3 at ${sha.slice(0, 12)}, which passed ${run.html_url}`);
-              set({ channel: 'release', sha, branch: 'version3' });
+              core.info(`main at ${sha.slice(0, 12)}, which passed ${run.html_url}`);
+              set({ channel: 'release', sha, branch: 'main' });
               return;
             }
 
             const no = (why) => core.setFailed(`no dev build of ${branch}: ${why}`);
-            if (branch === 'version3') {
-              return no('version3 is released (-f release=true), not dev-built');
+            if (branch === 'main') {
+              return no('main is released (-f release=true), not dev-built');
             }
             let b;
             try {
@@ -127,24 +127,24 @@ jobs:
             let cmp;
             try {
               cmp = (await github.rest.repos.compareCommitsWithBasehead({
-                owner, repo, basehead: `version3...${sha}`, per_page: 1,
+                owner, repo, basehead: `main...${sha}`, per_page: 1,
               })).data;
             } catch (e) {
-              return no(`its head could not be compared with version3 (HTTP ${e.status}). Ask again in a minute`);
+              return no(`its head could not be compared with main (HTTP ${e.status}). Ask again in a minute`);
             }
             if (cmp.behind_by !== 0) {
-              return no(`its head is ${cmp.behind_by} behind version3. Merge version3 into the branch, let CI pass on the result, then ask again`);
+              return no(`its head is ${cmp.behind_by} behind main. Merge main into the branch, let CI pass on the result, then ask again`);
             }
             const run = await passed(sha);
             if (!run) {
               return no(`no run of ci.yml succeeded on its head, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref ${branch} -f channel=dev-latest), or open the branch's pull request, and once it is green, ask again`);
             }
-            core.info(`${branch}: its head ${sha.slice(0, 12)} holds version3's tip and passed ${run.html_url}`);
+            core.info(`${branch}: its head ${sha.slice(0, 12)} holds main's tip and passed ${run.html_url}`);
             set({ channel: 'dev', sha, branch });
 
   build:
     needs: asked
-    # A run publishes only as `asked` decides, which is where the release is held to version3 and
+    # A run publishes only as `asked` decides, which is where the release is held to main and
     # a dev build to its conditions: `workflow_dispatch` is not restricted to a branch.
     if: needs.asked.outputs.channel != ''
     runs-on: [self-hosted, linux]

@@ -1,6 +1,6 @@
 name: branch-flow
 
-# Whether a pull request goes where this repository's branch allows: into version3, from this
+# Whether a pull request goes where this repository's branch allows: into main, from this
 # repository (docs/testing.md, "Branches"; scripts/branch-flow.sh).
 #
 # A workflow of its own rather than a job in ci.yml, for its triggers. Moving an open pull
@@ -15,7 +15,7 @@ name: branch-flow
 # event alone, its base and where its head is from. Nothing here needs
 # a secret or writes, so the token reads contents and nothing more, and is not kept.
 #
-# Required on version3, beside ci.yml's checks. It always runs and fails rather
+# Required on main, beside ci.yml's checks. It always runs and fails rather
 # than skips, since a skipped required check counts as passing. On a hosted runner, fork or
 # not: it runs nothing of the pull request's and holds no secret.
 on:
@@ -50,5 +50,5 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          RELEASE: version3
+          RELEASE: main
         run: ./scripts/branch-flow.sh

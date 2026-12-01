@@ -332,8 +332,8 @@ why it is nonetheless contained.
 |---|---|---|
 | `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (both APIs, GitHub's API, web and asset hosts, wintun.net) |
 | `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j2 -O service-test integration` — `dist` with the size gate for every target and the image, once, then the boot service, three nodes and an ephemeral fourth against the live API of the base's tree (`$VEILNET_API`) side by side |
-| `bsd` | FreeBSD 15.1 and OpenBSD 7.9, each a VM on GitHub Ubuntu | `install.sh` against the published release of the base's side (`latest` into `version3`, `dev-latest` otherwise), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
-| `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the base's side (`latest` into `version3`, `dev-latest` otherwise), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
+| `bsd` | FreeBSD 15.1 and OpenBSD 7.9, each a VM on GitHub Ubuntu | `install.sh` against the published release of the base's side (`latest` into `main`, `dev-latest` otherwise), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
+| `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the base's side (`latest` into `main`, `dev-latest` otherwise), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
 
 `linux` is one job because veilnet-dev is one machine with one runner process: separate
 jobs would queue anyway, each paying a checkout and a fetch. Its fetch goes through the
@@ -356,15 +356,15 @@ tag beside it in a comment.
 
 ### Branches
 
-One long-lived branch, `version3`, and every change reaches it the same way:
+One long-lived branch, `main`, and every change reaches it the same way:
 
 | Build | Of | Published at | Embeds anchor's |
 |---|---|---|---|
-| the release, when one is asked for | `version3`'s tip, once CI has passed on it | `VERSION`'s tag and `latest` | `latest` |
+| the release, when one is asked for | `main`'s tip, once CI has passed on it | `VERSION`'s tag and `latest` | `latest` |
 | a dev build, when one is asked for | the head of any other branch, with or without a pull request | the pre-release `dev-latest` | `dev-latest` |
 
-1. Cut a branch from an up-to-date `version3`, do the work, and open its pull request against
-   `version3` (`gh pr create --base version3`). CI runs in full on it, against anchor's
+1. Cut a branch from an up-to-date `main`, do the work, and open its pull request against
+   `main` (`gh pr create --base main`). CI runs in full on it, against anchor's
    `latest`.
 2. A dev build of the branch is made when one is asked for, at any point once CI has passed on
    its head: `gh workflow run release.yml -f branch=<name>`. A branch with no pull request has
@@ -375,26 +375,26 @@ One long-lived branch, `version3`, and every change reaches it the same way:
    ([install.md](install.md)), and `conflux update --dev` takes the newest one, where a plain
    `conflux update` takes `latest`.
 3. The owner merges the pull request when it is green. The merge publishes nothing.
-4. A release is made when the owner asks for one: `gh workflow run release.yml --ref version3 -f
-   release=true`, once a run of `ci.yml` has passed on `version3`'s tip (`gh workflow run ci.yml
-   --ref version3` where none has). The release skill (`veilnet:release`) asks for both builds,
+4. A release is made when the owner asks for one: `gh workflow run release.yml --ref main -f
+   release=true`, once a run of `ci.yml` has passed on `main`'s tip (`gh workflow run ci.yml
+   --ref main` where none has). The release skill (`veilnet:release`) asks for both builds,
    with `.claude/project/release.md`.
 
 **`branch-flow.yml` holds the branch to that** (`scripts/branch-flow.sh`), on every pull
 request and every edit of one — moving a pull request's base fires only `edited`: one into any
-base but `version3` fails, and so does one from a fork. It runs on `pull_request_target`, so the
+base but `main` fails, and so does one from a fork. It runs on `pull_request_target`, so the
 workflow and the script are the base branch's own, which a pull request cannot rewrite to pass;
 it checks out the base branch and reads nothing of the pull request but the event. On a hosted
 runner, with a token that reads contents and nothing more, and no secret.
 
-**Branch protection on `version3`:** require a pull request, require CI's checks and
+**Branch protection on `main`:** require a pull request, require CI's checks and
 `branch-flow`, and require the branch to be up to date before merging.
 
 **The release** runs only when asked for, by hand: neither a merge nor a push publishes
 anything. Its first job, `asked`, decides, and refuses a run that asks for both or neither: `-f
-release=true` publishes `version3`'s tip, only from a run on `version3` and only where a run of
+release=true` publishes `main`'s tip, only from a run on `main` and only where a run of
 `ci.yml` succeeded on that commit; `-f branch=<name>` builds that branch's head, only where the
-branch is this repository's and not `version3`, its head holds `version3`'s tip, and a run of
+branch is this repository's and not `main`, its head holds `main`'s tip, and a run of
 `ci.yml` succeeded on that head. It only releases: it does not re-run any of the above. It fetches anchor's `latest` for a release and its
 `dev-latest` for a dev build, runs `make dist`, attests
 the artifacts and writes one set of notes. It builds on veilnet-dev, but from nothing another
@@ -405,7 +405,7 @@ the standard library and the Go Cryptographic Module it compiles in are nobody e
 empty build and module caches of its own run rather than the machine's shared ones, with every
 module downloaded afresh against `go.sum` and verified (`go mod download`, `go mod verify`)
 before anything is built. The
-notes are the changes since the previous version — the pull requests `version3` merged — and
+notes are the changes since the previous version — the pull requests `main` merged — and
 what is inside. A dev build is published at the pre-release `dev-latest`, never Latest. A
 release is published twice, with the same artifacts and notes: at the tag the `VERSION` file
 names, verbatim, and at `latest`, which is the repository's Latest release.
@@ -442,7 +442,7 @@ There are two trees, and a build belongs to one of them by the anchor it embeds:
 
 | Build | Embeds | Pinned to | Enrols at | Bootstrap the manifest names |
 |---|---|---|---|---|
-| a release, of `version3` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
+| a release, of `main` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
 | a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `https://api-dev.veilnet.com.au` | `genesis.veilnet.com.au:4701` |
 
 A dev build cannot join the production tree, nor a release the dev one: each anchord

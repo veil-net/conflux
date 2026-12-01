@@ -2,8 +2,8 @@
 #
 # Say whether a pull request goes where this repository's branches allow, from where it may.
 #
-#   BASE=version3 HEAD_REF=feature/x HEAD_REPO=veil-net/conflux REPO=veil-net/conflux \
-#     RELEASE=version3 ./scripts/branch-flow.sh
+#   BASE=main HEAD_REF=feature/x HEAD_REPO=veil-net/conflux REPO=veil-net/conflux \
+#     RELEASE=main ./scripts/branch-flow.sh
 #
 # Run by branch-flow.yml on pull_request_target, in a checkout of the base branch: this is the
 # base's own copy, and nothing of the pull request is checked out, built or run. The branch

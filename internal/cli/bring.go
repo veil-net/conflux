@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -90,13 +91,19 @@ func restartService(d paths.Dirs) error {
 	return restartWith(d, services())
 }
 
-// restartWith withdraws the readiness marker and then restarts, in that order.
+// restartWith withdraws the readiness marker and the last supervisor's refusal, and then
+// restarts, in that order.
 //
 // The order is the whole of what makes the marker worth reading. A marker left by the
 // supervisor that is about to be replaced would let waitFor return a status for
 // an anchor on its way out -- reporting success for one that is seconds from being torn
 // down. Removing it first means the marker that appears afterwards can only have been
-// written by the instance this restart started.
+// written by the instance this restart started. The refusal likewise: left, it would fail
+// this start with the last one's reason, before the new supervisor had tried.
+//
+// A restart the service manager says failed, where the new supervisor recorded why it gave
+// the anchor up, fails with that reason: systemd's Type=notify fails `systemctl restart` when
+// the supervisor ends before the anchor is up, and what systemctl says is not why.
 //
 // One function so the two callers cannot drift: every path that restarts the service and
 // then waits for an anchor goes through here.
@@ -107,11 +114,27 @@ func restartWith(d paths.Dirs, mgr service.Manager) error {
 		ui.Errf("could not clear the readiness marker: %v", err)
 	}
 
-	return mgr.Restart()
+	if err := daemon.ClearRefused(d); err != nil {
+		ui.Errf("could not clear the last start's refusal: %v", err)
+	}
+
+	err := mgr.Restart()
+	if err != nil {
+		if why, ok := daemon.Refused(d); ok {
+			return refusal(why)
+		}
+	}
+
+	return err
 }
 
+// refusal is the error a start fails with where the supervisor gave the anchor up: its own
+// words, anchor's among them.
+func refusal(why string) error { return errors.New(why) }
+
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
-// observing alone the observer -- or says why not. Beside an anchor the observer is not
+// observing alone the observer -- or says why not: at once, where the supervisor recorded
+// that it gave the anchor up (daemon.MarkRefused), and otherwise after ninety seconds. Beside an anchor the observer is not
 // waited for: the anchor is what the machine is for, and report says what the observer is
 // doing, refused or not.
 //
@@ -169,6 +192,11 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config) (anchorctl.S
 			if err == nil {
 				last = st
 			}
+		}
+
+		// The supervisor gave the anchor up, for a reason no wait changes.
+		if why, ok := daemon.Refused(d); ok {
+			return anchorctl.Status{}, refusal(why)
 		}
 
 		if time.Now().After(deadline) {

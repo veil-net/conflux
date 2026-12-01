@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +22,10 @@ type fakeManager struct {
 
 	restarts     int
 	markedAtCall bool
+
+	refusedAtCall bool  // whether a refusal was recorded when Restart was called
+	fail          bool  // Restart fails, as systemctl's does when the unit ends before it is ready
+	record        error // what the supervisor records as it gives up before then, or nil
 }
 
 func (m *fakeManager) Stop() error              { return nil }
@@ -27,6 +34,18 @@ func (m *fakeManager) Installed() (bool, error) { return true, nil }
 func (m *fakeManager) Restart() error {
 	m.restarts++
 	m.markedAtCall = daemon.IsReady(m.d)
+	_, m.refusedAtCall = daemon.Refused(m.d)
+
+	if m.record != nil {
+		if err := daemon.MarkRefused(m.d, m.record); err != nil {
+			return err
+		}
+	}
+
+	if m.fail {
+		return errors.New("systemctl restart conflux: Job for conflux.service failed because the control " +
+			"process exited with error code.")
+	}
 
 	return nil
 }
@@ -122,5 +141,72 @@ func TestBringWritesTheConfigurationUnderTheLock(t *testing.T) {
 
 	if _, err := config.Load(d); err != nil {
 		t.Errorf("no configuration was written once the lock was free: %v", err)
+	}
+}
+
+// A refusal the last supervisor recorded goes before the restart, as the marker does: left,
+// waitFor would fail the new start with the old one's refusal, before the new supervisor had
+// tried, and a machine given what it lacked would be told it still lacks it.
+func TestRestartWithClearsARecordedRefusalFirst(t *testing.T) {
+	d := testDirs(t)
+
+	if err := daemon.MarkRefused(d, errors.New("anchord will not start with this configuration: the last one's")); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := &fakeManager{d: d}
+
+	if err := restartWith(d, mgr); err != nil {
+		t.Fatalf("restartWith: %v", err)
+	}
+
+	if mgr.refusedAtCall {
+		t.Error("the last supervisor's refusal was still recorded when Restart was called")
+	}
+}
+
+// A start the service manager says failed, where the supervisor recorded why it gave up, fails
+// with the supervisor's reason, anchor's words: systemd's Type=notify makes `systemctl restart`
+// fail when the supervisor ends before the anchor is up, and what it says -- the job failed, see
+// systemctl status -- is not why. A start that failed with no refusal recorded says what the
+// service manager said, as before.
+func TestARefusedStartSaysWhy(t *testing.T) {
+	why := errors.New("anchord will not start with this configuration: anchorctl start: anchor: refused for good")
+
+	for name, tc := range map[string]struct {
+		record error
+		want   string
+	}{
+		"refused for good":      {record: why, want: why.Error()},
+		"refused, and not said": {want: "Job for conflux.service failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testDirs(t)
+
+			err := restartWith(d, &fakeManager{d: d, fail: true, record: tc.record})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("restartWith = %v, want it to say %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// waitFor stops waiting the moment the supervisor records that it gave the anchor up, and
+// fails with its words, rather than waiting out its ninety seconds for an anchor nothing will
+// start -- launchd, rc and the Windows SCM give no sign the service ended.
+func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
+	d := testDirs(t)
+	why := "anchord will not start with this configuration: anchorctl start: anchor: refused for good"
+
+	if err := daemon.MarkRefused(d, errors.New(why)); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}})
+	if err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("waitFor = %v, want it to fail at once with %q", err, why)
 	}
 }

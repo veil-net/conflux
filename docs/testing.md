@@ -360,7 +360,7 @@ One long-lived branch, `version3`, and every change reaches it the same way:
 
 | Build | Of | Published at | Embeds anchor's |
 |---|---|---|---|
-| the release, at every merge | `version3`'s tip | `VERSION`'s tag and `latest` | `latest` |
+| the release, when one is asked for | `version3`'s tip, once CI has passed on it | `VERSION`'s tag and `latest` | `latest` |
 | a dev build, when one is asked for | the head of any other branch, with or without a pull request | the pre-release `dev-latest` | `dev-latest` |
 
 1. Cut a branch from an up-to-date `version3`, do the work, and open its pull request against
@@ -374,7 +374,11 @@ One long-lived branch, `version3`, and every change reaches it the same way:
    reads: the install scripts install it when `CONFLUX_VERSION=dev-latest` names it
    ([install.md](install.md)), and `conflux update --dev` takes the newest one, where a plain
    `conflux update` takes `latest`.
-3. The owner merges the pull request when it is green, and the merge is the release.
+3. The owner merges the pull request when it is green. The merge publishes nothing.
+4. A release is made when the owner asks for one: `gh workflow run release.yml --ref version3 -f
+   release=true`, once a run of `ci.yml` has passed on `version3`'s tip (`gh workflow run ci.yml
+   --ref version3` where none has). The release skill (`veilnet:release`) asks for both builds,
+   with `.claude/project/release.md`.
 
 **`branch-flow.yml` holds the branch to that** (`scripts/branch-flow.sh`), on every pull
 request and every edit of one — moving a pull request's base fires only `edited`: one into any
@@ -386,15 +390,12 @@ runner, with a token that reads contents and nothing more, and no secret.
 **Branch protection on `version3`:** require a pull request, require CI's checks and
 `branch-flow`, and require the branch to be up to date before merging.
 
-**The release** publishes every pull request's merge into `version3`, and a dev build of a
-branch when one is asked for, and nothing else. Its first job, `asked`, decides: a pushed commit
-is released only when it is a merged pull request's merge into `version3`, so a commit pushed
-directly, which no pull request's CI tested, publishes nothing, and goes out with the next merge;
-a hand-run on `version3` naming no branch republishes it as it is; and a hand-run naming a branch
-builds that branch's head, only where the branch is this repository's and not `version3`, its
-head holds `version3`'s tip, and a run of `ci.yml` succeeded on that head. It only releases: it
-does not re-run any of the above. A merge lands only when CI is green, which rests on that branch
-protection, and is unsafe without it. It fetches anchor's `latest` for a release and its
+**The release** runs only when asked for, by hand: neither a merge nor a push publishes
+anything. Its first job, `asked`, decides, and refuses a run that asks for both or neither: `-f
+release=true` publishes `version3`'s tip, only from a run on `version3` and only where a run of
+`ci.yml` succeeded on that commit; `-f branch=<name>` builds that branch's head, only where the
+branch is this repository's and not `version3`, its head holds `version3`'s tip, and a run of
+`ci.yml` succeeded on that head. It only releases: it does not re-run any of the above. It fetches anchor's `latest` for a release and its
 `dev-latest` for a dev build, runs `make dist`, attests
 the artifacts and writes one set of notes. It builds on veilnet-dev, but from nothing another
 build left there, all of it under the job's temporary directory: the Go toolchain `go.mod`

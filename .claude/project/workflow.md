@@ -28,7 +28,7 @@ T=cfx-maint-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')   # random tain
 ### 1. Sync
 
 1. **Conflux.** `git status --porcelain` must be empty; if not, stop and ask (never stash or discard someone's work). Then:
-   `git fetch origin && git switch version3 && git pull --ff-only origin version3 && git switch -c maintenance/$(date +%F)` (add `-2`, `-3` if the name is taken), or the branch the session assigns, started from that same commit. Never `version3`, the release branch, which takes only `dev`, nor `main`, which exists on the remote and is not used.
+   `git fetch origin && git switch main && git pull --ff-only origin main && git switch -c maintenance/$(date +%F)` (add `-2`, `-3` if the name is taken), or the branch the session assigns, started from that same commit. Never `main` itself, the release branch.
 2. **Anchor.** conflux's release embeds anchor's `latest`, so the commit synced is the one anchor's `latest` release was built from. No `$A/.git` means stop and say so. Record `git -C "$A" status --porcelain` (compared again at the end) and the commit `anchor/bin`'s binaries name (the synced-from commit). Then `git -C "$A" fetch origin --tags --force`, and build from a detached worktree, so anchor's checkout is never moved: `git -C "$A" worktree add --detach "$S/anchor" 'refs/tags/latest^{commit}'`, and set `AS=$S/anchor`.
    - Record `git -C "$AS" rev-parse HEAD` as the synced-to commit.
 3. **Live API.** Fetch the schema: `curl -fsS --max-time 15 "$API/docs/swagger-ui-init.js" -o "$S/swagger-ui-init.js"`, then extract `swaggerDoc` into `$S/openapi.json` (snippet in [reference.md § Live API](reference.md#live-traveller-api)). If the API is unreachable, note it, skip the live comparison and every live-API test (`make integration`, the probe node, live baseline numbers), and flag it. Never point conflux at another host to work around it.
@@ -41,7 +41,7 @@ T=cfx-maint-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')   # random tain
 4. Adapt code, tests, `httptest` fixtures, scripts, CI and docs to match. Adopt breaking changes directly. Regenerate argv goldens with `make golden`, then review `git diff internal/anchorctl/testdata/` so every change is intended.
 5. If anchor or the live API looks wrong, don't work around it in conflux; flag it. If either contradicts the context above, that is a design question.
 
-The checks that need the real binaries (flag cross-check, shadowing, collisions) are tests CI runs on the PR, with the binaries from anchor's `latest` release, since the PR goes into `version3`.
+The checks that need the real binaries (flag cross-check, shadowing, collisions) are tests CI runs on the PR, with the binaries from anchor's `latest` release, since the PR goes into `main`.
 
 ### 3. Build and copy the binaries from anchor
 
@@ -116,7 +116,7 @@ Check CLAUDE.md and every file in `.claude/project/` against conflux, anchor and
 
 Move `VERSION` on, in its own commit: a new major (`1.4.0` → `2.0.0`) if step 2 found a major new feature in anchor that conflux now carries, otherwise a new minor (`1.4.0` → `1.5.0`). It is `MAJOR.MINOR.PATCH`, with no suffix, and `internal/version`'s default `Version` changes with it (`TestVersionMatchesFile`).
 
-Commit on the branch, push it, and open a PR with `--base version3` (`branch-flow` fails a PR into any other base). Then watch its CI (`gh pr checks <n> --watch`) until every check is green. Where `gh` is not authenticated, the GitHub MCP tools do the same: `create_pull_request`, `actions_list`/`get_job_logs`.
+Commit on the branch, push it, and open a PR with `--base main` (`branch-flow` fails a PR into any other base). Then watch its CI (`gh pr checks <n> --watch`) until every check is green. Where `gh` is not authenticated, the GitHub MCP tools do the same: `create_pull_request`, `actions_list`/`get_job_logs`.
 
 - A failure is read from the job's log (`gh run view <run> --log-failed`), fixed on the branch, and re-checked locally with the fixed package's tests. Re-run only the failed job to learn whether a failure repeats; never push for a fresh result. Batch the fixes, audit them as step 6's last point says, run the utility checks, and push once. The loop ends when both hold for one tree: every check green on it, and every change since the audit last ended held to step 6's last point, audited to its end where it changes what the code does and checked for accuracy where it changes wording or form alone. Never weaken a test, a gate or the fork guard to get green.
 - A run that failed for the Actions budget, a runner outage or an unreachable API rather than the code is not a failure to fix: say so and do not merge.

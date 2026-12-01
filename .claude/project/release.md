@@ -5,21 +5,21 @@ the why.
 
 | | dev build | release |
 |---|---|---|
-| Of | the head of any branch but `version3`, with or without a pull request | `version3`'s tip |
+| Of | the head of any branch but `main`, with or without a pull request | `main`'s tip |
 | Published at | the pre-release `dev-latest` | `VERSION`'s tag and `latest` |
 | Embeds anchor's | `dev-latest` | `latest` |
-| Asked for by | `gh workflow run release.yml -f branch=<name>`, when the owner asks | `gh workflow run release.yml --ref version3 -f release=true`, on the owner's word |
+| Asked for by | `gh workflow run release.yml -f branch=<name>`, when the owner asks | `gh workflow run release.yml --ref main -f release=true`, on the owner's word |
 
 ## Before asking
 
-- **A dev build:** the branch holds `version3`'s tip (merge `version3` into it first if not), and
-  a run of `ci.yml` passed on its head. With a pull request into `version3`, that is the pull
+- **A dev build:** the branch holds `main`'s tip (merge `main` into it first if not), and
+  a run of `ci.yml` passed on its head. With a pull request into `main`, that is the pull
   request's run. Without one, run it by hand, against the anchor the build embeds:
   `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, and wait for green.
-- **A release** is of `version3`'s tip, once a run of `ci.yml` passed on that commit (where none
-  has, `gh workflow run ci.yml --ref version3`, and wait for green). A merge publishes nothing.
+- **A release** is of `main`'s tip, once a run of `ci.yml` passed on that commit (where none
+  has, `gh workflow run ci.yml --ref main`, and wait for green). A merge publishes nothing.
   `VERSION` moves in the pull request (the maintenance pass's step 9); a release that leaves it
-  alone replaces what is at that tag. What goes out: the pull requests merged into `version3`
+  alone replaces what is at that tag. What goes out: the pull requests merged into `main`
   since the previous version's tag.
 - **Order:** conflux embeds anchor's build. A release embeds anchor's `latest` and a dev build its
   `dev-latest`, as they are when the run fetches them, so anchor's is made first.
@@ -29,10 +29,10 @@ the why.
 | Says | Do |
 |---|---|
 | both or neither of `release` and `branch` | ask for one |
-| `release=true` on a ref other than `version3` | run it with `--ref version3` |
-| no successful `ci.yml` run on `version3`'s tip | run CI on it (above), wait for green, ask again |
-| the branch is `version3`, or does not exist | name another branch |
-| the branch is behind `version3` | merge `version3` into it, let CI pass, ask again |
+| `release=true` on a ref other than `main` | run it with `--ref main` |
+| no successful `ci.yml` run on `main`'s tip | run CI on it (above), wait for green, ask again |
+| the branch is `main`, or does not exist | name another branch |
+| the branch is behind `main` | merge `main` into it, let CI pass, ask again |
 | no successful `ci.yml` run on the head | run CI on it (above), wait for green, ask again |
 
 ## Watch and check

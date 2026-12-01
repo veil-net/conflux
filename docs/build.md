@@ -111,7 +111,7 @@ $ make anchor-bins FETCH=1 ANCHOR_TAG=dev-latest      # anchor's dev build, as c
 $ make anchor-bins FETCH=1 ANCHOR_TAG=20261019-023301 # one dated release
 ```
 
-Which one CI and a build use follows the channel: a release of `version3`, and every pull
+Which one CI and a build use follows the channel: a release of `main`, and every pull
 request into it, embed anchor's `latest`; a dev build of a branch, and a hand-run of CI with
 `channel=dev-latest`, embed anchor's `dev-latest`, so the two dev builds are built and tested
 together ([testing.md](testing.md#branches)).
@@ -349,7 +349,7 @@ on first use, at the cost of reading the pair once per process.
 The file rather than a tag, deliberately: a tag is a claim about a commit, and the file is
 a claim about the tree — and it is the tree that gets built. It names the release; it does
 not decide whether one happens. `release.yml` publishes a release only when the owner asks for
-one, of `version3`'s tip once CI has passed on it, and **every release builds and publishes
+one, of `main`'s tip once CI has passed on it, and **every release builds and publishes
 twice**, with the same artifacts and the same notes: at the tag this file names, verbatim, and at `latest`, which moves to every newer
 build and is the repository's Latest release. A dev build of a branch, asked for, publishes neither: it
 builds the pre-release `dev-latest`, whose title names this file's version beside the commit. A

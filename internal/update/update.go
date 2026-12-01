@@ -41,7 +41,7 @@ const (
 	DefaultRepo = "veil-net/conflux"
 
 	// ReleaseTag and DevTag are the two channels' tags, each of which release.yml moves to
-	// the newest build of its branch: `latest` to version3's, the pre-release `dev-latest` to
+	// the newest build of its branch: `latest` to main's, the pre-release `dev-latest` to
 	// dev's.
 	ReleaseTag = "latest"
 	DevTag     = "dev-latest"

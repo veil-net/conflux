@@ -125,7 +125,7 @@ func remove(root string) error {
 	var files []error
 
 	for _, path := range []string{wantsPath, unitPath} {
-		if err := os.Remove(filepath.Join(root, path)); err != nil && !os.IsNotExist(err) {
+		if err := config.RemoveIfThere(filepath.Join(root, path)); err != nil {
 			files = append(files, err)
 		}
 	}

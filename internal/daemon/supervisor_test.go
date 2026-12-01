@@ -258,9 +258,9 @@ func TestARefusedConfigurationIsLeftAsWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			began := time.Now()
+			s := &Supervisor{Dirs: d}
 
-			err := (&Supervisor{Dirs: d}).Run(t.Context())
+			err := s.Run(t.Context())
 			if !Permanent(err) {
 				t.Errorf("Run = %v, want a refusal for good", err)
 			}
@@ -273,8 +273,8 @@ func TestARefusedConfigurationIsLeftAsWritten(t *testing.T) {
 				t.Errorf("recorded %q, where the supervisor ended saying %q", got, err)
 			}
 
-			if started.Before(began) {
-				t.Errorf("recorded under %v, before this supervisor started at %v", started, began)
+			if !started.Equal(s.started) {
+				t.Errorf("recorded under %v, where this supervisor started at %v", started, s.started)
 			}
 
 			if got, _ := os.ReadFile(d.ConfigFile()); string(got) != raw {

@@ -256,8 +256,8 @@ these binaries are pinned to, a TUN the host will not give (no capability or dev
 the name held by another interface), a TUN on a host without IPv6 for a machine with no
 IPv4, a host that will not be set up to forward for the realm, and an argument vector
 anchorctl refuses outright. Giving up, it records why in `run/refused`, and a
-`conflux up`, `start` or `install` waiting for the anchor fails with those words as soon as it
-is written ([service.md](service.md)).
+`conflux up`, `start` or `install` waiting for the anchor fails with those words about a second
+after it is written ([service.md](service.md)).
 
 Where the logs are: the system's, everywhere. `journalctl -u conflux -n 50` on Linux,
 `/var/log/messages` on FreeBSD, `/var/log/daemon` on OpenBSD, the unified log on macOS

@@ -91,8 +91,8 @@ A supervisor that gives the anchor up — on a configuration it will not start o
 refused for good three times in a row, or beside the observer the watcher's three, about a
 minute in (below) — writes why at `<run>/refused`, in the words it ends on, anchor's among
 them, under the time it started. Whatever waits for the anchor reads it: `conflux up`,
-`start` and `install` fail with those words within a second of its being written, where they would
-otherwise wait out ninety seconds for an anchor nothing will start, or on Linux say only that
+`start` and `install` fail with those words about a second after it is written, where they
+would otherwise wait out ninety seconds for an anchor nothing will start, or on Linux say only that
 `systemctl restart` failed, as `Type=notify` makes it when the unit ends before it is ready. A
 refusal of a TUN on a host without IPv6 adds what to run, `conflux up --ipv4 ADDRESS`. It
 lives in `run/` with the marker, and for its reason; every path that restarts the service

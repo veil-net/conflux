@@ -487,6 +487,10 @@ func TestTheWatcherCountsTheStartsRefusal(t *testing.T) {
 		t.Errorf("gave the anchor up after %d rebuilds, want %d beside the start's refusal", stops, rebuildRefusals-1)
 	}
 
+	// Recorded for a `conflux up` waiting on the anchor, which the observer's start told the
+	// service manager was up (TestARefusalForGoodIsRecorded).
+	eventually(t, "the refusal recorded", func() bool { return strings.Contains(refusalOf(s.Dirs), "-refused") })
+
 	select {
 	case got := <-watched:
 		t.Fatalf("the watch ended (gave up: %v) with the observer still to keep", got)

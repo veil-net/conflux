@@ -72,3 +72,30 @@ func IsLiveReady(d paths.Dirs) bool {
 
 	return err == nil && pid > 0 && alive(pid)
 }
+
+// MarkRefused records why the supervisor gave up on the anchor: a start refused for good,
+// in the words the supervisor ends on. Whoever restarts the service and waits for the anchor
+// -- `conflux up`, `start`, `install` -- reads it and fails at once with those words, where it
+// would otherwise wait out its timeout for an anchor nothing will start, or say only that
+// the service manager's start failed.
+func MarkRefused(d paths.Dirs, why error) error {
+	return config.WriteFileAtomic(d.RefusedFile(), []byte(why.Error()+"\n"), 0o600)
+}
+
+// Refused is why the supervisor gave up on the anchor, and whether it did.
+func Refused(d paths.Dirs) (string, bool) {
+	b, err := os.ReadFile(d.RefusedFile())
+	why := strings.TrimSpace(string(b))
+
+	return why, err == nil && why != ""
+}
+
+// ClearRefused withdraws it, as ClearReady the marker, and for the same reason: before a
+// restart, so what a waiter reads afterwards can only be the new supervisor's.
+func ClearRefused(d paths.Dirs) error {
+	if err := os.Remove(d.RefusedFile()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}

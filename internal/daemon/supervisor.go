@@ -917,9 +917,10 @@ func (s *Supervisor) freshToken() (string, error) {
 // A file conflux itself refuses, an argument vector anchorctl refuses as a usage error,
 // and what anchor refuses that conflux cannot check beforehand: a credential under a
 // root other than the one these binaries are pinned to; a TUN the host will not give --
-// no capability, no device or no IPv6, or the name held by another interface, which an
-// --interface naming one already there meets on every start; a host that will not be set
-// up to forward for the realm; and a list a Subnets order wrote that anchor cannot read.
+// no capability or no device, or the name held by another interface, which an
+// --interface naming one already there meets on every start; a TUN on a host without
+// IPv6 given no IPv4 (noIPv6); a host that will not be set up to forward for the
+// realm; and a list a Subnets order wrote that anchor cannot read.
 // None frees itself inside thirty seconds of backoff, and failing in three puts the reason
 // in front of somebody rather than burying it in the journal under a unit timeout.
 //
@@ -949,6 +950,7 @@ func Permanent(err error) bool {
 	for _, phrase := range []string{
 		"is not the pinned genesis",
 		"will not give this process a tun device",
+		noIPv6,
 		"could not be set up to forward for the realm",
 		// A manifest whose taints are not the ones its chain grants: conflux starts on
 		// the issuer's names and checks them first, so this is the issuer's mistake, and
@@ -972,6 +974,11 @@ func Permanent(err error) bool {
 	// line held by another process is as often a prober that lets go.
 	return strings.Contains(s, "tundev: creating") && strings.Contains(s, "device or resource busy")
 }
+
+// noIPv6 is anchor's refusal of a TUN on a host whose kernel has no IPv6, given no IPv4
+// (ErrTUNNeedsIPv4), as its message and anchorctl's hint for it both say it: the host's
+// interface can hold only an IPv4, and the configuration names none.
+const noIPv6 = "has no ipv6, so its interface can hold only an ipv4"
 
 // ring keeps the last n lines of the daemon's output, in n slots allocated once and reused
 // for every anchord: every line anchord writes passes through here, and almost none is

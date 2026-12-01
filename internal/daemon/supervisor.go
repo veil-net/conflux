@@ -929,7 +929,7 @@ func (s *Supervisor) freshToken() (string, error) {
 // root other than the one these binaries are pinned to; a TUN the host will not give --
 // no capability or no device, or the name held by another interface, which an
 // --interface naming one already there meets on every start; a TUN on a host without
-// IPv6 given no IPv4 (noIPv6); a host that will not be set up to forward for the
+// IPv6 given no IPv4 (NeedsIPv4); a host that will not be set up to forward for the
 // realm; and a list a Subnets order wrote that anchor cannot read.
 // None frees itself inside thirty seconds of backoff, and failing in three puts the reason
 // in front of somebody rather than burying it in the journal under a unit timeout.
@@ -957,10 +957,13 @@ func Permanent(err error) bool {
 
 	s := strings.ToLower(e.Stderr)
 
+	if NeedsIPv4(s) {
+		return true
+	}
+
 	for _, phrase := range []string{
 		"is not the pinned genesis",
 		"will not give this process a tun device",
-		noIPv6,
 		"could not be set up to forward for the realm",
 		// A manifest whose taints are not the ones its chain grants: conflux starts on
 		// the issuer's names and checks them first, so this is the issuer's mistake, and
@@ -989,6 +992,11 @@ func Permanent(err error) bool {
 // (ErrTUNNeedsIPv4), as its message and anchorctl's hint for it both say it: the host's
 // interface can hold only an IPv4, and the configuration names none.
 const noIPv6 = "has no ipv6, so its interface can hold only an ipv4"
+
+// NeedsIPv4 reports whether why, a refusal in the supervisor's words or anchorctl's, is
+// anchor's for a TUN on a host without IPv6 given no IPv4, which an IPv4 for the machine
+// answers.
+func NeedsIPv4(why string) bool { return strings.Contains(strings.ToLower(why), noIPv6) }
 
 // ring keeps the last n lines of the daemon's output, in n slots allocated once and reused
 // for every anchord: every line anchord writes passes through here, and almost none is

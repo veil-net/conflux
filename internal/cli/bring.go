@@ -129,8 +129,21 @@ func restartWith(d paths.Dirs, mgr service.Manager) error {
 }
 
 // refusal is the error a start fails with where the supervisor gave the anchor up: its own
-// words, anchor's among them.
-func refusal(why string) error { return errors.New(why) }
+// words, anchor's among them, and for a host without IPv6 what to run (needsIPv4).
+func refusal(why string) error {
+	if daemon.NeedsIPv4(why) {
+		why += needsIPv4("  give this machine one:  conflux up --ipv4 ADDRESS")
+	}
+
+	return errors.New(why)
+}
+
+// needsIPv4 is what conflux adds to anchor's refusal of a TUN on a host without IPv6, given no
+// IPv4: the host's interface can hold only an IPv4, so the machine needs one, and again is the
+// command that gives it one. anchor's own words name anchorctl's flag; this names conflux's.
+func needsIPv4(again string) string {
+	return "\n  this host has no IPv6, so this machine's interface needs an IPv4 of its own\n" + again
+}
 
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
 // observing alone the observer -- or says why not: at once, where the supervisor recorded

@@ -138,10 +138,11 @@ func refusedSince(d paths.Dirs, since time.Time) (string, bool) {
 }
 
 // againUp and againEphemeral are what a machine without an IPv4, on a host without IPv6, is
-// told to run: conflux's own command, where anchor's words name anchorctl's flag.
+// told to do: conflux's own command, where anchor's words name anchorctl's flag. An ephemeral
+// run keeps nothing, so it is the run that is given one.
 const (
-	againUp        = "conflux up --ipv4 ADDRESS"
-	againEphemeral = "run it again with --ipv4 ADDRESS"
+	againUp        = "give this machine an IPv4:  conflux up --ipv4 ADDRESS"
+	againEphemeral = "give the run an IPv4:  run it again with --ipv4 ADDRESS"
 )
 
 // refusal is the error a start fails with where the supervisor gave the anchor up: its own
@@ -149,7 +150,7 @@ const (
 // to run instead, again.
 func refusal(why, again string) error {
 	if daemon.NeedsIPv4(why) {
-		why += "\n  with conflux, give this machine an IPv4:  " + again
+		why += "\n  " + again
 	}
 
 	return errors.New(why)
@@ -158,9 +159,8 @@ func refusal(why, again string) error {
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
 // observing alone the observer -- or says why not: as soon as a supervisor started since the
 // restart records that it gave the anchor up (daemon.MarkRefused), and otherwise after
-// ninety seconds. Beside an anchor the observer is not
-// waited for: the anchor is what the machine is for, and report says what the observer is
-// doing, refused or not.
+// ninety seconds. Beside an anchor the observer is not waited for: the anchor is what the
+// machine is for, and report says what the observer is doing, refused or not.
 //
 // Two signals, and having both is the point. The supervisor writes a readiness marker the
 // instant the anchor is up, which a stat notices within a tick; the status call is the

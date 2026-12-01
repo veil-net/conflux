@@ -126,9 +126,6 @@ func (s *Supervisor) report() Reporter {
 // down and the next `conflux status` or `conflux up` would otherwise wait out its fallback
 // for an anchor that is already running.
 func (s *Supervisor) signalReady(id string) {
-	// A refusal the watcher recorded is over: the anchor is up again.
-	_ = removeIfThere(s.Dirs.RefusedFile())
-
 	if err := MarkReady(s.Dirs, id); err != nil {
 		// Never fatal. The marker is an optimisation over a status call that still
 		// works, so losing it costs a second of polling and not a start.

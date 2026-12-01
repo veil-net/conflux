@@ -258,15 +258,23 @@ func TestARefusedConfigurationIsLeftAsWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			began := time.Now()
+
 			err := (&Supervisor{Dirs: d}).Run(t.Context())
 			if !Permanent(err) {
 				t.Errorf("Run = %v, want a refusal for good", err)
 			}
 
 			// Recorded as the loop's give-up is, for a `conflux start` waiting on it
-			// (TestARefusalForGoodIsRecorded): start does not hold the file to Validate.
-			if got := refusalOf(d); err != nil && got != err.Error() {
+			// (TestARefusalForGoodIsRecorded): start does not hold the file to Validate. Under
+			// when this supervisor started, which a waiter holds against its restart.
+			started, got, _ := Refused(d)
+			if err != nil && got != err.Error() {
 				t.Errorf("recorded %q, where the supervisor ended saying %q", got, err)
+			}
+
+			if started.Before(began) {
+				t.Errorf("recorded under %v, before this supervisor started at %v", started, began)
 			}
 
 			if got, _ := os.ReadFile(d.ConfigFile()); string(got) != raw {
@@ -938,4 +946,23 @@ func refusalOf(d paths.Dirs) string {
 	_, why, _ := Refused(d)
 
 	return why
+}
+
+// TestAFailureForNowIsNotRecorded: a supervisor that ends on what the next start may not meet --
+// a conflux.json that could not be read, which a directory in its place makes on every
+// platform -- records nothing, so a waiter does not fail a start a moment could have let through.
+func TestAFailureForNowIsNotRecorded(t *testing.T) {
+	d := dirs(t)
+
+	if err := os.Mkdir(d.ConfigFile(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&Supervisor{Dirs: d}).Run(t.Context()); err == nil || Permanent(err) {
+		t.Fatalf("Run = %v, want a failure for now", err)
+	}
+
+	if got := refusalOf(d); got != "" {
+		t.Errorf("recorded %q for a failure the next start may not meet", got)
+	}
 }

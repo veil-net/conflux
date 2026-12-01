@@ -98,8 +98,7 @@ refusal of a TUN on a host without IPv6 adds what to run, `conflux up --ipv4 ADD
 lives in `run/` with the marker, and for its reason; every path that restarts the service
 clears it with the marker first, and reads only one from a supervisor started since — on
 launchd, rc and the Windows SCM the restart returns before the new supervisor empties `run/`,
-and the old one can still give up in that moment. A start that brings the anchor up removes
-it.
+and the old one can still give up in that moment.
 
 Shutdown runs in one order everywhere: stop the renewal timer, withdraw the readiness
 marker, close the anchor so it says goodbye, and only then let the daemon go. The close

@@ -1,23 +1,25 @@
 name: release
 
-# A release of every pull request's merge into version3 or dev, and nothing else. A commit
-# pushed to either directly publishes nothing (the `merged` job), and goes out with the next
-# merge; a hand-run publishes the branch as it is.
+# A release of every pull request's merge into version3, and a dev build of a branch when one is
+# asked for; nothing else. A commit pushed to version3 directly publishes nothing (the `asked`
+# job), and goes out with the next merge.
 #
-# Every change reaches dev first, by a pull request CI has passed, and version3 only as a merge
-# of dev, which the owner opens (docs/testing.md, "Branches"); main carries no workflows at all.
+# version3 is the one long-lived branch: every change reaches it by a pull request CI has
+# passed, which the owner merges (docs/testing.md, "Branches"); main carries no workflows at all.
 # So there are two channels:
 #
-#   dev       a pre-release at `dev-latest`, replaced by every merge into dev and never the
-#             repository's Latest, built with anchor's `dev-latest` embedded: the two dev
-#             branches are built, and tested, together.
-#   version3  the release, twice, with the same artifacts and the same notes: once at the tag
-#             the VERSION file names, verbatim; and once at `latest`, which moves to every newer
-#             build and is the repository's Latest release, built with anchor's `latest`. Then
-#             version3 is merged back into dev, so dev never falls behind the release it made.
+#   release   every merge into version3, twice, with the same artifacts and the same notes:
+#             once at the tag the VERSION file names, verbatim; and once at `latest`, which
+#             moves to every newer build and is the repository's Latest release, built with
+#             anchor's `latest`. A hand-run on version3 naming no branch publishes it again.
+#   dev       a pre-release at `dev-latest`, of the head of a branch of this repository other
+#             than version3, asked for by a hand-run naming it (`-f branch=<name>`), with or
+#             without a pull request, and only of a head a run of ci.yml passed. Built with
+#             anchor's `dev-latest`, replaced by the next dev build, never the repository's
+#             Latest.
 #
 # VERSION names the release, and a maintenance pass moves it on: a new major for a major new
-# feature from anchor, a new minor otherwise. A push to version3 that leaves it alone is a
+# feature from anchor, a new minor otherwise. A merge into version3 that leaves it alone is a
 # rebuild of that version: both releases are deleted, tags included, and released again from
 # the commit that just landed, so a version's tag always names the commit its artifacts were
 # built from. install.sh and install.ps1 read `latest` by name, unless CONFLUX_VERSION names
@@ -25,77 +27,142 @@ name: release
 # build reaches nobody who did not ask for `dev-latest` by name.
 #
 # It only releases. CI tested the branch, and a merge lands only when CI is green -- which
-# rests on branch protection on dev and version3, and is unsafe without it -- so nothing here
-# re-verifies. It fetches the pinned binaries, runs `make dist` (the size gate comes with
-# it), attests, and publishes.
+# rests on branch protection on version3, and is unsafe without it -- and a dev build is asked
+# for only of a head CI passed, so nothing here re-verifies. It fetches the pinned binaries,
+# runs `make dist` (the size gate comes with it), attests, and publishes.
 on:
   push:
-    branches: [version3, dev]
-  # Rebuilds and republishes whatever VERSION currently says, exactly as a merge does.
+    branches: [version3]
+  # On version3 with no branch: rebuilds and republishes whatever VERSION says, as a merge does.
+  # With a branch: a dev build of it.
   workflow_dispatch:
+    inputs:
+      branch:
+        description: >-
+          A branch of this repository, other than version3, to publish a dev build of at
+          dev-latest. Empty, on version3, republishes the release.
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
-# Serialised rather than cancelled: a burst of merges queues, each publishes in turn, and
-# the last one wins. Cancelling could interrupt a publish between deleting a release and
+# Serialised rather than cancelled, per channel: a burst of merges queues, each publishes in turn,
+# and the last one wins. Cancelling could interrupt a publish between deleting a release and
 # releasing it again.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.branch != '' && 'dev' || 'release' }}
   cancel-in-progress: false
 
 jobs:
-  # Whether this run publishes. A push does only when it is a pull request's merge: the commit
-  # it lands is the one a pull request into this branch, merged, names as its merge, so the tree
-  # published is the one that pull request's CI tested. Asked of the pull requests rather than
-  # read from the commit's message, so a squash or a rebase merge counts, and a pushed commit
-  # worded like a merge does not. A hand-run always publishes: it is how a branch is released on
-  # purpose. On a hosted runner, so a direct push holds no self-hosted machine.
-  merged:
-    name: is this a pull request's merge?
+  # What this run publishes, if anything: which channel, and of which commit.
+  #
+  # A push publishes the release only when it is a pull request's merge: the commit it lands is
+  # the one a pull request into version3, merged, names as its merge, so the tree published is
+  # the one that pull request's CI tested. Asked of the pull requests rather than read from the
+  # commit's message, so a squash or a rebase merge counts, and a pushed commit worded like a
+  # merge does not.
+  #
+  # A hand-run naming no branch republishes version3, and only on version3. One naming a branch
+  # asks for a dev build of its head, and gets one only where the branch is this repository's
+  # and not version3, its head holds version3's tip, so that the build lacks nothing the release
+  # holds, and a run of ci.yml on that head succeeded: a pull request's, or a hand-run's on the
+  # branch. Each refusal says why and what to do. On a hosted runner, so a refusal holds no
+  # self-hosted machine.
+  asked:
+    name: what is asked for?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       pull-requests: read
     outputs:
-      publish: ${{ steps.decide.outputs.publish }}
+      channel: ${{ steps.decide.outputs.channel }}
+      sha: ${{ steps.decide.outputs.sha }}
+      branch: ${{ steps.decide.outputs.branch }}
     steps:
+      # The branch's name comes by the environment: a value a person typed is never put into the
+      # script's own text.
       - id: decide
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BRANCH: ${{ inputs.branch }}
         with:
           script: |
-            if (context.eventName !== 'push') {
-              core.info('a hand-run publishes the branch as it is');
-              core.setOutput('publish', 'true');
-              return;
-            }
             const { owner, repo } = context.repo;
-            const sha = context.sha;
-            const base = context.ref.replace(/^refs\/heads\//, '');
-            // A merge and its push are one act, but the pull request can name the commit its
-            // merge made a moment after the push is seen, so it is asked again, briefly. The
-            // merged pull request was updated by its merge, so it is among the newest.
-            for (let attempt = 1; ; attempt++) {
-              const { data } = await github.rest.pulls.list({
-                owner, repo, base, state: 'closed', sort: 'updated', direction: 'desc', per_page: 30,
-              });
-              const pr = data.find((p) => p.merged_at && p.merge_commit_sha === sha);
-              if (pr) {
-                core.info(`${sha.slice(0, 12)} is the merge of #${pr.number}, ${pr.title}`);
-                core.setOutput('publish', 'true');
+            const set = (o) => Object.entries(o).forEach(([k, v]) => core.setOutput(k, String(v)));
+            const branch = (process.env.BRANCH || '').trim().replace(/^refs\/heads\//, '');
+
+            if (context.eventName === 'workflow_dispatch' && branch === '') {
+              if (context.ref !== 'refs/heads/version3') {
+                core.setFailed(`a hand-run naming no branch republishes version3, and this one is on ${context.ref}. For a dev build: gh workflow run release.yml -f branch=<name>`);
                 return;
               }
-              if (attempt === 6) break;
-              await new Promise((resolve) => setTimeout(resolve, 5000));
+              core.info('a hand-run on version3 publishes it as it is');
+              set({ channel: 'release', sha: context.sha, branch: 'version3' });
+              return;
             }
-            core.notice(`${sha.slice(0, 12)} is no pull request's merge into ${base}: a direct push, which publishes nothing`);
+
+            if (context.eventName === 'push') {
+              const sha = context.sha;
+              // A merge and its push are one act, but the pull request can name the commit its
+              // merge made a moment after the push is seen, so it is asked again, briefly. The
+              // merged pull request was updated by its merge, so it is among the newest.
+              for (let attempt = 1; ; attempt++) {
+                const { data } = await github.rest.pulls.list({
+                  owner, repo, base: 'version3', state: 'closed', sort: 'updated', direction: 'desc', per_page: 30,
+                });
+                const pr = data.find((p) => p.merged_at && p.merge_commit_sha === sha);
+                if (pr) {
+                  core.info(`${sha.slice(0, 12)} is the merge of #${pr.number}, ${pr.title}`);
+                  set({ channel: 'release', sha, branch: 'version3' });
+                  return;
+                }
+                if (attempt === 6) break;
+                await new Promise((resolve) => setTimeout(resolve, 5000));
+              }
+              core.notice(`${sha.slice(0, 12)} is no pull request's merge into version3: a direct push, which publishes nothing`);
+              return;
+            }
+
+            const no = (why) => core.setFailed(`no dev build of ${branch}: ${why}`);
+            if (branch === 'version3') {
+              return no('version3 is released by a merge into it, not dev-built');
+            }
+            let b;
+            try {
+              b = (await github.rest.repos.getBranch({ owner, repo, branch })).data;
+            } catch (e) {
+              return no(`it could not be read as a branch of this repository (HTTP ${e.status}). Push it here, then ask again`);
+            }
+            const sha = b.commit.sha;
+            let cmp;
+            try {
+              cmp = (await github.rest.repos.compareCommitsWithBasehead({
+                owner, repo, basehead: `version3...${sha}`, per_page: 1,
+              })).data;
+            } catch (e) {
+              return no(`its head could not be compared with version3 (HTTP ${e.status}). Ask again in a minute`);
+            }
+            if (cmp.behind_by !== 0) {
+              return no(`its head is ${cmp.behind_by} behind version3. Merge version3 into the branch, let CI pass on the result, then ask again`);
+            }
+            const runs = (await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'ci.yml', head_sha: sha, status: 'success', per_page: 1,
+            })).data.workflow_runs;
+            if (runs.length === 0) {
+              return no(`no run of ci.yml succeeded on its head, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref ${branch} -f channel=dev-latest), or open the branch's pull request, and once it is green, ask again`);
+            }
+            core.info(`${branch}: its head ${sha.slice(0, 12)} holds version3's tip and passed ${runs[0].html_url}`);
+            set({ channel: 'dev', sha, branch });
 
   build:
-    needs: merged
-    # Two guards: a run publishes only as `merged` decides; and `workflow_dispatch` is not
-    # restricted to a branch, so nothing else would stop a hand-run on a feature branch
-    # publishing to the public.
-    if: needs.merged.outputs.publish == 'true' && (github.ref == 'refs/heads/version3' || github.ref == 'refs/heads/dev')
+    needs: asked
+    # A run publishes only as `asked` decides, which is where the release is held to version3 and
+    # a dev build to its conditions: `workflow_dispatch` is not restricted to a branch.
+    if: needs.asked.outputs.channel != ''
     runs-on: [self-hosted, linux]
 
     # The only job that writes: contents to delete and create the releases, the other two
@@ -106,16 +173,22 @@ jobs:
       attestations: write
       pull-requests: read
     timeout-minutes: 30
+    # What `asked` decided, by the environment: a branch's name is whatever its author typed.
+    env:
+      BUILD_CHANNEL: ${{ needs.asked.outputs.channel }}
+      SHA: ${{ needs.asked.outputs.sha }}
     steps:
       # Not persisted: the token that can write a release has no business staying in
       # .git/config on a machine that outlives the job.
       #
       # With every commit and tag: the notes name what changed since the previous version,
-      # which needs that version's tag and the history between.
+      # which needs that version's tag and the history between. The commit `asked` named: for a
+      # dev build the branch's head, which a hand-run's own commit is not.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ needs.asked.outputs.sha }}
 
       # A release builds from nothing another build left. This machine keeps GOCACHE and
       # GOMODCACHE on disk between jobs, shared with CI and with every repository it builds,
@@ -148,7 +221,7 @@ jobs:
         with:
           client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
           private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
-          tag: ${{ github.ref == 'refs/heads/version3' && 'latest' || 'dev-latest' }}
+          tag: ${{ needs.asked.outputs.channel == 'release' && 'latest' || 'dev-latest' }}
 
       # The tag is the VERSION file, verbatim: nothing is prepended, and the same string
       # is stamped into the binary. `latest` and `dev-latest` are refused, since they are the
@@ -163,19 +236,17 @@ jobs:
             latest | dev-latest) echo "::error::VERSION says $tag, which is a moving release's tag, not a version" >&2; exit 1 ;;
           esac
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "short=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_REF" = refs/heads/dev ]; then
-            echo "releasing dev-latest ($tag) at ${GITHUB_SHA:0:12}"
+          echo "short=${SHA:0:12}" >> "$GITHUB_OUTPUT"
+          if [ "$BUILD_CHANNEL" = dev ]; then
+            echo "releasing dev-latest ($tag) at ${SHA:0:12}"
           else
-            echo "releasing $tag and latest at ${GITHUB_SHA:0:12}"
+            echo "releasing $tag and latest at ${SHA:0:12}"
           fi
 
       # All seven targets, CGO_ENABLED=0 throughout, so one Linux machine cross-builds
-      # every one of them. The Makefile reads the VERSION file itself; a build of dev is
+      # every one of them. The Makefile reads the VERSION file itself; a dev build is
       # stamped as one, which `conflux version` says.
-      - run: make dist CHANNEL="$CHANNEL"
-        env:
-          CHANNEL: ${{ github.ref == 'refs/heads/dev' && 'dev' || '' }}
+      - run: make dist CHANNEL="${BUILD_CHANNEL/release/}"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -189,12 +260,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          BRANCH: ${{ github.ref_name }}
+          CHANNEL: ${{ needs.asked.outputs.channel }}
+          BRANCH: ${{ needs.asked.outputs.branch }}
         run: |
           set -euo pipefail
           # A dev build is installed by naming it; nothing else ever reads it.
           pick='' pickps=''
-          if [ "$BRANCH" = dev ]; then
+          if [ "$CHANNEL" = dev ]; then
             pick='CONFLUX_VERSION=dev-latest ' pickps="\$env:CONFLUX_VERSION = 'dev-latest'; "
           fi
           {
@@ -217,7 +289,7 @@ jobs:
             # installs `latest` in place of a dev build, since the release's anchor does not start
             # on a credential from the dev tree.
             # shellcheck disable=SC2016 # Markdown backticks, not a command substitution
-            if [ "$BRANCH" = dev ]; then
+            if [ "$BUILD_CHANNEL" = dev ]; then
               echo 'Then `sudo conflux up --api https://api-dev.veilnet.com.au`: this build'"'"'s anchor is pinned to the dev tree, which only api-dev enrols in.'
               echo 'Already installed? `sudo conflux update --dev` installs the newest dev build, once asked at a terminal, or without asking given `--yes`, for scripts and CI; a plain `sudo conflux update` asks before it installs the `latest` release, whose anchor does not start on a credential from the dev tree.'
             else
@@ -246,7 +318,7 @@ jobs:
       # before anything is created. The version first, then `latest`, so `latest` is absent
       # only while its own artifacts upload.
       - name: delete the release at the version
-        if: github.ref == 'refs/heads/version3'
+        if: needs.asked.outputs.channel == 'release'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -269,12 +341,12 @@ jobs:
               if (e.status !== 404 && e.status !== 422) throw e;
             }
 
-      - if: github.ref == 'refs/heads/version3'
+      - if: needs.asked.outputs.channel == 'release'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.asked.outputs.sha }}
           files: |
             dist/conflux-*
             dist/SHA256SUMS
@@ -283,19 +355,19 @@ jobs:
           fail_on_unmatched_files: true
 
       - name: delete the release at latest
-        if: github.ref == 'refs/heads/version3'
+        if: needs.asked.outputs.channel == 'release'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TAG: latest
         with:
           script: *delete
 
-      - if: github.ref == 'refs/heads/version3'
+      - if: needs.asked.outputs.channel == 'release'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: latest
           name: latest (${{ steps.version.outputs.tag }})
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.asked.outputs.sha }}
           files: |
             dist/conflux-*
             dist/SHA256SUMS
@@ -303,23 +375,23 @@ jobs:
           make_latest: "true"
           fail_on_unmatched_files: true
 
-      # A dev build is one pre-release, replaced by the next: nothing at the version, so dev's
-      # merges leave nothing behind them, and never Latest, so nothing that asks for the Latest
+      # A dev build is one pre-release, replaced by the next: nothing at the version, so dev
+      # builds leave nothing behind them, and never Latest, so nothing that asks for the Latest
       # release ever finds it.
       - name: delete the release at dev-latest
-        if: github.ref == 'refs/heads/dev'
+        if: needs.asked.outputs.channel == 'dev'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TAG: dev-latest
         with:
           script: *delete
 
-      - if: github.ref == 'refs/heads/dev'
+      - if: needs.asked.outputs.channel == 'dev'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: dev-latest
           name: dev-latest (${{ steps.version.outputs.tag }}, ${{ steps.version.outputs.short }})
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.asked.outputs.sha }}
           files: |
             dist/conflux-*
             dist/SHA256SUMS
@@ -327,33 +399,3 @@ jobs:
           prerelease: true
           make_latest: "false"
           fail_on_unmatched_files: true
-
-  # version3 merged back into dev, so dev stays ahead of the release it made: a fast-forward,
-  # since the release is a merge whose second parent is dev's tip, or a merge where dev has moved
-  # on since. Pushed with this workflow's token, which starts no workflow, so it publishes no dev
-  # build of its own; dev's next merge does.
-  #
-  # dev's protection must let this job push; without that the push is refused, the release is
-  # out regardless, and this fails saying so.
-  #
-  # The checkout persists no token: back-merge.sh hands it to git through git's environment for
-  # the push, and for the fetch that says why a refused push was refused.
-  back-merge:
-    name: merge version3 back into dev
-    needs: build
-    if: github.ref == 'refs/heads/version3'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: dev
-          fetch-depth: 0
-          persist-credentials: false
-      - name: dev takes version3
-        env:
-          SHA: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/back-merge.sh "$SHA"

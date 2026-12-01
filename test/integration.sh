@@ -8,7 +8,7 @@
 #
 # The API is $VEILNET_API, and production's when that is unset. It has to be the one
 # whose tree the embedded anchord is pinned to, or the anchor refuses the credential:
-# CI names api-dev for a pull request into dev, whose build embeds anchor's dev-latest
+# CI names api-dev for a hand-run with channel=dev-latest, whose build embeds anchor's dev-latest
 # (docs/testing.md, "The genesis node").
 #
 # The third node is the LAN-discovery control and joins late; everything before it is

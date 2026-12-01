@@ -246,11 +246,11 @@ a userspace `anchord` running as `conflux` or `_conflux` (the record, and the pr
 itself), port 80 and a TUN keeping it root with their reasons, and `uninstall` leaving no
 script, no `rc.conf` line, no directory, no account and no `/usr/local/bin/conflux`. Before
 the service, `install.sh` installs the published release as root with curl and wget set aside
-— `latest`, or the one `CONFLUX_VERSION` names, which CI sets to `dev-latest` for a pull
-request into `dev` — so the base system's own `fetch` or `ftp` downloads it and its own tool
+— `latest`, or the one `CONFLUX_VERSION` names, which CI sets to `dev-latest` for a hand-run
+with `channel=dev-latest` — so the base system's own `fetch` or `ftp` downloads it and its own tool
 checks the digest; `conflux` must then resolve to `/usr/local/bin/conflux`, and a second run
 must find the release already there. The first run is asked again, twenty tries at most and
-fifteen seconds apart, while it says it could not download the release: a merge into `dev`
+fifteen seconds apart, while it says it could not download the release: a dev build
 deletes `dev-latest` and publishes it again, and for half a minute there is no whole release
 to install. The build under test is copied over it for the service.
 
@@ -320,9 +320,9 @@ CI verifies that the code builds and runs. The utility checks — `gofmt`, `stat
 `shellcheck`, which it does not since they need the network or tools of their own — run
 on a developer's machine before a push, and not in CI.
 
-Every job fetches the **pinned** release build of `veil-net/anchor` for the base it runs
-against — `dev-latest` for a pull request into `dev` and its merge, `latest` for
-`version3` — and verifies every digest, with no anchor checkout. It needs a
+Every job fetches the **pinned** release build of `veil-net/anchor` for the channel it runs
+against — `latest` for a pull request, or the channel a hand-run names, `dev-latest` as a dev
+build embeds it — and verifies every digest, with no anchor checkout. It needs a
 credential, since anchor is private: CI stores a GitHub App's Client ID and private key and
 mints an hour-long token per job, so the secret held here is not itself a key to
 anything — see [build.md](build.md) for why the grant is wider than it wants to be and
@@ -356,58 +356,46 @@ tag beside it in a comment.
 
 ### Branches
 
-Two long-lived branches, and every change reaches both the same way:
+One long-lived branch, `version3`, and every change reaches it the same way:
 
-| Branch | Takes | A merge publishes | Embeds anchor's |
+| Build | Of | Published at | Embeds anchor's |
 |---|---|---|---|
-| `dev` | a pull request from a feature or maintenance branch cut from `dev` | the pre-release `dev-latest` | `dev-latest` |
-| `version3` | a pull request from `dev`, opened by the owner | the release: `VERSION`'s tag and `latest` | `latest` |
+| the release, at every merge | `version3`'s tip | `VERSION`'s tag and `latest` | `latest` |
+| a dev build, when one is asked for | the head of any other branch, with or without a pull request | the pre-release `dev-latest` | `dev-latest` |
 
-1. Cut a branch from `dev`, do the work, and open its pull request against `dev`
-   (`gh pr create --base dev`: `version3` is the default branch, so the base is always
-   named). CI runs in full on it, against anchor's `dev-latest`.
-2. Merged when it is green, it is published as the pre-release `dev-latest`, which the next
-   merge into `dev` replaces, and which only a request by name reads: the
-   install scripts install it when `CONFLUX_VERSION=dev-latest` names it
+1. Cut a branch from an up-to-date `version3`, do the work, and open its pull request against
+   `version3` (`gh pr create --base version3`). CI runs in full on it, against anchor's
+   `latest`.
+2. A dev build of the branch is made when one is asked for, at any point once CI has passed on
+   its head: `gh workflow run release.yml -f branch=<name>`. A branch with no pull request has
+   its CI run by hand, `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, which tests
+   it against anchor's `dev-latest`, as its dev build embeds it. It is published as the
+   pre-release `dev-latest`, which the next dev build replaces, and which only a request by name
+   reads: the install scripts install it when `CONFLUX_VERSION=dev-latest` names it
    ([install.md](install.md)), and `conflux update --dev` takes the newest one, where a plain
    `conflux update` takes `latest`.
-3. When `dev` is to be released, the owner opens a pull request from `dev` into `version3`.
-   CI runs on it in full again, against anchor's `latest`; merged, it is released, and
-   `version3` is merged back into `dev`.
+3. The owner merges the pull request when it is green, and the merge is the release.
 
-**`dev` stays ahead of `version3`.** Nothing reaches `version3` but `dev`, and after every
-release `release.yml`'s `back-merge` job (`scripts/back-merge.sh`) pushes the release back to
-`dev`: a fast-forward, since the release is a merge whose second parent is `dev`'s tip, or a
-merge where `dev` has taken something since. A release that will not merge cleanly is one that
-holds something pushed to `version3` directly, and the job stops and says so; so does a push
-refused because `dev` moved while the job ran, which a second run of it settles. The checkout
-persists no token: the script gives the workflow's to git through git's environment, for the
-push alone.
+**`branch-flow.yml` holds the branch to that** (`scripts/branch-flow.sh`), on every pull
+request and every edit of one — moving a pull request's base fires only `edited`: one into any
+base but `version3` fails, and so does one from a fork. It runs on `pull_request_target`, so the
+workflow and the script are the base branch's own, which a pull request cannot rewrite to pass;
+it checks out the base branch and reads nothing of the pull request but the event. On a hosted
+runner, with a token that reads contents and nothing more, and no secret.
 
-**`branch-flow.yml` holds the branches to that** (`scripts/branch-flow.sh`), on every pull
-request and every edit of one — moving a pull request's base fires only `edited`: one into
-`version3` whose head is not this repository's `dev` fails; one into `dev` whose merge does not
-hold `version3`'s tip — a back-merge that did not land — fails; one into any other base fails.
-It runs on `pull_request_target`, so the workflow and the script are the base branch's own, which
-a pull request cannot rewrite to pass; it checks out the base branch, and reads the pull
-request's head as data alone — its commit, fetched for git to compare, never checked out or run.
-A commit is in the merge exactly when it is in the base or the head, so the merge is judged
-without being made. On a hosted runner, with a token that reads contents and nothing more, and
-no secret.
+**Branch protection on `version3`:** require a pull request, require CI's checks and
+`branch-flow`, and require the branch to be up to date before merging.
 
-**Branch protection, on `dev` and on `version3` alike:** require a pull request, require CI's
-checks and `branch-flow`, and require the branch to be up to date before merging. And on `dev`,
-let the release workflow push, for the back-merge: GitHub Actions on a ruleset's bypass list.
-Without that the push is refused, the release is out regardless, and `back-merge` fails saying
-what to do: merge `version3` into `dev` by pull request.
-
-**The release** publishes every pull request's merge into `dev` or `version3`, and nothing else.
-Its first job, `merged`, asks whether the pushed commit is a merged pull request's merge into
-the branch: a commit pushed directly, which no pull request's CI tested, publishes nothing, and
-goes out with the next merge. A hand-run (`workflow_dispatch`) publishes the branch as it is. It
-only releases: it does not re-run any of the above. A merge lands only when CI is green, which rests
-on that branch protection, and is unsafe without it. It refuses to run anywhere but those two,
-fetches anchor's `dev-latest` on `dev` and its `latest` on `version3`, runs `make dist`, attests
+**The release** publishes every pull request's merge into `version3`, and a dev build of a
+branch when one is asked for, and nothing else. Its first job, `asked`, decides: a pushed commit
+is released only when it is a merged pull request's merge into `version3`, so a commit pushed
+directly, which no pull request's CI tested, publishes nothing, and goes out with the next merge;
+a hand-run on `version3` naming no branch republishes it as it is; and a hand-run naming a branch
+builds that branch's head, only where the branch is this repository's and not `version3`, its
+head holds `version3`'s tip, and a run of `ci.yml` succeeded on that head. It only releases: it
+does not re-run any of the above. A merge lands only when CI is green, which rests on that branch
+protection, and is unsafe without it. It fetches anchor's `latest` for a release and its
+`dev-latest` for a dev build, runs `make dist`, attests
 the artifacts and writes one set of notes. It builds on veilnet-dev, but from nothing another
 build left there, all of it under the job's temporary directory: the Go toolchain `go.mod`
 names, downloaded from go.dev and held to the SHA-256 go.dev publishes for it
@@ -416,10 +404,10 @@ the standard library and the Go Cryptographic Module it compiles in are nobody e
 empty build and module caches of its own run rather than the machine's shared ones, with every
 module downloaded afresh against `go.sum` and verified (`go mod download`, `go mod verify`)
 before anything is built. The
-notes are the changes since the previous version — on `version3` the pull requests `dev`
-merged, read from the `dev` side of the release's merge — and what is inside. On `dev` it
-publishes the pre-release `dev-latest`, never Latest. On `version3` it publishes twice, with the same artifacts and notes: at the tag the `VERSION` file names,
-verbatim, and at `latest`, which is the repository's Latest release; then `back-merge` runs.
+notes are the changes since the previous version — the pull requests `version3` merged — and
+what is inside. A dev build is published at the pre-release `dev-latest`, never Latest. A
+release is published twice, with the same artifacts and notes: at the tag the `VERSION` file
+names, verbatim, and at `latest`, which is the repository's Latest release.
 Each is deleted, with its tag, just before it is released again, so a merge that leaves
 `VERSION` alone replaces that version's release with one built from the commit that
 landed, tag and all. anchor's `latest` moves, so a release carries whatever anchor
@@ -431,8 +419,8 @@ moves.
 **The binaries CI uses are the pinned ones**, which a locally-built `make dist` cannot
 be: an anchor pinned to the genesis realm refuses to handshake with any other tree. So
 `integration` exercises the binaries that ship, in **the tree they are pinned to** and
-nothing else — the dev tree on a pull request into `dev`, the production one on the one
-into `version3` ([The genesis node](#the-genesis-node)) — and a join there proves the pin
+nothing else — the production tree on a pull request, the dev one on a hand-run with
+`channel=dev-latest` ([The genesis node](#the-genesis-node)) — and a join there proves the pin
 as well as conflux.
 
 **A machine that is not thrown away.** Both container suites reap their fixed container
@@ -453,8 +441,8 @@ There are two trees, and a build belongs to one of them by the anchor it embeds:
 
 | Build | Embeds | Pinned to | Enrols at | Bootstrap the manifest names |
 |---|---|---|---|---|
-| a release, from `version3` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
-| a dev build, from `dev` | anchor's `dev-latest` | the dev genesis | `https://api-dev.veilnet.com.au` | `genesis.veilnet.com.au:4701` |
+| a release, of `version3` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
+| a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `https://api-dev.veilnet.com.au` | `genesis.veilnet.com.au:4701` |
 
 A dev build cannot join the production tree, nor a release the dev one: each anchord
 refuses a credential under a root other than its pin. conflux's default API is the

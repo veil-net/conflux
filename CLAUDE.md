@@ -18,14 +18,13 @@ veil-net/claude-skills by pull request.
   request. `main` exists on the remote and is not used.
 - **Open the pull request against `version3`** (`gh pr create --base version3`). `ci.yml` and
   `branch-flow` run on it; `branch-flow` fails one into any other base, and one from a fork.
-- **CI green before a merge, and the merge is the owner's.** The merge is the release:
-  `VERSION`'s tag and `latest`, with anchor's `latest` embedded.
-- **A dev build only when asked.** Of any branch but `version3`, with or without a pull request,
-  once CI has passed on its head: the pre-release `dev-latest`, with anchor's `dev-latest`
-  embedded, which nothing installs unless asked for it by name. `.claude/project/release.md` has
-  how.
-- **Nothing is pushed to `version3` directly.** A pushed commit publishes nothing, and goes out
-  with the next merge.
+- **CI green before a merge, and the merge is the owner's.** A merge publishes nothing.
+- **Build only when asked**, through the release skill with `.claude/project/release.md`. A
+  release of `version3`'s tip (`VERSION`'s tag and `latest`, with anchor's `latest` embedded)
+  only on the owner's word; a dev build of any other branch, with or without a pull request (the
+  pre-release `dev-latest`, with anchor's `dev-latest` embedded, which nothing installs unless
+  asked for it by name) only when the owner asks. Either only of a commit CI has passed.
+- **Nothing is pushed to `version3` directly.**
 - **Name refs in full** where a command could take a branch or a tag: `refs/heads/version3`,
   `refs/tags/latest`. `latest` and `dev-latest` are releases, here and in anchor, not branches.
 - **Dependencies move in the maintenance pass**, on a branch from `version3`, like any other

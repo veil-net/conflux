@@ -348,17 +348,17 @@ on first use, at the cost of reading the pair once per process.
 
 The file rather than a tag, deliberately: a tag is a claim about a commit, and the file is
 a claim about the tree — and it is the tree that gets built. It names the release; it does
-not decide whether one happens. `release.yml` publishes every pull request's merge into
-`version3`, and **every merge builds and publishes twice**, with the same artifacts and the
-same notes: at the tag this file names, verbatim, and at `latest`, which moves to every newer
+not decide whether one happens. `release.yml` publishes a release only when the owner asks for
+one, of `version3`'s tip once CI has passed on it, and **every release builds and publishes
+twice**, with the same artifacts and the same notes: at the tag this file names, verbatim, and at `latest`, which moves to every newer
 build and is the repository's Latest release. A dev build of a branch, asked for, publishes neither: it
 builds the pre-release `dev-latest`, whose title names this file's version beside the commit. A
-commit pushed to `version3` directly publishes nothing ([testing.md](testing.md), "The release").
+merge or a push publishes nothing ([testing.md](testing.md), "The release").
 
 **Each maintenance pass moves the version on.** A major new feature from anchor, which the
 pass finds when it diffs anchor's surface against what conflux uses, makes a new major:
 `1.4.0` becomes `2.0.0`. Any other pass makes a new minor: `1.4.0` becomes `1.5.0`. So bumping `VERSION` is
-how a merge becomes a *new* release rather than a rebuild of the current one.
+how the next release is a *new* one rather than a rebuild of the current one.
 
 Leaving it alone is not "do not release" — it is "release this again, with what just
 landed". Both releases are deleted, tags included, and released again from the merged

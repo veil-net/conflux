@@ -9,7 +9,7 @@ beneath it, and most of what follows is a way of reading that output.
 | `… needs root` (`… needs Administrator` on Windows) | every state-changing verb needs it | run the command it names — yours, flags and all — with `sudo`, or from an elevated PowerShell |
 | `status` exits 78 | never configured | `conflux up`, `conflux proxy` or `conflux observe` |
 | `has not been given an IPv4 yet and there is no terminal to ask at` | `up` or `proxy` in a script, on a machine never asked | pass `--ipv4 ADDRESS` or `--no-ipv4`; that is what they are for |
-| `this host has no IPv6, so its interface can hold only an IPv4`, from anchord, and `conflux up` names `--ipv4` | a TUN on a host whose kernel has no IPv6 (`ipv6.disable=1`), and the machine has no IPv4: `--no-ipv4`, or a blank answer to the prompt. No retry changes it, so the supervisor gives up after three | `sudo conflux up --ipv4 ADDRESS`, or `conflux proxy`, which needs no IPv6 from the host; see [modes.md](modes.md#tun--conflux-up) |
+| `this host has no IPv6, so its interface can hold only an IPv4`, in anchor's refusal, and `conflux up` names `--ipv4` | a TUN on a host whose kernel has no IPv6 (`ipv6.disable=1`), and the machine has no IPv4: `--no-ipv4`, or a blank answer to the prompt. No retry changes it, so the supervisor gives up after three | `sudo conflux up --ipv4 ADDRESS`, or `conflux proxy`, which needs no IPv6 from the host; see [modes.md](modes.md#tun--conflux-up) |
 | `is not a unicast address a host sends from` | a loopback, link-local, multicast or broadcast IPv4 | pick an address a host could send from; any other is accepted |
 | `a reverse proxy needs userspace mode` | a proxy spec in a `tun` configuration | the modes are exclusive; see [modes.md](modes.md) |
 | `"-add" is not one of conflux proxy's flags` | anchorctl's proxy was meant | `conflux anchorctl proxy -add …` |
@@ -256,7 +256,8 @@ these binaries are pinned to, a TUN the host will not give (no capability or dev
 the name held by another interface), a TUN on a host without IPv6 for a machine with no
 IPv4, a host that will not be set up to forward for the realm, and an argument vector
 anchorctl refuses outright. Giving up, it records why in `run/refused`, and a
-`conflux up`, `start` or `install` waiting for the anchor fails at once with those words.
+`conflux up`, `start` or `install` waiting for the anchor fails with those words as soon as it
+is written ([service.md](service.md)).
 
 Where the logs are: the system's, everywhere. `journalctl -u conflux -n 50` on Linux,
 `/var/log/messages` on FreeBSD, `/var/log/daemon` on OpenBSD, the unified log on macOS

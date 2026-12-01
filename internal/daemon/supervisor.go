@@ -105,6 +105,9 @@ type Supervisor struct {
 	ephemeral bool
 
 	drop dropState
+
+	// started is when Run began, which a refusal it records carries.
+	started time.Time
 }
 
 func (s *Supervisor) report() Reporter {
@@ -123,6 +126,9 @@ func (s *Supervisor) report() Reporter {
 // down and the next `conflux status` or `conflux up` would otherwise wait out its fallback
 // for an anchor that is already running.
 func (s *Supervisor) signalReady(id string) {
+	// A refusal the watcher recorded is over: the anchor is up again.
+	_ = removeIfThere(s.Dirs.RefusedFile())
+
 	if err := MarkReady(s.Dirs, id); err != nil {
 		// Never fatal. The marker is an optimisation over a status call that still
 		// works, so losing it costs a second of polling and not a start.
@@ -146,14 +152,12 @@ func (s *Supervisor) signalStarted() {
 	})
 }
 
-// refused records err as why the supervisor gave up on the anchor (MarkRefused), and
-// returns it. Never fatal: without the record a waiter waits out its timeout, as it did.
-func (s *Supervisor) refused(err error) error {
-	if markErr := MarkRefused(s.Dirs, err); markErr != nil {
+// refused records err as why the supervisor gave up on the anchor (MarkRefused). Never fatal:
+// without the record a waiter waits out its timeout, as it did.
+func (s *Supervisor) refused(err error) {
+	if markErr := MarkRefused(s.Dirs, s.started, err); markErr != nil {
 		s.report().Warn("could not record why the anchor was given up: %v", markErr)
 	}
-
-	return err
 }
 
 // clearReady withdraws the marker. Best effort: a stale marker costs one status call,
@@ -162,7 +166,27 @@ func (s *Supervisor) clearReady() { _ = ClearReady(s.Dirs) }
 
 // Run starts anchord, brings the anchor up, and keeps both going until the context
 // is cancelled.
+//
+// It ends on a refusal for good -- a configuration it will not start on, or a start refused
+// three times in a row -- having recorded why (MarkRefused), for whatever waits for the anchor
+// to say. Having nothing to start is no refusal: nothing waits for it.
 func (s *Supervisor) Run(ctx context.Context) error {
+	s.started = time.Now()
+
+	return s.ended(s.run(ctx))
+}
+
+// ended records err where it is a refusal for good, and returns it.
+func (s *Supervisor) ended(err error) error {
+	if Permanent(err) && !errors.Is(err, ErrNotConfigured) {
+		s.refused(err)
+	}
+
+	return err
+}
+
+// run is Run before the record.
+func (s *Supervisor) run(ctx context.Context) error {
 	if err := s.Dirs.EnsureAll(); err != nil {
 		return err
 	}
@@ -308,7 +332,7 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		if Permanent(err) {
 			permanentFailures++
 			if permanentFailures >= 3 {
-				return s.refused(fmt.Errorf("anchord will not start with this configuration: %w", err))
+				return fmt.Errorf("anchord will not start with this configuration: %w", err)
 			}
 		} else {
 			permanentFailures = 0
@@ -957,13 +981,10 @@ func Permanent(err error) bool {
 
 	s := strings.ToLower(e.Stderr)
 
-	if NeedsIPv4(s) {
-		return true
-	}
-
 	for _, phrase := range []string{
 		"is not the pinned genesis",
 		"will not give this process a tun device",
+		noIPv6,
 		"could not be set up to forward for the realm",
 		// A manifest whose taints are not the ones its chain grants: conflux starts on
 		// the issuer's names and checks them first, so this is the issuer's mistake, and

@@ -258,8 +258,15 @@ func TestARefusedConfigurationIsLeftAsWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := (&Supervisor{Dirs: d}).Run(t.Context()); !Permanent(err) {
+			err := (&Supervisor{Dirs: d}).Run(t.Context())
+			if !Permanent(err) {
 				t.Errorf("Run = %v, want a refusal for good", err)
+			}
+
+			// Recorded as the loop's give-up is, for a `conflux start` waiting on it
+			// (TestARefusalForGoodIsRecorded): start does not hold the file to Validate.
+			if got := refusalOf(d); err != nil && got != err.Error() {
+				t.Errorf("recorded %q, where the supervisor ended saying %q", got, err)
 			}
 
 			if got, _ := os.ReadFile(d.ConfigFile()); string(got) != raw {
@@ -886,12 +893,14 @@ func TestAnObserverTheHostRefusesEndsObservingAlone(t *testing.T) {
 }
 
 // TestARefusalForGoodIsRecorded: the supervisor that gives up on a start refused for good
-// records why, in anchor's words, beside the readiness marker, before it ends. A `conflux up`
+// records why, in anchor's words, beside the readiness marker, as it ends (Run's ended; a
+// configuration it refuses before any start is recorded the same way,
+// TestARefusedConfigurationIsLeftAsWritten). A `conflux up`
 // waiting for the anchor reads it there and fails at once with the reason, rather than waiting
 // out its ninety seconds for an anchor nothing will start, or saying only that the service
 // manager's start failed. Every refusal for good is recorded, not one in particular; the
-// watcher's, which gives the anchor up beside an observer, is held in
-// TestTheWatcherCountsTheStartsRefusal.
+// watcher's, which gives the anchor up beside an observer and keeps the service running, is
+// held in TestTheWatcherCountsTheStartsRefusal.
 func TestARefusalForGoodIsRecorded(t *testing.T) {
 	t.Setenv(fakeAnchorctlStatusEnv, "none")
 	t.Setenv(fakeAnchorctlRefuseEnv, "start")
@@ -909,7 +918,7 @@ func TestARefusalForGoodIsRecorded(t *testing.T) {
 		t.Fatalf("a refusal recorded before any start: %q", got)
 	}
 
-	err := s.loop(t.Context())
+	err := s.ended(s.loop(t.Context()))
 	if !Permanent(err) {
 		t.Fatalf("the loop ended with %v, want a refusal for good", err)
 	}
@@ -926,7 +935,7 @@ func TestARefusalForGoodIsRecorded(t *testing.T) {
 
 // refusalOf is the refusal the supervisor left for whoever waits for the anchor, or "".
 func refusalOf(d paths.Dirs) string {
-	why, _ := Refused(d)
+	_, why, _ := Refused(d)
 
 	return why
 }

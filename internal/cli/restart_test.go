@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -197,7 +196,8 @@ func TestARefusedStartSaysWhy(t *testing.T) {
 // start -- launchd, rc and the Windows SCM give no sign the service ended.
 func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 	d := testDirs(t)
-	why := "anchord will not start with this configuration: anchorctl start: anchor: refused for good"
+	why := "anchord will not start with this configuration: anchorctl start -tun=true: anchorctl: starting: " +
+		"anchor: this host has no IPv6, so its interface can hold only an IPv4, and the anchor was given none"
 
 	since := time.Now()
 
@@ -209,8 +209,8 @@ func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 	defer cancel()
 
 	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since)
-	if err == nil || !strings.Contains(err.Error(), why) {
-		t.Errorf("waitFor = %v, want it to fail at once with %q", err, why)
+	if err == nil || !strings.HasPrefix(err.Error(), why) || !strings.Contains(err.Error(), againUp) {
+		t.Errorf("waitFor = %v, want it to fail at once with %q and %q", err, why, againUp)
 	}
 }
 
@@ -228,8 +228,8 @@ func TestARefusalForWantOfAnIPv4SaysToGiveOne(t *testing.T) {
 	for name, tc := range map[string]struct {
 		why, again, want string
 	}{
-		"up, no IPv6, no IPv4":        {why: noIPv6, again: againUp, want: "conflux up --ipv4 ADDRESS"},
-		"ephemeral, no IPv6, no IPv4": {why: noIPv6, again: againEphemeral, want: "run it again with --ipv4 ADDRESS"},
+		"up, no IPv6, no IPv4":        {why: noIPv6, again: againUp, want: "give this machine an IPv4:  conflux up --ipv4 ADDRESS"},
+		"ephemeral, no IPv6, no IPv4": {why: noIPv6, again: againEphemeral, want: "give the run an IPv4:  run it again with --ipv4 ADDRESS"},
 		"another refusal":             {why: other, again: againUp},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -263,12 +263,13 @@ func TestARefusalFromBeforeTheRestartIsNotThisStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before := since.Add(-time.Second).UTC().Format(time.RFC3339Nano)
-	if err := os.WriteFile(d.RefusedFile(), []byte(before+"\nanchord will not start with this configuration: the old one's\n"), 0o600); err != nil {
+	old := errors.New("anchord will not start with this configuration: the old one's")
+	if err := daemon.MarkRefused(d, since.Add(-time.Second), old); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	// waitFor looks for a refusal on its first pass, so a short wait asks the same.
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 
 	if _, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since); !errors.Is(err, context.DeadlineExceeded) {

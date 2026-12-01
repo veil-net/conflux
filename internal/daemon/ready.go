@@ -35,7 +35,7 @@ func MarkReady(d paths.Dirs, anchorID string) error {
 
 // ClearReady withdraws it. A marker that is already gone is success, which is what every
 // caller means: shutdown runs on paths that may never have written one.
-func ClearReady(d paths.Dirs) error { return removeIfThere(d.ReadyFile()) }
+func ClearReady(d paths.Dirs) error { return config.RemoveIfThere(d.ReadyFile()) }
 
 // IsReady reports whether an anchor is up according to the marker: one that names a
 // time and an anchor. Every caller treats "no marker" and "a marker it cannot read"
@@ -75,7 +75,10 @@ func IsLiveReady(d paths.Dirs) bool {
 // only that the service manager's start failed. When the supervisor started is the first line,
 // so a waiter can tell this start's supervisor from the one it replaced: on launchd, rc and the
 // Windows SCM a restart returns before the new one empties run/, and the old one, giving up in
-// that moment, writes after the waiter cleared the record.
+// that moment, writes after the waiter cleared the record. The two times are wall-clock times
+// from two processes, so a clock stepped back between the restart and the new supervisor's start
+// costs the waiter the record, and it waits out its timeout as it did before there was one; the
+// clear before the restart keeps an older record from being read either way.
 func MarkRefused(d paths.Dirs, started time.Time, why error) error {
 	line := started.UTC().Format(time.RFC3339Nano) + "\n" + why.Error() + "\n"
 
@@ -103,14 +106,5 @@ func Refused(d paths.Dirs) (started time.Time, why string, ok bool) {
 // it report an anchor seconds from being torn down, and a refusal fail the start with the last
 // one's reason.
 func ClearForRestart(d paths.Dirs) error {
-	return errors.Join(ClearReady(d), removeIfThere(d.RefusedFile()))
-}
-
-// removeIfThere removes path, and a path already gone is success.
-func removeIfThere(path string) error {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	return nil
+	return errors.Join(ClearReady(d), config.RemoveIfThere(d.RefusedFile()))
 }

@@ -258,8 +258,23 @@ func TestARefusedConfigurationIsLeftAsWritten(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := (&Supervisor{Dirs: d}).Run(t.Context()); !Permanent(err) {
+			s := &Supervisor{Dirs: d}
+
+			err := s.Run(t.Context())
+			if !Permanent(err) {
 				t.Errorf("Run = %v, want a refusal for good", err)
+			}
+
+			// Recorded as the loop's give-up is, for a `conflux start` waiting on it
+			// (TestARefusalForGoodIsRecorded): start does not hold the file to Validate. Under
+			// when this supervisor started, which a waiter holds against its restart.
+			started, got, _ := Refused(d)
+			if err != nil && got != err.Error() {
+				t.Errorf("recorded %q, where the supervisor ended saying %q", got, err)
+			}
+
+			if !started.Equal(s.started) {
+				t.Errorf("recorded under %v, where this supervisor started at %v", started, s.started)
 			}
 
 			if got, _ := os.ReadFile(d.ConfigFile()); string(got) != raw {
@@ -882,5 +897,72 @@ func TestAnObserverTheHostRefusesEndsObservingAlone(t *testing.T) {
 
 	if !Permanent(err) {
 		t.Errorf("the cycle ended with %v, which is not refused for good", err)
+	}
+}
+
+// TestARefusalForGoodIsRecorded: the supervisor that gives up on a start refused for good
+// records why, in anchor's words, beside the readiness marker, as it ends (Run's ended; a
+// configuration it refuses before any start is recorded the same way,
+// TestARefusedConfigurationIsLeftAsWritten). A `conflux up`
+// waiting for the anchor reads it there and fails at once with the reason, rather than waiting
+// out its ninety seconds for an anchor nothing will start, or saying only that the service
+// manager's start failed. Every refusal for good is recorded, not one in particular; the
+// watcher's, which gives the anchor up beside an observer and keeps the service running, is
+// held in TestTheWatcherCountsTheStartsRefusal.
+func TestARefusalForGoodIsRecorded(t *testing.T) {
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlRefuseEnv, "start")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	s, _ := supervised(t, "serve")
+	credentialed(t, s.Dirs)
+
+	if err := config.Save(s.Dirs, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"},
+		Proxies: []string{"8080=127.0.0.1:1"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := refusalOf(s.Dirs); got != "" {
+		t.Fatalf("a refusal recorded before any start: %q", got)
+	}
+
+	err := s.ended(s.loop(t.Context()))
+	if !Permanent(err) {
+		t.Fatalf("the loop ended with %v, want a refusal for good", err)
+	}
+
+	got := refusalOf(s.Dirs)
+	if !strings.Contains(got, "flag provided but not defined: -refused") {
+		t.Errorf("recorded %q, which is not what anchorctl said", got)
+	}
+
+	if strings.TrimSpace(got) != strings.TrimSpace(err.Error()) {
+		t.Errorf("recorded %q, where the supervisor ended saying %q", got, err)
+	}
+}
+
+// refusalOf is the refusal the supervisor left for whoever waits for the anchor, or "".
+func refusalOf(d paths.Dirs) string {
+	_, why, _ := Refused(d)
+
+	return why
+}
+
+// TestAFailureForNowIsNotRecorded: a supervisor that ends on what the next start may not meet --
+// a conflux.json that could not be read, which a directory in its place makes on every
+// platform -- records nothing, so a waiter does not fail a start a moment could have let through.
+func TestAFailureForNowIsNotRecorded(t *testing.T) {
+	d := dirs(t)
+
+	if err := os.Mkdir(d.ConfigFile(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&Supervisor{Dirs: d}).Run(t.Context()); err == nil || Permanent(err) {
+		t.Fatalf("Run = %v, want a failure for now", err)
+	}
+
+	if got := refusalOf(d); got != "" {
+		t.Errorf("recorded %q for a failure the next start may not meet", got)
 	}
 }

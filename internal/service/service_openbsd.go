@@ -43,7 +43,7 @@ func (openbsd) Install(exe string, args ...string) error {
 
 	// cgetent(3) reads a cap_mkdb(1) database in place of the file beside it, so one there
 	// would be the class, whatever conflux wrote; conflux writes none.
-	if err := os.Remove(classPath + ".db"); err != nil && !os.IsNotExist(err) {
+	if err := config.RemoveIfThere(classPath + ".db"); err != nil {
 		return err
 	}
 
@@ -69,7 +69,7 @@ func (openbsd) Remove() error {
 	errs := []error{openbsdEnabled.remove(scriptPath())}
 
 	for _, path := range []string{classPath, classPath + ".db"} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := config.RemoveIfThere(path); err != nil {
 			errs = append(errs, err)
 		}
 	}

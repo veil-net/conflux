@@ -26,7 +26,7 @@ person sets moves it:
 | `conflux` (`conflux.exe` on Windows) | the copy of conflux the boot service runs; see [service.md](service.md) |
 | `bin/<setID>/` | the extracted anchor pair |
 | `anchor/`, `anchor.root/` | `anchord`'s `-dir`: the first for an `anchord` running as its own account, the second for one running as root |
-| `run/` | `token`, `ready`, `anchord.pid`, and `anchord/sock`, the control socket — what lasts as long as one supervisor, which empties it as it starts |
+| `run/` | `token`, `ready`, `refused`, `anchord.pid`, and `anchord/sock`, the control socket — what lasts as long as one supervisor, which empties it as it starts |
 | `rc.pid` | on FreeBSD, the supervisor's pid as `daemon(8)` records it for `rc.subr` |
 
 The service's log is not here: it is the system's (journald, syslog, the unified log, the

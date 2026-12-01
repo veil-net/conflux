@@ -5,9 +5,10 @@ package service
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/veil-net/conflux/internal/config"
 )
 
 // rcEnabled is how a BSD's rc enables conflux at boot: a line in the administrator's rc
@@ -59,7 +60,7 @@ func (e rcEnabled) remove(script string) error {
 		return errors.Join(fmt.Errorf("%s still %s (%s)", e.file, e.line, asked), disable)
 	}
 
-	if err := os.Remove(script); err != nil && !os.IsNotExist(err) {
+	if err := config.RemoveIfThere(script); err != nil {
 		return err
 	}
 

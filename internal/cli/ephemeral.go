@@ -210,7 +210,7 @@ func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) in
 
 		return ExitOK
 	case daemon.Permanent(err):
-		ui.Errf("%v", err)
+		ui.Errf("%v", refusal(err.Error(), againEphemeral))
 
 		return ExitChildFailed
 	default:

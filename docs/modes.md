@@ -27,6 +27,15 @@ takes changes only from root. See
 Because the kernel owns the address, a service published on the overlay is an ordinary
 `bind` — there is no proxy to configure and conflux offers none.
 
+A host whose kernel has no IPv6 (Linux booted with `ipv6.disable=1`, a BSD kernel without
+`INET6`) cannot hold the overlay's IPv6 address, which is every overlay address: its
+interface holds the machine's IPv4 alone, which anchor translates into the overlay
+([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)), and it serves only IPv4 as a router or an exit. So such a host needs an
+IPv4 of its own. Without one, from `--no-ipv4` or a blank answer to the prompt, anchor refuses
+the start, and `conflux up` fails once the supervisor gives up, saying so and what to
+run: `conflux up --ipv4 ADDRESS`. IPv6 merely turned off by `sysctl` is a host with IPv6, and
+userspace mode, below, needs none from the host.
+
 ### Exits
 
 Both exit flags work in either mode, on `up` and on `proxy`:

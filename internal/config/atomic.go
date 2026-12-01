@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -111,4 +112,14 @@ func syncDir(dir string) {
 		_ = f.Sync()
 		f.Close()
 	}
+}
+
+// RemoveIfThere removes path, and a path already gone is success: what every caller that
+// withdraws a file means, since it may never have been written.
+func RemoveIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	return nil
 }

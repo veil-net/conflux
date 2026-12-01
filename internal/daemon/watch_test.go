@@ -103,8 +103,12 @@ func TestWhatIsPermanent(t *testing.T) {
 		"another tree's credential":       anchorctlSaid("anchorctl: anchor: realm root is not the pinned genesis: have x, want y"),
 		"no TUN for this daemon": anchorctlSaid("anchorctl: anchor: this host will not give this process a TUN device: " +
 			"tundev: creating \"anchor6btpa3gn6\": operation not permitted\n" +
-			"  a TUN needs IPv6 on the daemon's host, and CAP_NET_ADMIN on Linux, root on macOS and the BSDs, " +
-			"Administrator and wintun.dll on Windows; give the daemon that, or start it in userspace mode"),
+			"  a TUN needs CAP_NET_ADMIN on Linux, root on macOS and the BSDs, Administrator and wintun.dll on " +
+			"Windows; give the daemon that, or start it in userspace mode, without -tun (-tun=false where a " +
+			"manifest turns it on)"),
+		// anchor's ErrTUNNeedsIPv4: a TUN on a host whose kernel has no IPv6, given no IPv4. Its
+		// interface can hold only an IPv4, and conflux.json names none until somebody gives one.
+		"a host without IPv6 given no IPv4": anchorctlSaid(noIPv6Refusal),
 		"a host that will not forward": anchorctlSaid("anchorctl: starting: anchor: this host could not be set up to " +
 			"forward for the realm: nft: command not found"),
 		"taints the credential does not grant": anchorctlSaid("anchorctl: config: anchor: the realm credential does not " +
@@ -483,6 +487,10 @@ func TestTheWatcherCountsTheStartsRefusal(t *testing.T) {
 		t.Errorf("gave the anchor up after %d rebuilds, want %d beside the start's refusal", stops, rebuildRefusals-1)
 	}
 
+	// Recorded for a `conflux up` waiting on the anchor, which the observer's start told the
+	// service manager was up (TestARefusalForGoodIsRecorded).
+	eventually(t, "the refusal recorded", func() bool { return strings.Contains(refusalOf(s.Dirs), "-refused") })
+
 	select {
 	case got := <-watched:
 		t.Fatalf("the watch ended (gave up: %v) with the observer still to keep", got)
@@ -509,3 +517,12 @@ func (g *givingUp) Warn(format string, _ ...any) {
 		g.once.Do(func() { close(g.gaveUp) })
 	}
 }
+
+// noIPv6Refusal is what anchorctl says to a start in TUN mode on a host without IPv6, given no
+// IPv4: anchor's ErrTUNNeedsIPv4 (REASON_TUN_NEEDS_IPV4) and anchorctl's hint for it.
+const noIPv6Refusal = "anchorctl: starting: anchor: this host has no IPv6, so its interface can hold only an IPv4, " +
+	"and the anchor was given none: give it one, StaticIPv4 (anchorctl start -ipv4 ADDRESS), or run it in userspace " +
+	"mode, without EnableTUN (anchorctl start -tun=false): assigning fd80:c4b9:99ae:c540:9d81:a45c:141a:1ce5/48: " +
+	"tundev: opening a control socket: address family not supported by protocol\n" +
+	"  the daemon's host has no IPv6, so its interface can hold only an IPv4: give it one (\"anchorctl start -ipv4 " +
+	"ADDRESS\"), or start it in userspace mode, without -tun (-tun=false where a manifest turns it on)"

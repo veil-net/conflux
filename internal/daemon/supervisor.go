@@ -105,6 +105,9 @@ type Supervisor struct {
 	ephemeral bool
 
 	drop dropState
+
+	// started is when Run began, which a refusal it records carries.
+	started time.Time
 }
 
 func (s *Supervisor) report() Reporter {
@@ -146,13 +149,41 @@ func (s *Supervisor) signalStarted() {
 	})
 }
 
+// refused records err as why the supervisor gave up on the anchor (MarkRefused). Never fatal:
+// without the record a waiter waits out its timeout, as it did.
+func (s *Supervisor) refused(err error) {
+	if markErr := MarkRefused(s.Dirs, s.started, err); markErr != nil {
+		s.report().Warn("could not record why the anchor was given up: %v", markErr)
+	}
+}
+
 // clearReady withdraws the marker. Best effort: a stale marker costs one status call,
 // which is what the fallback is for.
 func (s *Supervisor) clearReady() { _ = ClearReady(s.Dirs) }
 
 // Run starts anchord, brings the anchor up, and keeps both going until the context
 // is cancelled.
+//
+// It ends on a refusal for good -- a configuration it will not start on, or a start refused
+// three times in a row -- having recorded why (MarkRefused), for whatever waits for the anchor
+// to say. Having nothing to start is no refusal: nothing waits for it.
 func (s *Supervisor) Run(ctx context.Context) error {
+	s.started = time.Now()
+
+	return s.ended(s.run(ctx))
+}
+
+// ended records err where it is a refusal for good, and returns it.
+func (s *Supervisor) ended(err error) error {
+	if Permanent(err) && !errors.Is(err, ErrNotConfigured) {
+		s.refused(err)
+	}
+
+	return err
+}
+
+// run is Run before the record.
+func (s *Supervisor) run(ctx context.Context) error {
 	if err := s.Dirs.EnsureAll(); err != nil {
 		return err
 	}
@@ -917,9 +948,10 @@ func (s *Supervisor) freshToken() (string, error) {
 // A file conflux itself refuses, an argument vector anchorctl refuses as a usage error,
 // and what anchor refuses that conflux cannot check beforehand: a credential under a
 // root other than the one these binaries are pinned to; a TUN the host will not give --
-// no capability, no device or no IPv6, or the name held by another interface, which an
-// --interface naming one already there meets on every start; a host that will not be set
-// up to forward for the realm; and a list a Subnets order wrote that anchor cannot read.
+// no capability or no device, or the name held by another interface, which an
+// --interface naming one already there meets on every start; a TUN on a host without
+// IPv6 given no IPv4 (NeedsIPv4); a host that will not be set up to forward for the
+// realm; and a list a Subnets order wrote that anchor cannot read.
 // None frees itself inside thirty seconds of backoff, and failing in three puts the reason
 // in front of somebody rather than burying it in the journal under a unit timeout.
 //
@@ -949,6 +981,7 @@ func Permanent(err error) bool {
 	for _, phrase := range []string{
 		"is not the pinned genesis",
 		"will not give this process a tun device",
+		noIPv6,
 		"could not be set up to forward for the realm",
 		// A manifest whose taints are not the ones its chain grants: conflux starts on
 		// the issuer's names and checks them first, so this is the issuer's mistake, and
@@ -972,6 +1005,16 @@ func Permanent(err error) bool {
 	// line held by another process is as often a prober that lets go.
 	return strings.Contains(s, "tundev: creating") && strings.Contains(s, "device or resource busy")
 }
+
+// noIPv6 is anchor's refusal of a TUN on a host whose kernel has no IPv6, given no IPv4
+// (ErrTUNNeedsIPv4), as its message and anchorctl's hint for it both say it: the host's
+// interface can hold only an IPv4, and the configuration names none.
+const noIPv6 = "has no ipv6, so its interface can hold only an ipv4"
+
+// NeedsIPv4 reports whether why, a refusal in the supervisor's words or anchorctl's, is
+// anchor's for a TUN on a host without IPv6 given no IPv4, which an IPv4 for the machine
+// answers.
+func NeedsIPv4(why string) bool { return strings.Contains(strings.ToLower(why), noIPv6) }
 
 // ring keeps the last n lines of the daemon's output, in n slots allocated once and reused
 // for every anchord: every line anchord writes passes through here, and almost none is

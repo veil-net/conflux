@@ -114,7 +114,7 @@ func runUpdate(ctx context.Context, args []string) int {
 		"  conflux update [--dev] --check   say whether there is one, and change nothing\n\n"+
 		"The newest release is the `latest` release of github.com/veil-net/conflux, whatever\n"+
 		"build runs the update. The newest dev build is the pre-release `dev-latest`, built\n"+
-		"from conflux's dev branch with anchor's dev build inside it. Its anchor is pinned to\n"+
+		"from a conflux branch with anchor's dev build inside it. Its anchor is pinned to\n"+
 		"the dev tree (https://api-dev.veilnet.com.au) and a release's to the production tree,\n"+
 		"and neither works with a credential from the other tree. So --dev asks at a terminal\n"+
 		"before it installs a dev build, and refuses where there is no terminal to ask at,\n"+
@@ -194,7 +194,7 @@ func runUpdate(ctx context.Context, args []string) int {
 	case *yes:
 		// Answered: --yes comes only with --dev, refused above otherwise.
 	case *dev:
-		why = "A dev build is the pre-release dev-latest, built from conflux's dev branch with anchor's\n" +
+		why = "A dev build is the pre-release dev-latest, built from a conflux branch with anchor's\n" +
 			"dev build inside it. Its anchor is pinned to the dev tree (https://api-dev.veilnet.com.au),\n" +
 			"so a credential from the production tree, which a release enrols in, does not work with it."
 		refused = "update --dev asks before it installs a dev build, and there is no terminal to ask at: pass --yes to say so explicitly"

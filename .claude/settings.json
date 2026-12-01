@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "veilnet": {
+      "source": {
+        "source": "github",
+        "repo": "veil-net/claude-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "veilnet@veilnet": true
+  }
+}

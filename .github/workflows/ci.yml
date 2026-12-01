@@ -2,19 +2,18 @@ name: ci
 
 # Pull requests, and a hand-run. Nothing else.
 #
-# This is where a change is tested: on the branch, before it is merged. Work goes into dev by a
-# pull request, and version3 takes dev by another (branch-flow.yml); both run this in full.
-# GitHub tests refs/pull/N/merge, the branch already merged into its base, so a green pull
-# request is a green merge result. What makes that a guarantee rather than a hope is branch
-# protection on dev and version3: require a pull request, require these checks and
-# branch-flow's, and require the branch to be up to date before merging.
+# This is where a change is tested: on the branch, before it is merged. Work goes into version3,
+# the one branch, by a pull request (branch-flow.yml), which runs this in full. GitHub tests
+# refs/pull/N/merge, the branch already merged into version3, so a green pull request is a green
+# merge result. What makes that a guarantee rather than a hope is branch protection on version3:
+# require a pull request, require these checks and branch-flow's, and require the branch to be
+# up to date before merging.
 #
-# Each side is tested against the anchor it will embed: a pull request into version3, the
-# release, against anchor's `latest`; everything else -- a pull request into dev, a hand-run on
-# a feature branch -- against anchor's dev build, `dev-latest`, so the two dev branches are
-# always tested together. The install scripts install conflux's own release of the same side:
-# `latest` for version3 and `dev-latest` for everything else, so nothing a pull request into
-# dev runs is version3's.
+# A pull request is tested against the anchor its merge will release with, anchor's `latest`. A
+# hand-run on a branch tests it against the channel it names: `latest` by default, or
+# `dev-latest`, anchor's dev build, as a dev build of the branch embeds it (release.yml). A dev
+# build of a branch is made only of a head a run of this workflow passed, its pull request's or
+# a hand-run's. The install scripts install conflux's own release of the same channel.
 #
 # CI verifies that the code builds and runs. The utility checks -- gofmt, staticcheck,
 # go mod tidy, govulncheck, the docs links, actionlint, shellcheck -- run on the machine
@@ -22,14 +21,19 @@ name: ci
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: anchor channel to test against, and conflux release to install
+        type: choice
+        options: [latest, dev-latest]
+        default: latest
 
 permissions:
   contents: read
 
-# Each base is tested against its own tree: a pull request into version3 embeds anchor's
-# release, pinned to the production genesis, and enrols at the production API; one into
-# dev embeds anchor's dev build, pinned to the dev genesis, and enrols at api-dev, which
-# issues under it. A pinned anchord refuses a credential from the other tree, so the two
+# Each channel is tested against its own tree: `latest` embeds anchor's release, pinned to the
+# production genesis, and enrols at the production API; `dev-latest` embeds anchor's dev build,
+# pinned to the dev genesis, and enrols at api-dev, which issues under it. A pinned anchord refuses a credential from the other tree, so the two
 # move together (docs/testing.md, "The genesis node").
 #
 # GOFIPS140 is the Makefile's, put in every job's environment by the setup action: every
@@ -38,17 +42,16 @@ permissions:
 # recipes build OpenBSD with it off.
 #
 # CONFLUX_VERSION is the install scripts' own setting, and so the release the steps that run
-# them install: empty for version3, which is `latest`, as a person runs them with nothing set;
-# `dev-latest` for everything else, the build the last merge into dev published, as a person
-# asks for a dev build. release.yml deletes `dev-latest` and publishes it again at every merge
-# into dev: for about half a minute, some two minutes after the merge, there is no release to
-# install, or one whose files are still arriving. The scripts refuse that, saying what they
+# them install: empty for `latest`, as a person runs them with nothing set; `dev-latest` for a
+# hand-run that asks for it, the newest dev build asked for, as a person asks for one.
+# release.yml deletes `dev-latest` and publishes it again at every dev build: for about half a
+# minute there is no release to install, or one whose files are still arriving. The scripts refuse that, saying what they
 # could not download, and in each leg the first run that installs is asked again while it
 # says so, twenty tries at most.
 env:
-  ANCHOR_TAG: ${{ (github.base_ref || github.ref_name) == 'version3' && 'latest' || 'dev-latest' }}
-  VEILNET_API: ${{ (github.base_ref || github.ref_name) == 'version3' && 'https://api.veilnet.com.au' || 'https://api-dev.veilnet.com.au' }}
-  CONFLUX_VERSION: ${{ (github.base_ref || github.ref_name) != 'version3' && 'dev-latest' || '' }}
+  ANCHOR_TAG: ${{ inputs.channel || 'latest' }}
+  VEILNET_API: ${{ inputs.channel == 'dev-latest' && 'https://api-dev.veilnet.com.au' || 'https://api.veilnet.com.au' }}
+  CONFLUX_VERSION: ${{ inputs.channel == 'dev-latest' && 'dev-latest' || '' }}
 
 # A superseded run holds the one self-hosted machine the run that replaced it is
 # waiting for.
@@ -324,8 +327,8 @@ jobs:
             ./test/service-host.sh bin/conflux.exe
           fi
 
-      # The install scripts as a person runs them, against the published release of the base's
-      # side ($CONFLUX_VERSION above: `latest`, or `dev-latest` by name): the script on stdin,
+      # The install scripts as a person runs them, against the published release of the run's
+      # channel ($CONFLUX_VERSION above: `latest`, or `dev-latest` by name): the script on stdin,
       # as `curl … | sh` gives it, into /usr/local/bin with sudo where that is root's; and run
       # again, which finds that release's conflux already there and changes nothing.
       - name: install.sh installs the ${{ env.CONFLUX_VERSION || 'latest' }} release

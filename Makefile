@@ -58,7 +58,7 @@ TESTEXEC = $(if $(FIPSTEST),-exec 'env GODEBUG=fips140=$(FIPSTEST)')
 VERSION := $(shell cat $(CURDIR)/VERSION 2>/dev/null || echo dev)
 COMMIT  := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 
-# CHANNEL is dev for a build of dev, which release.yml passes, and empty for a release.
+# CHANNEL is dev for a dev build, which release.yml passes, and empty for a release.
 CHANNEL ?=
 
 LDFLAGS := -s -w \

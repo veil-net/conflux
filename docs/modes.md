@@ -32,8 +32,8 @@ A host whose kernel has no IPv6 (Linux booted with `ipv6.disable=1`, a BSD kerne
 interface holds the machine's IPv4 alone, which anchor translates into the overlay
 ([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)), and it serves only IPv4 as a router or an exit. So such a host needs an
 IPv4 of its own. Without one, from `--no-ipv4` or a blank answer to the prompt, anchor refuses
-the start, and `conflux up` fails at once saying so and what to run:
-`sudo conflux up --ipv4 ADDRESS`. IPv6 merely turned off by `sysctl` is a host with IPv6, and
+the start, and `conflux up` fails as soon as the supervisor gives up, saying so and what to
+run: `conflux up --ipv4 ADDRESS`. IPv6 merely turned off by `sysctl` is a host with IPv6, and
 userspace mode, below, needs none from the host.
 
 ### Exits

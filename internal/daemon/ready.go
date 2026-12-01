@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -34,13 +35,7 @@ func MarkReady(d paths.Dirs, anchorID string) error {
 
 // ClearReady withdraws it. A marker that is already gone is success, which is what every
 // caller means: shutdown runs on paths that may never have written one.
-func ClearReady(d paths.Dirs) error {
-	if err := os.Remove(d.ReadyFile()); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	return nil
-}
+func ClearReady(d paths.Dirs) error { return removeIfThere(d.ReadyFile()) }
 
 // IsReady reports whether an anchor is up according to the marker: one that names a
 // time and an anchor. Every caller treats "no marker" and "a marker it cannot read"
@@ -73,27 +68,47 @@ func IsLiveReady(d paths.Dirs) bool {
 	return err == nil && pid > 0 && alive(pid)
 }
 
-// MarkRefused records why the supervisor gave up on the anchor: a start refused for good,
-// in the words the supervisor ends on. Whoever restarts the service and waits for the anchor
-// -- `conflux up`, `start`, `install` -- reads it and fails at once with those words, where it
-// would otherwise wait out its timeout for an anchor nothing will start, or say only that
-// the service manager's start failed.
-func MarkRefused(d paths.Dirs, why error) error {
-	return config.WriteFileAtomic(d.RefusedFile(), []byte(why.Error()+"\n"), 0o600)
+// MarkRefused records why the supervisor that started at started gave up on the anchor: a
+// start refused for good, in the words the supervisor ends on. Whoever restarts the service and
+// waits for the anchor -- `conflux up`, `start`, `install` -- reads it and fails with those
+// words, where it would otherwise wait out its timeout for an anchor nothing will start, or say
+// only that the service manager's start failed. When the supervisor started is the first line,
+// so a waiter can tell this start's supervisor from the one it replaced: on launchd, rc and the
+// Windows SCM a restart returns before the new one empties run/, and the old one, giving up in
+// that moment, writes after the waiter cleared the record.
+func MarkRefused(d paths.Dirs, started time.Time, why error) error {
+	line := started.UTC().Format(time.RFC3339Nano) + "\n" + why.Error() + "\n"
+
+	return config.WriteFileAtomic(d.RefusedFile(), []byte(line), 0o600)
 }
 
-// Refused is why the supervisor gave up on the anchor, and whether it did.
-func Refused(d paths.Dirs) (string, bool) {
+// Refused is why a supervisor gave up on the anchor, when that supervisor started, and whether
+// one did. A record whose first line is not a time is no record.
+func Refused(d paths.Dirs) (started time.Time, why string, ok bool) {
 	b, err := os.ReadFile(d.RefusedFile())
-	why := strings.TrimSpace(string(b))
+	if err != nil {
+		return time.Time{}, "", false
+	}
 
-	return why, err == nil && why != ""
+	first, rest, _ := strings.Cut(string(b), "\n")
+
+	started, err = time.Parse(time.RFC3339Nano, first)
+	why = strings.TrimSpace(rest)
+
+	return started, why, err == nil && why != ""
 }
 
-// ClearRefused withdraws it, as ClearReady the marker, and for the same reason: before a
-// restart, so what a waiter reads afterwards can only be the new supervisor's.
-func ClearRefused(d paths.Dirs) error {
-	if err := os.Remove(d.RefusedFile()); err != nil && !os.IsNotExist(err) {
+// ClearForRestart withdraws the readiness marker and the refusal before a restart, so that what
+// a waiter reads afterwards is the new supervisor's: a marker left by the outgoing one would let
+// it report an anchor seconds from being torn down, and a refusal fail the start with the last
+// one's reason.
+func ClearForRestart(d paths.Dirs) error {
+	return errors.Join(ClearReady(d), removeIfThere(d.RefusedFile()))
+}
+
+// removeIfThere removes path, and a path already gone is success.
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 

@@ -195,7 +195,7 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 	}
 
 	if k.failed(err) {
-		_ = s.refused(fmt.Errorf("this configuration will not build an anchor: %w", err))
+		s.refused(fmt.Errorf("this configuration will not build an anchor: %w", err))
 		s.report().Warn("this configuration will not build an anchor: %v\n"+
 			"  conflux stops rebuilding it until the service is started again", err)
 

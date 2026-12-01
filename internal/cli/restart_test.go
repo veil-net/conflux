@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -34,10 +35,10 @@ func (m *fakeManager) Installed() (bool, error) { return true, nil }
 func (m *fakeManager) Restart() error {
 	m.restarts++
 	m.markedAtCall = daemon.IsReady(m.d)
-	_, m.refusedAtCall = daemon.Refused(m.d)
+	_, _, m.refusedAtCall = daemon.Refused(m.d)
 
 	if m.record != nil {
-		if err := daemon.MarkRefused(m.d, m.record); err != nil {
+		if err := daemon.MarkRefused(m.d, time.Now(), m.record); err != nil {
 			return err
 		}
 	}
@@ -78,7 +79,7 @@ func TestRestartWithClearsTheMarkerFirst(t *testing.T) {
 
 	mgr := &fakeManager{d: d}
 
-	if err := restartWith(d, mgr); err != nil {
+	if _, err := restartWith(d, mgr); err != nil {
 		t.Fatalf("restartWith: %v", err)
 	}
 
@@ -102,7 +103,7 @@ func TestRestartWithWorksWithNoMarker(t *testing.T) {
 	d := testDirs(t)
 	mgr := &fakeManager{d: d}
 
-	if err := restartWith(d, mgr); err != nil {
+	if _, err := restartWith(d, mgr); err != nil {
 		t.Fatalf("restartWith with no marker: %v", err)
 	}
 
@@ -150,13 +151,13 @@ func TestBringWritesTheConfigurationUnderTheLock(t *testing.T) {
 func TestRestartWithClearsARecordedRefusalFirst(t *testing.T) {
 	d := testDirs(t)
 
-	if err := daemon.MarkRefused(d, errors.New("anchord will not start with this configuration: the last one's")); err != nil {
+	if err := daemon.MarkRefused(d, time.Now(), errors.New("anchord will not start with this configuration: the last one's")); err != nil {
 		t.Fatal(err)
 	}
 
 	mgr := &fakeManager{d: d}
 
-	if err := restartWith(d, mgr); err != nil {
+	if _, err := restartWith(d, mgr); err != nil {
 		t.Fatalf("restartWith: %v", err)
 	}
 
@@ -183,7 +184,7 @@ func TestARefusedStartSaysWhy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := testDirs(t)
 
-			err := restartWith(d, &fakeManager{d: d, fail: true, record: tc.record})
+			_, err := restartWith(d, &fakeManager{d: d, fail: true, record: tc.record})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("restartWith = %v, want it to say %q", err, tc.want)
 			}
@@ -198,44 +199,79 @@ func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 	d := testDirs(t)
 	why := "anchord will not start with this configuration: anchorctl start: anchor: refused for good"
 
-	if err := daemon.MarkRefused(d, errors.New(why)); err != nil {
+	since := time.Now()
+
+	if err := daemon.MarkRefused(d, since, errors.New(why)); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}})
+	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since)
 	if err == nil || !strings.Contains(err.Error(), why) {
 		t.Errorf("waitFor = %v, want it to fail at once with %q", err, why)
 	}
 }
 
 // A start anchor refused because its host has no IPv6 and the machine no IPv4 says what to run:
-// conflux up again, with an IPv4, which is all the host lacks. Every other refusal says only
-// its own words.
+// conflux's own command, with an IPv4, which is all the host lacks -- `conflux up --ipv4` where up,
+// start or install waited, and for an ephemeral run, which prints the refusal itself, the run
+// again with one. Every other refusal says only its own words.
 func TestARefusalForWantOfAnIPv4SaysToGiveOne(t *testing.T) {
+	noIPv6 := "anchord will not start with this configuration: anchorctl start -tun=true: anchorctl: starting: " +
+		"anchor: this host has no IPv6, so its interface can hold only an IPv4, and the anchor was given none: ...\n" +
+		"  the daemon's host has no IPv6, so its interface can hold only an IPv4: ..."
+	other := "anchord will not start with this configuration: anchorctl start: anchor: this host will not give " +
+		"this process a TUN device: ..."
+
 	for name, tc := range map[string]struct {
-		why  string
-		hint bool
+		why, again, want string
 	}{
-		"no IPv6, no IPv4": {why: "anchord will not start with this configuration: anchorctl start -tun=true: " +
-			"anchorctl: starting: anchor: this host has no IPv6, so its interface can hold only an IPv4, and the " +
-			"anchor was given none: ...\n  the daemon's host has no IPv6, so its interface can hold only an IPv4: ...",
-			hint: true},
-		"another refusal": {why: "anchord will not start with this configuration: anchorctl start: anchor: this host " +
-			"will not give this process a TUN device: ..."},
+		"up, no IPv6, no IPv4":        {why: noIPv6, again: againUp, want: "conflux up --ipv4 ADDRESS"},
+		"ephemeral, no IPv6, no IPv4": {why: noIPv6, again: againEphemeral, want: "run it again with --ipv4 ADDRESS"},
+		"another refusal":             {why: other, again: againUp},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := refusal(tc.why).Error()
+			got := refusal(tc.why, tc.again).Error()
 
 			if !strings.HasPrefix(got, tc.why) {
 				t.Errorf("the refusal says %q, which does not begin with the supervisor's words", got)
 			}
 
-			if says := strings.Contains(got, "conflux up --ipv4 ADDRESS"); says != tc.hint {
-				t.Errorf("the refusal says %q; naming conflux up --ipv4 ADDRESS: %v, want %v", got, says, tc.hint)
+			if tc.want == "" && got != tc.why {
+				t.Errorf("the refusal says %q, adding to %q", got, tc.why)
+			}
+
+			if tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Errorf("the refusal says %q, which does not name %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A refusal recorded by a supervisor that started before this restart is not this start's: on
+// launchd, rc and the Windows SCM the restart returns before the new supervisor empties run/,
+// and the old one, giving up in that moment, writes after restartWith cleared the record. Read,
+// it would fail a start that `conflux up --ipv4` had just put right with the old reason. Only a
+// supervisor started since counts.
+func TestARefusalFromBeforeTheRestartIsNotThisStarts(t *testing.T) {
+	d := testDirs(t)
+
+	since, err := restartWith(d, &fakeManager{d: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := since.Add(-time.Second).UTC().Format(time.RFC3339Nano)
+	if err := os.WriteFile(d.RefusedFile(), []byte(before+"\nanchord will not start with this configuration: the old one's\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	if _, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("waitFor = %v, want it still waiting for this start's supervisor", err)
 	}
 }

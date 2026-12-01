@@ -54,11 +54,12 @@ func bring(ctx context.Context, d paths.Dirs, cfg *config.Config, verb string, s
 
 	ui.Printf("\nStarting.\n")
 
-	if err := restartService(d); err != nil {
+	since, err := restartService(d)
+	if err != nil {
 		return fail(err)
 	}
 
-	started, err := waitFor(ctx, d, cfg)
+	started, err := waitFor(ctx, d, cfg, since)
 	if err != nil {
 		return fail(err)
 	}
@@ -87,19 +88,20 @@ func saveConfig(d paths.Dirs, cfg *config.Config) error {
 // One supervisor, whatever started it. A `conflux up` that ran its own daemon would
 // leave two ideas of what is running -- the service manager's and ours -- and they
 // would disagree the moment either changed.
-func restartService(d paths.Dirs) error {
+func restartService(d paths.Dirs) (time.Time, error) {
 	return restartWith(d, services())
 }
 
 // restartWith withdraws the readiness marker and the last supervisor's refusal, and then
-// restarts, in that order.
+// restarts, in that order, and answers when it asked for the restart.
 //
 // The order is the whole of what makes the marker worth reading. A marker left by the
 // supervisor that is about to be replaced would let waitFor return a status for
 // an anchor on its way out -- reporting success for one that is seconds from being torn
 // down. Removing it first means the marker that appears afterwards can only have been
-// written by the instance this restart started. The refusal likewise: left, it would fail
-// this start with the last one's reason, before the new supervisor had tried.
+// written by the instance this restart started. The refusal likewise, and the time says
+// which supervisor's a refusal is: one started before it is the old one's, which on
+// launchd, rc and the Windows SCM can still give up after the clear (daemon.MarkRefused).
 //
 // A restart the service manager says failed, where the new supervisor recorded why it gave
 // the anchor up, fails with that reason: systemd's Type=notify fails `systemctl restart` when
@@ -107,47 +109,56 @@ func restartService(d paths.Dirs) error {
 //
 // One function so the two callers cannot drift: every path that restarts the service and
 // then waits for an anchor goes through here.
-func restartWith(d paths.Dirs, mgr service.Manager) error {
-	if err := daemon.ClearReady(d); err != nil {
-		// Not fatal. A marker that will not go costs waitFor one status call it
-		// was going to make anyway, which is exactly what the fallback is for.
-		ui.Errf("could not clear the readiness marker: %v", err)
+func restartWith(d paths.Dirs, mgr service.Manager) (time.Time, error) {
+	if err := daemon.ClearForRestart(d); err != nil {
+		// Not fatal. A marker that will not go costs waitFor one status call it was going
+		// to make anyway, which is exactly what the fallback is for; a refusal that will not
+		// go is the old supervisor's, which the time below tells from the new one's.
+		ui.Errf("could not clear the last start's readiness marker or refusal: %v", err)
 	}
 
-	if err := daemon.ClearRefused(d); err != nil {
-		ui.Errf("could not clear the last start's refusal: %v", err)
-	}
+	since := time.Now()
 
 	err := mgr.Restart()
 	if err != nil {
-		if why, ok := daemon.Refused(d); ok {
-			return refusal(why)
+		if why, ok := refusedSince(d, since); ok {
+			return since, refusal(why, againUp)
 		}
 	}
 
-	return err
+	return since, err
 }
 
+// refusedSince is why the supervisor gave the anchor up, where it is one started since, and
+// whether it did.
+func refusedSince(d paths.Dirs, since time.Time) (string, bool) {
+	started, why, ok := daemon.Refused(d)
+
+	return why, ok && !started.Before(since)
+}
+
+// againUp and againEphemeral are what a machine without an IPv4, on a host without IPv6, is
+// told to run: conflux's own command, where anchor's words name anchorctl's flag.
+const (
+	againUp        = "conflux up --ipv4 ADDRESS"
+	againEphemeral = "run it again with --ipv4 ADDRESS"
+)
+
 // refusal is the error a start fails with where the supervisor gave the anchor up: its own
-// words, anchor's among them, and for a host without IPv6 what to run (needsIPv4).
-func refusal(why string) error {
+// words, anchor's among them, and for a host without IPv6 given no IPv4 (daemon.NeedsIPv4) what
+// to run instead, again.
+func refusal(why, again string) error {
 	if daemon.NeedsIPv4(why) {
-		why += needsIPv4("  give this machine one:  conflux up --ipv4 ADDRESS")
+		why += "\n  with conflux, give this machine an IPv4:  " + again
 	}
 
 	return errors.New(why)
 }
 
-// needsIPv4 is what conflux adds to anchor's refusal of a TUN on a host without IPv6, given no
-// IPv4: the host's interface can hold only an IPv4, so the machine needs one, and again is the
-// command that gives it one. anchor's own words name anchorctl's flag; this names conflux's.
-func needsIPv4(again string) string {
-	return "\n  this host has no IPv6, so this machine's interface needs an IPv4 of its own\n" + again
-}
-
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
-// observing alone the observer -- or says why not: at once, where the supervisor recorded
-// that it gave the anchor up (daemon.MarkRefused), and otherwise after ninety seconds. Beside an anchor the observer is not
+// observing alone the observer -- or says why not: as soon as a supervisor started since the
+// restart records that it gave the anchor up (daemon.MarkRefused), and otherwise after
+// ninety seconds. Beside an anchor the observer is not
 // waited for: the anchor is what the machine is for, and report says what the observer is
 // doing, refused or not.
 //
@@ -157,7 +168,8 @@ func needsIPv4(again string) string {
 // thing that still works if a marker never arrives at all. systemd's Type=notify makes
 // `systemctl restart` return only once the anchor is up, so on Linux the first call
 // already succeeds; launchd, rc and the Windows SCM give no such signal.
-func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config) (anchorctl.Status, error) {
+func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
+	since time.Time) (anchorctl.Status, error) {
 	ctl, err := runCtl(d)
 	if err != nil {
 		return anchorctl.Status{}, err
@@ -193,6 +205,12 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config) (anchorctl.S
 		if !time.Now().Before(nextPoll) {
 			nextPoll = time.Now().Add(fallback)
 
+			// The supervisor gave the anchor up, for a reason no wait changes. Looked for at
+			// the status call's pace: a second late costs nothing beside ninety.
+			if why, ok := refusedSince(d, since); ok {
+				return anchorctl.Status{}, refusal(why, againUp)
+			}
+
 			// The token is rewritten by the supervisor on every start, so re-read it
 			// rather than trusting the one runCtl picked up a moment ago.
 			ctl.Token, _ = readToken(d)
@@ -205,11 +223,6 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config) (anchorctl.S
 			if err == nil {
 				last = st
 			}
-		}
-
-		// The supervisor gave the anchor up, for a reason no wait changes.
-		if why, ok := daemon.Refused(d); ok {
-			return anchorctl.Status{}, refusal(why)
 		}
 
 		if time.Now().After(deadline) {

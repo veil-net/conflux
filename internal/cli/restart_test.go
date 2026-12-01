@@ -210,3 +210,32 @@ func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 		t.Errorf("waitFor = %v, want it to fail at once with %q", err, why)
 	}
 }
+
+// A start anchor refused because its host has no IPv6 and the machine no IPv4 says what to run:
+// conflux up again, with an IPv4, which is all the host lacks. Every other refusal says only
+// its own words.
+func TestARefusalForWantOfAnIPv4SaysToGiveOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		why  string
+		hint bool
+	}{
+		"no IPv6, no IPv4": {why: "anchord will not start with this configuration: anchorctl start -tun=true: " +
+			"anchorctl: starting: anchor: this host has no IPv6, so its interface can hold only an IPv4, and the " +
+			"anchor was given none: ...\n  the daemon's host has no IPv6, so its interface can hold only an IPv4: ...",
+			hint: true},
+		"another refusal": {why: "anchord will not start with this configuration: anchorctl start: anchor: this host " +
+			"will not give this process a TUN device: ..."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := refusal(tc.why).Error()
+
+			if !strings.HasPrefix(got, tc.why) {
+				t.Errorf("the refusal says %q, which does not begin with the supervisor's words", got)
+			}
+
+			if says := strings.Contains(got, "conflux up --ipv4 ADDRESS"); says != tc.hint {
+				t.Errorf("the refusal says %q; naming conflux up --ipv4 ADDRESS: %v, want %v", got, says, tc.hint)
+			}
+		})
+	}
+}

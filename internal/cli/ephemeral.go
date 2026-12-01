@@ -210,7 +210,12 @@ func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) in
 
 		return ExitOK
 	case daemon.Permanent(err):
-		ui.Errf("%v", err)
+		msg := err.Error()
+		if daemon.NeedsIPv4(msg) {
+			msg += needsIPv4("  give the run one:  conflux up --ephemeral --ipv4 ADDRESS")
+		}
+
+		ui.Errf("%s", msg)
 
 		return ExitChildFailed
 	default:

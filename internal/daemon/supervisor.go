@@ -146,6 +146,16 @@ func (s *Supervisor) signalStarted() {
 	})
 }
 
+// refused records err as why the supervisor gave up on the anchor (MarkRefused), and
+// returns it. Never fatal: without the record a waiter waits out its timeout, as it did.
+func (s *Supervisor) refused(err error) error {
+	if markErr := MarkRefused(s.Dirs, err); markErr != nil {
+		s.report().Warn("could not record why the anchor was given up: %v", markErr)
+	}
+
+	return err
+}
+
 // clearReady withdraws the marker. Best effort: a stale marker costs one status call,
 // which is what the fallback is for.
 func (s *Supervisor) clearReady() { _ = ClearReady(s.Dirs) }
@@ -298,7 +308,7 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		if Permanent(err) {
 			permanentFailures++
 			if permanentFailures >= 3 {
-				return fmt.Errorf("anchord will not start with this configuration: %w", err)
+				return s.refused(fmt.Errorf("anchord will not start with this configuration: %w", err))
 			}
 		} else {
 			permanentFailures = 0

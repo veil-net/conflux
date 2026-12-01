@@ -11,8 +11,8 @@
 # and answers nothing, so anchord stays up while the enrolment waits. Before all of it,
 # install.sh installs the published release with the base system's own tools, as the
 # platforms legs install it elsewhere: `latest`, or the release CONFLUX_VERSION names.
-# CONFLUX_VERSION is install.sh's own setting, and CI gives it `dev-latest` for a pull request
-# into dev. POSIX sh, which is what both have.
+# CONFLUX_VERSION is install.sh's own setting, and CI gives it `dev-latest` for a hand-run with
+# channel=dev-latest. POSIX sh, which is what both have.
 set -eu
 
 CONFLUX=${1:?usage: test/service-bsd.sh CONFLUX}
@@ -39,8 +39,8 @@ rc() { # VERB
 # fetch or OpenBSD's ftp downloads, and the base system's own tool checks the digest. Run
 # again, it finds the release's conflux already there. The build under test goes over it below.
 #
-# The first run is asked again while it says it could not download the release: a merge into
-# dev deletes dev-latest and publishes it again, and for half a minute there is none to install,
+# The first run is asked again while it says it could not download the release: a dev build
+# deletes dev-latest and publishes it again, and for half a minute there is none to install,
 # or one whose files are still arriving. Twenty tries at most, fifteen seconds apart; any
 # other refusal fails the leg at once.
 tag=${CONFLUX_VERSION:-latest}

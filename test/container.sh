@@ -54,12 +54,19 @@ stopped() {
   docker stop --time 30 "$name" >/dev/null
   code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
   all=$(docker logs "$name" 2>&1)
-  if [ "$code" != 0 ] ||
-    ! grep -q 'msg="shutting down"' <<< "$all" ||
-    ! grep -q '^Stopped. Nothing of the run remains' <<< "$all" ||
-    grep -q '^conflux: ' <<< "$all"; then
-    echo "$name: stopping it ended with $code, not cleanly" >&2
-    logs "$name" >&2
+  local why=''
+  if [ "$code" != 0 ]; then
+    why="it exited $code"
+  elif ! grep -q 'msg="shutting down"' <<< "$all"; then
+    why='anchord never said it was shutting down'
+  elif ! grep -q '^Stopped. Nothing of the run remains' <<< "$all"; then
+    why='it never said nothing of it remains'
+  elif grep -q '^conflux: ' <<< "$all"; then
+    why='conflux warned'
+  fi
+  if [ -n "$why" ]; then
+    echo "$name: did not stop cleanly: $why" >&2
+    echo "$all" >&2
     return 1
   fi
 }

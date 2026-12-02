@@ -82,7 +82,8 @@ jobs:
       # Both Linux builds and the sums, held to the sums and then to the attestation release.yml
       # made of each, by that workflow in this repository, run on main, which every build is
       # asked from: what is put in the image is what was published, and was built where it says.
-      # Then what the build says it is, run without the job's token: its version and commit, a
+      # Then what the build says it is, run with nothing of the job's environment but PATH, so no
+      # token, the job's or the one it could mint: its version and commit, a
       # dev build or not, which decide and check the tags.
       - name: the release's Linux builds, verified
         id: release
@@ -104,7 +105,7 @@ jobs:
           done
           rm SHA256SUMS linux.sums
           chmod 0755 conflux-linux-*
-          env -u GH_TOKEN ./conflux-linux-amd64 version | tee version.txt
+          env -i PATH="$PATH" ./conflux-linux-amd64 version | tee version.txt
           read -r _ version commit _ < version.txt
           commit=${commit#(}
           commit=${commit%)}

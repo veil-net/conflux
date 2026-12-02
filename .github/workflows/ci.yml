@@ -164,12 +164,14 @@ jobs:
       - name: what this runner gives the container suites
         run: ./test/preflight.sh
 
-      # One invocation, so `dist` and the image are built once for both suites, which
-      # then run side by side: they boot containers of different names, and each enrols in
-      # a random taint of its own at $VEILNET_API, service-test the one credential its
-      # observer runs under. -O keeps each suite's output together, in one block per suite.
-      - name: the boot service, and four nodes against the live API
-        run: make -j2 -O service-test integration
+      # One invocation, so `dist` is built once for the three suites, which then run side by
+      # side: they run containers of different names, and each enrols in a random taint of
+      # its own at $VEILNET_API, service-test the one credential its observer runs under.
+      # container-test runs the published image (container/Dockerfile), built from that
+      # `dist` as image.yml builds it from a release's. -O keeps each suite's output
+      # together, in one block per suite.
+      - name: the boot service, four nodes, and the published image, against the live API
+        run: make -j3 -O service-test integration container-test
 
   # FreeBSD and OpenBSD, which no hosted runner is: each in a VM on a hosted Linux runner.
   # First install.sh, as a person runs it, against the published release of the base's side

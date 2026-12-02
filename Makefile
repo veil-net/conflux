@@ -107,8 +107,9 @@ ANCHOR_TAG ?=
 # The tag `make image` builds and the two suites run. Overridable so a second checkout
 # on one machine does not race the first for the name.
 IMAGE ?= conflux-systemd-test
+CONTAINER ?= conflux-container-test
 
-.PHONY: all anchor-bins build buildcheck test race vet fmt fmtcheck lint vulncheck tidycheck docscheck golden cross dist image service-test integration clean help
+.PHONY: all anchor-bins build buildcheck test race vet fmt fmtcheck lint vulncheck tidycheck docscheck golden cross dist image service-test integration container container-test clean help
 
 # Every check that needs neither Docker nor the network. The utility checks --
 # fmtcheck, lint, tidycheck, docscheck -- run here and not in CI, which verifies that
@@ -316,6 +317,16 @@ service-test: image
 integration: image
 	@IMAGE=$(IMAGE) ./test/integration.sh
 
+# The published image (container/Dockerfile, ghcr.io/veil-net/conflux), built for this
+# machine from $(DIST) as image.yml builds it from a release's assets, and its ephemeral runs
+# against the live API: a proxy with nothing, and a TUN with CAP_NET_ADMIN alone.
+container: dist
+	@docker build -q -f container/Dockerfile -t $(CONTAINER) $(DIST) >/dev/null
+	@echo "  built $(CONTAINER) from $(DIST)"
+
+container-test: container
+	@IMAGE=$(CONTAINER) DIST=$(DIST) ./test/container.sh
+
 clean:
 	rm -rf $(BIN) $(DIST) test/systemd/conflux
 
@@ -337,6 +348,8 @@ help:
 	@echo "  make image       build the systemd test image from $(DIST)/conflux-linux-amd64"
 	@echo "  make service-test  install and uninstall in a container that boots systemd"
 	@echo "  make integration   four nodes, one taint, over the real API (needs Docker)"
+	@echo "  make container   build the published image (container/Dockerfile) from $(DIST)/"
+	@echo "  make container-test  ephemeral runs in that image against the real API (needs Docker)"
 	@echo "  the checks run before a push, which CI does not run:"
 	@echo "  make fmtcheck    gofmt, checking (make fmt rewrites)"
 	@echo "  make lint        staticcheck, once per target OS"

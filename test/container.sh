@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# The published image (container/Dockerfile), run as docs/container.md says to run it.
+#
+# Three things, each against the live API in a random taint of its own, as integration.sh
+# enrols: that the image carries the conflux `make dist` built; that `proxy --ephemeral` comes
+# up as an ordinary user with every capability dropped and a read-only root, and that
+# `up --ephemeral` comes up with a TUN given CAP_NET_ADMIN and /dev/net/tun alone; and that
+# each, stopped as Docker stops a container, ends cleanly and says nothing of it remains.
+#
+# The API is $VEILNET_API, and production's when that is unset: the one whose tree the
+# embedded anchord is pinned to (docs/testing.md, "The genesis node"). CONTAINER_ARGS is put on
+# every `docker run`, for a host that needs something of its own there: a TLS-inspecting
+# proxy's CA, say (-v CA:/ca.crt:ro -e SSL_CERT_FILE=/ca.crt).
+set -euo pipefail
+
+IMAGE=${IMAGE:-conflux-container-test}
+DIST=${DIST:-dist}
+API=${VEILNET_API:-https://api.veilnet.com.au}
+read -r -a EXTRA <<< "${CONTAINER_ARGS:-}"
+
+say() { printf '\n== %s\n' "$*"; }
+taint() { echo "cfx-ci-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
+logs() { docker logs "$1" 2>&1 | grep -v '^  anchord: time=' || true; }
+
+NAMES=(conflux-container-proxy conflux-container-tun)
+cleanup() { docker rm -f "${NAMES[@]}" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+cleanup
+
+# up waits for a run to say it is up and running in the foreground, and fails, with its log,
+# if it ends or never says so.
+up() {
+  local name=$1
+  for _ in $(seq 60); do
+    if logs "$name" | grep -q '^Running in the foreground'; then
+      return 0
+    fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+      break
+    fi
+    sleep 1
+  done
+  echo "$name: the ephemeral run did not come up" >&2
+  logs "$name" >&2
+  return 1
+}
+
+# stopped stops a run as Docker stops a container, with SIGTERM, and holds it to a clean end:
+# exit 0, and its last word that nothing of it remains.
+stopped() {
+  local name=$1 code
+  docker stop --time 30 "$name" >/dev/null
+  code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
+  if [ "$code" != 0 ] || ! logs "$name" | grep -q '^Stopped. Nothing of the run remains'; then
+    echo "$name: stopping it ended with $code, not cleanly" >&2
+    logs "$name" >&2
+    return 1
+  fi
+}
+
+say "the image carries the build"
+want=$("$DIST/conflux-linux-amd64" version | sed -n 1p)
+got=$(docker run --rm "${EXTRA[@]}" "$IMAGE" version | sed -n 1p)
+echo "  $got"
+[ "$got" = "$want" ] || { echo "the image runs $got, and $DIST holds $want" >&2; exit 1; }
+
+say "proxy --ephemeral: an ordinary user, no capabilities, a read-only root"
+docker run -d --name conflux-container-proxy "${EXTRA[@]}" \
+  --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
+  "$IMAGE" proxy --ephemeral --api "$API" --taint "$(taint)" 8080=127.0.0.1:3000 >/dev/null
+up conflux-container-proxy
+status=$(docker exec conflux-container-proxy conflux status)
+echo "$status"
+grep -q 'proxy 8080/tcp' <<< "$status" || { echo "the proxy run serves nothing" >&2; exit 1; }
+stopped conflux-container-proxy
+
+say "up --ephemeral: a TUN, with CAP_NET_ADMIN and /dev/net/tun alone"
+docker run -d --name conflux-container-tun "${EXTRA[@]}" \
+  --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
+  "$IMAGE" up --ephemeral --api "$API" --taint "$(taint)" --ipv4 10.128.0.9/24 >/dev/null
+up conflux-container-tun
+iface=$(logs conflux-container-tun | awk '$1 == "interface" { print $2 }')
+[ -n "$iface" ] || { echo "the TUN run named no interface" >&2; logs conflux-container-tun >&2; exit 1; }
+docker exec conflux-container-tun test -d "/sys/class/net/$iface"
+echo "  $iface is up in the container"
+stopped conflux-container-tun
+
+say "the image runs as published"

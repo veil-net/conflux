@@ -43,7 +43,9 @@ the why.
 release it just published: the release's own Linux builds, held to `SHA256SUMS` and their
 attestation, nothing compiled. A failure there leaves the release published; to make the image
 of a release already out without building it again, `gh workflow run image.yml --ref main -f
-release=latest` (or `dev-latest`), on the owner's word as any build is. A run of `image.yml` that waits
+release=latest` (or `dev-latest`), on the owner's word as any build is. It takes only builds that `release.yml` made on `main`: a
+release or dev build made before that rule (1.2.1 as first released, from `version3`; the
+`dev-latest` of 1.2.0) is refused, and needs building again before its image can be made. A run of `image.yml` that waits
 behind another is cancelled by a third; run it again the same way. The package's
 visibility is the owner's, set once in its settings on GitHub.
 

@@ -21,7 +21,7 @@ it. Beneath it is Debian (`trixie-slim`) with `ca-certificates`, for the API's T
 | Tag | What it is |
 |---|---|
 | `latest` | the `latest` release: what `docker pull ghcr.io/veil-net/conflux` takes |
-| `1.2.1`, … | that version, moved only if that version is released again |
+| `1.2.1`, … | that version, moved only when that version is released again or its image is made again (a hand-run of `image.yml`) |
 | `dev-latest` | the newest dev build, whose anchor is pinned to the dev tree: run it with `--api https://api-dev.veilnet.com.au` |
 
 A tag moves to each newer image; the digest is what to pin. Each image is attested:
@@ -39,7 +39,9 @@ init system for: a machine that keeps its place on the overlay installs conflux 
 
 **Publish a service, with nothing granted.** Userspace mode asks the kernel for nothing, so it
 runs as an ordinary user, with every capability dropped and a read-only root, given a writable
-`/tmp` for its socket (root's is `/run`, which then needs `--tmpfs /run` instead). Started in
+`/tmp` for its socket (root's is `/run`, which then needs `--tmpfs /run` instead, and leaves
+anchord root: with every capability dropped it cannot hand anchord over, and a read-only root
+has no account to make for it). Started in
 the application's network namespace, `127.0.0.1` is the application:
 
 ```console
@@ -97,10 +99,11 @@ On Linux `anchord` and `anchorctl` run from memory. Where the host will not allo
 
 What anchord runs as follows from what the container was given
 ([security.md](security.md#what-anchord-runs-as)). Started as root with Docker's default
-capabilities, conflux makes its `conflux-ephemeral` account and runs anchord as it: with
+capabilities and a writable root, conflux makes its `conflux-ephemeral` account and runs
+anchord as it: with
 `CAP_NET_ADMIN` alone for a TUN, given `--cap-add NET_ADMIN`, and with nothing in userspace.
-With `--cap-drop ALL` it cannot drop to an account, and anchord runs as root with what the
-container holds. A proxy started with `--user` runs anchord as that user. Where `/dev/net/tun`
+With `--cap-drop ALL`, or a read-only root that leaves it no account to make, it cannot drop,
+and anchord runs as root with what the container holds. A proxy started with `--user` runs anchord as that user. Where `/dev/net/tun`
 opens only for root, as on some hosts, a TUN's anchord stays root. Either way it never holds more than the container
 gave it, and the run's first lines say which it is.
 

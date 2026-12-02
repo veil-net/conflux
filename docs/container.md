@@ -38,40 +38,46 @@ saves an identity and registers a boot service, which a container has neither th
 init system for: a machine that keeps its place on the overlay installs conflux on the host.
 
 **Publish a service, with nothing granted.** Userspace mode asks the kernel for nothing, so it
-runs as any user, with every capability dropped and a read-only root, given a writable `/tmp`
-for its socket. Started in the application's network namespace, `127.0.0.1` is the
-application:
+runs as an ordinary user, with every capability dropped and a read-only root, given a writable
+`/tmp` for its socket (root's is `/run`, which then needs `--tmpfs /run` instead). Started in
+the application's network namespace, `127.0.0.1` is the application:
 
 ```console
 $ docker run -d --name app my-app
-$ docker run --rm --network container:app --user 65534:65534 --cap-drop ALL \
-    --read-only --tmpfs /tmp \
+$ docker run --rm --stop-timeout 30 --network container:app --user 65534:65534 \
+    --cap-drop ALL --read-only --tmpfs /tmp \
     ghcr.io/veil-net/conflux proxy --ephemeral --taint TAINT 8080=127.0.0.1:3000
 ```
 
-**Join with an interface.** A TUN needs `CAP_NET_ADMIN` and the TUN device, and nothing else:
+**Join with an interface.** A TUN needs root, `CAP_NET_ADMIN` and the TUN device, and nothing
+else:
 
 ```console
-$ docker run --rm --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
+$ docker run --rm --stop-timeout 30 --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
     ghcr.io/veil-net/conflux up --ephemeral --taint TAINT --ipv4 10.128.0.9/24
 ```
 
 The interface is the container's, so another container reaches the overlay through it with
-`--network container:NAME`. Where the container has no IPv6 the interface can hold only an
-IPv4, and the run asks for one: `--ipv4 ADDRESS`, as above.
+`--network container:NAME`. Where the host's kernel has no IPv6 the interface can hold only an
+IPv4, and the run asks for one: `--ipv4 ADDRESS`, as above. Docker leaves IPv6 on for an
+interface the container makes, which is all the anchor needs; turning it off with
+`--sysctl net.ipv6.conf.all.disable_ipv6=1` stops the run, since anchor then has to write
+`/proc/sys` for its interface, which a container cannot.
 
 **Hand it a credential.** An issued credential goes in on stdin, never as an argument, since a
 container's command line is anyone's to read with `docker inspect`:
 
 ```console
-$ fetch-credential | docker run -i --rm --cap-drop ALL --user 65534:65534 \
+$ fetch-credential | docker run -i --rm --stop-timeout 30 --cap-drop ALL --user 65534:65534 \
     --read-only --tmpfs /tmp \
     ghcr.io/veil-net/conflux proxy --ephemeral --manifest - 8080=127.0.0.1:3000
 ```
 
 **Stop it** as any container is stopped. `docker stop` sends SIGTERM, on which anchord closes
-its anchor and takes its interface down, and the run says that nothing of it remains. A
-`docker kill` ends anchord with conflux, and nothing of the run outlives the container.
+its anchor and takes its interface down, and the run says that nothing of it remains. That
+usually takes well under a second, but anchord allows itself up to 20 seconds to close, more
+than Docker's default 10 before it kills, hence `--stop-timeout 30` above. A `docker kill`
+ends anchord with conflux, and nothing of the run outlives the container.
 
 `conflux status` and the anchorctl pass-through reach the run from inside the container:
 `docker exec NAME conflux status`, `docker exec NAME conflux peers`.
@@ -80,18 +86,22 @@ its anchor and takes its interface down, and the run says that nothing of it rem
 
 | Run | Give the container |
 |---|---|
-| `proxy --ephemeral` | nothing: any user, `--cap-drop ALL`, a read-only root with `--tmpfs /tmp` |
-| `up --ephemeral` | `--cap-add NET_ADMIN --device /dev/net/tun` |
-| `--observe` on either | `--cap-add NET_RAW` as well, and root ([observe.md](observe.md)) |
-| `--subnet` or an exit | forwarding on before it starts, since a container cannot write `/proc/sys`: `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1` ([modes.md](modes.md)) |
+| `proxy --ephemeral` | nothing: an ordinary user, `--cap-drop ALL`, a read-only root with `--tmpfs /tmp` |
+| `up --ephemeral` | root, `--cap-add NET_ADMIN --device /dev/net/tun` |
+| `--observe` on either | `--cap-add NET_RAW` as well, and root ([observe.md](observe.md)). It sees the container's own network namespace: the host's traffic only with `--network host` |
+| `--subnet` or an exit | forwarding on before it starts, since a container cannot write `/proc/sys`: `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1`, the IPv4 one alone where the kernel has no IPv6 ([modes.md](modes.md)) |
+
+On Linux `anchord` and `anchorctl` run from memory. Where the host will not allow that
+(`vm.memfd_noexec=2`), the run extracts them into its root instead, which `--tmpfs` mounts
+`noexec`: give it `--tmpfs /tmp:exec` (or `/run:exec` for root).
 
 What anchord runs as follows from what the container was given
 ([security.md](security.md#what-anchord-runs-as)). Started as root with Docker's default
-capabilities, conflux makes its `conflux-ephemeral` account and runs anchord as it, with
-`CAP_NET_ADMIN` alone for a TUN and nothing in userspace. With `--cap-drop ALL` it cannot
-drop to an account, and anchord runs as the container's user with what the container
-holds; as `--user`, it runs as that user. Where `/dev/net/tun` opens only for root, as on
-some hosts, a TUN's anchord stays root. Either way it never holds more than the container
+capabilities, conflux makes its `conflux-ephemeral` account and runs anchord as it: with
+`CAP_NET_ADMIN` alone for a TUN, given `--cap-add NET_ADMIN`, and with nothing in userspace.
+With `--cap-drop ALL` it cannot drop to an account, and anchord runs as root with what the
+container holds. A proxy started with `--user` runs anchord as that user. Where `/dev/net/tun`
+opens only for root, as on some hosts, a TUN's anchord stays root. Either way it never holds more than the container
 gave it, and the run's first lines say which it is.
 
 ## How the image is made

@@ -316,8 +316,8 @@ three things against the live API, each run in a random taint of its own: the im
 `conflux version` is the one `dist/` holds; `proxy --ephemeral` comes up as `nobody` with
 every capability dropped and a read-only root, and serves its port; and `up --ephemeral` comes
 up with `CAP_NET_ADMIN` and `/dev/net/tun` alone and its interface exists in the container.
-Each is then stopped as Docker stops a container, and must exit 0 saying nothing of it
-remains. `CONTAINER_ARGS` is added to every `docker run`, for a host that needs something of
+Each is then stopped as Docker stops a container, and must exit 0, with anchord saying it shut
+down, the run saying nothing of it remains, and no warning from conflux anywhere in its log. `CONTAINER_ARGS` is added to every `docker run`, for a host that needs something of
 its own there, such as a TLS-inspecting proxy's CA.
 
 ## What CI runs, and on what
@@ -383,7 +383,7 @@ One long-lived branch, `main`, and every change reaches it the same way:
    `main` (`gh pr create --base main`). CI runs in full on it, against anchor's
    `latest`.
 2. A dev build of the branch is made when one is asked for, at any point once CI has passed on
-   its head: `gh workflow run release.yml -f branch=<name>`. A branch with no pull request has
+   its head: `gh workflow run release.yml --ref main -f branch=<name>`. A branch with no pull request has
    its CI run by hand, `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, which tests
    it against anchor's `dev-latest`, as its dev build embeds it. It is published as the
    pre-release `dev-latest`, which the next dev build replaces, and which only a request by name

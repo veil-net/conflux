@@ -41,8 +41,9 @@ on:
 permissions:
   contents: read
 
-# One image of a channel at a time, and none cancelled: a cancelled run could stop between
-# pushing and tagging. A hand-run and a release's call queue for the same tag.
+# One image of a channel at a time, and a running one never cancelled, so none stops between
+# pushing and tagging. GitHub keeps one waiting run per group: a third that arrives cancels the
+# one waiting, which is then made again by a hand-run (.claude/project/release.md).
 concurrency:
   group: image-${{ inputs.release }}
   cancel-in-progress: false
@@ -79,9 +80,10 @@ jobs:
           ref: ${{ inputs.sha || github.sha }}
 
       # Both Linux builds and the sums, held to the sums and then to the attestation release.yml
-      # made of each, by that workflow in this repository: what is put in the image is what was
-      # published, and was built where it says. Then what the build says it is: its version and
-      # commit, a dev build or not, which decide and check the tags.
+      # made of each, by that workflow in this repository, run on main, which every build is
+      # asked from: what is put in the image is what was published, and was built where it says.
+      # Then what the build says it is, run without the job's token: its version and commit, a
+      # dev build or not, which decide and check the tags.
       - name: the release's Linux builds, verified
         id: release
         env:
@@ -97,11 +99,12 @@ jobs:
           sha256sum -c linux.sums
           for f in conflux-linux-amd64 conflux-linux-arm64; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref refs/heads/main
           done
           rm SHA256SUMS linux.sums
           chmod 0755 conflux-linux-*
-          ./conflux-linux-amd64 version | tee version.txt
+          env -u GH_TOKEN ./conflux-linux-amd64 version | tee version.txt
           read -r _ version commit _ < version.txt
           commit=${commit#(}
           commit=${commit%)}
@@ -125,15 +128,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # arm64 is built under emulation: its layer runs apt-get, which has to run as arm64. The
-      # emulator and BuildKit are pinned by digest.
+      # emulator (binfmt e29e7d7, qemu v10.2.3) and BuildKit (v0.35.1) are pinned by digest.
       - name: the arm64 emulator and a builder
         run: |
           set -euo pipefail
           docker run --privileged --rm \
-            tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
+            tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
             --install arm64
           docker buildx create --use --driver docker-container \
-            --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       # The job's own token, by stdin, never as an argument.
       - name: sign in to the registry

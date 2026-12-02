@@ -9,7 +9,7 @@ the why.
 | Published at | the pre-release `dev-latest` | `VERSION`'s tag and `latest` |
 | Embeds anchor's | `dev-latest` | `latest` |
 | Image (`ghcr.io/veil-net/conflux`, by `image.yml`) | `dev-latest` | `VERSION`'s and `latest` |
-| Asked for by | `gh workflow run release.yml -f branch=<name>`, when the owner asks | `gh workflow run release.yml --ref main -f release=true`, on the owner's word |
+| Asked for by | `gh workflow run release.yml --ref main -f branch=<name>`, when the owner asks | `gh workflow run release.yml --ref main -f release=true`, on the owner's word |
 
 ## Before asking
 
@@ -32,6 +32,7 @@ the why.
 | both or neither of `release` and `branch` | ask for one |
 | `release=true` on a ref other than `main` | run it with `--ref main` |
 | no successful `ci.yml` run on `main`'s tip | run CI on it (above), wait for green, ask again |
+| a dev build asked on a ref other than `main` | run it with `--ref main` |
 | the branch is `main`, or does not exist | name another branch |
 | the branch is behind `main` | merge `main` into it, let CI pass, ask again |
 | no successful `ci.yml` run on the head | run CI on it (above), wait for green, ask again |
@@ -42,7 +43,8 @@ the why.
 release it just published: the release's own Linux builds, held to `SHA256SUMS` and their
 attestation, nothing compiled. A failure there leaves the release published; to make the image
 of a release already out without building it again, `gh workflow run image.yml --ref main -f
-release=latest` (or `dev-latest`), on the owner's word as any build is. The package's
+release=latest` (or `dev-latest`), on the owner's word as any build is. A run of `image.yml` that waits
+behind another is cancelled by a third; run it again the same way. The package's
 visibility is the owner's, set once in its settings on GitHub.
 
 ## Watch and check

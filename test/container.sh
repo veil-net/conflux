@@ -46,12 +46,18 @@ up() {
 }
 
 # stopped stops a run as Docker stops a container, with SIGTERM, and holds it to a clean end:
-# exit 0, and its last word that nothing of it remains.
+# exit 0, anchord saying it shut down, its last word that nothing of it remains, and no
+# warning anywhere in the run: conflux reports a root it could not remove as a warning, a
+# `conflux: ` line, and still says it stopped.
 stopped() {
-  local name=$1 code
+  local name=$1 code all
   docker stop --time 30 "$name" >/dev/null
   code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
-  if [ "$code" != 0 ] || ! logs "$name" | grep -q '^Stopped. Nothing of the run remains'; then
+  all=$(docker logs "$name" 2>&1)
+  if [ "$code" != 0 ] ||
+    ! grep -q 'msg="shutting down"' <<< "$all" ||
+    ! grep -q '^Stopped. Nothing of the run remains' <<< "$all" ||
+    grep -q '^conflux: ' <<< "$all"; then
     echo "$name: stopping it ended with $code, not cleanly" >&2
     logs "$name" >&2
     return 1
@@ -59,7 +65,8 @@ stopped() {
 }
 
 say "the image carries the build"
-want=$("$DIST/conflux-linux-amd64" version | sed -n 1p)
+arch=$(docker version --format '{{.Server.Arch}}')
+want=$("$DIST/conflux-linux-$arch" version | sed -n 1p)
 got=$(docker run --rm "${EXTRA[@]}" "$IMAGE" version | sed -n 1p)
 echo "  $got"
 [ "$got" = "$want" ] || { echo "the image runs $got, and $DIST holds $want" >&2; exit 1; }
@@ -82,7 +89,7 @@ up conflux-container-tun
 iface=$(logs conflux-container-tun | awk '$1 == "interface" { print $2 }')
 [ -n "$iface" ] || { echo "the TUN run named no interface" >&2; logs conflux-container-tun >&2; exit 1; }
 docker exec conflux-container-tun test -d "/sys/class/net/$iface"
-echo "  $iface is up in the container"
+echo "  $iface exists in the container"
 stopped conflux-container-tun
 
 say "the image runs as published"

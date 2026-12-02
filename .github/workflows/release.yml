@@ -115,6 +115,11 @@ jobs:
             }
 
             const no = (why) => core.setFailed(`no dev build of ${branch}: ${why}`);
+            // Asked from main, as every build is: the workflows that run, this one and image.yml,
+            // are then main's, which CI passed, and image.yml holds the binaries' attestation to it.
+            if (context.ref !== 'refs/heads/main') {
+              return no(`a dev build is asked from main, and this run is on ${context.ref}. Run it on main: gh workflow run release.yml --ref main -f branch=${branch}`);
+            }
             if (branch === 'main') {
               return no('main is released (-f release=true), not dev-built');
             }

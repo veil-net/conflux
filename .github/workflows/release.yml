@@ -26,7 +26,8 @@ name: release
 #
 # It only releases. A build is asked for only of a head CI passed, so nothing here re-verifies.
 # It fetches the pinned binaries, runs `make dist` (the size gate comes with it), attests, and
-# publishes.
+# publishes; then image.yml makes the container image, ghcr.io/veil-net/conflux, from what was
+# published.
 on:
   # One of the two inputs, never both.
   workflow_dispatch:
@@ -383,3 +384,18 @@ jobs:
           prerelease: true
           make_latest: "false"
           fail_on_unmatched_files: true
+
+  # The container image of what was just published, made from the release's own assets
+  # (image.yml): VERSION and `latest` for a release, `dev-latest` for a dev build. On a hosted
+  # runner, and after the release, so a failure here leaves the release as it was published.
+  image:
+    needs: [asked, build]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+    with:
+      release: ${{ needs.asked.outputs.channel == 'release' && 'latest' || 'dev-latest' }}
+      sha: ${{ needs.asked.outputs.sha }}

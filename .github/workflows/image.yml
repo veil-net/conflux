@@ -1,0 +1,205 @@
+name: image
+
+# The container image, ghcr.io/veil-net/conflux, made from a release's own assets. Nothing here
+# compiles: the image holds the conflux release.yml built, attested and published, downloaded
+# from the release and held to its SHA256SUMS and its build-provenance attestation first, so it
+# carries the anchor pair that build embedded and nothing else of anchor's. No anchor credential
+# is used or needed. docs/container.md is how the image is run.
+#
+# Like every build here, only when asked (CLAUDE.md, "Build only when asked"):
+#
+#   - release.yml calls it once it has published, for the channel it published: a release
+#     tags the image with VERSION and `latest`, a dev build with `dev-latest` alone, so a dev
+#     image reaches nobody who did not pull it by name, as a dev release reaches nobody who did
+#     not install it by name. The Dockerfile is the one in the commit that was built.
+#   - A hand-run on main makes the image of a release already published, without building it
+#     again: `gh workflow run image.yml --ref main -f release=latest`. The Dockerfile is
+#     main's.
+#
+# The image is pushed by digest, run on both platforms to check each carries the build asked
+# for, and only then tagged, so a tag never names an image that failed its check. Each tag
+# moves to the newest image, as each release does; the digest is what to pin.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: The release whose assets the image is made from, by its tag.
+        type: string
+        required: true
+      sha:
+        description: The commit the release was built from, which the image's conflux must name.
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      release:
+        description: The release to make the image of.
+        type: choice
+        options: [latest, dev-latest]
+        default: latest
+
+permissions:
+  contents: read
+
+# One image of a channel at a time, and none cancelled: a cancelled run could stop between
+# pushing and tagging. A hand-run and a release's call queue for the same tag.
+concurrency:
+  group: image-${{ inputs.release }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/veil-net/conflux
+  RELEASE: ${{ inputs.release }}
+  SHA: ${{ inputs.sha }}
+
+jobs:
+  image:
+    name: image of ${{ inputs.release }}
+    # A hosted runner: thrown away after the job, with Docker on it, and nothing self-hosted for
+    # a push to the registry to leave a credential on.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      # A hand-run makes an image only from main, whose Dockerfile CI has passed. A call from
+      # release.yml names the commit, which release.yml has already held to its gates.
+      - name: asked of main?
+        if: inputs.sha == '' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::an image is made from main, and this run is on $GITHUB_REF. Run it on main: gh workflow run image.yml --ref main -f release=$RELEASE" >&2
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha || github.sha }}
+
+      # Both Linux builds and the sums, held to the sums and then to the attestation release.yml
+      # made of each, by that workflow in this repository: what is put in the image is what was
+      # published, and was built where it says. Then what the build says it is: its version and
+      # commit, a dev build or not, which decide and check the tags.
+      - name: the release's Linux builds, verified
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir assets
+          cd assets
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" \
+            --pattern conflux-linux-amd64 --pattern conflux-linux-arm64 --pattern SHA256SUMS
+          grep -E '  conflux-linux-(amd64|arm64)$' SHA256SUMS > linux.sums
+          [ "$(wc -l < linux.sums)" -eq 2 ] || { echo "::error::SHA256SUMS of $RELEASE does not list both Linux builds" >&2; exit 1; }
+          sha256sum -c linux.sums
+          for f in conflux-linux-amd64 conflux-linux-arm64; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+          rm SHA256SUMS linux.sums
+          chmod 0755 conflux-linux-*
+          ./conflux-linux-amd64 version | tee version.txt
+          read -r _ version commit _ < version.txt
+          commit=${commit#(}
+          commit=${commit%)}
+          if [ -n "$SHA" ] && [ "$commit" != "$SHA" ]; then
+            echo "::error::$RELEASE holds a conflux of $commit, and $SHA was asked for" >&2
+            exit 1
+          fi
+          dev=false
+          grep -q '^dev build:' version.txt && dev=true
+          rm version.txt
+          case "$RELEASE:$dev" in
+            latest:false) tags="$version latest" ;;
+            dev-latest:true) tags="dev-latest" ;;
+            *) echo "::error::$RELEASE holds a build whose dev channel is $dev, which is not that release's" >&2; exit 1 ;;
+          esac
+          echo "Image of $version ($commit), to be tagged: $tags"
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "tags=$tags"
+          } >> "$GITHUB_OUTPUT"
+
+      # arm64 is built under emulation: its layer runs apt-get, which has to run as arm64. The
+      # emulator and BuildKit are pinned by digest.
+      - name: the arm64 emulator and a builder
+        run: |
+          set -euo pipefail
+          docker run --privileged --rm \
+            tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
+            --install arm64
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+      # The job's own token, by stdin, never as an argument.
+      - name: sign in to the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # Pushed by digest alone: nothing is tagged until the image has passed the check below.
+      - name: build and push, by digest
+        id: push
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --file container/Dockerfile \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$COMMIT" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file metadata.json \
+            assets
+          digest=$(jq -r '."containerimage.digest"' metadata.json)
+          case "$digest" in sha256:*) ;; *) echo "::error::the build named no digest" >&2; exit 1 ;; esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "pushed $IMAGE@$digest"
+
+      # Each platform's image runs the conflux of the commit asked for, built for that platform.
+      - name: each platform carries the build
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            line=$(docker run --rm --pull always --platform "$platform" "$IMAGE@$DIGEST" version | sed -n 1p)
+            echo "$platform: $line"
+            case "$line" in
+              *"($COMMIT) $platform") ;;
+              *) echo "::error::the $platform image runs $line, not $COMMIT for $platform" >&2; exit 1 ;;
+            esac
+          done
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: tag it
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.release.outputs.tags }}
+        run: |
+          set -euo pipefail
+          args=()
+          for tag in $TAGS; do args+=(--tag "$IMAGE:$tag"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          for tag in $TAGS; do echo "$IMAGE:$tag -> $DIGEST"; done
+          {
+            echo "### $IMAGE"
+            echo
+            for tag in $TAGS; do echo "- \`$IMAGE:$tag\`"; done
+            echo "- \`$IMAGE@$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: sign out
+        if: always()
+        run: docker logout ghcr.io

@@ -44,6 +44,9 @@ release's `SHA256SUMS`, and installs it as `/usr/local/bin/conflux`, or on Windo
 nothing: that is the next step, and yours to run. To pin a version or download by hand,
 see [install.md](docs/install.md), which also has the platform-specific notes.
 
+In a container, `ghcr.io/veil-net/conflux` runs the same release as an ephemeral anchor,
+which keeps nothing and is gone when the container stops: see [container.md](docs/container.md).
+
 The boot service runs a copy conflux places in its own directory (`/var/lib/.conflux/conflux` on Linux), which only root can
 change, and `up`, `proxy`, `install`, `start` and `update` keep that copy current. To
 build from source instead, see [build.md](docs/build.md)
@@ -362,6 +365,7 @@ it. See [config.md](docs/config.md) and
 | [observe.md](docs/observe.md) | The observer: what it records, where its records go, what `anchord` is given to capture on each platform. |
 | [cert.md](docs/cert.md) | `conflux cert`: ML-DSA keys, requests, certificates and revocation lists, made and checked in FIPS 140-3 mode; probing and serving TLS; and how they meet OpenSSL's. |
 | [ephemeral.md](docs/ephemeral.md) | An anchor in the foreground from a credential held in memory alone: nothing written, nothing registered, nothing left when it stops. |
+| [container.md](docs/container.md) | The image, `ghcr.io/veil-net/conflux`: what is in it, its tags, and what each ephemeral run needs from the container. |
 | [uplink.md](docs/uplink.md) | Running over a link instead of a host IP network: the device forms, the line speeds, the limits. |
 | [commands.md](docs/commands.md) | Every command, every flag, what reaches anchorctl, and the exit codes. |
 | [config.md](docs/config.md) | The configuration file, the manifest, file modes, and the layout on each OS. |

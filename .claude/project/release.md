@@ -8,6 +8,7 @@ the why.
 | Of | the head of any branch but `main`, with or without a pull request | `main`'s tip |
 | Published at | the pre-release `dev-latest` | `VERSION`'s tag and `latest` |
 | Embeds anchor's | `dev-latest` | `latest` |
+| Image (`ghcr.io/veil-net/conflux`, by `image.yml`) | `dev-latest` | `VERSION`'s and `latest` |
 | Asked for by | `gh workflow run release.yml -f branch=<name>`, when the owner asks | `gh workflow run release.yml --ref main -f release=true`, on the owner's word |
 
 ## Before asking
@@ -35,10 +36,21 @@ the why.
 | the branch is behind `main` | merge `main` into it, let CI pass, ask again |
 | no successful `ci.yml` run on the head | run CI on it (above), wait for green, ask again |
 
+## The container image
+
+`release.yml`'s last job calls `image.yml`, which makes `ghcr.io/veil-net/conflux` from the
+release it just published: the release's own Linux builds, held to `SHA256SUMS` and their
+attestation, nothing compiled. A failure there leaves the release published; to make the image
+of a release already out without building it again, `gh workflow run image.yml --ref main -f
+release=latest` (or `dev-latest`), on the owner's word as any build is. The package's
+visibility is the owner's, set once in its settings on GitHub.
+
 ## Watch and check
 
 `gh api -X GET repos/veil-net/conflux/actions/workflows/release.yml/runs -f per_page=3`, then the
 run's jobs to their end. Then: the release at the tag (`dev-latest`, or `VERSION`'s and `latest`)
 targets the commit asked for and has every `conflux-*` asset and `SHA256SUMS`;
-`./conflux-linux-amd64 version` from it names that commit, and `channel: dev` for a dev build;
-`latest` is the repository's Latest release.
+`./conflux-linux-amd64 version` from it names that commit, with a `dev build:` line for a dev build;
+`latest` is the repository's Latest release; the `image` job is green and the image's tags
+(`VERSION`'s and `latest`, or `dev-latest`) name the digest its summary gives, whose `conflux
+version` names that commit.

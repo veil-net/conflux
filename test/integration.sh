@@ -321,6 +321,28 @@ if [ "$(connections cfx-c)" -eq 0 ] || [ "$(connections cfx-e)" -eq 0 ]; then
 fi
 echo "C holds $(connections cfx-c) connection(s), E $(connections cfx-e), after ${SECONDS}s"
 
+# reset leaves C as the install script left it: no unit, no root, no account, and conflux where
+# the installer put it, which still runs and finds nothing configured; a second reset, with
+# nothing left, asks nothing and succeeds. It says the deleted credential stays valid at its
+# issuer, by C's AnchorID.
+say "reset leaves C as just installed: the identity gone, conflux kept"
+C_ID=$(anchor_id cfx-c)
+reset_out=$(docker exec cfx-c conflux reset --yes)
+printf '%s\n' "$reset_out"
+case $reset_out in
+  *"$C_ID"*"still valid"*) ;;
+  *) echo "reset did not say C's credential stays valid at its issuer" >&2; exit 1 ;;
+esac
+docker exec cfx-c sh -c 'test ! -e /etc/systemd/system/conflux.service && test ! -e /var/lib/.conflux' \
+  || { echo "reset left the unit or /var/lib/.conflux" >&2; exit 1; }
+if docker exec cfx-c id conflux >/dev/null 2>&1; then
+  echo "reset left the conflux account" >&2
+  exit 1
+fi
+docker exec cfx-c test -x /usr/local/bin/conflux || { echo "reset removed conflux" >&2; exit 1; }
+docker exec cfx-c conflux version >/dev/null || { echo "the conflux reset kept does not run" >&2; exit 1; }
+docker exec cfx-c conflux reset || { echo "a second reset, with nothing left, failed" >&2; exit 1; }
+
 say "reboot A: it must come back by itself, same identity"
 docker restart cfx-a >/dev/null
 wait_active cfx-a

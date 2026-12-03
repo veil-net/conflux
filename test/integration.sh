@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Four conflux nodes, one taint, reaching each other over the overlay.
+# Five conflux nodes, one taint, reaching each other over the overlay.
 #
-# This enrols five times against the live API, and renews once. That is deliberate
+# This enrols six times against the live API, and renews once. That is deliberate
 # and cheap: the routes are anonymous, store nothing, and the taint below is random --
 # every credential is issued in it, so the nodes sit in a compartment of their own and
 # can exchange data with nobody else in the realm.
@@ -21,11 +21,13 @@ API=${VEILNET_API:-https://api.veilnet.com.au}
 
 say() { printf '\n== %s\n' "$*"; }
 
+# boot NAME [notun]: a node, given /dev/net/tun unless notun says it is to have none.
 boot() {
-  local name=$1
+  local name=$1 tun=(--device /dev/net/tun)
+  [ "${2:-}" = notun ] && tun=()
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" --privileged --cgroupns=host \
-    -v /sys/fs/cgroup:/sys/fs/cgroup:rw --device /dev/net/tun "$IMAGE" >/dev/null
+    -v /sys/fs/cgroup:/sys/fs/cgroup:rw "${tun[@]}" "$IMAGE" >/dev/null
   for _ in $(seq 40); do
     [ "$(docker exec "$name" systemctl is-system-running 2>/dev/null)" = running ] && return 0
     sleep 1
@@ -93,10 +95,10 @@ NOWHERE=192.0.2.1:4700
 # next run to collide with. `docker rm -f` shrugs at a name that is not there, so this
 # is a no-op on a clean machine.
 before=$(docker ps -aq | wc -l)
-docker rm -f cfx-a cfx-b cfx-c cfx-d >/dev/null 2>&1 || true
+docker rm -f cfx-a cfx-b cfx-c cfx-d cfx-e >/dev/null 2>&1 || true
 echo "containers on this machine: $before before this run"
 
-trap 'docker rm -f cfx-a cfx-b cfx-c cfx-d >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -f cfx-a cfx-b cfx-c cfx-d cfx-e >/dev/null 2>&1 || true' EXIT
 
 say "taint for this run: $TAINT, enrolling at $API"
 
@@ -277,6 +279,47 @@ fi
 [ "$(lan_found cfx-c)" -eq 0 ] \
   || { echo "C probed the link despite --lan-discovery no: the flag did not reach anchor" >&2; exit 1; }
 echo "C has probed the link 0 times: --lan-discovery no reached anchor"
+
+# E seeds: an anchor serving nothing, on a node with no /dev/net/tun, given a bootstrap entry
+# that cannot answer and no LAN discovery, so the only connection it can hold is one a machine
+# bootstrapping from it opens. C is then pointed at E alone -- --peers overrides the manifest's
+# list, and its discovery is still off -- so a connection on both sides is C bootstrapping from
+# the seed, by the entry the seed printed.
+say "node E seeds, with no TUN device, and C bootstraps from it alone"
+boot cfx-e notun
+seed_out=$(docker exec cfx-e conflux seed --api "$API" --taint "$TAINT" --port 4711 \
+  --peers "$NOWHERE" --lan-discovery no)
+printf '%s\n' "$seed_out"
+E_ID=$(anchor_id cfx-e)
+[ -n "$E_ID" ] || { echo "node E recorded no AnchorID" >&2; exit 1; }
+case $seed_out in
+  *"--peers $E_ID@HOST:4711"*) ;;
+  *) echo "the seed did not print its --peers entry" >&2; exit 1 ;;
+esac
+docker exec cfx-e conflux status | grep -q "seed — userspace" \
+  || { echo "E's status does not say it is a seed" >&2; exit 1; }
+# Userspace, as proxy's: its own account, with no_new_privs. What capability it holds, if
+# any, is the host's buffer sizes' (test/service.sh holds that), never an interface's.
+e_creds=$(anchord_creds cfx-e)
+printf '  anchord: %s\n' "$e_creds"
+case $e_creds in
+  "uid=$(docker exec cfx-e id -u conflux) caps="*" nnp=1") ;;
+  *) echo "the seed's anchord runs with $e_creds" >&2; exit 1 ;;
+esac
+E_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' cfx-e)
+docker exec cfx-c conflux up --peers "$E_ID@$E_IP:4711"
+SECONDS=0
+while [ "$SECONDS" -lt 60 ]; do
+  [ "$(connections cfx-c)" -gt 0 ] && [ "$(connections cfx-e)" -gt 0 ] && break
+  sleep 1
+done
+if [ "$(connections cfx-c)" -eq 0 ] || [ "$(connections cfx-e)" -eq 0 ]; then
+  echo "C did not bootstrap from the seed: C holds $(connections cfx-c), E $(connections cfx-e)" >&2
+  docker exec cfx-e conflux status >&2 || true
+  docker exec cfx-e journalctl -u conflux --no-pager -n 60 >&2 || true
+  exit 1
+fi
+echo "C holds $(connections cfx-c) connection(s), E $(connections cfx-e), after ${SECONDS}s"
 
 say "reboot A: it must come back by itself, same identity"
 docker restart cfx-a >/dev/null

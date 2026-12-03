@@ -241,9 +241,9 @@ func bringUp(
 // program's own resources is the shape of a DLL hijack. It lives in the content-addressed set
 // directory: an upgraded conflux extracts a new set with no wintun.dll in it, and a boot, or a
 // rebuild, must not need somebody to run `up`. The one decision of when it is fetched: the cli's
-// bring, the tail of `up`, `proxy` and `observe`, asks it before it installs the service, an
-// ephemeral run before its anchor's start, and the supervisor, at a start and at every rebuild,
-// hands bringUp what it came to, for the anchor's start.
+// bring, the tail of `up`, `proxy`, `seed` and `observe`, asks it before it installs the
+// service, an ephemeral run before its anchor's start, and the supervisor, at a start and at
+// every rebuild, hands bringUp what it came to, for the anchor's start.
 //
 // The supervisor's is before bringUp takes conflux.lock, never under it: a first download
 // takes up to wintun's 90-second timeout, which `conflux renew` and up's save of the
@@ -296,11 +296,11 @@ func credential(
 				d.StateFile(), st.AnchorID, d.ConfigFile())}
 		}
 
-		// Never the shared compartment. `up` and `proxy` mint a taint for a machine with
-		// none, so this is a conflux.json somebody emptied; no retry changes it.
+		// Never the shared compartment. `up`, `proxy`, `seed` and `observe` mint a taint for a
+		// machine with none, so this is a conflux.json somebody emptied; no retry changes it.
 		if len(cfg.Taints) == 0 {
 			return nil, nil, nil, &permanentError{path: d.ConfigFile(), err: fmt.Errorf(
-				"%w; run conflux up or conflux proxy, which mint one", enrol.ErrNoTaints)}
+				"%w; run conflux up, proxy, seed or observe, which mint one", enrol.ErrNoTaints)}
 		}
 
 		r.Step("enrolling")

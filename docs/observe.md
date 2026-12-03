@@ -68,8 +68,9 @@ does what Wireshark's ChmodBPF does before it starts `anchord`: it opens each de
 kernel's limit, so that each exists, and gives the account's own group read access — read and
 nothing more, so the account can see what the host carries and send nothing. Devices another
 group can read already, such as ChmodBPF's `access_bpf`, are left as they are and the account is
-given that group instead; devices every account can read are left as they are too. A start that does not observe as the account, and `conflux
-uninstall`, give the devices back to root alone.
+given that group instead; devices every account can read are left as they are too. A start
+that does not observe as the account, `conflux reset` and `conflux uninstall` give the devices
+back to root alone.
 
 On **Linux** `CAP_NET_RAW` reaches `anchord` as an ambient capability; a kernel without an
 ambient set, or a container that will not give the capability, runs it as root or refuses it,
@@ -78,10 +79,10 @@ lists, which any user may read; the process holding a socket another user owns m
 
 ## Beside an anchor
 
-`--observe` on `conflux up` or `conflux proxy` runs the observer beside the anchor, in the same
-daemon, and its capture is added to what `anchord` is given for the anchor: `CAP_NET_RAW` beside
-`CAP_NET_ADMIN` on Linux, `/dev/bpf*` beside nothing in userspace on macOS. It then records from
-two sources, which each record and inventory entry names:
+`--observe` on `conflux up`, `conflux proxy` or `conflux seed` runs the observer beside the
+anchor, in the same daemon, and its capture is added to what `anchord` is given for the anchor:
+`CAP_NET_RAW` beside `CAP_NET_ADMIN` on Linux, `/dev/bpf*` beside nothing in userspace on macOS.
+It then records from two sources, which each record and inventory entry names:
 
 - **interfaces**, what the host's interfaces carry, as `conflux observe` records alone — the
   anchor's own connections to its peers among them, and in TUN mode less the anchor's interface,
@@ -122,18 +123,18 @@ start is tried again. See [service.md](service.md).
 ## Switching
 
 `conflux observe` on a machine that runs an anchor stops it: the machine leaves its realm until
-the next `conflux up` or `conflux proxy`, which come back with the identity and every setting it
-had — address, taints, subnets, exits, uplink — since none of them is cleared. The proxy specs
+the next `conflux up`, `conflux proxy` or `conflux seed`, which come back with the identity and
+every setting it had — address, taints, subnets, exits, uplink — since none of them is cleared. The proxy specs
 are, as `up` clears them. Because the switch takes a machine out of its realm, and because
 anchorctl's bare `observe` only reports, it asks first at a terminal, and off one is refused
 without `--yes`.
 
-From observing, `conflux up` or `conflux proxy` starts an anchor beside the observer, which stays
-on: `--no-observe` turns it off.
+From observing, `conflux up`, `conflux proxy` or `conflux seed` starts an anchor beside the
+observer, which stays on: `--no-observe` turns it off.
 
 ## Options
 
-| `conflux observe` | `up` and `proxy` | Means |
+| `conflux observe` | `up`, `proxy` and `seed` | Means |
 |---|---|---|
 | | `--observe` | observe beside the anchor |
 | `--loopback` | `--observe-loopback` | observe the loopback interfaces too; Windows' capture never sees them |

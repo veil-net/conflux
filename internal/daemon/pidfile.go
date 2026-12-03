@@ -83,9 +83,10 @@ func ReapOrphan(d paths.Dirs) (int, error) {
 	return pid, nil
 }
 
-// Reap is ReapOrphan for `conflux uninstall`, once the boot service is removed: it waits
-// for the service's own supervisor to let go of the root, then stops whatever anchord is
-// still recorded, so nothing is left running out of a directory about to be deleted.
+// Reap is ReapOrphan for `conflux reset` and `conflux uninstall`, once the boot service is
+// removed: it waits for the service's own supervisor to let go of the root, then stops
+// whatever anchord is still recorded, so nothing is left running out of a directory about to
+// be deleted.
 func Reap(d paths.Dirs, wait time.Duration) {
 	if _, err := os.Stat(d.DaemonPIDFile()); err != nil {
 		return

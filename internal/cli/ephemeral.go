@@ -16,8 +16,8 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// An ephemeral run of up or proxy: one anchor, in the foreground, from a credential held in
-// memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
+// An ephemeral run of up, proxy or seed: one anchor, in the foreground, from a credential held
+// in memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
 
 const (
 	ephemeralUsage = "run in the foreground and keep nothing: the credential lives in memory, " +
@@ -26,7 +26,7 @@ const (
 		"It is never written"
 )
 
-// ephemeralFlags are the two flags up and proxy take for an ephemeral run.
+// ephemeralFlags are the two flags up, proxy and seed take for an ephemeral run.
 type ephemeralFlags struct {
 	on       *bool
 	manifest *string
@@ -85,7 +85,7 @@ func (f ephemeralFlags) prepare() (*ephemeralRun, error) {
 	return run, nil
 }
 
-// runCredential is the credential up or proxy decides the taints against: the one an
+// runCredential is the credential up, proxy or seed decides the taints against: the one an
 // ephemeral run was handed, or the one this machine holds.
 func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	if run != nil {

@@ -1,7 +1,7 @@
 # Ephemeral: an anchor that keeps nothing
 
-`--ephemeral` on `conflux up` or `conflux proxy` runs one anchor in the foreground from a
-credential held in memory and nowhere else. Nothing of the machine's is read or written:
+`--ephemeral` on `conflux up`, `conflux proxy` or `conflux seed` runs one anchor in the
+foreground from a credential held in memory and nowhere else. Nothing of the machine's is read or written:
 no `conflux.json`, no `manifest.b64`, no `state.json`, no boot service. The credential goes
 from conflux's memory to anchorctl's stdin and from there inline to anchord, which keeps
 it in memory too. When anchord stops — on Ctrl-C, on SIGTERM, because it crashed, or
@@ -35,14 +35,14 @@ disk is not trusted with a key.
 
 ## Where the credential comes from
 
-- **Enrolled in memory**, as `up` and `proxy` enrol: an anonymous alpha enrolment in the
+- **Enrolled in memory**, as `up`, `proxy` and `seed` enrol: an anonymous alpha enrolment in the
   taint given with `--taint`, or one minted for a network's first machine. The response is
   the only copy of the identity, as it always is, and this run means it to be lost with it.
 - **Handed in**, with `--manifest FILE`, or `--manifest -` to read it from stdin: an issued
   credential, a guardian's for instance, as `conflux enrol` takes one, except that it is
   never written. Its taints are the run's, its API is the one it renews against (`--api`, if
   given, must name the same host), and its IPv4 allocation is the run's unless `--ipv4` or
-  `--no-ipv4` says otherwise. The issuer's export block is not applied: its headers are
+  `--no-ipv4` says otherwise, or the run is a seed's, which has none. The issuer's export block is not applied: its headers are
   credentials, and nothing here may put them on a command line or in a file.
 
 ```console
@@ -77,15 +77,15 @@ anchor says so as it starts.
 
 ## Who runs it, and as what
 
-| Started as | `up --ephemeral` (TUN) | `proxy --ephemeral` (userspace) |
-|---|---|---|
-| root | anchord as `conflux-ephemeral`, with what an installed node's would hold: on Linux `CAP_NET_ADMIN` alone, root where `decide` keeps an installed one root; root on macOS and the BSDs | anchord as `conflux-ephemeral`, with no capability and `no_new_privs` on Linux |
-| an ordinary user | refused: a TUN needs root | anchord as that user, with nothing; no root needed at all |
-| Administrator on Windows | anchord as that Administrator | the same |
+| Started as | `up --ephemeral` (TUN) | `proxy --ephemeral` (userspace) | `seed --ephemeral` (userspace, serving nothing) |
+|---|---|---|---|
+| root | anchord as `conflux-ephemeral`, with what an installed node's would hold: on Linux `CAP_NET_ADMIN` alone, root where `decide` keeps an installed one root; root on macOS and the BSDs | anchord as `conflux-ephemeral`, with no capability and `no_new_privs` on Linux | as `proxy --ephemeral` |
+| an ordinary user | refused: a TUN needs root | anchord as that user, with nothing; no root needed at all | as `proxy --ephemeral` |
+| Administrator on Windows | anchord as that Administrator | the same | the same |
 
 `conflux-ephemeral` (`_conflux-ephemeral` on macOS and OpenBSD) is an account of its own,
 made the first time a root ephemeral run needs it and kept, as the installation's `conflux`
-is, until `conflux uninstall` removes both. It is not the installation's: the installed
+is, until `conflux reset` or `conflux uninstall` removes both. It is not the installation's: the installed
 supervisor ends every process of its own account each time it starts anchord, and an
 ephemeral anchord running as that account would go with them. On macOS an ephemeral observer
 runs as root, since the BPF devices are the installation's to grant.
@@ -149,7 +149,8 @@ says the run renews itself.
 The next run clears whatever a killed one left: its anchord, by the record of it, and every
 process of the ephemeral account; on Windows the Wintun driver a killed TUN run installed,
 through the library still in its root, while no adapter uses it; then the rest of its root. So
-does `conflux uninstall`, which removes the account that anchord runs as.
+do `conflux reset` and `conflux uninstall`, for the root of the account running them, and
+each removes the account that anchord runs as.
 
 ## What "nothing written" covers
 

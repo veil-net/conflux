@@ -33,9 +33,10 @@ $ docker run --rm ghcr.io/veil-net/conflux version
 
 ## Running it
 
-`up --ephemeral` and `proxy --ephemeral` are what the image is for. A plain `up` or `proxy`
-saves an identity and registers a boot service, which a container has neither the disk nor the
-init system for: a machine that keeps its place on the overlay installs conflux on the host.
+`up --ephemeral`, `proxy --ephemeral` and `seed --ephemeral` are what the image is for. A plain
+`up`, `proxy` or `seed` saves an identity and registers a boot service, which a container has
+neither the disk nor the init system for: a machine that keeps its place on the overlay installs
+conflux on the host.
 
 **Publish a service, with nothing granted.** Userspace mode asks the kernel for nothing, so it
 runs as an ordinary user, with every capability dropped and a read-only root, given a writable
@@ -49,6 +50,15 @@ $ docker run -d --name app my-app
 $ docker run --rm --stop-timeout 30 --network container:app --user 65534:65534 \
     --cap-drop ALL --read-only --tmpfs /tmp \
     ghcr.io/veil-net/conflux proxy --ephemeral --taint TAINT 8080=127.0.0.1:3000
+```
+
+**Seed the realm, with nothing granted.** A seed is userspace serving nothing, and runs the same
+way, on a fixed port the host publishes; it prints the `--peers ANCHORID@HOST:4700` entry the
+others name, HOST being the address they reach the host at:
+
+```console
+$ docker run --rm --stop-timeout 30 --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
+    -p 4700:4700/udp ghcr.io/veil-net/conflux seed --ephemeral --taint TAINT --port 4700
 ```
 
 **Join with an interface.** A TUN needs root, `CAP_NET_ADMIN` and the TUN device, and nothing

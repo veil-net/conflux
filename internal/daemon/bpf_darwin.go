@@ -27,10 +27,10 @@ import (
 //
 // devfs makes the devices afresh at every boot, so what is given here lasts until the next
 // one and is given again by the next start; and it is taken back, the devices root's alone
-// again, by a start that does not observe as the account and by `conflux uninstall`. Only the
-// devices whose group is the account's are touched: a host whose devices another group can
-// read already (ChmodBPF's access_bpf) is left as it is, and the account is given that group
-// instead (decide).
+// again, by a start that does not observe as the account and by `conflux reset` and `conflux
+// uninstall`. Only the devices whose group is the account's are touched: a host whose devices
+// another group can read already (ChmodBPF's access_bpf) is left as it is, and the account is
+// given that group instead (decide).
 
 // bpfDevices is how many BPF devices are made and opened up: the kernel's limit, and 256 at
 // most, as ChmodBPF does.

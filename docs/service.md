@@ -132,8 +132,8 @@ number, so it is taken for `anchord` only when the process runs the recorded exe
 or, on OpenBSD, which reports none, when something holds the socket's lock — which only a
 daemon serving it does. That is safe only with one supervisor per root, which
 `serve.lock` makes so: a second `conflux serve` beside the service is refused rather than
-left to stop the first one's daemon. `conflux uninstall` does the same once the service is
-removed, so nothing is left running out of the directory it deletes.
+left to stop the first one's daemon. `conflux reset` and `conflux uninstall` do the same once
+the service is removed, so nothing is left running out of the directory they delete.
 
 A start that fails is retried with a backoff up to thirty seconds. One that no retry
 changes stops the supervisor with exit 70 after three attempts — a configuration conflux
@@ -183,16 +183,16 @@ Two pairs that are easy to confuse, because both look like they turn something o
 registration is its subject and starting is a side effect — `start` is the verb whose
 subject is starting.
 
-Neither `up` nor `proxy` belongs in that table: they decide the configuration and then
-do both. `start` decides nothing, which is exactly what makes it the way back from
+None of `up`, `proxy`, `seed` and `observe` belongs in that table: they decide the
+configuration and then do both. `start` decides nothing, which is exactly what makes it the way back from
 `down` on a userspace machine, where `up` would change the mode and drop the proxies.
 
 ## systemd
 
 Unit at `/etc/systemd/system/conflux.service`, and `conflux install` writes it,
 `daemon-reload`s and `enable`s it — or, finding that exact unit already there and
-enabled, as every re-run of `up` and `proxy` does, leaves it be. **It does not start
-it**; that is the caller's decision, and it is what lets `conflux install` register a
+enabled, as every re-run of `up`, `proxy`, `seed` and `observe` does, leaves it be. **It does
+not start it**; that is the caller's decision, and it is what lets `conflux install` register a
 service on a machine that has no configuration yet. `ExecStart=` names the copy of conflux
 kept in `/var/lib/.conflux`, which only root can change, never the file conflux was run
 from; see [install.md](install.md).
@@ -335,14 +335,14 @@ Re-running `bootstrap` on a loaded job fails with `Bootstrap failed: 37: Operati
 already in progress`, and a `kickstart -k` on a job that was *just* bootstrapped kills the
 instance launchd had only now made. Asking which state it is in is what avoids both.
 
-**A disabled label is enabled before `bootstrap`, and `uninstall` disables nothing.**
+**A disabled label is enabled before `bootstrap`, and `reset` and `uninstall` disable nothing.**
 `launchctl(1)`: *"Once a service is disabled, it cannot be loaded in the specified domain
 until it is once again enabled. This state persists across boots of the device."* A
 disabled label makes `bootstrap` fail with `Bootstrap failed: 5: Input/output error`,
 which names nothing; a `bootstrap` that still fails is answered with the four things
 that actually cause error 5. `enable` is run only for a label `launchctl print-disabled`
 shows disabled, because an enable is itself an entry in that database, outliving the plist
-where `uninstall` cannot reach it.
+where `reset` and `uninstall` cannot reach it.
 
 `conflux down` uses `launchctl kill SIGTERM`, which stops the process and leaves the job
 loaded — stopped now, back at the next boot, which is exactly the semantics `down` needs —
@@ -387,24 +387,24 @@ start, or on a configuration no restart changes — 78 or 70 — reports a clean
 do not restart it into the same answer, and writes why to the log. A service that cannot make
 its root at all stops as exit 1 does, and writes why to the log too. The SCM is told once,
 with that exit, when the handler returns. The service accepts Stop from the moment it
-starts, so `conflux down`, a restart and `uninstall` need not wait out a bring-up that is
-slow or keeps failing.
+starts, so `conflux down`, a restart, `reset` and `uninstall` need not wait out a bring-up
+that is slow or keeps failing.
 
-`conflux down`, a restart and `uninstall` return once the service's process has exited, not
+`conflux down`, a restart, `reset` and `uninstall` return once the service's process has exited, not
 when the SCM first reports it stopped — which it does from inside the process, while
 `conflux.exe` and `anchord.exe` are still open. `down` on a service that is already
 stopped succeeds. Reading the service's state, as `conflux status` does, needs no more
 access than any account has.
 
 `install` on an existing service re-registers it with the same type it was created with;
-`up` and `proxy` do that on every run.
+`up`, `proxy`, `seed` and `observe` do that on every run.
 
 Windows also needs `wintun.dll` for TUN mode; see [windows.md](windows.md).
 
 Logs: a service has no console, so the supervisor writes what it and `anchord` say to the
 Application event log, a line an event, under its own source, `conflux`, which `install`
-registers with the system's own message file and `uninstall` removes; the events are the
-log's, which Windows keeps and trims. `Get-WinEvent -FilterHashtable @{LogName='Application';
+registers with the system's own message file and `reset` and `uninstall` remove; the events
+are the log's, which Windows keeps and trims. `Get-WinEvent -FilterHashtable @{LogName='Application';
 ProviderName='conflux'}` reads them.
 
 ## rc: FreeBSD and OpenBSD
@@ -417,8 +417,8 @@ is killed. It starts after the network and `syslogd` (`REQUIRE: NETWORKING syslo
 nothing it says before the system log is up is lost. `daemon(8)` is not told to restart it: conflux restarts `anchord` itself, and a
 supervisor that exits 78 or 70 would only repeat the answer. `conflux down` on a service
 that is not running succeeds rather than passing on `rc.subr`'s "not running?".
-`uninstall` stops it, removes the `rc.conf` line and then the script, and says a line it could not
-remove, keeping the script with it: asked again after `sysrc -x`, `sysrc -n conflux_enable` must
+`reset` and `uninstall` stop it, remove the `rc.conf` line and then the script, and say a line
+they could not remove, keeping the script with it: asked again after `sysrc -x`, `sysrc -n conflux_enable` must
 find none.
 
 **OpenBSD.** Script at `/etc/rc.d/conflux`, enabled with `rcctl enable conflux` where
@@ -431,12 +431,12 @@ which holds a process to 1,024 open files, with both limits raised to 1,048,576,
 the supervisor's limit. `login.conf(5)` reads a class in `login.conf.d` before one of that
 name in `/etc/login.conf`, and `cgetent(3)` reads a `cap_mkdb(1)` database in place of the file
 beside it, so a `conflux.db` there is removed rather than left to stand for the class. Every
-start puts the class back as conflux writes it. `uninstall` stops and disables the service
-and removes the class, and the script once the line is gone, and says a line it could not take
-out of `rc.conf.local`: after `rcctl disable`, `rcctl get conflux status` must say it is not
-enabled. `rcctl get` answers nothing for a service whose script is not there (exit 2, which is
-not taken for a no), so a line left keeps the script, for the next `uninstall` to ask again;
-with no script to ask by, `rcctl disable`'s own answer stands.
+start puts the class back as conflux writes it. `reset` and `uninstall` stop and disable the
+service and remove the class, and the script once the line is gone, and say a line they could
+not take out of `rc.conf.local`: after `rcctl disable`, `rcctl get conflux status` must say it
+is not enabled. `rcctl get` answers nothing for a service whose script is not there (exit 2,
+which is not taken for a no), so a line left keeps the script, for the next `reset` or
+`uninstall` to ask again; with no script to ask by, `rcctl disable`'s own answer stands.
 
 Both find the running service again by matching its command line, unquoted — FreeBSD's
 `rc.subr` the first word `ps` prints against `procname`, OpenBSD's `rcctl` the whole of it

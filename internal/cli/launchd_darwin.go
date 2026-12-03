@@ -16,7 +16,7 @@ import (
 func launchdExit(code int) int {
 	if (code == ExitNoConfig || code == ExitChildFailed) && os.Getenv("XPC_SERVICE_NAME") == service.Label {
 		ui.Errf("stopped, and launchd is told the exit was clean (it was %d), so it does not start this again "+
-			"into the same answer; conflux up, proxy, observe or start starts it", code)
+			"into the same answer; conflux up, proxy, seed, observe or start starts it", code)
 
 		return ExitOK
 	}

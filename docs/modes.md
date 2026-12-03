@@ -10,8 +10,8 @@ inventories the cryptography of the host's traffic under the machine's credentia
 
 This page is about what the machine gets out of the realm. What the anchor reaches
 the realm *over* is a separate question with its own page — the host's IP network by
-default, or a link named by `--uplink`, which works with either mode below. See
-[uplink.md](uplink.md).
+default, or a link named by `--uplink`, which works with `up`, `proxy` and `seed` below.
+See [uplink.md](uplink.md).
 
 ## TUN — `conflux up`
 
@@ -112,15 +112,18 @@ A bootstrap entry is a port as well as an address, so a seed needs a fixed `--po
 for every run after it: one the kernel picks moves at every restart, and nobody could name
 it. A credential that lists the port its anchor is found at (an issuer's `listenPort`) gives
 it one, which anchor binds where conflux.json names none. Over an `--uplink` it binds no
-socket and needs none. Once it is up, conflux prints the
-`--peers` entry the others name, with this machine's AnchorID; the host part is whatever
-address they reach it at.
+socket and needs none; a seed that kept a port moves onto a link with
+`--uplink DEV --no-port`. Once it is up, conflux prints the `--peers` entry the others name, with this
+machine's AnchorID; the host part is whatever address they reach it at.
 
 What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets and
 the exits stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
 A seed sets the served list to nothing, so a Subnets order an earlier anchor was given goes
-with it ([The last set wins](#the-last-set-wins)). Relaying is anchor's own choice, as for any
-anchor: `auto` relays unless it knows it is behind a symmetric NAT.
+with it ([The last set wins](#the-last-set-wins)). A member's Subnets order still reaches a
+running seed, as it does any anchor, and the seed then forwards what it names, from its own
+process, which `conflux status` says, until the next `conflux seed` sets the list to nothing
+again. Relaying is as the credential says, and where it says nothing anchor's own `auto`,
+which relays unless it knows it is behind a symmetric NAT.
 
 ## Observing — `conflux observe`
 
@@ -138,9 +141,10 @@ same identity.
 $ sudo conflux observe
 $ sudo conflux up --observe              # beside an anchor with an interface
 $ sudo conflux proxy 8080=127.0.0.1:3000 --observe
+$ sudo conflux seed --port 4700 --observe
 ```
 
-Beside an anchor, in either mode, the observer also records what the anchor carries over
+Beside an anchor, in any mode, the observer also records what the anchor carries over
 the overlay, as the anchor hands it on, so a userspace machine's traffic, which no capture
 sees, is in the inventory as an interface machine's is.
 
@@ -163,12 +167,13 @@ and never both, though that is the medium and not the mode.
 conflux checks all of this locally, before it starts anything, so the error names the
 flag you typed rather than arriving from a child process as a gRPC status.
 
-## Finding the realm, in either mode
+## Finding the realm, in any mode
 
-Neither mode changes how an anchor finds its realm, and `--lan-discovery` is available
-on both because of it. Three sources are tried together: the bootstrap list enrolment
-supplied (or `--peers`), the addresses that have worked before, and a link-scoped probe
-of the networks this host is attached to. The third is the one that setting names.
+No mode changes how an anchor finds its realm, and `--lan-discovery` is available on
+`up`, `proxy` and `seed` because of it. Three sources are tried together: the bootstrap
+list enrolment supplied (or `--peers`), the addresses that have worked before, and a
+link-scoped probe of the networks this host is attached to. The third is the one that
+setting names.
 
 It is additive and cannot be anything else. The probe is sealed under the realm's root
 public key, which a machine holds only after it has enrolled — so discovery decides who
@@ -183,11 +188,11 @@ answer — and only an explicit `--lan-discovery yes` is refused there. `auto` i
 anchor as `no` on a link, because anchor refuses a yes there and would otherwise take one
 from the manifest. A machine configured once and later moved onto a link keeps starting.
 
-## Ephemeral, in either mode
+## Ephemeral, in any mode
 
-`--ephemeral` on `up`, `proxy` or `seed` is not a mode of its own but a way to run any of them: in the
-foreground, from a credential held in memory, with nothing of the machine's read or
-written, and nothing left when anchord stops. It does not switch the machine's own
+`--ephemeral` on `up`, `proxy` or `seed` is not a mode of its own but a way to run any of
+them: in the foreground, from a credential held in memory, with nothing of the machine's
+read or written, and nothing left when anchord stops. It does not switch the machine's own
 configured mode, which it never touches. See [ephemeral.md](ephemeral.md).
 
 ## Switching
@@ -214,8 +219,8 @@ the kept IPv4, subnets and exits again.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,
-as `up` does, and keeps everything else, the identity included. Back again, `up` or `proxy`
-starts an anchor beside the observer, which stays on until `--no-observe`.
+as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy` or
+`seed` starts an anchor beside the observer, which stays on until `--no-observe`.
 
 ## Proxy specs
 
@@ -283,10 +288,10 @@ does rather than stopping the anchor.
 
 A plain re-run of `up` or `proxy`, `conflux start` and a reboot all keep the order's
 list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, and so does
-every `seed`, which sets it to nothing: conflux
-removes the order's file before it restarts the anchor, and says whose order it
-replaced. While an order's list is served, `conflux status` and the report after `up`
-or `proxy` say so:
+every `seed`, which sets it to nothing: conflux removes the order's file before it restarts
+the anchor, and says whose order it replaced. While an order's list is served,
+`conflux status` and the report after `up` or `proxy` say so (on a seed, `status`, its
+line ending `conflux seed sets it again, to nothing`):
 
 ```
   forwarding   10.9.0.0/24@lab — set by an order from anchor… at 2026-10-06T09:00:00Z, in place of conflux.json's; --subnet or --no-subnet sets it again

@@ -110,7 +110,7 @@ var hostOS = runtime.GOOS
 
 // confirmObserving makes the switch from an anchor explicit before it happens: the anchor
 // stops and this machine leaves its realm, though its identity and settings are kept for the
-// next up or proxy. Asked at a terminal; off one, only --yes says so, so a script that meant
+// next up, proxy or seed. Asked at a terminal; off one, only --yes says so, so a script that meant
 // anchorctl's report never stops an anchor.
 func confirmObserving(d paths.Dirs, cfg *config.Config, yes bool) bool {
 	if yes {
@@ -212,14 +212,14 @@ func (f *observeFlags) anchorctls(args []string) string {
 		"    conflux anchorctl observe %s", a, strings.Join(args, " "))
 }
 
-// The export flags' help, shared by observe, up and proxy.
+// The export flags' help, shared by observe, up, proxy and seed.
 const (
 	exportUsage = "send telemetry, and each record the observer makes, to the OTLP/gRPC collector at `HOST:PORT`; " +
 		"conflux.json's export block keeps its headers and TLS settings"
 	exportInsecureUsage = "reach the --export collector in plaintext rather than TLS"
 )
 
-// registerObserver adds the observer's flags to up and proxy, read through typedFlags.
+// registerObserver adds the observer's flags to up, proxy and seed, read through typedFlags.
 func registerObserver(fs *flag.FlagSet) {
 	fs.Bool("observe", false, "run the observer beside the anchor: an inventory of the cryptography of this host's traffic")
 	fs.Bool("no-observe", false, "stop observing")
@@ -229,7 +229,7 @@ func registerObserver(fs *flag.FlagSet) {
 	fs.Bool("export-insecure", false, exportInsecureUsage)
 }
 
-// chooseObserver resolves up's and proxy's observer flags against what is configured.
+// chooseObserver resolves up's, proxy's and seed's observer flags against what is configured.
 //
 // Naming the observer at all -- --observe or either of its options -- says what it is now,
 // as anchorctl's observe -start does: an option not given is off. Naming nothing keeps what

@@ -126,8 +126,8 @@ SYSTEM's and Administrators' instead.
 
 ## An ephemeral run
 
-`conflux up --ephemeral` and `conflux proxy --ephemeral` need Administrator on Windows,
-whatever the mode: every directory conflux keeps there, the ephemeral run's
+`conflux up --ephemeral`, `conflux proxy --ephemeral` and `conflux seed --ephemeral` need
+Administrator on Windows, whatever the mode: every directory conflux keeps there, the ephemeral run's
 `conflux-ephemeral` in that Administrator's `%TEMP%` included, is SYSTEM's and
 Administrators'. anchord runs
 as that Administrator, in conflux's job object, so it ends however conflux does. A TUN run

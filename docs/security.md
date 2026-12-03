@@ -159,7 +159,7 @@ What changes that, and why:
 - **`/dev/net/tun`** that only root may open keeps a TUN's `anchord` root.
 - **The observer** is given its capture and nothing more. Observing alone, the anchor's kept
   settings grant nothing: no port is bound and no uplink opened, so a `port` below 1024 or a
-  root-only uplink in `conflux.json` waits for the next `up` or `proxy`. On Linux a kernel with
+  root-only uplink in `conflux.json` waits for the next `up`, `proxy` or `seed`. On Linux a kernel with
   no ambient set keeps an observing `anchord` root, and one that cannot be given `CAP_NET_RAW`
   at all — a container that holds it back — has its observer refused, for good. On macOS the
   BPF devices are only root's until the supervisor gives the account's group read access to
@@ -202,8 +202,8 @@ Three rules hold it together:
   about, is opened to read, never created, never through a symlink, and refused when it has a
   second name: a hard link the account made to root's `serve.lock`, held while the supervisor
   serves, would otherwise answer for the socket. That lock alone is: an ephemeral run's
-  `serve.lock`, which `status` and `uninstall` ask after by its own name in a root the account
-  cannot write, is answered whatever the account linked to it. A Subnets order's
+  `serve.lock`, which `status`, `reset` and `uninstall` ask after by its own name in a root the
+  account cannot write, is answered whatever the account linked to it. A Subnets order's
   `subnets.json`, which `conflux status` prints, is read only as a regular file of one link
   and bounded size, with control characters taken out of who set it.
 

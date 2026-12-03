@@ -148,9 +148,9 @@ type fileFacts struct {
 func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 	tun := cfg.Mode == config.ModeTUN
 
-	// What the configuration runs: an anchor, in either shape, and the observer, beside one
-	// or alone. Observing alone, the anchor's settings are kept for the next up or proxy, and
-	// grant nothing now: no port is bound and no uplink opened.
+	// What the configuration runs: an anchor, in any shape, a seed's included, and the
+	// observer, beside one or alone. Observing alone, the anchor's settings are kept for the
+	// next up, proxy or seed, and grant nothing now: no port is bound and no uplink opened.
 	anchor := cfg.Anchor()
 	observe := cfg.Observer != nil
 

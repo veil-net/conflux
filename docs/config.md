@@ -78,23 +78,23 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 
 | Field | Meaning |
 |---|---|
-| `mode` | `tun`, `proxy`, `seed`, an anchor in userspace that serves nothing and needs a `port` (its credential's `listenPort`, or an `uplink`, does instead), or `observe`, which runs the observer and no anchor. Under `seed` the anchor's `ipv4`, `subnets` and exits, and under `observe` all its fields below, are kept, unused, for the next `up` or `proxy`; `proxies` is refused under either. See [modes.md](modes.md). |
+| `mode` | `tun`, `proxy`, `seed`, an anchor in userspace that serves nothing and needs a `port` (its credential's `listenPort`, or an `uplink`, does instead), or `observe`, which runs the observer and no anchor. Under `seed` the anchor's `ipv4`, `subnets` and exits are kept, unused, for the next `up` or `proxy`, and under `observe` all its fields below for the next `up`, `proxy` or `seed`; `proxies` is refused under either. See [modes.md](modes.md). |
 | `observer` | `{}`, with `loopback` and `hideNames` each `true` where asked for: the daemon's observer runs, beside an anchor or, with `mode` `observe`, alone. Absent is off. Refused on FreeBSD and OpenBSD, which have no capture. Its records go out with the export's `flows`. See [observe.md](observe.md). |
-| `taints` | the compartments this machine's credential grants. Before enrolment they are the request: the one `--taint` named or `up` or `proxy` minted, which the enrolment asks for exactly. After it they mirror the grant, and every start checks them against the manifest, refusing for good when the two disagree: a credential's taints never change. One emptied by hand asks for nothing, so the start takes the grant and writes it back here. Empty only for an issued credential that grants none, which is its issuer realm's default compartment. Never written from the running anchor, which a member's Taints order may have moved. See [credentials.md](credentials.md#taints-are-the-credentials). |
+| `taints` | the compartments this machine's credential grants. Before enrolment they are the request: the one `--taint` named or `up`, `proxy`, `seed` or `observe` minted, which the enrolment asks for exactly. After it they mirror the grant, and every start checks them against the manifest, refusing for good when the two disagree: a credential's taints never change. One emptied by hand asks for nothing, so the start takes the grant and writes it back here. Empty only for an issued credential that grants none, which is its issuer realm's default compartment. Never written from the running anchor, which a member's Taints order may have moved. See [credentials.md](credentials.md#taints-are-the-credentials). |
 | `ipv4` | this machine's IPv4, an address or `address/length`. Either mode. `""` records that the operator declined one, and absent that nobody has been asked yet — the difference is what keeps the question to once. |
 | `subnets` | interface names, private prefixes, or `*` for every private network on every interface, each optionally bound to some of this machine's taints as `SPEC@a+b`; at most 64 entries. Either mode: with an interface the host forwards, in userspace the anchor does from its own process. The list the anchor starts with: a member's Subnets order replaces it, kept by anchor in `anchor/subnets.json` under the root, until an `up` or `proxy` with `--subnet` or `--no-subnet`, or a `seed`, sets it again. See [modes.md](modes.md#the-last-set-wins). |
 | `proxies` | `PORT[/NETWORK]=BACKEND` specs. `proxy` only. |
-| `uplink` | a device, with an optional line speed. Absent means the host's IP network, which is the usual case. Either mode. See [uplink.md](uplink.md). |
-| `peers` | bootstrap entries, `host:port` or `anchorxxx@host:port`. **Absent is the usual case and not a missing setting:** anchorctl takes the list from the manifest, which a renewal refreshes, for exactly the fields no flag named, so an empty `peers` is what keeps the issuer's own nodes in play. Present, it overrides them. |
+| `uplink` | a device, with an optional line speed. Absent means the host's IP network, which is the usual case. Any mode but `observe`. See [uplink.md](uplink.md). |
+| `peers` | bootstrap entries, `HOST:PORT`, or `ANCHORID@HOST:PORT` to name the anchor expected there, as a seed prints it. **Absent is the usual case and not a missing setting:** anchorctl takes the list from the manifest, which a renewal refreshes, for exactly the fields no flag named, so an empty `peers` is what keeps the issuer's own nodes in play. Present, it overrides them. |
 | `port` | the UDP port to bind on every interface. Absent means the kernel picks one, which is the usual case, except for a `seed`, which needs one that outlives a restart: `conflux seed` refuses to start one with none here, no `listenPort` in its credential and no `uplink`. A port and not an address: an anchor listens everywhere, and the host's addresses change under it. Refused beside `uplink`, which binds no socket. |
-| `lowLatency` | carry layer-2 frames on QUIC datagrams instead of streams. Absent is false. Either mode. |
-| `lanDiscovery` | probe the host's own networks for anchors of this realm tree. Either mode. The one field here where **absent is not false**: it is `auto`, and it passes no flag at all, which is what leaves enrolment's own `lanDiscovery` in play. `false` and absent are different documents and `--lan-discovery no` writes the first of them. |
+| `lowLatency` | carry layer-2 frames on QUIC datagrams instead of streams. Absent is false. Any mode but `observe`. |
+| `lanDiscovery` | probe the host's own networks for anchors of this realm tree. Any mode but `observe`. The one field here where **absent is not false**: it is `auto`, and it passes no flag at all, which is what leaves enrolment's own `lanDiscovery` in play. `false` and absent are different documents and `--lan-discovery no` writes the first of them. |
 | `serveExit`, `useExit` | route the public internet out of and into the overlay. Absent is false. Either mode, as `subnets`; anchor refuses the two together. |
 | `tunName` | the interface name `--interface` asked for. `tun` only. Absent is the usual case: the anchor then names the interface after itself, `anchor` and the start of its AnchorID, on Linux and Windows, and macOS and the BSDs number their own. `conflux status` names the one it holds. |
 | `apiBaseUrl` | where enrolment and renewal are asked, as `--api` gave it: an absolute `https` URL. Absent means the default, `https://api.veilnet.com.au`. One that is not absolute, has no host name (a port alone is none), or is not `https` is refused at every start, and by `conflux enrol` before it installs one. |
 
-This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed` and `observe` rewrites
-it, so it is always the current desired state.
+This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed` and `observe`
+rewrites it, so it is always the current desired state.
 
 Editing it by hand is supported; `conflux start` restarts from whatever it says, and
 anything anchor would refuse on the file's face is refused by conflux first, naming the
@@ -170,7 +170,7 @@ Three things can configure export and they disagree by design:
 
 | | Lasts |
 |---|---|
-| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy` or `observe` writes, keeping the rest of it | until you change it |
+| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy`, `seed` or `observe` writes, keeping the rest of it | until you change it |
 | `conflux anchorctl export -endpoint …` | until the next restart or SIGHUP |
 | a SIGHUP | re-reads the file, discarding the call above |
 
@@ -246,8 +246,8 @@ right; `conflux status` reports what it can without it. A new identity — an en
 described the old one. The manifest, recoverable from nowhere, is a file of its own.
 
 It is separate from `conflux.json` for a second reason: the renewal timer rewrites
-`notAfter` at every renewal from the supervisor while `up` or `proxy` may be rewriting
-`conflux.json` from a terminal, and one file would make that a lost update.
+`notAfter` at every renewal from the supervisor while `up`, `proxy`, `seed` or `observe` may be
+rewriting `conflux.json` from a terminal, and one file would make that a lost update.
 
 ## `anchord.json` — rendered, not edited
 

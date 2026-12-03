@@ -522,9 +522,10 @@ func chooseUplink(cfg *config.Config, flagValue string, none bool) error {
 // way to keep the issuer's own list -- and to let the API move a bootstrap node
 // without every machine needing an edit -- is to pass no -peers at all.
 //
-// So --peers is an override for a realm the manifest does not describe, which in
-// practice means a test node. It persists, like every other setting here, because a
-// machine brought up against one has to come back to it after a reboot.
+// So --peers is an override for an entry the manifest does not list: a seed of the realm's
+// own, named as the ANCHORID@HOST:PORT it prints, or a test node. It persists, like every
+// other setting here, because a machine brought up against one has to come back to it after a
+// reboot.
 func choosePeers(cfg *config.Config, values []string, none bool) error {
 	switch {
 	case none && len(values) > 0:

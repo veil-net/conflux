@@ -18,8 +18,8 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// bring is the tail `up`, `proxy` and `observe` share: validate, persist, register the
-// boot service, start, and report.
+// bring is the tail `up`, `proxy`, `seed` and `observe` share: validate, persist, register
+// the boot service, start, and report.
 //
 // The order is deliberate. The configuration is written before the service is
 // registered and before anything starts, so that a machine which fails halfway

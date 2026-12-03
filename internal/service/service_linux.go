@@ -88,9 +88,9 @@ func (s systemd) Install(exe string, args ...string) error {
 		return err
 	}
 
-	// Registered exactly so already, which is every re-run of up and proxy: a read and a
-	// stat, rather than a daemon-reload and an enable that would change nothing and cost
-	// most of what the restart that follows does.
+	// Registered exactly so already, which is every re-run of up, proxy, seed and observe: a
+	// read and a stat, rather than a daemon-reload and an enable that would change nothing and
+	// cost most of what the restart that follows does.
 	if !wrote && !dropins {
 		if _, err := os.Lstat(wantsPath); err == nil {
 			return nil

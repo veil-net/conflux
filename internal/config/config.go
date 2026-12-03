@@ -2,7 +2,8 @@
 //
 // Three files, three lifetimes, deliberately not one:
 //
-//   - conflux.json  what the operator asked for. Written by up and proxy.
+//   - conflux.json  what the operator asked for. Written by up, proxy, seed, observe and
+//     enrol.
 //   - state.json    what conflux derived. Written by the supervisor.
 //   - manifest.b64  the identity. Written once, at enrolment, and never replaced
 //     except to splice in a renewed chain.
@@ -55,8 +56,8 @@ const (
 	// ModeObserve runs the daemon's observer and no anchor, and what it does is inventory
 	// the cryptography of its own traffic. The observer runs under this machine's
 	// credential, as an identity its realm admits -- enrolled and renewed as an anchor's
-	// is -- and the anchor's settings stay as they were, unused, for the next up or proxy
-	// to come back to with the same identity.
+	// is -- and the anchor's settings stay as they were, unused, for the next up, proxy or
+	// seed to come back to with the same identity.
 	ModeObserve Mode = "observe"
 )
 
@@ -162,7 +163,9 @@ type Config struct {
 	// and dials its destination from a socket of its own.
 	//
 	// The list it starts with. A member's Subnets order replaces it until the next
-	// `up` or `proxy` that sets one: the last set is what is served.
+	// `up` or `proxy` that sets one, or the next `seed`, which sets it to nothing: the last
+	// set is what is served. A seed serves none of this list, which it keeps for the next
+	// `up` or `proxy`, but an order still reaches it.
 	Subnets []string `json:"subnets,omitempty"`
 
 	// Proxies are OVERLAYPORT[/NETWORK]=BACKEND specs. Userspace only -- with a
@@ -177,7 +180,7 @@ type Config struct {
 	//
 	// Orthogonal to Mode, which is the other question: the uplink is what the
 	// anchor talks to the realm over, and the mode is what this machine gets out
-	// of it. Either mode runs on either medium.
+	// of it. Every mode runs on either medium.
 	Uplink string `json:"uplink,omitempty"`
 
 	// Peers is where to start looking for the realm: "host:port", or
@@ -187,8 +190,8 @@ type Config struct {
 	// issuer's own bootstrap list, refreshed at every renewal, and anchorctl uses it
 	// for exactly the fields no flag named -- so passing nothing here is what lets the
 	// API move its bootstrap nodes without every machine needing reconfiguring. This
-	// is the override for pointing a machine at a realm the manifest does not
-	// know about, which in practice means testing.
+	// is the override for pointing a machine at an entry the manifest does not list: a
+	// seed, named as the "anchorxxx@host:port" it prints, or a test node.
 	Peers []string `json:"peers,omitempty"`
 
 	// Port is the UDP port to bind on every interface, or zero to let the kernel

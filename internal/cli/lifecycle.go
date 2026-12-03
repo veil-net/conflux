@@ -18,10 +18,11 @@ import (
 	"github.com/veil-net/conflux/internal/wintun"
 )
 
-// uninstallAccounts and uninstallInstallation are uninstall's two steps that reach past the
-// root to the machine itself -- the accounts conflux made, and the conflux the installer put
-// in place -- and variables only so that every test stands in for them (TestMain): a test run
-// on a real machine, a CI runner's included, never removes its accounts or its conflux.
+// uninstallAccounts and uninstallInstallation are the two steps that reach past the root to
+// the machine itself -- the accounts conflux made, a step of reset and uninstall, and the
+// conflux the installer put in place, uninstall's alone -- and variables only so that every
+// test stands in for them (TestMain): a test run on a real machine, a CI runner's included,
+// never removes its accounts or its conflux.
 var (
 	uninstallAccounts     = removeAccount
 	uninstallInstallation = removeInstallation
@@ -33,11 +34,11 @@ var services = service.New
 
 // runInstall registers the boot service, and nothing else.
 //
-// This is the minimal building block: `up` and `proxy` call it after writing their
-// configuration, so there is one code path for "register and run" and one for
-// "configure, persist, then register and run". Run on its own with no configuration
-// it registers the service, says plainly that there is nothing to start, and exits
-// zero -- it did what it was asked. No configuration is invented.
+// This is the minimal building block: `up`, `proxy`, `seed` and `observe` call its install,
+// through bring, after writing their configuration, so there is one code path for "register
+// and run" and one for "configure, persist, then register and run". Run on its own with no
+// configuration it registers the service, says plainly that there is nothing to start, and
+// exits zero -- it did what it was asked. No configuration is invented.
 func runInstall(ctx context.Context, args []string) int {
 	fs := verbFlags("install", "conflux install — register the boot service\n\n"+
 		"  conflux install\n\n"+
@@ -61,8 +62,8 @@ func runInstall(ctx context.Context, args []string) int {
 }
 
 // install registers the service. standalone distinguishes `conflux install` typed by
-// a person, which reports and may start, from the internal call `up` and `proxy`
-// make, which is silent and leaves starting to the caller. Either has created the
+// a person, which reports and may start, from the internal call bring makes for `up`,
+// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller. Either has created the
 // directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()
@@ -106,9 +107,9 @@ func register(mgr service.Manager, exe string) error {
 
 // startFromConfig starts the anchor this machine is already configured for.
 //
-// Shared by `install` and `start` so the two cannot drift into starting differently,
-// the same argument the daemon's one bring-up makes for `up`, `proxy` and every boot. The caller
-// has already established that a configuration exists and that the service is
+// Shared by `install` and `start` so the two cannot drift into starting differently, the
+// same argument the daemon's one bring-up makes for `up`, `proxy`, `seed` and every boot. The
+// caller has already established that a configuration exists and that the service is
 // registered; this is only the starting.
 func startFromConfig(ctx context.Context, d paths.Dirs, mgr service.Manager, cfg *config.Config, verb string) int {
 	ui.Printf("Starting from the configuration in %s.\n", d.ConfigFile())

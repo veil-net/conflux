@@ -96,9 +96,9 @@ func TestUninstallTakesAStaleEphemeralRoot(t *testing.T) {
 }
 
 // TestUninstallReachesTheMachineOnlyThroughItsSeams: the two steps of uninstall that reach past
-// the root -- the accounts conflux made and the installed conflux -- go through variables a
-// test replaces, and TestMain replaces them for every test, so no test run on a real machine,
-// a CI runner's included, can remove its accounts or its conflux.
+// the root -- the accounts conflux made, which reset removes too, and the installed conflux --
+// go through variables a test replaces, and TestMain replaces them for every test, so no test
+// run on a real machine, a CI runner's included, can remove its accounts or its conflux.
 func TestUninstallReachesTheMachineOnlyThroughItsSeams(t *testing.T) {
 	var accounts, installation bool
 

@@ -37,28 +37,17 @@ func runSeed(ctx context.Context, args []string) int {
 		"no root. When anchord stops, or on Ctrl-C, everything is gone; docs/ephemeral.md\n"+
 		"describes it.\n\n")
 
-	var (
-		taints   repeated
-		peers    repeated
-		uplink   = fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200")
-		noUplink = fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link")
-		noPeers  = fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies")
-		apiBase  = fs.String("api", "", "enrolment API base URL")
-		port     = fs.Uint("port", 0, "UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given")
-		lanDisco = fs.String("lan-discovery", "auto",
-			"find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide")
-	)
+	var taints repeated
 
-	// Read through typedFlags rather than by value; see the same block in up.go.
-	fs.Bool("no-port", false, "forget the kept port; a seed then refuses to start until it is given one")
-	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
-	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
+	m := registerMedium(fs,
+		"UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given",
+		"forget the kept port, as a move onto an --uplink, which binds none, needs; a seed whose credential "+
+			"lists no port is refused until it is given one")
 	registerObserver(fs)
 
 	eph := registerEphemeral(fs)
 
 	fs.Var(&taints, "taint", taintUsage)
-	fs.Var(&peers, "peers", "bootstrap entry as host:port; repeat for more. Enrolment supplies these, so this is an override")
 
 	if !refuseServing(fs, args) {
 		return ExitUsage
@@ -80,7 +69,7 @@ func runSeed(ctx context.Context, args []string) int {
 	)
 
 	if run != nil {
-		if cfg, err = run.fresh(*apiBase); err != nil {
+		if cfg, err = run.fresh(*m.apiBase); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -99,11 +88,11 @@ func runSeed(ctx context.Context, args []string) int {
 		}
 	}
 
-	if err := chooseTuning(cfg, typedFlags(fs), *port, *lanDisco); err != nil {
+	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {
 		return fail(err)
 	}
 
-	if err := chooseUplink(cfg, *uplink, *noUplink); err != nil {
+	if err := chooseUplink(cfg, *m.uplink, *m.noUplink); err != nil {
 		return fail(err)
 	}
 
@@ -137,12 +126,12 @@ func runSeed(ctx context.Context, args []string) int {
 	cfg.Mode = config.ModeSeed
 	cfg.Proxies = nil
 
-	if err := choosePeers(cfg, peers, *noPeers); err != nil {
+	if err := choosePeers(cfg, m.peers, *m.noPeers); err != nil {
 		return fail(err)
 	}
 
-	if *apiBase != "" {
-		cfg.APIBaseURL = *apiBase
+	if *m.apiBase != "" {
+		cfg.APIBaseURL = *m.apiBase
 	}
 
 	if err := chooseTaints(cfg, taints, held); err != nil {

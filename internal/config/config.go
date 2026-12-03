@@ -305,6 +305,21 @@ func (c *Config) Exports() bool {
 	return c.Export != nil && c.Export.Enabled && c.Export.Flows
 }
 
+// Served is c as its anchor serves it: c itself, but for a seed, which serves nothing of the
+// machine's, a copy with no IPv4, subnet or exit -- what conflux.json keeps of them is for the
+// next up or proxy. Its medium -- peers, port, uplink, tuning -- is a seed's as much as any
+// anchor's.
+func (c *Config) Served() *Config {
+	if c.Mode != ModeSeed {
+		return c
+	}
+
+	s := *c
+	s.IPv4, s.Subnets, s.ServeExit, s.UseExit = nil, nil, false, false
+
+	return &s
+}
+
 // OverlayIPv4 is the configured IPv4, or "" when there is none.
 func (c *Config) OverlayIPv4() string {
 	if c.IPv4 == nil {

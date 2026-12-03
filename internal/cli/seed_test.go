@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -191,6 +193,21 @@ func seedConfig() *config.Config {
 	}
 }
 
+// orderSubnets has a member's Subnets order in force in d's anchor directory, as anchor keeps
+// one it was sent, for any anchor with a directory, a seed's included.
+func orderSubnets(t *testing.T, d paths.Dirs, dir string) {
+	t.Helper()
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	order := `{"subnets": ["10.9.0.0/16"], "by": "anchororderer", "at": "2026-10-06T09:00:00Z"}`
+	if err := os.WriteFile(paths.SubnetsOrderFile(dir), []byte(order), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestASeedSaysWhereToFindIt: once it is up, a seed says the --peers entry the machines that
 // bootstrap from it name -- its AnchorID and its port -- and nothing of what it keeps unused for
 // up and proxy: no IPv4, subnet or exit row. On a link it has no port to name.
@@ -200,11 +217,11 @@ func TestASeedSaysWhereToFindIt(t *testing.T) {
 
 	report(d, seedConfig(), anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
 
-	if !strings.Contains(out.String(), "--peers anchorabc@") || !strings.Contains(out.String(), ":4700") {
+	if !strings.Contains(out.String(), "--peers anchorabc@HOST:4700") {
 		t.Errorf("a seed's report does not name its --peers entry:\n%s", out)
 	}
 
-	for _, row := range []string{"10.128.0.7", "10.0.0.0/24", "exit"} {
+	for _, row := range []string{"10.128.0.7", "10.0.0.0/24", "exit", "Reachable from"} {
 		if strings.Contains(out.String(), row) {
 			t.Errorf("a seed's report shows %q, which it does not serve:\n%s", row, out)
 		}
@@ -221,21 +238,65 @@ func TestASeedSaysWhereToFindIt(t *testing.T) {
 	}
 }
 
-// TestStatusSaysItIsASeed: status names the mode and the port, and, as for observe, none of
-// the settings kept unused for up and proxy.
+// TestStatusSaysItIsASeed: status names the mode and the --peers entry, with the AnchorID the
+// state records, and, as for observe, none of the settings kept unused for up and proxy.
 func TestStatusSaysItIsASeed(t *testing.T) {
 	d := seedRoot(t)
 	out, _ := captureUI(t)
 
-	reportConfig(d, seedConfig())
+	reportConfig(d, seedConfig(), &config.State{AnchorID: "anchorabc"})
 
-	if !strings.Contains(out.String(), "seed") || !strings.Contains(out.String(), "4700") {
-		t.Errorf("status does not say it is a seed on 4700:\n%s", out)
+	if !strings.Contains(out.String(), "seed") || !strings.Contains(out.String(), "--peers anchorabc@HOST:4700") {
+		t.Errorf("status does not say it is a seed found at anchorabc on 4700:\n%s", out)
 	}
 
 	for _, row := range []string{"10.128.0.7", "10.0.0.0/24", "exit"} {
 		if strings.Contains(out.String(), row) {
 			t.Errorf("status shows %q, which a seed does not serve:\n%s", row, out)
+		}
+	}
+
+	out.Reset()
+
+	// Before the anchor has started, there is no AnchorID to say, and no state.
+	reportConfig(d, seedConfig(), nil)
+
+	if !strings.Contains(out.String(), "--peers ANCHORID@HOST:4700") {
+		t.Errorf("status of a seed never started does not give the entry's form:\n%s", out)
+	}
+}
+
+// TestASeedSaysWhatAnOrderMadeItForward: a member's Subnets order reaches a seed as any anchor,
+// and is served from every start, so status and the report say it, and how a seed sets the
+// list again; what conflux.json keeps for up and proxy still is not said.
+func TestASeedSaysWhatAnOrderMadeItForward(t *testing.T) {
+	d := seedRoot(t)
+	orderSubnets(t, d, d.AnchorDir())
+
+	out, _ := captureUI(t)
+
+	reportConfig(d, seedConfig(), nil)
+	report(d, seedConfig(), anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+
+	if s := out.String(); strings.Count(s, "10.9.0.0/16") != 2 || !strings.Contains(s, "conflux seed") ||
+		strings.Contains(s, "10.0.0.0/24") {
+		t.Errorf("a seed forwarding by order does not say so twice, naming conflux seed:\n%s", s)
+	}
+}
+
+// TestASeedDropsASubnetOrder: a seed sets the served list, to nothing, so an order in either
+// anchor directory goes, as it does for an up or proxy that sets one.
+func TestASeedDropsASubnetOrder(t *testing.T) {
+	d := seedRoot(t)
+	orderSubnets(t, d, d.AnchorDir())
+	orderSubnets(t, d, d.RootAnchorDir())
+
+	// The boot service is a test's stand-in that refuses to install, after the order is gone.
+	capture(t, "seed", "--port", "4700", "--taint", "office")
+
+	for _, dir := range []string{d.AnchorDir(), d.RootAnchorDir()} {
+		if _, err := os.Stat(paths.SubnetsOrderFile(dir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a seed left the order in %s: %v", dir, err)
 		}
 	}
 }

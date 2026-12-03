@@ -310,12 +310,12 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 		ui.Field("overlay", a)
 	}
 
-	seed := cfg.Mode == config.ModeSeed
+	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	served := cfg.Served()
 
 	// anchor lists the IPv4 apart from the overlay addresses: it never reaches the
-	// overlay, which carries it translated. A seed keeps one for up and proxy, and serves it
-	// no more than the subnets and exits below.
-	if ip := cfg.OverlayIPv4(); ip != "" && !seed {
+	// overlay, which carries it translated.
+	if ip := served.OverlayIPv4(); ip != "" {
 		ui.Field("ipv4", ip)
 	}
 
@@ -326,10 +326,10 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 		ui.Field("uplink", cfg.Uplink+" — no socket bound, no address advertised")
 	}
 
-	switch {
-	case seed:
+	switch cfg.Mode {
+	case config.ModeSeed:
 		ui.Field("seed", seedLine(cfg, st.ID))
-	case cfg.Mode == config.ModeTUN:
+	case config.ModeTUN:
 		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNInterface(), st.Interface))
 	default:
 		for _, p := range cfg.Proxies {
@@ -337,15 +337,13 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 		}
 	}
 
-	if !seed {
-		reportSubnets(d, cfg)
+	reportSubnets(d, served)
 
-		// Said whenever it is true, never when it is false. conflux goes to some trouble
-		// not to become an internet exit by accident, and a machine that is one should
-		// not need a config file read to find out.
-		if note := exitNote(cfg); note != "" {
-			ui.Field("exit", note)
-		}
+	// Said whenever it is true, never when it is false. conflux goes to some trouble
+	// not to become an internet exit by accident, and a machine that is one should
+	// not need a config file read to find out.
+	if note := exitNote(served); note != "" {
+		ui.Field("exit", note)
 	}
 
 	ui.Field("taint", joinTaints(cfg.Taints))
@@ -362,17 +360,18 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 
 // seedLine is what a seed is to the realm: the --peers entry the machines that bootstrap from
 // it name, its AnchorID and port, with HOST for whatever address they reach this machine at,
-// which conflux cannot know. On a link there is no port, and nothing to name.
+// which conflux cannot know, and ANCHORID where the anchor has not said its own yet. On a link
+// there is no port, and nothing to name.
 func seedLine(cfg *config.Config, id string) string {
 	if cfg.Uplink != "" {
-		return "a bootstrap entry and relay over " + cfg.Uplink + ", serving nothing of this machine's"
+		return "a bootstrap entry and relay for the realm, over " + cfg.Uplink
 	}
 
 	if id == "" {
 		id = "ANCHORID"
 	}
 
-	return fmt.Sprintf("a bootstrap entry and relay, serving nothing of this machine's: --peers %s@HOST:%d", id, cfg.Port)
+	return fmt.Sprintf("a bootstrap entry and relay for the realm: --peers %s@HOST:%d", id, cfg.Port)
 }
 
 // reportObserver says what the observer is doing and where its records go, for a machine
@@ -424,8 +423,13 @@ func reportSubnets(d paths.Dirs, cfg *config.Config) {
 			served = "nothing"
 		}
 
+		again := "--subnet or --no-subnet sets it again"
+		if cfg.Mode == config.ModeSeed {
+			again = "conflux seed sets it again, to nothing"
+		}
+
 		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+
-			", in place of conflux.json's; --subnet or --no-subnet sets it again")
+			", in place of conflux.json's; "+again)
 
 		return
 	}

@@ -73,6 +73,9 @@ type StartMode struct {
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
 func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
+	// What it serves, which for a seed is nothing of this machine's.
+	c = c.Served()
+
 	m := StartMode{
 		TUN:     c.Mode == config.ModeTUN,
 		Dir:     anchorDir,
@@ -91,13 +94,6 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 
 	if m.TUN {
 		m.TUNName = c.TUNInterface()
-	}
-
-	// A seed serves nothing of this machine's: what conflux.json keeps of the shapes it is
-	// not is for the next up or proxy, and is not passed. Its medium -- peers, port, uplink,
-	// tuning -- is a seed's as much as any anchor's.
-	if c.Mode == config.ModeSeed {
-		m.IPv4, m.Subnets, m.Proxies, m.ServeExit, m.UseExit = "", nil, nil, false, false
 	}
 
 	return m

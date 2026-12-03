@@ -178,8 +178,16 @@ func TestASeedStartsWithNothingServed(t *testing.T) {
 		t.Errorf("a seed starts as\n  %+v\nwant\n  %+v", got, want)
 	}
 
-	if args := strings.Join(got.Args(), " "); !strings.Contains(args, "-tun=false -serve-exit=false -use-exit=false") {
-		t.Errorf("a seed's argv does not say it serves nothing: %s", args)
+	// The other exit, which conflux.json cannot keep beside the first: kept, it would send the
+	// seed's own internet traffic over the overlay.
+	c.ServeExit, c.UseExit = false, true
+
+	if got := ModeFromConfig(c, "/var/lib/.conflux/anchor"); !reflect.DeepEqual(got, want) {
+		t.Errorf("a seed that kept --use-exit starts as\n  %+v\nwant\n  %+v", got, want)
+	}
+
+	if c.Mode != config.ModeSeed || !c.UseExit || len(c.Subnets) != 1 || c.OverlayIPv4() != ip {
+		t.Errorf("reading a seed's start changed what conflux.json keeps: %+v", c)
 	}
 }
 

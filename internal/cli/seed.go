@@ -42,7 +42,7 @@ func runSeed(ctx context.Context, args []string) int {
 	var taints repeated
 
 	m := registerMedium(fs,
-		"UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given",
+		"UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given, unless --ephemeral",
 		"forget the kept port, as a move onto an --uplink, which binds none, needs; off a link, a seed whose "+
 			"credential lists no port is then refused until it is given one")
 	registerObserver(fs)

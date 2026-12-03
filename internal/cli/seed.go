@@ -15,8 +15,8 @@ import (
 // and needs a port that outlives a restart. anchorctl has no seed, so nothing collides.
 func runSeed(ctx context.Context, args []string) int {
 	fs := verbFlags("seed", "conflux seed — be a bootstrap entry and relay for the realm, serving nothing\n\n"+
-		"  conflux seed (--port PORT | --uplink DEV) [--taint T] [--peers HOST:PORT | --no-peers]\n"+
-		"               [--no-port | --no-uplink] [--lan-discovery yes|no|auto]\n"+
+		"  conflux seed [--port PORT | --no-port] [--uplink DEV | --no-uplink] [--taint T]\n"+
+		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--lan-discovery yes|no|auto]\n"+
 		"               [--low-latency | --no-low-latency] [--api URL]\n"+
 		"               [--observe | --no-observe] [--export HOST:PORT]\n"+
 		"               [--ephemeral [--manifest FILE|-]]\n\n"+

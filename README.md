@@ -310,7 +310,7 @@ read by OpenSSL 3.5, and it reads OpenSSL's. See [cert.md](docs/cert.md).
 |---|---|
 | `conflux up [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--subnet CIDR]... [--uplink DEV \| --no-uplink] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in TUN mode, register the boot service |
 | `conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--uplink DEV] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace mode serving those backends |
-| `conflux seed (--port N \| --uplink DEV) [--taint T] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace serving nothing: a bootstrap entry and relay for the realm |
+| `conflux seed [--port N \| --uplink DEV] [--taint T] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace serving nothing: a bootstrap entry and relay for the realm |
 | `conflux observe [--loopback] [--hide-names] [--export HOST:PORT] [--yes]` | run the observer and no anchor, from every boot; `--observe` on `up`, `proxy` or `seed` runs it beside one |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | install a credential this machine was given, instead of drawing one |
 | `conflux down` | stop the anchor now; the boot service and the configuration stay |

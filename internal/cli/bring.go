@@ -439,13 +439,13 @@ func reportSubnets(d paths.Dirs, cfg *config.Config) {
 			served = "nothing"
 		}
 
-		again := "--subnet or --no-subnet sets it again"
+		// A seed forwards none of conflux.json's, so the order replaces nothing there.
+		again := ", in place of conflux.json's; --subnet or --no-subnet sets it again"
 		if cfg.Mode == config.ModeSeed {
-			again = "conflux seed sets it again, to nothing"
+			again = ", where a seed forwards nothing of its own; conflux seed run again drops it"
 		}
 
-		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+
-			", in place of conflux.json's; "+again)
+		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+again)
 
 		return
 	}

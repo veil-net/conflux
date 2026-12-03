@@ -291,7 +291,7 @@ list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, a
 every `seed`, which sets it to nothing: conflux removes the order's file before it restarts
 the anchor, and says whose order it replaced. While an order's list is served,
 `conflux status` and the report after `up` or `proxy` say so (on a seed, `status`, its
-line ending `conflux seed sets it again, to nothing`):
+line ending `where a seed forwards nothing of its own; conflux seed run again drops it`):
 
 ```
   forwarding   10.9.0.0/24@lab — set by an order from anchor… at 2026-10-06T09:00:00Z, in place of conflux.json's; --subnet or --no-subnet sets it again

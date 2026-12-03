@@ -152,8 +152,8 @@ configuration, and registers the boot service.
 | `--peers HOST:PORT` | a bootstrap entry, where to start looking for the realm, as `HOST:PORT`, or `ANCHORID@HOST:PORT` to name the anchor expected there, as a seed prints it; repeat for more. Enrolment supplies these, so it is an override — see below. |
 | `--no-peers` | forget an override and go back to the list enrolment supplies. |
 | `--api URL` | the enrolment API base. Default `https://api.veilnet.com.au`. |
-| `--port N` | the UDP port to bind, 1–65535. Omit it and the kernel picks one. |
-| `--no-port` | go back to letting the kernel pick. |
+| `--port N` | the UDP port to bind, 1–65535, kept for every run after. Omit it and the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
+| `--no-port` | forget the kept port: the credential's `listenPort` again, else the kernel's choice. |
 | `--low-latency` | carry frames on QUIC datagrams: no head-of-line blocking between flows to one peer, and a lost frame stays lost rather than holding up the ones behind it. |
 | `--no-low-latency` | go back to carrying frames on streams. |
 | `--lan-discovery` | `yes`, `no`, or `auto`. Probe the networks this host is attached to for anchors of the same realm tree — a third bootstrap source, tried *with* the configured and remembered ones rather than as a fallback when they are empty. `auto` is the default and passes nothing, which leaves the answer to enrolment's own `lanDiscovery` and, failing that, to anchor, where it is on. Typing `auto` is the way back from a persisted `yes` or `no`. Refused as an explicit `yes` beside `--uplink`: there is no host network to probe and nothing on a cable to answer. It never replaces enrolment — the probe is sealed under the realm's root public key, which a machine only holds once it has enrolled. |
@@ -241,8 +241,8 @@ Needs root, only to register the boot service.
 ## `conflux seed`
 
 ```
-conflux seed (--port N | --uplink DEV) [--taint T]... [--peers [ANCHORID@]HOST:PORT]... [--no-peers]
-             [--no-port | --no-uplink] [--api URL] [--low-latency | --no-low-latency]
+conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
+             [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL] [--low-latency | --no-low-latency]
              [--lan-discovery yes|no|auto]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
@@ -562,7 +562,7 @@ credential lines stay, since the observer runs under the machine's credential an
 A seed's mode line gives the `--peers` entry machines bootstrap from it with,
 `ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
 kept for `up` and `proxy`, unused. A list a member's Subnets order set is shown, since the seed
-forwards it, ending `conflux seed sets it again, to nothing`.
+forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`.
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued

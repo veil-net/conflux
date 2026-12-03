@@ -276,7 +276,7 @@ func choosePort(cfg *config.Config, typed map[string]bool, value uint) error {
 		// by number without the request being ambiguous with not asking at all.
 		if value == 0 || value > 65535 {
 			return fmt.Errorf(
-				"--port %d is not a port: it must be 1-65535, and --no-port is how to go back to letting the kernel pick one",
+				"--port %d is not a port: it must be 1-65535, and --no-port is how to forget the kept one",
 				value)
 		}
 
@@ -351,9 +351,10 @@ func loadOrNew(d paths.Dirs) (*config.Config, error) {
 }
 
 // ipv4Usage and noIPv4Usage are the IPv4 flags' help, shared by up and proxy.
+// The port's help is up's and proxy's; seed's, which needs a port that stays, is its own.
 const (
-	portUsage   = "UDP port to bind on every interface; omit to let the kernel pick one"
-	noPortUsage = "go back to letting the kernel pick the port"
+	portUsage   = "UDP port to bind on every interface; omit it for the credential's listenPort, else one the kernel picks"
+	noPortUsage = "forget the kept port: the credential's listenPort again, else one the kernel picks"
 	ipv4Usage   = "this machine's IPv4: an address, or address/length to route the rest of that range to peers, e.g. 10.128.0.7/24"
 	noIPv4Usage = "give this machine no IPv4 of its own; it still reaches IPv4 peers, and is reached by IPv6"
 )

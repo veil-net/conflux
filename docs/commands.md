@@ -56,7 +56,7 @@ order moves. A Taints order's grant is kept there and reapplied over the credent
 set at every start; conflux still starts from the credential's set, and `conflux status`
 shows the credential's taints, since anchor reports no live set locally. A Subnets
 order's list is served in place of `conflux.json`'s until `up` or `proxy` sets the list
-again; see [modes.md](modes.md#the-last-set-wins).
+again, or a `seed` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
 
 ### The five collisions
 
@@ -227,7 +227,7 @@ well as at the IPv6 address.
 `--subnet` and `--serve-exit` make it a userspace router: anchor forwards each
 connection from its own process, with nothing on the host set up and no privilege.
 With either, the port specs may be left out, and a machine offering none of the three
-is refused. `--use-exit` here covers only the anchor's own traffic, since nothing else
+is refused: an anchor that serves nothing is a seed, `conflux seed`. `--use-exit` here covers only the anchor's own traffic, since nothing else
 on the host sees the overlay.
 
 The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`: the network defaults to `tcp` and must
@@ -236,6 +236,29 @@ overlay port is refused rather than silently keeping the last. See [modes.md](mo
 `conflux anchorctl proxy` for adding and removing them on an anchor already running.
 
 Needs root, only to register the boot service.
+
+## `conflux seed`
+
+```
+conflux seed --port N [--taint T]... [--uplink DEV | --no-uplink] [--peers HOST:PORT]... [--no-peers]
+             [--api URL] [--no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
+             [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+             [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
+```
+
+Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
+and relay for the realm. Same taint, uplink, peers, API, `--port`, `--low-latency`,
+`--lan-discovery`, observer, export and ephemeral flags as `proxy`. It takes no port spec,
+subnet, exit, IPv4 or interface, each refused as a usage mistake (exit 2); what `up` and
+`proxy` were given of those is kept for them, and its proxy specs are dropped.
+
+`--port` is needed on the first seed, refused as a usage mistake naming it, unless
+`--uplink` is given, and kept after: a bootstrap entry's port has to outlive a restart.
+Once it is up it prints the entry other machines put in their `--peers`,
+`ANCHORID@HOST:PORT`, with this machine's AnchorID and port.
+
+Needs root, only to register the boot service; `--ephemeral` needs none, as `proxy`'s.
+See [modes.md](modes.md#seed--conflux-seed).
 
 ## `conflux observe`
 
@@ -297,8 +320,8 @@ retyping eight specs correctly from memory.
 
 | Situation | |
 |---|---|
-| not installed | exit 69, naming `install`, `up`, `proxy` and `observe` — there is no service to start |
-| installed, no configuration | exit 78, naming `up`, `proxy` and `observe` — there is nothing to start |
+| not installed | exit 69, naming `install`, `up`, `proxy`, `seed` and `observe` — there is no service to start |
+| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
 Needs root.
@@ -676,7 +699,7 @@ rights, which are an account of its own's wherever its mode allows. A path that 
 can, or leave out `-out` and the key comes back to your terminal.
 
 One case is intercepted: when no daemon is running, conflux says so and names `start`,
-`up`, `proxy` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
+`up`, `proxy`, `seed` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
 that socket, which is true and no help to somebody holding conflux, who never started
 anchord. Everything else — including anchorctl's genuinely good explanations of every
 other refusal — passes through untouched.

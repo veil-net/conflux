@@ -1,0 +1,163 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
+)
+
+// seedRoot roots conflux in a directory of the test's own, as root, and returns it.
+func seedRoot(t *testing.T) paths.Dirs {
+	t.Helper()
+
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+	asRoot(t, true)
+
+	d := paths.Default()
+	if err := d.EnsureAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	return d
+}
+
+// TestASeedTakesNothingToServe: a seed serves nothing of the machine's, so what would be
+// served -- a port spec, a subnet, an exit, an IPv4, an interface -- is a usage mistake,
+// refused before anything is written.
+func TestASeedTakesNothingToServe(t *testing.T) {
+	d := seedRoot(t)
+
+	for _, args := range [][]string{
+		{"seed", "--port", "4700", "8080=127.0.0.1:3000"},
+		{"seed", "--port", "4700", "--subnet", "10.0.0.0/24"},
+		{"seed", "--port", "4700", "--no-subnet"},
+		{"seed", "--port", "4700", "--serve-exit"},
+		{"seed", "--port", "4700", "--use-exit"},
+		{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"},
+		{"seed", "--port", "4700", "--no-ipv4"},
+		{"seed", "--port", "4700", "--interface", "veil0"},
+	} {
+		if _, errOut, code := capture(t, args...); code != ExitUsage {
+			t.Errorf("%v exited %d, want %d:\n%s", args, code, ExitUsage, errOut)
+		}
+
+		if _, err := config.Load(d); err == nil {
+			t.Fatalf("%v wrote a configuration", args)
+		}
+	}
+}
+
+// TestASeedNeedsAPortThatStays: a bootstrap entry whose port moves at every restart is one
+// nobody can name, so the first seed needs --port, refused as a usage mistake that names the
+// flag before anything is minted or written; one given is kept, and a later seed needs none.
+// A seed on an uplink binds no socket, and needs none.
+func TestASeedNeedsAPortThatStays(t *testing.T) {
+	d := seedRoot(t)
+
+	_, errOut, code := capture(t, "seed")
+	if code != ExitUsage || !strings.Contains(errOut, "--port") {
+		t.Errorf("a seed with no port exited %d, want %d naming --port:\n%s", code, ExitUsage, errOut)
+	}
+
+	if _, err := config.Load(d); err == nil {
+		t.Fatal("a seed refused for its port wrote a configuration")
+	}
+
+	// The boot service is a test's stand-in that refuses to install, so the run fails after
+	// the configuration is saved, which is what is read here.
+	capture(t, "seed", "--port", "4700", "--taint", "office")
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("a seed with a port saved nothing: %v", err)
+	}
+
+	if cfg.Mode != config.ModeSeed || cfg.Port != 4700 {
+		t.Errorf("saved mode %q port %d, want seed on 4700", cfg.Mode, cfg.Port)
+	}
+
+	if _, errOut, _ := capture(t, "seed"); strings.Contains(errOut, "--port") {
+		t.Errorf("a second seed asked for the port it kept:\n%s", errOut)
+	}
+
+	if _, errOut, code := capture(t, "seed", "--no-port"); code != ExitUsage || !strings.Contains(errOut, "--port") {
+		t.Errorf("a seed told to forget its port exited %d:\n%s", code, errOut)
+	}
+
+	if _, errOut, _ := capture(t, "seed", "--no-port", "--uplink", "/dev/ttyUSB0"); strings.Contains(errOut, "--port") {
+		t.Errorf("a seed on an uplink asked for a port:\n%s", errOut)
+	}
+}
+
+// TestASeedKeepsWhatItDoesNotServe: from proxy to seed, the proxied services go, as up drops
+// them, and what a seed does not serve -- subnets, exits, the IPv4 -- is kept for the next up or
+// proxy, with the identity's taints; back to proxy, they are served again.
+func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
+	d := seedRoot(t)
+
+	ip := "10.128.0.7/24"
+	if err := config.Save(d, &config.Config{
+		Mode:      config.ModeProxy,
+		Taints:    []string{"office"},
+		IPv4:      &ip,
+		Proxies:   []string{"8080=127.0.0.1:3000"},
+		Subnets:   []string{"10.0.0.0/24"},
+		ServeExit: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut, _ := capture(t, "seed", "--port", "4700")
+	if !strings.Contains(errOut, "proxied services") {
+		t.Errorf("a seed replacing a proxy did not say what it dropped:\n%s", errOut)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Mode != config.ModeSeed || len(cfg.Proxies) != 0 {
+		t.Errorf("seed saved mode %q with proxies %v", cfg.Mode, cfg.Proxies)
+	}
+
+	if cfg.OverlayIPv4() != ip || len(cfg.Subnets) != 1 || !cfg.ServeExit || len(cfg.Taints) != 1 {
+		t.Errorf("seed dropped what it keeps: %+v", cfg)
+	}
+
+	capture(t, "proxy", "8080=127.0.0.1:3000")
+
+	if cfg, err = config.Load(d); err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Mode != config.ModeProxy || cfg.OverlayIPv4() != ip || len(cfg.Subnets) != 1 || !cfg.ServeExit {
+		t.Errorf("proxy after a seed came back as %+v", cfg)
+	}
+}
+
+// TestTheSeedIsListed: conflux help lists it, and the hint for a machine with no configuration
+// names it beside up, proxy and observe.
+func TestTheSeedIsListed(t *testing.T) {
+	out, _, _ := capture(t, "help")
+	if !strings.Contains(out, "\n  seed ") {
+		t.Errorf("help does not list seed:\n%s", out)
+	}
+
+	if !strings.Contains(configureHint, "conflux seed") {
+		t.Errorf("the configure hint does not name seed:\n%s", configureHint)
+	}
+}
+
+// TestAProxyServingNothingNamesTheSeed: proxy still refuses to serve nothing, and says that an
+// anchor that serves nothing is a seed.
+func TestAProxyServingNothingNamesTheSeed(t *testing.T) {
+	seedRoot(t)
+
+	_, errOut, code := capture(t, "proxy", "--taint", "office")
+	if code != ExitUsage || !strings.Contains(errOut, "conflux seed") {
+		t.Errorf("a proxy serving nothing exited %d, want %d naming conflux seed:\n%s", code, ExitUsage, errOut)
+	}
+}

@@ -135,7 +135,9 @@ func runProxy(ctx context.Context, args []string) int {
 	// machine offering none of them is an anchor with nothing to offer the realm.
 	if len(cfg.Proxies) == 0 && len(cfg.Subnets) == 0 && !cfg.ServeExit {
 		ui.Errf("no port specs given, and nothing else to serve: conflux proxy needs at least one,\n" +
-			"  like 8080=127.0.0.1:3000, or a --subnet or --serve-exit to route for the realm")
+			"  like 8080=127.0.0.1:3000, or a --subnet or --serve-exit to route for the realm.\n" +
+			"  An anchor that serves nothing, a bootstrap entry and relay for the realm, is\n" +
+			"  conflux seed --port PORT")
 
 		return ExitUsage
 	}

@@ -1,10 +1,12 @@
-# The three modes
+# The four modes
 
 conflux runs an anchor one of two ways, and they are mutually exclusive. Not by
 conflux's choice — anchor refuses a configuration that asks for both, before anything
-starts. The third mode runs no anchor at all: the daemon's observer alone, which
+starts. The third mode is the second way with nothing served: a seed, an anchor that is a
+bootstrap entry and relay for the realm and nothing else ([Seed](#seed--conflux-seed)).
+The fourth runs no anchor at all: the daemon's observer alone, which
 inventories the cryptography of the host's traffic under the machine's credential
-([Observing](#observing--conflux-observe)). The observer also runs beside either anchor.
+([Observing](#observing--conflux-observe)). The observer also runs beside any anchor.
 
 This page is about what the machine gets out of the realm. What the anchor reaches
 the realm *over* is a separate question with its own page — the host's IP network by
@@ -93,6 +95,31 @@ $ sudo conflux proxy --subnet 192.168.1.0/24 --serve-exit
 An IPv4 works in both modes. Here the anchor's own stack holds it, so a peer reaches
 the published ports at it as well as at the overlay IPv6 address.
 
+## Seed — `conflux seed`
+
+An anchor in userspace that serves nothing of this machine's: no interface, no proxied
+service, no subnet, no exit and no IPv4. What it gives the realm is itself — an entry other
+machines bootstrap from, and a relay for them — which is what a node that only seeds a realm,
+or a realm's first node, needs to be. Nothing on the host changes, and `anchord` runs as it
+does for `proxy`: its own account and no privilege.
+
+```console
+$ sudo conflux seed --port 4700
+$ sudo conflux up --peers ANCHORID@seed.example:4700     # on a machine bootstrapping from it
+```
+
+A bootstrap entry is a port as well as an address, so a seed needs a fixed `--port`, kept
+for every run after it: one the kernel picks moves at every restart, and nobody could name
+it. Over an `--uplink` it binds no socket and needs none. Once it is up, conflux prints the
+`--peers` entry the others name, with this machine's AnchorID; the host part is whatever
+address they reach it at.
+
+What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets and
+the exits stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
+A seed sets the served list to nothing, so a Subnets order an earlier anchor was given goes
+with it ([The last set wins](#the-last-set-wins)). Relaying is anchor's own choice, as for any
+anchor: `auto` relays unless it knows it is behind a symmetric NAT.
+
 ## Observing — `conflux observe`
 
 The daemon runs its observer and nothing else. The host copies the start of every flow
@@ -102,8 +129,8 @@ record sent to a collector as it is made where an export is configured, and kept
 daemon's inventory either way. The observer runs under the machine's credential, as an identity
 its realm admits — enrolled as `up` enrols one where there is none, and renewed — and there is
 no anchor, so the anchor's settings — the IPv4, the subnets and exits, the uplink, the peers
-and the port — are kept, unused, for the next `up` or `proxy`, which comes back with the same
-identity.
+and the port — are kept, unused, for the next `up`, `proxy` or `seed`, which comes back with the
+same identity.
 
 ```console
 $ sudo conflux observe
@@ -156,7 +183,7 @@ from the manifest. A machine configured once and later moved onto a link keeps s
 
 ## Ephemeral, in either mode
 
-`--ephemeral` on `up` or `proxy` is not a fourth mode but a way to run either: in the
+`--ephemeral` on `up`, `proxy` or `seed` is not a mode of its own but a way to run any of them: in the
 foreground, from a credential held in memory, with nothing of the machine's read or
 written, and nothing left when anchord stops. It does not switch the machine's own
 configured mode, which it never touches. See [ephemeral.md](ephemeral.md).
@@ -178,6 +205,10 @@ Everything else is kept — the subnets and exits, which either mode routes, and
 the taints, which are the credential's, the uplink, the peers, the port and low latency.
 `--no-subnet`, `--no-serve-exit` and `--no-use-exit` are the way back from routing on
 either verb.
+
+Switching to `conflux seed` keeps the identity too, and asks nothing, since the anchor stays:
+it clears the proxy specs and serves none of what it keeps. `up` or `proxy` after it serve
+the kept IPv4, subnets and exits again.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,
@@ -249,7 +280,8 @@ configured list, an entry in it that matches nothing on the host is withheld unt
 does rather than stopping the anchor.
 
 A plain re-run of `up` or `proxy`, `conflux start` and a reboot all keep the order's
-list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again: conflux
+list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, and so does
+every `seed`, which sets it to nothing: conflux
 removes the order's file before it restarts the anchor, and says whose order it
 replaced. While an order's list is served, `conflux status` and the report after `up`
 or `proxy` say so:

@@ -377,11 +377,7 @@ func seedLine(cfg *config.Config, id string, held *enrol.Manifest) string {
 		return "a bootstrap entry and relay for the realm, over " + cfg.Uplink
 	}
 
-	port := int(cfg.Port)
-	if port == 0 {
-		port = listenPort(held)
-	}
-
+	port := daemon.ListenPort(cfg, held.ListenPort())
 	if port == 0 {
 		return "a bootstrap entry and relay for the realm, on a port the kernel picks at every start"
 	}

@@ -327,12 +327,17 @@ func (m *Manifest) Exit() bool {
 }
 
 // ListenPort is the UDP port the issuer listed this anchor at, which anchor binds when
-// conflux.json names none, or 0 when the document names none.
+// conflux.json names none, or 0 when the document names none or there is no document (a nil
+// m, before there is a credential).
 //
-// Read for one reason: a port below 1024 is one only a privileged process may bind on
-// most of the systems conflux runs on, and the supervisor gives anchord what its port
-// needs before anchord starts.
+// Read for two reasons: a port below 1024 is one only a privileged process may bind on most
+// of the systems conflux runs on, and the supervisor gives anchord what its port needs before
+// anchord starts; and a seed is found at its port, which it needs one of that stays.
 func (m *Manifest) ListenPort() int {
+	if m == nil {
+		return 0
+	}
+
 	n, err := m.int("listenPort")
 	if err != nil || n < 0 || n > 65535 {
 		return 0

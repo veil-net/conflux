@@ -186,12 +186,7 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 
 	s.ctl = &anchorctl.Ctl{Bin: tools.Anchorctl, Socket: d.Socket(), Token: token, SetID: tools.SetID}
 
-	port := 0
-	if m != nil {
-		port = m.ListenPort()
-	}
-
-	p := s.privilegeFor(e.Config, port)
+	p := s.privilegeFor(e.Config, m.ListenPort())
 
 	if err := s.freshDaemonRun(p); err != nil {
 		return fmt.Errorf("prepare %s: %w", d.DaemonRun(), err)

@@ -350,9 +350,9 @@ func appendGroup(groups []int, gid int) []int {
 	return append(groups, gid)
 }
 
-// listenPort is the port anchor binds: conflux.json's, the manifest's where that names
+// ListenPort is the port anchor binds: conflux.json's, the manifest's where that names
 // none, and none over an uplink or with no anchor to bind it.
-func listenPort(cfg *config.Config, manifestPort int) int {
+func ListenPort(cfg *config.Config, manifestPort int) int {
 	switch {
 	case !cfg.Anchor(), cfg.Uplink != "":
 		return 0

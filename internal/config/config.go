@@ -448,7 +448,7 @@ func (c *Config) Validate() error {
 		if c.Port != 0 {
 			return fmt.Errorf(
 				"a port and an uplink are set together: an uplink carries layer 1 over %s and binds no socket, "+
-					"so there is no port to choose",
+					"so there is no port to choose; --no-port forgets the one kept",
 				c.Uplink)
 		}
 

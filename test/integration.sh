@@ -303,8 +303,8 @@ echo "C has probed the link 0 times: --lan-discovery no reached anchor"
 # that cannot answer, so the members it knows are the ones it finds on the link -- A and B, which
 # reach no realm node themselves. C is then pointed at E -- --peers overrides the manifest's
 # list, and C's discovery is still off. C still holds the live realm nodes it met through that
-# list, but A and B reach none of them, so C reaching A is C bootstrapping from the seed, by the
-# entry the seed printed, and finding another member through it.
+# list, but A and B reach none of them but through E, so C reaching A is C bootstrapping from the
+# seed, by the entry the seed printed, and finding another member through it.
 say "node E seeds, with no TUN device, and C reaches A through it alone"
 boot cfx-e notun
 seed_out=$(docker exec cfx-e conflux seed --api "$API" --taint "$TAINT" --port 4711 \
@@ -365,10 +365,10 @@ docker exec cfx-c sh -c 'test ! -e /etc/systemd/system/conflux.service && test !
   || { echo "reset left the unit, its wants link or /var/lib/.conflux" >&2; exit 1; }
 # By its name, not its executable's path: the root it ran from is gone, so a survivor's exe
 # would read "(deleted)" and match no path.
-if docker exec cfx-c pidof anchord >/dev/null 2>&1; then
-  echo "reset left anchord running" >&2
-  exit 1
-fi
+# pidof exits 1 for none found, and only that passes: a failed exec is no answer.
+code=0
+docker exec cfx-c pidof anchord >/dev/null 2>&1 || code=$?
+[ "$code" = 1 ] || { echo "reset left anchord running (pidof exited $code)" >&2; exit 1; }
 docker exec cfx-c sh -c "! ip link show $C_IF" >/dev/null 2>&1 \
   || { echo "reset left C's interface $C_IF" >&2; exit 1; }
 if docker exec cfx-c id conflux >/dev/null 2>&1; then

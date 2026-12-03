@@ -257,7 +257,9 @@ to install. The build under test is copied over it for the service.
 ### Local network discovery, the bootstrap list, and `conflux enrol`
 
 Two containers on one Docker bridge are on the same link, which is the one thing no Go
-test in this tree can arrange: a real kernel, real multicast, a real answer. anchor
+test in this tree can arrange: a real kernel, real multicast, a real answer. The run makes a
+bridge of its own, `cfx-it`, and removes it with its containers, so no other run's nodes are on
+that link to be found and carry A and B anywhere else. anchor
 probes the link only until its first connection, though, and the live realm answers
 within a second — so A and B are started with `--peers 192.0.2.1:4700`, an RFC 5737
 documentation address that never answers, in place of the realm's own list. The only way
@@ -284,18 +286,21 @@ suite enrols six times:
   and dropped.
 
 A fourth node, E, **seeds** ([modes.md](modes.md#seed--conflux-seed)). It is booted with no
-`/dev/net/tun` and runs `conflux seed --port 4711 --peers 192.0.2.1:4700 --lan-discovery yes`,
+`/dev/net/tun` — `--privileged` gives a container the host's, so it is removed once the node is
+up, and its absence checked — and runs `conflux seed --port 4711 --peers 192.0.2.1:4700 --lan-discovery yes`,
 so the members it knows are the ones it finds on the link, A and B. It must print its entry,
 `--peers <E>@HOST:4711` with its own AnchorID; `status` must say `seed — userspace`; and its
 anchord must be `conflux` with `no_new_privs`, as a proxy's is. C, its discovery still off, is
-then pointed at E alone with `up --peers <E>@<E's address>:4711`, which overrides the
-manifest's list, and must reach A at `10.128.0.1`, its discovery counter still 0: C bootstraps
-from the seed, by the entry it printed, and finds another member through it. E is removed
+then pointed at E with `up --peers <E>@<E's address>:4711`, which overrides the manifest's
+list, and must reach A at `10.128.0.1`, its discovery counter still 0. C still holds the live
+realm nodes it met before, but A and B reach none of them: C bootstraps from the seed, by the
+entry it printed, and finds another member through it. E is removed
 before D's leg, which finds A and B on the link as it always has.
 
 C is then **reset**. `conflux reset --yes` must name C's AnchorID and say its credential is
 `still valid` at its issuer, and leave no unit or `wants` link, no `/var/lib/.conflux`, no
-`conflux` account, no anchord and no interface; `/usr/local/bin/conflux` must still be there
+`conflux` account, no process named anchord — by name, since a survivor's executable would
+read as deleted — and no interface; `/usr/local/bin/conflux` must still be there
 and run `version`, `status` must exit 78, with nothing configured, and a second `reset`, with
 nothing left to ask about, must exit 0.
 

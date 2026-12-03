@@ -626,7 +626,7 @@ func TestAPreTaintEnrolmentIsRefusedForGood(t *testing.T) {
 			cfg.Taints = configured
 
 			_, _, _, err := credential(t.Context(), d, &config.State{AnchorID: renewTestAnchor}, cfg, nopReporter{})
-			if !Permanent(err) || !strings.Contains(err.Error(), "conflux uninstall") {
+			if !Permanent(err) || !strings.Contains(err.Error(), "conflux reset") {
 				t.Errorf("credential() = %v, want a permanent refusal naming the way out", err)
 			}
 

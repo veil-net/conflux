@@ -230,7 +230,8 @@ func runDown(_ context.Context, args []string) int {
 	fs := verbFlags("down", "conflux down — stop the anchor now; a reboot brings it back\n\n"+
 		"  conflux down\n\n"+
 		"Leaves the boot service registered and the configuration in place. To remove\n"+
-		"those as well, that is conflux uninstall.\n")
+		"those and the identity as well, that is conflux reset, and conflux uninstall\n"+
+		"removes conflux too.\n")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -265,7 +266,8 @@ func runDown(_ context.Context, args []string) int {
 	ui.Printf("Stopped. The boot service is still registered and the configuration is intact,\n" +
 		"so the next reboot brings this machine back exactly as it was.\n\n" +
 		"  conflux start      start it again now\n" +
-		"  conflux uninstall  remove it permanently\n")
+		"  conflux reset      remove it and its identity, and keep conflux\n" +
+		"  conflux uninstall  remove it and conflux itself\n")
 
 	return ExitOK
 }

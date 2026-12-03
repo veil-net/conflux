@@ -149,7 +149,7 @@ if refusal=$(docker exec cfx-a conflux up --taint cfx-ci-elsewhere 2>&1); then
   exit 1
 fi
 case $refusal in
-  *"conflux uninstall"*) ;;
+  *"conflux reset"*) ;;
   *) printf 'the refusal did not name the way out:\n%s\n' "$refusal" >&2; exit 1 ;;
 esac
 [ "$(anchor_id cfx-a)" = "$A_ID" ] && [ "$(grants cfx-a "$TAINT")" = 1 ] \

@@ -141,7 +141,7 @@ configuration, and registers the boot service.
 
 | Flag | Meaning |
 |---|---|
-| `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux uninstall --yes`, installing conflux again (uninstall removes it too) and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
+| `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux reset --yes` and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
 | `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any unicast address outside `198.18.0.0/15`; see below. |
 | `--no-ipv4` | no IPv4 of its own, without prompting. It still reaches IPv4 peers. |
 | `--subnet CIDR` | a network this machine forwards for the realm: an interface, a private network with no host bits set, or `'*'` for every private network on every interface, each optionally bound to some of this machine's taints as `SPEC@a+b`; repeat for more. It replaces a list a member's Subnets order set. See [modes.md](modes.md#--subnet-and-what-the-host-has-to-be). |
@@ -397,8 +397,8 @@ where the complaint would come from anchor instead of from the document that cau
 **It refuses to replace an existing manifest.** `up` enrols only when there is none,
 because a second enrolment is a second AnchorID and a second overlay address with every
 peer orphaned and nothing said; a verb that writes manifests must not be the way around
-that rule. `conflux uninstall` first, then install conflux again (uninstall removes it too),
-if replacing the identity is genuinely what you mean.
+that rule. `conflux reset` first, which deletes the credential and keeps conflux, if
+replacing the identity is genuinely what you mean.
 
 Everything is checked before a byte is written — the format version, the `kind` (a
 `realm` manifest mints anchors and does not start one), the `renewalAuth`, the renewal
@@ -551,8 +551,7 @@ one should not need a config file read to find out.
 
 A `refused` line appears when the machine is configured for taints its credential does
 not grant, which every start refuses for good. It names the set granted and the set
-configured, and the way out: `conflux uninstall --yes`, then install conflux again (uninstall
-removes it too) and `conflux up --taint` (or, for an issued credential, `conflux enrol` with
+configured, and the way out: `conflux reset --yes`, then `conflux up --taint` (or, for an issued credential, `conflux enrol` with
 one granted in the taints wanted) — a new
 identity, since a credential's taints never change. The usual cause is an alpha machine
 enrolled before the realm granted taints, whose credential grants none; nothing
@@ -628,9 +627,8 @@ Neither question moves the machine's identity: the credential stays the one tree
 other tree's anchor refuses it at every start, which the supervisor gives up on after three
 ([troubleshooting.md](troubleshooting.md)). Moving a machine between a dev build and the release
 is a new identity in the other tree, with a new AnchorID and a new overlay address:
-`sudo conflux uninstall --yes`, then install conflux again, the other build (uninstall removes
-conflux too; `CONFLUX_VERSION=dev-latest` names the dev build, [install.md](install.md)), and
-`sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
+`sudo conflux reset --yes`, then `sudo conflux update --dev` (or `sudo conflux update`, for the
+release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
 
 "Up to date" is a digest rather than a version string. The installed file is the release's
 binary, byte for byte, or it is not, so a rebuild of the same version (which a merge

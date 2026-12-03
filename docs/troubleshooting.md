@@ -18,10 +18,10 @@ beneath it, and most of what follows is a way of reading that output.
 | `wintun.dll, and it could not be fetched` | Windows, offline | see [windows.md](windows.md) |
 | `taint … contains a comma` | a comma-separated list was passed to `--taint` | use `--taint` twice |
 | `taint … has '@'` (or `'+'`) | those bind a served network to compartments, `SUBNET@a+b`, so no taint may hold them | pick a name without them |
-| `this machine's credential grants …`, naming `conflux uninstall --yes` | `--taint` or `conflux.json` names a set the credential does not grant — or an alpha machine enrolled before the realm granted taints, whose credential grants none | a credential's taints never change: keep the ones it grants, or draw a new identity as the message says; see [credentials.md](credentials.md#taints-are-the-credentials) |
-| `realm root is not the pinned genesis`, from anchord, and the service stops | the credential is from the other tree than the one this build's anchor is pinned to: a dev build's credential under the release, after a plain `conflux update`, or a release's under a dev build, after `conflux update --dev`. No retry changes it, so the supervisor gives up after three in a row and exits 70, which no service manager restarts | put back the build of the credential's tree (`sudo conflux update --dev` or `sudo conflux update`, which ask first) and `sudo conflux start`; or draw a new identity in this build's tree: `sudo conflux uninstall --yes`, install this build again (uninstall removes conflux too; `CONFLUX_VERSION=dev-latest` names the dev build) and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build; see [commands.md](commands.md#conflux-update) |
+| `this machine's credential grants …`, naming `conflux reset --yes` | `--taint` or `conflux.json` names a set the credential does not grant — or an alpha machine enrolled before the realm granted taints, whose credential grants none | a credential's taints never change: keep the ones it grants, or draw a new identity as the message says; see [credentials.md](credentials.md#taints-are-the-credentials) |
+| `realm root is not the pinned genesis`, from anchord, and the service stops | the credential is from the other tree than the one this build's anchor is pinned to: a dev build's credential under the release, after a plain `conflux update`, or a release's under a dev build, after `conflux update --dev`. No retry changes it, so the supervisor gives up after three in a row and exits 70, which no service manager restarts | put back the build of the credential's tree (`sudo conflux update --dev` or `sudo conflux update`, which ask first) and `sudo conflux start`; or draw a new identity in this build's tree: `sudo conflux reset --yes` and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build; see [commands.md](commands.md#conflux-update) |
 | `… does not grant this anchor's taints`, from anchord | the manifest names taints its chain does not commit to: the issuer's mistake, which no retry changes, so the supervisor gives up | ask the issuer for a new credential |
-| `the credential is gone, and … records the anchor it was`, and no anchor runs: met at a start, the service stops; met by a rebuild, it runs on with none | `manifest.b64` was removed from a machine that had enrolled; conflux will not draw a new identity in its place | put the manifest back from a backup, or, for a credential an issuer grants, `conflux enrol --manifest FILE`, and then `conflux start`; or start over with a new identity and address: keep a copy of `conflux.json` outside `.conflux`, `conflux uninstall`, install the same build again, and run `conflux up`, `proxy` or `observe` with the copy's settings (`--taint`, and `--api` where it names an API) -- the steps are in [credentials.md](credentials.md#the-response-is-the-only-copy) |
+| `the credential is gone, and … records the anchor it was`, and no anchor runs: met at a start, the service stops; met by a rebuild, it runs on with none | `manifest.b64` was removed from a machine that had enrolled; conflux will not draw a new identity in its place | put the manifest back from a backup, or, for a credential an issuer grants, `conflux enrol --manifest FILE`, and then `conflux start`; or start over with a new identity and address: keep a copy of `conflux.json` outside `.conflux`, `conflux reset`, and run `conflux up`, `proxy`, `seed` or `observe` with the copy's settings (`--taint`, and `--api` where it names an API) -- the steps are in [credentials.md](credentials.md#the-response-is-the-only-copy) |
 | `credential EXPIRED` in status | renewal has been failing | the next line names the error; see below |
 | `clock is … away from the server's` | bad clock | fix NTP first; nothing will connect until you do |
 | two machines up, cannot reach each other | almost always taints | see below |
@@ -106,8 +106,7 @@ the table in [concepts.md](concepts.md).
 `conflux status` prints the taints this machine's credential grants. Compare them,
 character for character, with the other machine's. A credential's taints cannot be
 changed, so a machine enrolled in the wrong one needs a new identity:
-`conflux uninstall --yes`, then install conflux again (uninstall removes it too) and
-`conflux up --taint` with the right one. A member's
+`conflux reset --yes`, then `conflux up --taint` with the right one. A member's
 Taints order may also have moved one of them, which `status` does not show.
 
 **`DATA no` on every peer** can also mean this machine is blocked: a block leaves the
@@ -176,7 +175,7 @@ refuses a Mach-O with no code signature at all.
 
 ## macOS: "Bootstrap failed: 5: Input/output error"
 
-Seen on `conflux up` or `conflux install` after a `conflux uninstall`:
+Seen on `conflux up` or `conflux install` after a `conflux uninstall` or `conflux reset`:
 
 ```
 conflux: launchctl bootstrap system /Library/LaunchDaemons/org.veilnet.conflux.plist:

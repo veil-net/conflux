@@ -134,8 +134,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 				"  Installing another replaces its identity: a different AnchorID, a different\n"+
 				"  overlay address, and every peer that knew the old one left with no way to\n"+
 				"  learn the new one. If that is genuinely what you want, say so deliberately:\n"+
-				"  `conflux uninstall`, which removes conflux as well, then install conflux again\n"+
-				"  and enrol",
+				"  `conflux reset`, which deletes the credential and keeps conflux, then enrol",
 			d.ManifestFile())
 	}
 

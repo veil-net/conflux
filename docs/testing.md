@@ -159,7 +159,7 @@ around five seconds on the Docker bridge — and `conflux peers` shows `DATA yes
 the peer once the taints have been compared.
 
 Before B joins, A is held to its credential. The credential must grant the run's taint;
-an `up --taint` naming another is refused, naming `conflux uninstall`, with the identity
+an `up --taint` naming another is refused, naming `conflux reset`, with the identity
 and the credential left as they were; and `conflux renew` against the live API must
 install a fresh chain hot with the identity and the taint unchanged — the running anchor
 refuses a chain granting any other set, so a hot install that succeeds is the proof the

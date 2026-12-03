@@ -133,8 +133,8 @@ func TestEnrolWillNotReplaceAnIdentity(t *testing.T) {
 		t.Fatal("importCredential replaced an existing identity")
 	}
 
-	// uninstall removes conflux too, so the way through installs it again.
-	if !strings.Contains(err.Error(), "uninstall") || !strings.Contains(err.Error(), "install conflux again") {
+	// reset keeps conflux, so the way through is reset and enrol, and installs nothing again.
+	if !strings.Contains(err.Error(), "conflux reset") || strings.Contains(err.Error(), "install conflux again") {
 		t.Errorf("the refusal should name the way through: %v", err)
 	}
 

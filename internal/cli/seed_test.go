@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,31 +102,79 @@ func TestASeedNeedsAPortThatStays(t *testing.T) {
 		t.Errorf("a second seed asked for the port it kept:\n%s", errOut)
 	}
 
+	if cfg, err = config.Load(d); err != nil || cfg.Port != 4700 {
+		t.Errorf("a second seed did not keep port 4700: %+v, %v", cfg, err)
+	}
+
 	if _, errOut, code := capture(t, "seed", "--no-port"); code != ExitUsage || !strings.Contains(errOut, "--port") {
 		t.Errorf("a seed told to forget its port exited %d:\n%s", code, errOut)
+	}
+
+	// An uplink is a device path, which Windows has none of.
+	if runtime.GOOS == "windows" {
+		return
 	}
 
 	if _, errOut, _ := capture(t, "seed", "--no-port", "--uplink", "/dev/ttyUSB0"); strings.Contains(errOut, "--port") {
 		t.Errorf("a seed on an uplink asked for a port:\n%s", errOut)
 	}
+
+	if cfg, err = config.Load(d); err != nil || cfg.Port != 0 || cfg.Uplink != "/dev/ttyUSB0" {
+		t.Errorf("a seed moved onto a link saved %+v, %v", cfg, err)
+	}
+}
+
+// TestAnEphemeralSeedNeedsAPortToo: run ephemeral, without root, a seed is refused for its
+// port as an installed one is, a usage mistake, and never for privilege.
+func TestAnEphemeralSeedNeedsAPortToo(t *testing.T) {
+	seedRoot(t)
+	asRoot(t, false)
+
+	_, errOut, code := capture(t, "seed", "--ephemeral")
+	if code != ExitUsage || !strings.Contains(errOut, "--port") {
+		t.Errorf("an ephemeral seed with no port exited %d, want %d naming --port:\n%s", code, ExitUsage, errOut)
+	}
 }
 
 // TestASeedKeepsWhatItDoesNotServe: from proxy to seed, the proxied services go, as up drops
 // them, and what a seed does not serve -- subnets, exits, the IPv4 -- is kept for the next up or
-// proxy, with the identity's taints; back to proxy, they are served again.
+// proxy, with the identity and its taints; back to proxy, or on to up, they are served again,
+// under the same identity.
 func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	d := seedRoot(t)
 
+	doc := base64.StdEncoding.EncodeToString([]byte(alphaDoc))
+	if err := config.SaveManifest(d, config.Envelope(doc)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := config.SaveState(d, &config.State{AnchorID: "anchorabc"}); err != nil {
+		t.Fatal(err)
+	}
+
+	taint := "brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"
 	ip := "10.128.0.7/24"
+
 	if err := config.Save(d, &config.Config{
 		Mode:      config.ModeProxy,
-		Taints:    []string{"office"},
+		Taints:    []string{taint},
 		IPv4:      &ip,
 		Proxies:   []string{"8080=127.0.0.1:3000"},
 		Subnets:   []string{"10.0.0.0/24"},
 		ServeExit: true,
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	sameIdentity := func(after string) {
+		t.Helper()
+
+		env, err := config.LoadManifest(d)
+		st, _ := config.LoadState(d)
+
+		if err != nil || string(env) != doc || st == nil || st.AnchorID != "anchorabc" {
+			t.Errorf("after %s the identity is not the one held: manifest %v, state %+v", after, err, st)
+		}
 	}
 
 	_, errOut, _ := capture(t, "seed", "--port", "4700")
@@ -146,6 +195,8 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 		t.Errorf("seed dropped what it keeps: %+v", cfg)
 	}
 
+	sameIdentity("seed")
+
 	capture(t, "proxy", "8080=127.0.0.1:3000")
 
 	if cfg, err = config.Load(d); err != nil {
@@ -155,6 +206,21 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	if cfg.Mode != config.ModeProxy || cfg.OverlayIPv4() != ip || len(cfg.Subnets) != 1 || !cfg.ServeExit {
 		t.Errorf("proxy after a seed came back as %+v", cfg)
 	}
+
+	sameIdentity("proxy")
+
+	capture(t, "seed")
+	capture(t, "up")
+
+	if cfg, err = config.Load(d); err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Mode != config.ModeTUN || cfg.OverlayIPv4() != ip {
+		t.Errorf("up after a seed came back as %+v, without the IPv4 it kept", cfg)
+	}
+
+	sameIdentity("up")
 }
 
 // TestTheSeedIsListed: conflux help lists it, and the hint for a machine with no configuration

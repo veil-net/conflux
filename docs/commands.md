@@ -152,7 +152,7 @@ configuration, and registers the boot service.
 | `--peers HOST:PORT` | a bootstrap entry, where to start looking for the realm, as `HOST:PORT`, or `ANCHORID@HOST:PORT` to name the anchor expected there, as a seed prints it; repeat for more. Enrolment supplies these, so it is an override — see below. |
 | `--no-peers` | forget an override and go back to the list enrolment supplies. |
 | `--api URL` | the enrolment API base. Default `https://api.veilnet.com.au`. |
-| `--port N` | the UDP port to bind, 1–65535, kept for every run after. With none kept, the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
+| `--port N` | the UDP port to bind, 1–65535, kept for every run after unless `--ephemeral`. With none kept, the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
 | `--no-port` | forget the kept port: the credential's `listenPort` again, else the kernel's choice. |
 | `--low-latency` | carry frames on QUIC datagrams: no head-of-line blocking between flows to one peer, and a lost frame stays lost rather than holding up the ones behind it. |
 | `--no-low-latency` | go back to carrying frames on streams. |

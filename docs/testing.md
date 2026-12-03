@@ -293,7 +293,7 @@ so the members it knows are the ones it finds on the link, A and B. It must prin
 anchord must be `conflux` with `no_new_privs`, as a proxy's is. C, its discovery still off, is
 then pointed at E with `up --peers <E>@<E's address>:4711`, which overrides the manifest's
 list, and must reach A at `10.128.0.1`, its discovery counter still 0. C still holds the live
-realm nodes it met before, but A and B reach none of them but through E: C bootstraps from the seed, by the
+realm nodes it met before, and A and B reach them only through E: C bootstraps from the seed, by the
 entry it printed, and finds another member through it. E is removed
 before D's leg, which finds A on the link as it always has.
 

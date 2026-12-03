@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"strings"
@@ -8,32 +9,31 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
+	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
 
-// resetMachine roots conflux in a directory of the test's own, as root, with a configuration,
-// a credential and a state naming the anchor, and a boot service that records its removal; the
-// two steps that reach past the root record whether they ran.
-func resetMachine(t *testing.T) (d paths.Dirs, removed, accounts, installation *bool) {
+// installedMachine roots conflux in a directory of the test's own, as root, with a
+// configuration, the credential doc and a state naming the anchor anchorID (none where it is
+// empty, as after an enrol that never started), and a boot service that records its removal;
+// the two steps that reach past the root record whether they ran.
+func installedMachine(t *testing.T, doc, anchorID string) (d paths.Dirs, removed, accounts, installation *bool) {
 	t.Helper()
 
-	t.Cleanup(paths.UseRoot(t.TempDir()))
+	d = pathstest.Root(t)
 	asRoot(t, true)
-
-	d = paths.Default()
-	if err := d.EnsureAll(); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := config.Save(d, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := config.SaveManifest(d, config.Envelope("a manifest")); err != nil {
+	if err := config.SaveManifest(d, config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := config.SaveState(d, &config.State{AnchorID: "anchorabc"}); err != nil {
-		t.Fatal(err)
+	if anchorID != "" {
+		if err := config.SaveState(d, &config.State{AnchorID: anchorID}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	removed, accounts, installation = new(bool), new(bool), new(bool)
@@ -54,7 +54,7 @@ func resetMachine(t *testing.T) (d paths.Dirs, removed, accounts, installation *
 // conflux made -- and leaves the conflux the installer put on PATH, so the machine is as the
 // install script left it.
 func TestResetLeavesConfluxAsInstalled(t *testing.T) {
-	d, removed, accounts, installation := resetMachine(t)
+	d, removed, accounts, installation := installedMachine(t, alphaDoc, "anchorabc")
 
 	if _, errOut, code := capture(t, "reset", "--yes"); code != ExitOK {
 		t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
@@ -74,38 +74,34 @@ func TestResetLeavesConfluxAsInstalled(t *testing.T) {
 }
 
 // TestResetAsksFirst: reset destroys the identity, so off a terminal it is refused without
-// --yes, as uninstall is, and changes nothing; the refusal names --yes.
+// --yes, as uninstall is, and changes nothing; the refusal names --yes and reset. At a
+// terminal it names the anchor and asks, and anything but a yes changes nothing.
 func TestResetAsksFirst(t *testing.T) {
-	d, removed, accounts, _ := resetMachine(t)
+	d, removed, accounts, _ := installedMachine(t, alphaDoc, "anchorabc")
 
 	_, errOut, code := capture(t, "reset")
-	if code != ExitUsage || !strings.Contains(errOut, "--yes") {
-		t.Errorf("reset off a terminal exited %d, want %d naming --yes:\n%s", code, ExitUsage, errOut)
+	if code != ExitUsage || !strings.Contains(errOut, "--yes") || !strings.Contains(errOut, "reset") ||
+		strings.Contains(errOut, "uninstall") {
+		t.Errorf("reset off a terminal exited %d, want %d naming --yes and reset alone:\n%s", code, ExitUsage, errOut)
+	}
+
+	answer(t, "n\n")
+
+	out, errOut, code := capture(t, "reset")
+	if code != ExitUsage || !strings.Contains(out, "anchorabc") || !strings.Contains(out, "[y/N]") {
+		t.Errorf("reset answered no at a terminal exited %d, want %d, having asked about anchorabc:\n%s%s",
+			code, ExitUsage, out, errOut)
 	}
 
 	if *removed || *accounts || !config.HasManifest(d) {
 		t.Errorf("a refused reset changed something: service removed %v, accounts %v, manifest kept %v",
 			*removed, *accounts, config.HasManifest(d))
 	}
-}
 
-// TestResetIsRefusedWhileAnEphemeralRunIsLive: reset removes the account a live ephemeral
-// run's anchord runs as, so the run refuses it, as it refuses uninstall.
-func TestResetIsRefusedWhileAnEphemeralRunIsLive(t *testing.T) {
-	e := startingEphemeral(t)
+	answer(t, "y\n")
 
-	var removed bool
-
-	withServices(t, removalService{removed: &removed})
-	asRoot(t, true)
-
-	_, errOut, code := capture(t, "reset", "--yes")
-	if code != ExitUsage || !strings.Contains(errOut, "an ephemeral anchor is running from "+e.Root) {
-		t.Errorf("reset --yes beside a live run exited %d:\n%s", code, errOut)
-	}
-
-	if removed {
-		t.Error("the boot service was removed")
+	if _, errOut, code := capture(t, "reset"); code != ExitOK || config.HasManifest(d) {
+		t.Errorf("reset answered yes at a terminal exited %d, manifest kept %v:\n%s", code, config.HasManifest(d), errOut)
 	}
 }
 
@@ -123,30 +119,88 @@ func TestResetOnAMachineNeverStarted(t *testing.T) {
 }
 
 // TestResetSaysWhatItCannotUndo: the credential is gone from the machine, but not from its
-// issuer, which conflux cannot reach to revoke it; reset says so, and how to start again.
+// issuer, which conflux cannot reach to revoke it; reset says so of whatever credential it
+// deleted, started or not, with the expiry the credential states, how it could end sooner
+// where its issuer can end it, that it is over where it has expired, and how to start again.
 func TestResetSaysWhatItCannotUndo(t *testing.T) {
-	resetMachine(t)
+	expired := strings.Replace(alphaDoc, `"notAfter": "2126-09-13T04:12:00.000Z"`, `"notAfter": "2020-09-13T04:12:00.000Z"`, 1)
 
-	out, errOut, code := capture(t, "reset", "--yes")
-	if code != ExitOK {
-		t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
-	}
+	for _, c := range []struct {
+		name, doc, anchorID string
+		want, not           []string
+	}{
+		{"alpha", alphaDoc, "anchorabc",
+			[]string{"anchorabc", "still valid", "2126-09-13T04:12:00Z", "cannot be revoked"}, []string{"revoke it there", "expired"}},
+		{"a guardian's", guardianDoc, "anchorabc",
+			[]string{"anchorabc", "still valid", "2126-10-13T04:12:00Z", "revoke it there"}, []string{"cannot be revoked"}},
+		{"enrolled, never started", guardianDoc, "",
+			[]string{"This machine's credential", "still valid", "revoke it there"}, nil},
+		{"expired", expired, "anchorabc",
+			[]string{"anchorabc", "expired", "2020-09-13T04:12:00Z"}, []string{"still valid", "revoke"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			installedMachine(t, c.doc, c.anchorID)
 
-	for _, want := range []string{"anchorabc", "valid", "revoke", "conflux up", "conflux enrol"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("reset's closing message does not say %q:\n%s", want, out)
-		}
+			out, errOut, code := capture(t, "reset", "--yes")
+			if code != ExitOK {
+				t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
+			}
+
+			for _, want := range append(c.want, "conflux up", "conflux enrol") {
+				if !strings.Contains(out, want) {
+					t.Errorf("reset's closing message does not say %q:\n%s", want, out)
+				}
+			}
+
+			for _, not := range c.not {
+				if strings.Contains(out, not) {
+					t.Errorf("reset's closing message says %q:\n%s", not, out)
+				}
+			}
+		})
 	}
 }
 
-// TestAFailedResetSaysWhatFailed: a step that fails is said, and reset can be run again to
-// finish, as uninstall can.
+// TestAFailedResetSaysWhatFailed: a step that fails is said, every step after it is still
+// taken, and reset can be run again to finish, as uninstall can; the credential is gone all the
+// same, so what is said of it is said too, since a second run has nothing left to say it of.
 func TestAFailedResetSaysWhatFailed(t *testing.T) {
-	resetMachine(t)
+	d, _, accounts, _ := installedMachine(t, alphaDoc, "anchorabc")
 	withServices(t, failingRemove{})
 
-	_, errOut, code := capture(t, "reset", "--yes")
+	out, errOut, code := capture(t, "reset", "--yes")
 	if code != ExitError || !strings.Contains(errOut, "systemctl disable failed") || !strings.Contains(errOut, "conflux reset") {
 		t.Errorf("a reset whose removal fails exited %d:\n%s", code, errOut)
+	}
+
+	if _, err := os.Stat(d.Root); !errors.Is(err, os.ErrNotExist) || !*accounts {
+		t.Errorf("a step after the failed one was not taken: root %v, accounts removed %v", err, *accounts)
+	}
+
+	if !strings.Contains(out, "anchorabc") || !strings.Contains(out, "still valid") {
+		t.Errorf("a failed reset that deleted the credential does not say it is still valid:\n%s", out)
+	}
+}
+
+// TestResetTakesAKilledEphemeralRunsRoot: what a killed ephemeral run left behind is conflux's
+// too, and goes with the rest.
+func TestResetTakesAKilledEphemeralRunsRoot(t *testing.T) {
+	installedMachine(t, alphaDoc, "anchorabc")
+
+	e := paths.Dirs{Root: paths.EphemeralRoot()}
+	if err := e.EnsureAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(e.ServeLockFile(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, errOut, code := capture(t, "reset", "--yes"); code != ExitOK {
+		t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
+	}
+
+	if _, err := os.Stat(e.Root); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("reset left the killed run's root %s: %v", e.Root, err)
 	}
 }

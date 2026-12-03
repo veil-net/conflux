@@ -615,15 +615,15 @@ func TestADevCheckAsksNothing(t *testing.T) {
 	}
 }
 
-// answer makes this test's stdin a terminal, as update asks whether it is one (updateAtTerminal),
-// at which typed is what is typed.
+// answer makes this test's stdin a terminal, as update, reset and uninstall ask whether it is
+// one (atTerminal), at which typed is what is typed.
 func answer(t *testing.T, typed string) {
 	t.Helper()
 
-	wasIn, wasTerminal := ui.In, updateAtTerminal
-	ui.In, updateAtTerminal = strings.NewReader(typed), func() bool { return true }
+	wasIn, wasTerminal := ui.In, atTerminal
+	ui.In, atTerminal = strings.NewReader(typed), func() bool { return true }
 
-	t.Cleanup(func() { ui.In, updateAtTerminal = wasIn, wasTerminal })
+	t.Cleanup(func() { ui.In, atTerminal = wasIn, wasTerminal })
 }
 
 // keepChannel puts version.Channel back as it was when the test ends.

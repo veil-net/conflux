@@ -10,6 +10,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
@@ -294,11 +295,11 @@ func runUninstall(_ context.Context, args []string) int {
 
 	d := paths.Default()
 
-	if exit, ok := mayRemove(d, "uninstall", *yes,
+	if !mayRemove(credentialIn(d), "uninstall", *yes,
 		"The identity and the overlay address are gone, and conflux with them. Installing conflux\n"+
 			"again and running conflux up draws new ones, and every machine that knew this one by its\n"+
-			"address will not find it."); !ok {
-		return exit
+			"address will not find it.") {
+		return ExitUsage
 	}
 
 	// conflux itself is what finishes a removal that failed part way, so it stays until
@@ -348,30 +349,29 @@ func runReset(_ context.Context, args []string) int {
 	d := paths.Default()
 
 	// What the closing message says of the credential, read before it goes.
-	st, _ := config.LoadState(d)
+	held := credentialIn(d)
 
-	if exit, ok := mayRemove(d, "reset", *yes,
-		"The identity and the overlay address are gone; conflux stays. Running conflux up again\n"+
-			"draws new ones, and every machine that knew this one by its address will not find it."); !ok {
-		return exit
+	if !mayRemove(held, "reset", *yes,
+		"The identity and the overlay address are gone; conflux stays. Running conflux up again, or\n"+
+			"conflux enrol --manifest FILE, draws new ones, and every machine that knew this one by its\n"+
+			"address will not find it.") {
+		return ExitUsage
 	}
 
 	if err := removeAllButConflux(d); err != nil {
+		// The credential is gone whatever failed, and a second run has nothing to say it of.
+		if !config.HasManifest(d) {
+			ui.Printf("%s", held.note(time.Now()))
+		}
+
 		return fail(fmt.Errorf("%w\n  conflux reset can be run again to finish", err))
 	}
 
 	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
 		"configuration, the identity and the accounts conflux made are gone, and conflux stays.\n")
 
-	if st != nil && st.AnchorID != "" {
-		until := "until it expires"
-		if !st.NotAfter.IsZero() {
-			until = "until " + st.NotAfter.Format(time.RFC3339)
-		}
-
-		ui.Printf("\nThe credential of %s is still valid at its issuer %s: nothing here can\n"+
-			"withdraw it. A guardian's renews no further once the guardian refuses it, so revoke it there.\n",
-			st.AnchorID, until)
+	if note := held.note(time.Now()); note != "" {
+		ui.Printf("\n%s", note)
 	}
 
 	ui.Printf("\n  conflux up, proxy, seed or observe   start again, with a new identity\n" +
@@ -380,23 +380,86 @@ func runReset(_ context.Context, args []string) int {
 	return ExitOK
 }
 
+// heldOnMachine is what reset and uninstall know of the credential they are about to delete,
+// read once, before it goes: whether there is one, the document where it can be read, and the
+// anchor it made, where one has started under it.
+type heldOnMachine struct {
+	held     bool
+	doc      *enrol.Manifest
+	anchorID string
+}
+
+// credentialIn reads what d holds of its credential.
+func credentialIn(d paths.Dirs) heldOnMachine {
+	h := heldOnMachine{held: config.HasManifest(d)}
+	if !h.held {
+		return h
+	}
+
+	// Unreadable is still a credential deleted: the note says less of it.
+	h.doc, _ = heldCredential(d)
+
+	if st, err := config.LoadState(d); err == nil {
+		h.anchorID = st.AnchorID
+	}
+
+	return h
+}
+
+// note is what deleting the credential cannot undo, as of now, or nothing where none was held:
+// its issuer honours it until it expires, and only the issuer can end it sooner.
+func (h heldOnMachine) note(now time.Time) string {
+	if !h.held {
+		return ""
+	}
+
+	who := "This machine's credential"
+	if h.anchorID != "" {
+		who = "The credential of " + h.anchorID
+	}
+
+	var notAfter time.Time
+	if h.doc != nil {
+		notAfter = h.doc.NotAfter()
+	}
+
+	if !notAfter.IsZero() && !now.Before(notAfter) {
+		return fmt.Sprintf("%s expired at %s, and nothing honours it any more.\n",
+			who, notAfter.Format(time.RFC3339))
+	}
+
+	until := "until it expires"
+	if !notAfter.IsZero() {
+		until = "until " + notAfter.Format(time.RFC3339)
+	}
+
+	note := fmt.Sprintf("%s is still valid at its issuer\n%s, and nothing here can withdraw it.", who, until)
+
+	switch {
+	case h.doc == nil:
+		note += "\nWhere its issuer can revoke it, revoke it there."
+	case h.doc.Alpha():
+		note += "\nAn alpha credential cannot be revoked."
+	case h.doc.Renews():
+		note += "\nIts issuer renews it no further once it refuses it, so revoke it there."
+	}
+
+	return note + "\n"
+}
+
 // mayRemove refuses verb while an ephemeral run is live, since what it removes includes the
-// account the run's anchord runs as, and asks before an identity is destroyed (confirmRemoval);
-// ok is false with the exit to return where it may not go on.
-func mayRemove(d paths.Dirs, verb string, yes bool, gone string) (exit int, ok bool) {
+// account the run's anchord runs as, and asks before the credential h describes is destroyed
+// (confirmRemoval); false where verb may not go on, a usage mistake.
+func mayRemove(h heldOnMachine, verb string, yes bool, gone string) bool {
 	// The run ends itself, with its anchor, when it is stopped.
 	if e, live := liveEphemeral(); live {
 		ui.Errf("an ephemeral anchor is running from %s.\n"+
 			"  Stop it first (Ctrl-C where it runs): %s removes the account it runs as", e.Root, verb)
 
-		return ExitUsage, false
+		return false
 	}
 
-	if !confirmRemoval(d, verb, yes, gone) {
-		return ExitUsage, false
-	}
-
-	return ExitOK, true
+	return confirmRemoval(h, verb, yes, gone)
 }
 
 // removeAllButConflux removes everything conflux put on the machine but conflux itself: what
@@ -447,12 +510,12 @@ func removeEphemeralRoot(e paths.Dirs) error {
 
 // confirmRemoval makes the irreversible part of verb explicit before it happens: gone is what
 // is lost, said at a terminal.
-func confirmRemoval(d paths.Dirs, verb string, yes bool, gone string) bool {
-	if yes || !config.HasManifest(d) {
+func confirmRemoval(h heldOnMachine, verb string, yes bool, gone string) bool {
+	if yes || !h.held {
 		return true
 	}
 
-	if !ui.IsTerminal() {
+	if !atTerminal() {
 		ui.Errf("this deletes the credential and there is no other copy.\n"+
 			"  Pass --yes to say so explicitly; a scripted %s will not destroy an identity by default.", verb)
 
@@ -461,8 +524,8 @@ func confirmRemoval(d paths.Dirs, verb string, yes bool, gone string) bool {
 
 	ui.Printf("\nThis deletes this machine's credential, and there is no other copy.\n\n")
 
-	if st, err := config.LoadState(d); err == nil && st.AnchorID != "" {
-		ui.Field("anchor", st.AnchorID)
+	if h.anchorID != "" {
+		ui.Field("anchor", h.anchorID)
 	}
 
 	ui.Printf("\n%s\n\n", gone)

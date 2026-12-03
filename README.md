@@ -121,7 +121,8 @@ the daemon's token.
 and enabled, the credential renews itself, and the machine comes back at the same
 overlay address. `conflux down` stops the anchor now and leaves the service and
 configuration in place, `conflux start` brings it back before the next reboot, and
-`conflux uninstall` removes them, and every other trace of conflux.
+`conflux reset` removes them and the identity, keeping conflux as the installer left it, and
+`conflux uninstall` removes every trace of conflux.
 
 ### Reverse proxy: publish a service without an interface
 
@@ -319,6 +320,7 @@ read by OpenSSL 3.5, and it reads OpenSSL's. See [cert.md](docs/cert.md).
 | `conflux renew` | fetch a fresh credential and install it on the running anchor and observer, hot |
 | `conflux status` | conflux's state, and `anchorctl status` beneath it |
 | `conflux install` | register the boot service; start it if a configuration exists |
+| `conflux reset` | leave the machine as the installer left it: remove the boot service, the configuration and the identity, and keep conflux |
 | `conflux uninstall` | remove everything of conflux's from the machine: the boot service, the configuration, the identity and conflux itself |
 | `conflux version` | conflux's version, and the anchor build it carries |
 | `conflux update [--dev [--yes]] [--check]` | replace the installed conflux with the newest release, `latest`, once asked at a terminal where the installed one is a dev build, or with `--dev`, once asked or given `--yes` (for scripts and CI), the newest dev build, `dev-latest`; verified, and the anchor restarted on it |

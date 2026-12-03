@@ -54,6 +54,7 @@ func verbs() map[string]verb {
 		"down":      {run: runDown, summary: "stop the anchor now; a reboot brings it back"},
 		"renew":     {run: runRenew, summary: "install a fresh credential on the running anchor and observer, now"},
 		"install":   {run: runInstall, summary: "register the boot service"},
+		"reset":     {run: runReset, summary: "remove the boot service, the configuration and the identity, and keep conflux"},
 		"uninstall": {run: runUninstall, summary: "remove the boot service, the configuration, the identity and conflux itself"},
 		"status":    {run: runStatus, summary: "what conflux and the anchor are doing"},
 		"version":   {run: runVersion, summary: "conflux's version, and the anchor build it carries"},

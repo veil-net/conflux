@@ -284,8 +284,8 @@ func TestAStrayArgumentIsNamedAboveTheUsage(t *testing.T) {
 	asRoot(t, false)
 
 	for _, args := range [][]string{
-		{"up"}, {"install"}, {"down"}, {"uninstall"}, {"serve"}, {"start"}, {"renew"}, {"update"},
-		{"observe"}, {"version"}, {"enrol", "--manifest", "node.b64"},
+		{"up"}, {"install"}, {"down"}, {"uninstall"}, {"reset"}, {"serve"}, {"start"}, {"renew"}, {"update"},
+		{"observe"}, {"seed"}, {"version"}, {"enrol", "--manifest", "node.b64"},
 	} {
 		verb := args[0]
 

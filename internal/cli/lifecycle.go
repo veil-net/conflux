@@ -270,14 +270,15 @@ func runDown(_ context.Context, args []string) int {
 	return ExitOK
 }
 
-// runUninstall is the reverse of install, and it destroys the identity.
+// runUninstall is the reverse of install, and it destroys the identity: everything reset
+// removes, and then conflux itself.
 func runUninstall(_ context.Context, args []string) int {
 	fs := verbFlags("uninstall", "conflux uninstall — remove the boot service, the configuration, the identity and conflux itself\n\n"+
 		"  conflux uninstall [--yes]\n\n"+
 		"Nothing of conflux is left on the machine: conflux itself goes last, from where the\n"+
 		"installer put it, and stays when a step before it fails, so that this can be run\n"+
 		"again to finish. This deletes the credential, and there is no other copy of it\n"+
-		"anywhere.\n\n")
+		"anywhere. conflux reset does all of this but the last step, and keeps conflux.\n\n")
 
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 
@@ -291,22 +292,118 @@ func runUninstall(_ context.Context, args []string) int {
 
 	d := paths.Default()
 
-	// Its account goes with the installation's, and nothing may be running as it when it does:
-	// the run ends itself, with its anchor, when it is stopped.
+	if exit, ok := mayRemove(d, "uninstall", *yes,
+		"The identity and the overlay address are gone, and conflux with them. Installing conflux\n"+
+			"again and running conflux up draws new ones, and every machine that knew this one by its\n"+
+			"address will not find it."); !ok {
+		return exit
+	}
+
+	// conflux itself is what finishes a removal that failed part way, so it stays until
+	// everything before it is gone.
+	if err := removeAllButConflux(d); err != nil {
+		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
+			err, paths.InstalledExecutable()))
+	}
+
+	// Last, what the install script put in place: the conflux on PATH, which may be this one.
+	if err := uninstallInstallation(); err != nil {
+		return fail(err)
+	}
+
+	ui.Printf("Removed. Nothing of conflux is left on this machine: the boot service, the\n" +
+		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
+		"running conflux up draws a new identity and a new overlay address.\n")
+
+	return ExitOK
+}
+
+// runReset leaves the machine as the install script left it: everything uninstall removes but
+// the conflux on PATH, which stays to start again from -- with a new identity, or a credential
+// an issuer gave, which enrol refuses while another is installed.
+func runReset(_ context.Context, args []string) int {
+	fs := verbFlags("reset", "conflux reset — remove the boot service, the configuration and the identity, and keep conflux\n\n"+
+		"  conflux reset [--yes]\n\n"+
+		"Leaves this machine as the install script left it, as if conflux had never been\n"+
+		"started: the boot service, the configuration, the credential and the identity in it,\n"+
+		"the anchor's record of its realm and the accounts conflux made all go, and conflux\n"+
+		"stays where the installer put it. This deletes the credential, and there is no other\n"+
+		"copy of it anywhere; its issuer still honours it until it expires, which nothing here\n"+
+		"can change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
+		"conflux enrol --manifest FILE installs one an issuer gave. A step that fails can be\n"+
+		"finished by running it again.\n\n")
+
+	yes := fs.Bool("yes", false, "do not ask for confirmation")
+
+	if exit, ok := flagsAlone(fs, args); !ok {
+		return exit
+	}
+
+	if err := needsRoot("removing the boot service", "reset", args); err != nil {
+		return fail(err)
+	}
+
+	d := paths.Default()
+
+	// What the closing message says of the credential, read before it goes.
+	st, _ := config.LoadState(d)
+
+	if exit, ok := mayRemove(d, "reset", *yes,
+		"The identity and the overlay address are gone; conflux stays. Running conflux up again\n"+
+			"draws new ones, and every machine that knew this one by its address will not find it."); !ok {
+		return exit
+	}
+
+	if err := removeAllButConflux(d); err != nil {
+		return fail(fmt.Errorf("%w\n  conflux reset can be run again to finish", err))
+	}
+
+	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
+		"configuration, the identity and the accounts conflux made are gone, and conflux stays.\n")
+
+	if st != nil && st.AnchorID != "" {
+		until := "until it expires"
+		if !st.NotAfter.IsZero() {
+			until = "until " + st.NotAfter.Format(time.RFC3339)
+		}
+
+		ui.Printf("\nThe credential of %s is still valid at its issuer %s: nothing here can\n"+
+			"withdraw it. A guardian's renews no further once the guardian refuses it, so revoke it there.\n",
+			st.AnchorID, until)
+	}
+
+	ui.Printf("\n  conflux up, proxy, seed or observe   start again, with a new identity\n" +
+		"  conflux enrol --manifest FILE       install a credential an issuer gave this machine\n")
+
+	return ExitOK
+}
+
+// mayRemove refuses verb while an ephemeral run is live, since what it removes includes the
+// account the run's anchord runs as, and asks before an identity is destroyed (confirmRemoval);
+// ok is false with the exit to return where it may not go on.
+func mayRemove(d paths.Dirs, verb string, yes bool, gone string) (exit int, ok bool) {
+	// The run ends itself, with its anchor, when it is stopped.
 	if e, live := liveEphemeral(); live {
 		ui.Errf("an ephemeral anchor is running from %s.\n"+
-			"  Stop it first (Ctrl-C where it runs): uninstall removes the account it runs as", e.Root)
+			"  Stop it first (Ctrl-C where it runs): %s removes the account it runs as", e.Root, verb)
 
-		return ExitUsage
+		return ExitUsage, false
 	}
 
-	if !confirmUninstall(d, *yes) {
-		return ExitUsage
+	if !confirmRemoval(d, verb, yes, gone) {
+		return ExitUsage, false
 	}
 
-	// Each step tolerates its own failure: a half-removed installation must always
-	// be finishable, so nothing stops at the first complaint. Remove stops the service
-	// on every platform before it deregisters it.
+	return ExitOK, true
+}
+
+// removeAllButConflux removes everything conflux put on the machine but conflux itself: what
+// reset removes, and what uninstall removes before conflux.
+//
+// Each step tolerates its own failure: a half-removed installation must always be finishable,
+// so nothing stops at the first complaint. Remove stops the service on every platform before
+// it deregisters it.
+func removeAllButConflux(d paths.Dirs) error {
 	errs := []error{services().Remove()}
 
 	// Whatever anchord a supervisor that died left running out of the root,
@@ -330,23 +427,7 @@ func runUninstall(_ context.Context, args []string) int {
 	// The account anchord ran as, once nothing runs as it, if conflux made it.
 	errs = append(errs, uninstallAccounts())
 
-	// conflux itself is what finishes a removal that failed part way, so it stays until
-	// everything before it is gone.
-	if err := errors.Join(errs...); err != nil {
-		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
-			err, paths.InstalledExecutable()))
-	}
-
-	// Last, what the install script put in place: the conflux on PATH, which may be this one.
-	if err := uninstallInstallation(); err != nil {
-		return fail(err)
-	}
-
-	ui.Printf("Removed. Nothing of conflux is left on this machine: the boot service, the\n" +
-		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
-		"running conflux up draws a new identity and a new overlay address.\n")
-
-	return ExitOK
+	return errors.Join(errs...)
 }
 
 // removeEphemeralRoot stops whatever anchord a killed ephemeral run left in its root, and
@@ -362,15 +443,16 @@ func removeEphemeralRoot(e paths.Dirs) error {
 	return errors.Join(reapErr, daemon.RemoveEphemeralRoot(e, unlock))
 }
 
-// confirmUninstall makes the irreversible part explicit before it happens.
-func confirmUninstall(d paths.Dirs, yes bool) bool {
+// confirmRemoval makes the irreversible part of verb explicit before it happens: gone is what
+// is lost, said at a terminal.
+func confirmRemoval(d paths.Dirs, verb string, yes bool, gone string) bool {
 	if yes || !config.HasManifest(d) {
 		return true
 	}
 
 	if !ui.IsTerminal() {
-		ui.Errf("this deletes the credential and there is no other copy.\n" +
-			"  Pass --yes to say so explicitly; a scripted uninstall will not destroy an identity by default.")
+		ui.Errf("this deletes the credential and there is no other copy.\n"+
+			"  Pass --yes to say so explicitly; a scripted %s will not destroy an identity by default.", verb)
 
 		return false
 	}
@@ -381,9 +463,7 @@ func confirmUninstall(d paths.Dirs, yes bool) bool {
 		ui.Field("anchor", st.AnchorID)
 	}
 
-	ui.Printf("\nThe identity and the overlay address are gone, and conflux with them. Installing conflux\n" +
-		"again and running conflux up draws new ones, and every machine that knew this one by its\n" +
-		"address will not find it.\n\n")
+	ui.Printf("\n%s\n\n", gone)
 
 	return ui.Confirm("Continue?")
 }

@@ -283,7 +283,7 @@ temporary file young enough to be a write in progress there (the driver being pl
 the root; the extraction lock; and a set or a staging directory made in the last hour, which a
 newer conflux running a command beside it may be using until the service restarts onto it.
 Everything else goes — an older set, a crash's staging, anything conflux did not write.
-No other conflux command removes anything there. `conflux uninstall` removes the tree.
+No other conflux command removes anything there. `conflux reset` and `conflux uninstall` remove the tree.
 
 Emphatically **not** `/tmp`: systemd's `PrivateTmp=` would give the service a
 different `/tmp` than your shell, `/tmp` is `noexec` on hardened hosts,
@@ -313,18 +313,19 @@ into it. See [windows.md](windows.md#file-permissions).
 
 ## What survives what
 
-| | `conflux down` | `conflux start` | `conflux install` | `conflux uninstall` |
-|---|---|---|---|---|
-| running anchor | stopped | (re)started | (re)started | stopped |
-| boot service | kept | kept | registered | removed |
-| `conflux.json` | kept | kept | kept | deleted |
-| `manifest.b64` | kept | kept | kept | **deleted, permanently** |
-| `state.json` | kept | kept | kept | deleted |
-| `anchord.json` | kept | rewritten | rewritten | deleted |
-| extracted binaries | kept | kept | kept | deleted |
+| | `conflux down` | `conflux start` | `conflux install` | `conflux reset` | `conflux uninstall` |
+|---|---|---|---|---|---|
+| running anchor | stopped | (re)started | (re)started | stopped | stopped |
+| boot service | kept | kept | registered | removed | removed |
+| `conflux.json` | kept | kept | kept | deleted | deleted |
+| `manifest.b64` | kept | kept | kept | **deleted, permanently** | **deleted, permanently** |
+| `state.json` | kept | kept | kept | deleted | deleted |
+| `anchord.json` | kept | rewritten | rewritten | deleted | deleted |
+| extracted binaries | kept | kept | kept | deleted | deleted |
+| the installed `conflux` | kept | kept | kept | kept | deleted |
 
 An ephemeral run is outside this table: it reads and writes none of these files, and keeps
 its socket in a root of its own that goes when the run does, with its binaries in memory on
 Linux and in that root elsewhere. The
-one thing of it that outlives a run is the `conflux-ephemeral` account, which `uninstall`
-removes with the installation's. See [ephemeral.md](ephemeral.md).
+one thing of it that outlives a run is the `conflux-ephemeral` account, which `reset` and
+`uninstall` remove with the installation's. See [ephemeral.md](ephemeral.md).

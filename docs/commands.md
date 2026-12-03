@@ -489,6 +489,31 @@ while an ephemeral run is live, whose account goes too. Asks first, because ther
 copy of the credential anywhere; `--yes` skips the question, and a non-interactive run without
 `--yes` refuses rather than destroy an identity silently.
 
+## `conflux reset`
+
+```
+conflux reset [--yes]
+```
+
+Leaves the machine as the install script left it, as if conflux had never been started:
+everything `uninstall` removes but the installed executable — the boot service, the whole
+root with the configuration and the credential, a killed ephemeral run's root, the accounts
+conflux made, the BPF grant and the Wintun driver — while `/usr/local/bin/conflux` (or
+`%ProgramFiles%\conflux` and its `Path` entry) stays. One list of what is removed serves
+both verbs, so the two cannot drift. A step that fails is named, exit 1, and `conflux reset`
+can be run again to finish.
+
+It is the way to a new identity, or to a credential an issuer gave a machine that holds
+one — `enrol` refuses a second — without installing conflux again. Afterwards
+`conflux up`, `proxy`, `seed` or `observe` draws a new identity, and `conflux enrol
+--manifest FILE` installs one. Nothing is sent anywhere: the credential it deleted stays
+valid at its issuer until it expires, and the closing message says so, with the AnchorID
+and the expiry. An alpha credential cannot be withdrawn; a guardian's renews no further once
+the guardian refuses it, so revoke it there.
+
+Asks first, as `uninstall` does, and is refused while an ephemeral run is live, whose
+account goes too. On a machine that has never started it asks nothing and exits 0.
+
 ## `conflux status`
 
 conflux's state — service, mode, exit, taint, AnchorID, credential expiry, API, the

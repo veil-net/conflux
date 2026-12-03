@@ -383,11 +383,12 @@ func runReset(_ context.Context, args []string) int {
 
 // heldOnMachine is what reset and uninstall know of the credential they are about to delete,
 // read once, before it goes: whether there is one, the document where it can be read, and the
-// anchor it made, where one has started under it.
+// anchor it made and the expiry the state mirrored, where one has started under it.
 type heldOnMachine struct {
 	held     bool
 	doc      *enrol.Manifest
 	anchorID string
+	notAfter time.Time
 }
 
 // credentialIn reads what d holds of its credential.
@@ -401,7 +402,7 @@ func credentialIn(d paths.Dirs) heldOnMachine {
 	h.doc, _ = heldCredential(d)
 
 	if st, err := config.LoadState(d); err == nil {
-		h.anchorID = st.AnchorID
+		h.anchorID, h.notAfter = st.AnchorID, st.NotAfter
 	}
 
 	return h
@@ -419,7 +420,8 @@ func (h heldOnMachine) note(now time.Time) string {
 		who = "The credential of " + h.anchorID
 	}
 
-	var notAfter time.Time
+	// The state mirrors the document's expiry, so it stands in where the document cannot be read.
+	notAfter := h.notAfter
 	if h.doc != nil {
 		notAfter = h.doc.NotAfter()
 	}
@@ -443,6 +445,8 @@ func (h heldOnMachine) note(now time.Time) string {
 		note += "\nAn alpha credential cannot be revoked."
 	case h.doc.Renews():
 		note += "\nIts issuer renews it no further once it refuses it, so revoke it there."
+	default:
+		note += "\nIt is fixed-term: nothing renews it, so no issuer can refuse it sooner."
 	}
 
 	return note + "\n"

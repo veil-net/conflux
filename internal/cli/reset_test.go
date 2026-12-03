@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
@@ -123,6 +124,8 @@ func TestResetOnAMachineNeverStarted(t *testing.T) {
 // deleted, started or not, with the expiry the credential states, how it could end sooner
 // where its issuer can end it, that it is over where it has expired, and how to start again.
 func TestResetSaysWhatItCannotUndo(t *testing.T) {
+	// What the state mirrors, which only the unreadable document leaves to be read.
+	stateNotAfter := time.Date(2126, 11, 13, 4, 12, 0, 0, time.UTC)
 	expired := strings.Replace(alphaDoc, `"notAfter": "2126-09-13T04:12:00.000Z"`, `"notAfter": "2020-09-13T04:12:00.000Z"`, 1)
 
 	for _, c := range []struct {
@@ -137,9 +140,21 @@ func TestResetSaysWhatItCannotUndo(t *testing.T) {
 			[]string{"This machine's credential", "still valid", "revoke it there"}, nil},
 		{"expired", expired, "anchorabc",
 			[]string{"anchorabc", "expired", "2020-09-13T04:12:00Z"}, []string{"still valid", "revoke"}},
+		{"fixed-term", ghostNodeDoc, "anchorabc",
+			[]string{"anchorabc", "still valid", "2126-10-03T11:25:49Z", "fixed-term"},
+			[]string{"revoke it there", "cannot be revoked"}},
+		{"unreadable, its expiry in the state", "not json", "anchorabc",
+			[]string{"anchorabc", "still valid", stateNotAfter.Format(time.RFC3339), "revoke it there"},
+			[]string{"cannot be revoked", "fixed-term"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			installedMachine(t, c.doc, c.anchorID)
+			d, _, _, _ := installedMachine(t, c.doc, c.anchorID)
+
+			if c.anchorID != "" {
+				if err := config.SaveState(d, &config.State{AnchorID: c.anchorID, NotAfter: stateNotAfter}); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			out, errOut, code := capture(t, "reset", "--yes")
 			if code != ExitOK {

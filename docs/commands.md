@@ -527,9 +527,12 @@ Nothing is sent anywhere: the credential it deleted stays valid at its issuer, a
 closing note says what of it reset cannot undo, read from the credential before it went. It
 names the credential by the AnchorID that ran under it, where one did, and says it is still
 valid at its issuer until its expiry, and that nothing here can withdraw it: an alpha
-credential cannot be revoked, and one an issuer renews it can refuse to renew, so revoke it
-there. One that has already expired is said to have, and nothing honours it any more. The
-note is printed also when a step failed, once the credential is gone.
+credential cannot be revoked, one an issuer renews it can refuse to renew, so revoke it
+there, and a [fixed-term](credentials.md#a-credential-that-does-not-renew) one no issuer is
+asked to renew, so none can refuse it sooner. Where the credential can no longer be read,
+the expiry is the one `state.json` mirrored from it. One that has already expired is said to
+have, and nothing honours it any more. The note is printed also when a step failed, once the
+credential is gone.
 
 Asks first, as `uninstall` does, and is refused while an ephemeral run is live, whose
 account goes too. On a machine holding no credential it asks nothing and exits 0.

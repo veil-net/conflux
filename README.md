@@ -121,7 +121,8 @@ the daemon's token.
 and enabled, the credential renews itself, and the machine comes back at the same
 overlay address. `conflux down` stops the anchor now and leaves the service and
 configuration in place, `conflux start` brings it back before the next reboot, and
-`conflux uninstall` removes them, and every other trace of conflux.
+`conflux reset` removes them and the identity, keeping conflux as the installer left it, and
+`conflux uninstall` removes every trace of conflux.
 
 ### Reverse proxy: publish a service without an interface
 
@@ -232,7 +233,7 @@ without one they stay in the daemon's inventory, which `conflux inventory` print
 nothing else — `CAP_NET_RAW` on Linux, read access to `/dev/bpf*` on macOS — and the
 FreeBSD and OpenBSD builds refuse, having nothing to capture with.
 
-`--observe` on `up` or `proxy` runs the same observer beside an anchor, and it then records
+`--observe` on `up`, `proxy` or `seed` runs the same observer beside an anchor, and it then records
 what the anchor carries over the overlay too, in userspace as with an interface. Switching a
 machine that runs an anchor to `conflux observe` stops the anchor, so it asks first. See
 [observe.md](docs/observe.md).
@@ -258,44 +259,43 @@ With more than one taint the rule is containment, not overlap — see
 
 **The taint is granted, and fixed for the life of the identity.** The enrolment asks
 for it, the credential that comes back commits to it, and a renewal restates it. A
-different taint is a different identity — `conflux uninstall --yes`, then install conflux
-again (uninstall removes it too) and `conflux up --taint` — with a new AnchorID and a new
-overlay address. See
+different taint is a different identity — `conflux reset --yes`, then `conflux up --taint` —
+with a new AnchorID and a new overlay address. See
 [credentials.md](docs/credentials.md#taints-are-the-credentials).
 
-**`up`, `proxy` and `observe` are exclusive.** One daemon holds one anchor, and an
+**`up`, `proxy`, `seed` and `observe` are exclusive.** One daemon holds one anchor, and an
 anchor with a host interface can't also serve a reverse proxy — the kernel owns the
-overlay address in that mode, so a service just binds it directly — and `observe` runs
-no anchor at all. Running any of them replaces the other, and conflux says so when it
-does.
+overlay address in that mode, so a service just binds it directly — a seed serves nothing,
+and `observe` runs no anchor at all. Running any of them replaces another, and conflux
+says so when it does.
 
-## The three modes
+## The four modes
 
-| | `conflux up` | `conflux proxy` | `conflux observe` |
-|---|---|---|---|
-| What the host gets | a TUN interface: `ping`, `ssh`, everything | nothing on the host | an inventory of its own traffic's cryptography |
-| What the realm gets | this machine, at an overlay address | the named services, at overlay ports | nothing: no anchor joins it |
-| Privilege to run | root, to register the boot service | root, to register the boot service | root, to register the boot service |
-| What `anchord` runs with | its own account and `CAP_NET_ADMIN` on Linux; root on macOS and the BSDs, SYSTEM on Windows | its own account and nothing else (`LOCAL SERVICE` on Windows) | its own account and the capture: `CAP_NET_RAW` on Linux, `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows |
-| Needs a credential | yes, enrolled or installed | yes, enrolled or installed | yes, enrolled or installed: the observer runs under it |
-| Needs `wintun.dll` on Windows | yes | no | no |
-| Can forward a subnet or serve an exit | yes, the host forwards | yes, from the anchor's own process | no |
-| Can run over an uplink | yes, `--uplink` | yes, `--uplink` | no |
-| Boot service | yes | yes | yes |
+| | `conflux up` | `conflux proxy` | `conflux seed` | `conflux observe` |
+|---|---|---|---|---|
+| What the host gets | a TUN interface: `ping`, `ssh`, everything | nothing on the host | nothing on the host | an inventory of its own traffic's cryptography |
+| What the realm gets | this machine, at an overlay address | the named services, at overlay ports | a bootstrap entry and relay, at a fixed port | nothing: no anchor joins it |
+| Privilege to run | root, to register the boot service | root, to register the boot service | root, to register the boot service | root, to register the boot service |
+| What `anchord` runs with | its own account and `CAP_NET_ADMIN` on Linux; root on macOS and the BSDs, SYSTEM on Windows | its own account and nothing else (`LOCAL SERVICE` on Windows) | as `proxy` | its own account and the capture: `CAP_NET_RAW` on Linux, `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows |
+| Needs a credential | yes, enrolled or installed | yes, enrolled or installed | yes, enrolled or installed | yes, enrolled or installed: the observer runs under it |
+| Needs `wintun.dll` on Windows | yes | no | no | no |
+| Can forward a subnet or serve an exit | yes, the host forwards | yes, from the anchor's own process | a subnet only by a member's Subnets order, which the next `conflux seed` drops; no exit | no |
+| Can run over an uplink | yes, `--uplink` | yes, `--uplink` | yes, `--uplink` | no |
+| Boot service | yes | yes | yes | yes |
 
-The observer also runs beside either anchor, with `--observe`, and then adds its capture
+The observer also runs beside any anchor, with `--observe`, and then adds its capture
 to what `anchord` is given.
 
 **Mode and medium are different questions.** The mode is what this machine gets out
-of the realm, and `up`, `proxy` and `observe` are exclusive. The medium is what the anchor
-reaches the realm over — the host's IP network by default, or a link named by
-`--uplink` — and either mode works over either medium. See
+of the realm, and `up`, `proxy`, `seed` and `observe` are exclusive. The medium is what the
+anchor reaches the realm over — the host's IP network by default, or a link named by
+`--uplink` — and `up`, `proxy` and `seed` each work over either medium. See
 [modes.md](docs/modes.md) and [uplink.md](docs/uplink.md).
 
-**An anchor that keeps nothing.** `--ephemeral` on `up` or `proxy` runs in the foreground
+**An anchor that keeps nothing.** `--ephemeral` on `up`, `proxy` or `seed` runs in the foreground
 from a credential held in memory alone — enrolled, or piped in with `--manifest -` — and
 writes and registers nothing. When anchord stops, everything is gone. `proxy --ephemeral`
-needs no root at all. See [ephemeral.md](docs/ephemeral.md).
+and `seed --ephemeral` need no root at all. See [ephemeral.md](docs/ephemeral.md).
 
 **Post-quantum certificates.** `conflux cert` is a certificate toolkit in the spirit of
 OpenSSL's: keys, requests, certificates, revocation lists and chain checks, ML-DSA-87 by default,
@@ -308,15 +308,17 @@ read by OpenSSL 3.5, and it reads OpenSSL's. See [cert.md](docs/cert.md).
 
 | Command | What it does |
 |---|---|
-| `conflux up [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--subnet CIDR]... [--uplink DEV \| --no-uplink] [--peers HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in TUN mode, register the boot service |
-| `conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--uplink DEV] [--peers HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace mode serving those backends |
-| `conflux observe [--loopback] [--hide-names] [--export HOST:PORT] [--yes]` | run the observer and no anchor, from every boot; `--observe` on `up` or `proxy` runs it beside one |
+| `conflux up [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--subnet CIDR]... [--uplink DEV \| --no-uplink] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in TUN mode, register the boot service |
+| `conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS \| --no-ipv4] [--uplink DEV] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace mode serving those backends |
+| `conflux seed [--port N \| --uplink DEV] [--taint T] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace serving nothing: a bootstrap entry and relay for the realm |
+| `conflux observe [--loopback] [--hide-names] [--export HOST:PORT] [--yes]` | run the observer and no anchor, from every boot; `--observe` on `up`, `proxy` or `seed` runs it beside one |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | install a credential this machine was given, instead of drawing one |
 | `conflux down` | stop the anchor now; the boot service and the configuration stay |
 | `conflux start` | start it again now, from the configuration already on disk |
 | `conflux renew` | fetch a fresh credential and install it on the running anchor and observer, hot |
 | `conflux status` | conflux's state, and `anchorctl status` beneath it |
 | `conflux install` | register the boot service; start it if a configuration exists |
+| `conflux reset` | leave the machine as the installer left it: remove the boot service, the configuration and the identity, and keep conflux |
 | `conflux uninstall` | remove everything of conflux's from the machine: the boot service, the configuration, the identity and conflux itself |
 | `conflux version` | conflux's version, and the anchor build it carries |
 | `conflux update [--dev [--yes]] [--check]` | replace the installed conflux with the newest release, `latest`, once asked at a terminal where the installed one is a dev build, or with `--dev`, once asked or given `--yes` (for scripts and CI), the newest dev build, `dev-latest`; verified, and the anchor restarted on it |
@@ -361,7 +363,7 @@ it. See [config.md](docs/config.md) and
 |---|---|
 | [install.md](docs/install.md) | Getting a binary onto each platform, and verifying it. |
 | [concepts.md](docs/concepts.md) | Realm, anchor, overlay address, and taints — including the arithmetic people get wrong. |
-| [modes.md](docs/modes.md) | TUN, userspace and observing, why they cannot be combined, subnets and their prerequisites. |
+| [modes.md](docs/modes.md) | TUN, userspace, seed and observing, why they cannot be combined, subnets and their prerequisites. |
 | [observe.md](docs/observe.md) | The observer: what it records, where its records go, what `anchord` is given to capture on each platform. |
 | [cert.md](docs/cert.md) | `conflux cert`: ML-DSA keys, requests, certificates and revocation lists, made and checked in FIPS 140-3 mode; probing and serving TLS; and how they meet OpenSSL's. |
 | [ephemeral.md](docs/ephemeral.md) | An anchor in the foreground from a credential held in memory alone: nothing written, nothing registered, nothing left when it stops. |

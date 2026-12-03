@@ -11,14 +11,15 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// bring is the tail `up`, `proxy` and `observe` share: validate, persist, register the
-// boot service, start, and report.
+// bring is the tail `up`, `proxy`, `seed` and `observe` share: validate, persist, register
+// the boot service, start, and report.
 //
 // The order is deliberate. The configuration is written before the service is
 // registered and before anything starts, so that a machine which fails halfway
@@ -271,11 +272,13 @@ func exitNote(cfg *config.Config) string {
 
 // report is what a person sees when it worked.
 func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) {
+	var held *enrol.Manifest
 
 	ui.Println()
 
 	if cfg.Anchor() {
-		reportAnchorRows(d, cfg, st)
+		held, _ = heldCredential(d)
+		reportAnchorRows(d, cfg, st, held)
 	}
 
 	reportObserver(cfg, st.Observer)
@@ -286,15 +289,9 @@ func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) 
 
 	ui.Println()
 
-	// Only after a command that just decided the taint, and only for the alpha realm,
-	// where --taint is how a machine joins: an issued credential's taints are its
-	// issuer's to grant. One --taint per name: the flag takes one, and a comma inside
-	// one is refused.
-	if (verb == "up" || verb == "proxy") && len(cfg.Taints) > 0 {
-		if held, _ := heldCredential(d); held == nil || held.Alpha() {
-			ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n",
-				strings.Join(cfg.Taints, " --taint "))
-		}
+	// Only after a command that just decided the taint.
+	if verb == "up" || verb == "proxy" {
+		sayReachable(cfg, held)
 	}
 
 	if cfg.Observer != nil {
@@ -302,17 +299,33 @@ func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) 
 	}
 }
 
-// reportAnchorRows is what report says of the anchor.
-func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
+// sayReachable says how another machine reaches this one, for an anchor that serves something
+// -- no seed, which serves nothing at its taint -- and only on the alpha realm, held the alpha
+// credential, or none yet, where --taint is how a machine joins: an issued credential's taints
+// are its issuer's to grant. One --taint per name: the flag takes one, and a comma inside one
+// is refused.
+func sayReachable(cfg *config.Config, held *enrol.Manifest) {
+	if cfg.Mode == config.ModeSeed || len(cfg.Taints) == 0 || (held != nil && !held.Alpha()) {
+		return
+	}
+
+	ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n", strings.Join(cfg.Taints, " --taint "))
+}
+
+// reportAnchorRows is what report says of the anchor, run under the credential held.
+func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, held *enrol.Manifest) {
 	ui.Field("anchor", st.ID)
 
 	for _, a := range st.Overlay {
 		ui.Field("overlay", a)
 	}
 
+	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	served := cfg.Served()
+
 	// anchor lists the IPv4 apart from the overlay addresses: it never reaches the
 	// overlay, which carries it translated.
-	if ip := cfg.OverlayIPv4(); ip != "" {
+	if ip := served.OverlayIPv4(); ip != "" {
 		ui.Field("ipv4", ip)
 	}
 
@@ -323,20 +336,23 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 		ui.Field("uplink", cfg.Uplink+" — no socket bound, no address advertised")
 	}
 
-	if cfg.Mode == config.ModeTUN {
+	switch cfg.Mode {
+	case config.ModeSeed:
+		ui.Field("seed", seedLine(cfg, st.ID, held))
+	case config.ModeTUN:
 		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNInterface(), st.Interface))
-	} else {
+	default:
 		for _, p := range cfg.Proxies {
 			ui.Field("serving", p)
 		}
 	}
 
-	reportSubnets(d, cfg)
+	reportSubnets(d, served)
 
 	// Said whenever it is true, never when it is false. conflux goes to some trouble
 	// not to become an internet exit by accident, and a machine that is one should
 	// not need a config file read to find out.
-	if note := exitNote(cfg); note != "" {
+	if note := exitNote(served); note != "" {
 		ui.Field("exit", note)
 	}
 
@@ -350,6 +366,28 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 		ui.Field("credential", fmt.Sprintf("valid until %s (%s)",
 			st.WorksUntil.Format(time.RFC3339), ui.Until(st.WorksUntil)))
 	}
+}
+
+// seedLine is what a seed is to the realm: the --peers entry the machines that bootstrap from
+// it name, its AnchorID and port, with HOST for whatever address they reach this machine at,
+// which conflux cannot know, and ANCHORID where the anchor has not said its own yet. The port
+// is conflux.json's, else the one held, its credential, lists, which anchor binds then. On a
+// link there is no port, and nothing to name.
+func seedLine(cfg *config.Config, id string, held *enrol.Manifest) string {
+	if cfg.Uplink != "" {
+		return "a bootstrap entry and relay for the realm, over " + cfg.Uplink
+	}
+
+	port := daemon.ListenPort(cfg, held.ListenPort())
+	if port == 0 {
+		return "a bootstrap entry and relay for the realm, on a port the kernel picks at every start"
+	}
+
+	if id == "" {
+		id = "ANCHORID"
+	}
+
+	return fmt.Sprintf("a bootstrap entry and relay for the realm: --peers %s@HOST:%d", id, port)
 }
 
 // reportObserver says what the observer is doing and where its records go, for a machine
@@ -401,8 +439,13 @@ func reportSubnets(d paths.Dirs, cfg *config.Config) {
 			served = "nothing"
 		}
 
-		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+
-			", in place of conflux.json's; --subnet or --no-subnet sets it again")
+		// A seed forwards none of conflux.json's, so the order replaces nothing there.
+		again := ", in place of conflux.json's; --subnet or --no-subnet sets it again"
+		if cfg.Mode == config.ModeSeed {
+			again = ", where a seed forwards nothing of its own; conflux seed run again drops it"
+		}
+
+		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+again)
 
 		return
 	}

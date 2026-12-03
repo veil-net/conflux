@@ -66,8 +66,8 @@ CI. `conflux update` replaces it with the `latest` release, once asked at a term
 release's anchor is pinned to the production tree, so a credential from the dev tree does not
 work with it ([commands.md](commands.md#conflux-update)). Moving a machine between a dev build
 and the release is a new identity in the other tree, with a new AnchorID and a new overlay
-address: `sudo conflux uninstall --yes`, then install conflux again, the other build (uninstall
-removes conflux too; `CONFLUX_VERSION=dev-latest` names the dev build), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own),
+address: `sudo conflux reset --yes`, then `sudo conflux update --dev` (or `sudo conflux update`,
+for the release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own),
 with `--api https://api-dev.veilnet.com.au` for a dev build.
 
 The BSDs have no `curl` in the base system, and the script uses whatever downloader it
@@ -95,11 +95,12 @@ $ conflux version
 **The boot service runs its own copy.** It runs as root, so the file it starts has to
 be one only root can change: a service pointed at `~/Downloads/conflux` or
 `C:\tools\conflux.exe` is one any program running as that user could swap for its own.
-So `up`, `proxy`, `install`, `start` and `update` copy the conflux they were run as into
-conflux's own directory — `/var/lib/.conflux/conflux` on Linux, `/var/db/.conflux/conflux` on the BSDs,
+So `up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` copy the conflux they were
+run as into conflux's own directory — `/var/lib/.conflux/conflux` on Linux,
+`/var/db/.conflux/conflux` on the BSDs,
 `/Library/Application Support/.conflux/conflux` on macOS,
 `%ProgramData%\.conflux\conflux.exe` on Windows — and register that. `uninstall` removes
-both: the copy, and the conflux you type.
+both: the copy, and the conflux you type; `reset` the copy alone.
 
 Seven platforms are built: linux/amd64, linux/arm64, darwin/arm64, windows/amd64,
 windows/arm64, freebsd/amd64, openbsd/amd64. Each is about 60 MB, because each
@@ -111,7 +112,7 @@ Nothing else is needed. TUN is in the kernel, and `anchord` gets the `CAP_NET_AD
 needs for one from the supervisor, as an account of its own — see
 [security.md](security.md#what-anchord-runs-as). That account, `conflux`, is made with
 `useradd` (or busybox's `adduser`) the first time it is needed, and removed by
-`conflux uninstall`.
+`conflux reset` and `conflux uninstall`.
 
 On a host with SELinux enforcing, the extracted binaries under `/var/lib/.conflux/bin`
 may be labelled `var_lib_t` and refused execution. conflux detects this and prints the
@@ -190,3 +191,7 @@ installer put it: nothing of conflux is left on the machine. See
 [commands.md](commands.md#conflux-uninstall) for the whole list. There is no other copy of the
 identity anywhere, so it asks first — see
 [credentials.md](credentials.md).
+
+`sudo conflux reset` removes the same and keeps conflux, as the installer left it, for a
+machine that starts again with a new identity or an issuer's credential; see
+[commands.md](commands.md#conflux-reset).

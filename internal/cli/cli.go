@@ -48,11 +48,13 @@ func verbs() map[string]verb {
 		"up":        {run: runUp, summary: "join the overlay with a network interface"},
 		"enrol":     {run: runEnrol, summary: "install a credential this machine was given, rather than drawing one"},
 		"proxy":     {run: runProxy, summary: "publish a local service on the overlay, without an interface"},
+		"seed":      {run: runSeed, summary: "be a bootstrap entry and relay for the realm, serving nothing, without an interface"},
 		"observe":   {run: runObserve, summary: "inventory the cryptography of this host's traffic, with no anchor"},
 		"start":     {run: runStart, summary: "start the anchor now, from the saved configuration"},
 		"down":      {run: runDown, summary: "stop the anchor now; a reboot brings it back"},
 		"renew":     {run: runRenew, summary: "install a fresh credential on the running anchor and observer, now"},
 		"install":   {run: runInstall, summary: "register the boot service"},
+		"reset":     {run: runReset, summary: "remove the boot service, the configuration and the identity, and keep conflux"},
 		"uninstall": {run: runUninstall, summary: "remove the boot service, the configuration, the identity and conflux itself"},
 		"status":    {run: runStatus, summary: "what conflux and the anchor are doing"},
 		"version":   {run: runVersion, summary: "conflux's version, and the anchor build it carries"},
@@ -65,9 +67,10 @@ func verbs() map[string]verb {
 }
 
 // configureHint is how a machine is given a configuration, for every message that finds it
-// has none: the three commands that decide what it runs.
+// has none: the four commands that decide what it runs.
 const configureHint = "  conflux up                          join with a network interface\n" +
 	"  conflux proxy 8080=127.0.0.1:3000   publish a port, no interface needed\n" +
+	"  conflux seed --port 4700            be a bootstrap entry and relay, serving nothing\n" +
 	"  conflux observe                     inventory this host's traffic, with no anchor"
 
 // anchorLifecycleVerbs are anchorctl commands conflux refuses to pass through

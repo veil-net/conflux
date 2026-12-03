@@ -82,7 +82,7 @@ func runStatus(ctx context.Context, args []string) int {
 	st, _ := config.LoadState(d)
 
 	reportService()
-	reportConfig(d, cfg)
+	reportConfig(d, cfg, st)
 	reportCredential(d, cfg, st)
 
 	reportBinaries(st)
@@ -198,7 +198,7 @@ func reportPrivilege(d paths.Dirs, running bool) {
 	}
 }
 
-func reportConfig(d paths.Dirs, cfg *config.Config) {
+func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 	// Before the mode, because it is the medium the mode runs over.
 	if cfg.Uplink != "" {
 		ui.Field("uplink", cfg.Uplink+" — no host network under it")
@@ -211,15 +211,27 @@ func reportConfig(d paths.Dirs, cfg *config.Config) {
 		ui.Field("mode", "tun — interface "+interfaceLine(runtime.GOOS, cfg.TUNInterface(), ""))
 	case config.ModeProxy:
 		ui.Field("mode", "proxy — userspace, no host interface")
+	case config.ModeSeed:
+		id := ""
+		if st != nil {
+			id = st.AnchorID
+		}
+
+		held, _ := heldCredential(d)
+
+		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
 	case config.ModeObserve:
 		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
 
-		// The anchor's settings are kept for the next up or proxy, and describe nothing that
-		// runs now.
+		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
+		// that runs now.
 		return
 	}
 
-	if note := exitNote(cfg); note != "" {
+	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	served := cfg.Served()
+
+	if note := exitNote(served); note != "" {
 		ui.Field("exit", note)
 	}
 
@@ -231,11 +243,11 @@ func reportConfig(d paths.Dirs, cfg *config.Config) {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
 	}
 
-	if ip := cfg.OverlayIPv4(); ip != "" {
+	if ip := served.OverlayIPv4(); ip != "" {
 		ui.Field("ipv4", ip)
 	}
 
-	reportSubnets(d, cfg)
+	reportSubnets(d, served)
 
 	for _, p := range cfg.Proxies {
 		ui.Field("serving", p)

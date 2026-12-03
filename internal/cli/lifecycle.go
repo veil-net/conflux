@@ -10,6 +10,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
@@ -17,10 +18,11 @@ import (
 	"github.com/veil-net/conflux/internal/wintun"
 )
 
-// uninstallAccounts and uninstallInstallation are uninstall's two steps that reach past the
-// root to the machine itself -- the accounts conflux made, and the conflux the installer put
-// in place -- and variables only so that every test stands in for them (TestMain): a test run
-// on a real machine, a CI runner's included, never removes its accounts or its conflux.
+// uninstallAccounts and uninstallInstallation are the two steps that reach past the root to
+// the machine itself -- the accounts conflux made, a step of reset and uninstall, and the
+// conflux the installer put in place, uninstall's alone -- and variables only so that every
+// test stands in for them (TestMain): a test run on a real machine, a CI runner's included,
+// never removes its accounts or its conflux.
 var (
 	uninstallAccounts     = removeAccount
 	uninstallInstallation = removeInstallation
@@ -32,11 +34,11 @@ var services = service.New
 
 // runInstall registers the boot service, and nothing else.
 //
-// This is the minimal building block: `up` and `proxy` call it after writing their
-// configuration, so there is one code path for "register and run" and one for
-// "configure, persist, then register and run". Run on its own with no configuration
-// it registers the service, says plainly that there is nothing to start, and exits
-// zero -- it did what it was asked. No configuration is invented.
+// This is the minimal building block: `up`, `proxy`, `seed` and `observe` call its install,
+// through bring, after writing their configuration, so there is one code path for "register
+// and run" and one for "configure, persist, then register and run". Run on its own with no
+// configuration it registers the service, says plainly that there is nothing to start, and
+// exits zero -- it did what it was asked. No configuration is invented.
 func runInstall(ctx context.Context, args []string) int {
 	fs := verbFlags("install", "conflux install — register the boot service\n\n"+
 		"  conflux install\n\n"+
@@ -60,9 +62,9 @@ func runInstall(ctx context.Context, args []string) int {
 }
 
 // install registers the service. standalone distinguishes `conflux install` typed by
-// a person, which reports and may start, from the internal call `up` and `proxy`
-// make, which is silent and leaves starting to the caller. Either has created the
-// directories already.
+// a person, which reports and may start, from the internal call bring makes for `up`,
+// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller.
+// Either has created the directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()
 
@@ -105,9 +107,9 @@ func register(mgr service.Manager, exe string) error {
 
 // startFromConfig starts the anchor this machine is already configured for.
 //
-// Shared by `install` and `start` so the two cannot drift into starting differently,
-// the same argument the daemon's one bring-up makes for `up`, `proxy` and every boot. The caller
-// has already established that a configuration exists and that the service is
+// Shared by `install` and `start` so the two cannot drift into starting differently, the
+// same argument the daemon's one bring-up makes for `up`, `proxy`, `seed` and every boot. The
+// caller has already established that a configuration exists and that the service is
 // registered; this is only the starting.
 func startFromConfig(ctx context.Context, d paths.Dirs, mgr service.Manager, cfg *config.Config, verb string) int {
 	ui.Printf("Starting from the configuration in %s.\n", d.ConfigFile())
@@ -230,7 +232,8 @@ func runDown(_ context.Context, args []string) int {
 	fs := verbFlags("down", "conflux down — stop the anchor now; a reboot brings it back\n\n"+
 		"  conflux down\n\n"+
 		"Leaves the boot service registered and the configuration in place. To remove\n"+
-		"those as well, that is conflux uninstall.\n")
+		"those and the identity as well, that is conflux reset, and conflux uninstall\n"+
+		"removes conflux too.\n")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -265,19 +268,21 @@ func runDown(_ context.Context, args []string) int {
 	ui.Printf("Stopped. The boot service is still registered and the configuration is intact,\n" +
 		"so the next reboot brings this machine back exactly as it was.\n\n" +
 		"  conflux start      start it again now\n" +
-		"  conflux uninstall  remove it permanently\n")
+		"  conflux reset      remove it and its identity, and keep conflux\n" +
+		"  conflux uninstall  remove it and conflux itself\n")
 
 	return ExitOK
 }
 
-// runUninstall is the reverse of install, and it destroys the identity.
+// runUninstall is the reverse of install, and it destroys the identity: everything reset
+// removes, and then conflux itself.
 func runUninstall(_ context.Context, args []string) int {
 	fs := verbFlags("uninstall", "conflux uninstall — remove the boot service, the configuration, the identity and conflux itself\n\n"+
 		"  conflux uninstall [--yes]\n\n"+
 		"Nothing of conflux is left on the machine: conflux itself goes last, from where the\n"+
 		"installer put it, and stays when a step before it fails, so that this can be run\n"+
 		"again to finish. This deletes the credential, and there is no other copy of it\n"+
-		"anywhere.\n\n")
+		"anywhere. conflux reset does all of this but the last step, and keeps conflux.\n\n")
 
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 
@@ -291,22 +296,184 @@ func runUninstall(_ context.Context, args []string) int {
 
 	d := paths.Default()
 
-	// Its account goes with the installation's, and nothing may be running as it when it does:
-	// the run ends itself, with its anchor, when it is stopped.
+	if !mayRemove(credentialIn(d), "uninstall", *yes,
+		"The identity and the overlay address are gone, and conflux with them. Installing conflux\n"+
+			"again and running conflux up draws new ones, and every machine that knew this one by its\n"+
+			"address will not find it.") {
+		return ExitUsage
+	}
+
+	// conflux itself is what finishes a removal that failed part way, so it stays until
+	// everything before it is gone.
+	if err := removeAllButConflux(d); err != nil {
+		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
+			err, paths.InstalledExecutable()))
+	}
+
+	// Last, what the install script put in place: the conflux on PATH, which may be this one.
+	if err := uninstallInstallation(); err != nil {
+		return fail(err)
+	}
+
+	ui.Printf("Removed. Nothing of conflux is left on this machine: the boot service, the\n" +
+		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
+		"running conflux up draws a new identity and a new overlay address.\n")
+
+	return ExitOK
+}
+
+// runReset leaves the machine as the install script left it: everything uninstall removes but
+// the conflux on PATH, which stays to start again from -- with a new identity, or a credential
+// an issuer gave, which enrol refuses while another is installed.
+func runReset(_ context.Context, args []string) int {
+	fs := verbFlags("reset", "conflux reset — remove the boot service, the configuration and the identity, and keep conflux\n\n"+
+		"  conflux reset [--yes]\n\n"+
+		"Leaves this machine as the install script left it, as if conflux had never been\n"+
+		"started: the boot service, the configuration, the credential and the identity in it,\n"+
+		"the anchor's record of its realm and the accounts conflux made all go, and conflux\n"+
+		"stays where the installer put it. This deletes the credential, and there is no other\n"+
+		"copy of it anywhere; its issuer still honours it until it expires, which nothing here\n"+
+		"can change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
+		"conflux enrol --manifest FILE installs one an issuer gave. A step that fails can be\n"+
+		"finished by running it again.\n\n")
+
+	yes := fs.Bool("yes", false, "do not ask for confirmation")
+
+	if exit, ok := flagsAlone(fs, args); !ok {
+		return exit
+	}
+
+	if err := needsRoot("removing the boot service", "reset", args); err != nil {
+		return fail(err)
+	}
+
+	d := paths.Default()
+
+	// What the closing message says of the credential, read before it goes.
+	held := credentialIn(d)
+
+	if !mayRemove(held, "reset", *yes,
+		"The identity and the overlay address are gone; conflux stays. Running conflux up again, or\n"+
+			"conflux enrol --manifest FILE, draws new ones, and every machine that knew this one by its\n"+
+			"address will not find it.") {
+		return ExitUsage
+	}
+
+	if err := removeAllButConflux(d); err != nil {
+		// The credential is gone whatever failed, and a second run has nothing to say it of.
+		if !config.HasManifest(d) {
+			ui.Printf("%s", held.note(time.Now()))
+		}
+
+		return fail(fmt.Errorf("%w\n  conflux reset can be run again to finish", err))
+	}
+
+	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
+		"configuration, the identity and the accounts conflux made are gone, and conflux stays.\n")
+
+	if note := held.note(time.Now()); note != "" {
+		ui.Printf("\n%s", note)
+	}
+
+	ui.Printf("\n  conflux up, proxy, seed or observe   start again, with a new identity\n" +
+		"  conflux enrol --manifest FILE       install a credential an issuer gave this machine\n")
+
+	return ExitOK
+}
+
+// heldOnMachine is what reset and uninstall know of the credential they are about to delete,
+// read once, before it goes: whether there is one, the document where it can be read, and the
+// anchor it made and the expiry the state mirrored, where one has started under it.
+type heldOnMachine struct {
+	held     bool
+	doc      *enrol.Manifest
+	anchorID string
+	notAfter time.Time
+}
+
+// credentialIn reads what d holds of its credential.
+func credentialIn(d paths.Dirs) heldOnMachine {
+	h := heldOnMachine{held: config.HasManifest(d)}
+	if !h.held {
+		return h
+	}
+
+	// Unreadable is still a credential deleted: the note says less of it.
+	h.doc, _ = heldCredential(d)
+
+	if st, err := config.LoadState(d); err == nil {
+		h.anchorID, h.notAfter = st.AnchorID, st.NotAfter
+	}
+
+	return h
+}
+
+// note is what deleting the credential cannot undo, as of now, or nothing where none was held:
+// its issuer honours it until it expires, and only the issuer can end it sooner.
+func (h heldOnMachine) note(now time.Time) string {
+	if !h.held {
+		return ""
+	}
+
+	who := "This machine's credential"
+	if h.anchorID != "" {
+		who = "The credential of " + h.anchorID
+	}
+
+	// The state mirrors the document's expiry, so it stands in where the document cannot be read.
+	notAfter := h.notAfter
+	if h.doc != nil {
+		notAfter = h.doc.NotAfter()
+	}
+
+	if !notAfter.IsZero() && !now.Before(notAfter) {
+		return fmt.Sprintf("%s expired at %s, and nothing honours it any more.\n",
+			who, notAfter.Format(time.RFC3339))
+	}
+
+	until := "until it expires"
+	if !notAfter.IsZero() {
+		until = "until " + notAfter.Format(time.RFC3339)
+	}
+
+	note := fmt.Sprintf("%s is still valid at its issuer\n%s, and nothing here can withdraw it.", who, until)
+
+	switch {
+	case h.doc == nil:
+		note += "\nWhere its issuer can revoke it, revoke it there."
+	case h.doc.Alpha():
+		note += "\nAn alpha credential cannot be revoked."
+	case h.doc.Renews():
+		note += "\nIts issuer renews it no further once it refuses it, so revoke it there."
+	default:
+		note += "\nIt is fixed-term: nothing renews it, so no issuer can refuse it sooner."
+	}
+
+	return note + "\n"
+}
+
+// mayRemove refuses verb while an ephemeral run is live, since what it removes includes the
+// account the run's anchord runs as, and asks before the credential h describes is destroyed
+// (confirmRemoval); false where verb may not go on, a usage mistake.
+func mayRemove(h heldOnMachine, verb string, yes bool, gone string) bool {
+	// The run ends itself, with its anchor, when it is stopped.
 	if e, live := liveEphemeral(); live {
 		ui.Errf("an ephemeral anchor is running from %s.\n"+
-			"  Stop it first (Ctrl-C where it runs): uninstall removes the account it runs as", e.Root)
+			"  Stop it first (Ctrl-C where it runs): %s removes the account it runs as", e.Root, verb)
 
-		return ExitUsage
+		return false
 	}
 
-	if !confirmUninstall(d, *yes) {
-		return ExitUsage
-	}
+	return confirmRemoval(h, verb, yes, gone)
+}
 
-	// Each step tolerates its own failure: a half-removed installation must always
-	// be finishable, so nothing stops at the first complaint. Remove stops the service
-	// on every platform before it deregisters it.
+// removeAllButConflux removes everything conflux put on the machine but conflux itself: what
+// reset removes, and what uninstall removes before conflux.
+//
+// Each step tolerates its own failure: a half-removed installation must always be finishable,
+// so nothing stops at the first complaint. Remove stops the service on every platform before
+// it deregisters it.
+func removeAllButConflux(d paths.Dirs) error {
 	errs := []error{services().Remove()}
 
 	// Whatever anchord a supervisor that died left running out of the root,
@@ -330,23 +497,7 @@ func runUninstall(_ context.Context, args []string) int {
 	// The account anchord ran as, once nothing runs as it, if conflux made it.
 	errs = append(errs, uninstallAccounts())
 
-	// conflux itself is what finishes a removal that failed part way, so it stays until
-	// everything before it is gone.
-	if err := errors.Join(errs...); err != nil {
-		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
-			err, paths.InstalledExecutable()))
-	}
-
-	// Last, what the install script put in place: the conflux on PATH, which may be this one.
-	if err := uninstallInstallation(); err != nil {
-		return fail(err)
-	}
-
-	ui.Printf("Removed. Nothing of conflux is left on this machine: the boot service, the\n" +
-		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
-		"running conflux up draws a new identity and a new overlay address.\n")
-
-	return ExitOK
+	return errors.Join(errs...)
 }
 
 // removeEphemeralRoot stops whatever anchord a killed ephemeral run left in its root, and
@@ -362,28 +513,27 @@ func removeEphemeralRoot(e paths.Dirs) error {
 	return errors.Join(reapErr, daemon.RemoveEphemeralRoot(e, unlock))
 }
 
-// confirmUninstall makes the irreversible part explicit before it happens.
-func confirmUninstall(d paths.Dirs, yes bool) bool {
-	if yes || !config.HasManifest(d) {
+// confirmRemoval makes the irreversible part of verb explicit before it happens: gone is what
+// is lost, said at a terminal.
+func confirmRemoval(h heldOnMachine, verb string, yes bool, gone string) bool {
+	if yes || !h.held {
 		return true
 	}
 
-	if !ui.IsTerminal() {
-		ui.Errf("this deletes the credential and there is no other copy.\n" +
-			"  Pass --yes to say so explicitly; a scripted uninstall will not destroy an identity by default.")
+	if !atTerminal() {
+		ui.Errf("this deletes the credential and there is no other copy.\n"+
+			"  Pass --yes to say so explicitly; a scripted %s will not destroy an identity by default.", verb)
 
 		return false
 	}
 
 	ui.Printf("\nThis deletes this machine's credential, and there is no other copy.\n\n")
 
-	if st, err := config.LoadState(d); err == nil && st.AnchorID != "" {
-		ui.Field("anchor", st.AnchorID)
+	if h.anchorID != "" {
+		ui.Field("anchor", h.anchorID)
 	}
 
-	ui.Printf("\nThe identity and the overlay address are gone, and conflux with them. Installing conflux\n" +
-		"again and running conflux up draws new ones, and every machine that knew this one by its\n" +
-		"address will not find it.\n\n")
+	ui.Printf("\n%s\n\n", gone)
 
 	return ui.Confirm("Continue?")
 }

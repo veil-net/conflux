@@ -59,7 +59,7 @@ func (s *Supervisor) privilegeFor(cfg *config.Config, port int) Privilege {
 // decision is who anchord is to run as with cfg and a credential naming port: decide's answer,
 // held to what this supervisor can give before anything is done to give it.
 func (s *Supervisor) decision(cfg *config.Config, port int) Privilege {
-	p := decide(runtime.GOOS, cfg, listenPort(cfg, port), probeHost(cfg))
+	p := decide(runtime.GOOS, cfg, ListenPort(cfg, port), probeHost(cfg))
 
 	switch {
 	case !p.Account:

@@ -134,8 +134,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 				"  Installing another replaces its identity: a different AnchorID, a different\n"+
 				"  overlay address, and every peer that knew the old one left with no way to\n"+
 				"  learn the new one. If that is genuinely what you want, say so deliberately:\n"+
-				"  `conflux uninstall`, which removes conflux as well, then install conflux again\n"+
-				"  and enrol",
+				"  `conflux reset`, which deletes the credential and keeps conflux, then enrol",
 			d.ManifestFile())
 	}
 
@@ -448,15 +447,15 @@ func seedExport(cfg *config.Config, m *enrol.Manifest) error {
 func saveImported(d paths.Dirs, cfg *config.Config, env config.Envelope) error {
 	// Mode is whatever it already was, or TUN for a machine with no configuration
 	// yet: this verb installs a credential and does not decide what the machine
-	// does with it. `up` and `proxy` still own that, and either of them run after
-	// this reads the identity that is there rather than drawing one.
+	// does with it. `up`, `proxy`, `seed` and `observe` still own that, and any of them
+	// run after this reads the identity that is there rather than drawing one.
 	if cfg.Mode == "" {
 		cfg.Mode = config.ModeTUN
 	}
 
 	// config.Save and not Validate: what lands here is half a configuration on purpose.
-	// `up` and `proxy` own the mode and everything else a machine does, and the half
-	// that matters here is apiBaseUrl and the taints the credential grants.
+	// `up`, `proxy`, `seed` and `observe` own the mode and everything else a machine does,
+	// and the half that matters here is apiBaseUrl and the taints the credential grants.
 	if err := config.Save(d, cfg); err != nil {
 		return err
 	}

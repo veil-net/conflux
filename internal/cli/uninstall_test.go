@@ -20,45 +20,50 @@ type removalService struct {
 
 func (r removalService) Remove() error { *r.removed = true; return nil }
 
-// TestUninstallIsRefusedWhileAnEphemeralRunIsLive: uninstall removes the account a live
-// ephemeral run's anchord runs as, so the run refuses it, --yes or not, before anything of the
-// installation or the run is removed.
-func TestUninstallIsRefusedWhileAnEphemeralRunIsLive(t *testing.T) {
-	e := startingEphemeral(t)
+// TestRemovalIsRefusedWhileAnEphemeralRunIsLive: uninstall and reset remove the account a live
+// ephemeral run's anchord runs as, so the run refuses each, --yes or not, before anything of the
+// installation or the run is removed, and the refusal names the verb typed.
+func TestRemovalIsRefusedWhileAnEphemeralRunIsLive(t *testing.T) {
+	for verb, other := range map[string]string{"uninstall": "reset", "reset": "uninstall"} {
+		t.Run(verb, func(t *testing.T) {
+			e := startingEphemeral(t)
 
-	// Before uninstall runs at all: past the refusal it removes the machine's accounts and its
-	// installed conflux, which are not the test's.
-	if _, live := liveEphemeral(); !live {
-		t.Fatal("the run is not seen as live, so uninstall would not be refused")
-	}
+			// Before the verb runs at all: past the refusal it removes the machine's accounts,
+			// and uninstall its installed conflux, which are not the test's.
+			if _, live := liveEphemeral(); !live {
+				t.Fatalf("the run is not seen as live, so %s would not be refused", verb)
+			}
 
-	d := paths.Default()
-	if err := d.EnsureAll(); err != nil {
-		t.Fatal(err)
-	}
+			d := paths.Default()
+			if err := d.EnsureAll(); err != nil {
+				t.Fatal(err)
+			}
 
-	if err := config.Save(d, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
-		t.Fatal(err)
-	}
+			if err := config.Save(d, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
+				t.Fatal(err)
+			}
 
-	var removed bool
+			var removed bool
 
-	withServices(t, removalService{removed: &removed})
-	asRoot(t, true)
+			withServices(t, removalService{removed: &removed})
+			asRoot(t, true)
 
-	_, errOut, code := capture(t, "uninstall", "--yes")
-	if code != ExitUsage || !strings.Contains(errOut, "an ephemeral anchor is running from "+e.Root) {
-		t.Errorf("uninstall --yes beside a live run exited %d:\n%s", code, errOut)
-	}
+			_, errOut, code := capture(t, verb, "--yes")
+			if code != ExitUsage || !strings.Contains(errOut, "an ephemeral anchor is running from "+e.Root) ||
+				!strings.Contains(errOut, verb+" removes") || strings.Contains(errOut, other) {
+				t.Errorf("%s --yes beside a live run exited %d:\n%s", verb, code, errOut)
+			}
 
-	if removed {
-		t.Error("the boot service was removed")
-	}
+			if removed {
+				t.Error("the boot service was removed")
+			}
 
-	for _, p := range []string{d.ConfigFile(), e.ServeLockFile(), e.Socket()} {
-		if _, err := os.Stat(p); err != nil {
-			t.Errorf("%s did not survive the refused uninstall: %v", p, err)
-		}
+			for _, p := range []string{d.ConfigFile(), e.ServeLockFile(), e.Socket()} {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s did not survive the refused %s: %v", p, verb, err)
+				}
+			}
+		})
 	}
 }
 
@@ -91,9 +96,9 @@ func TestUninstallTakesAStaleEphemeralRoot(t *testing.T) {
 }
 
 // TestUninstallReachesTheMachineOnlyThroughItsSeams: the two steps of uninstall that reach past
-// the root -- the accounts conflux made and the installed conflux -- go through variables a
-// test replaces, and TestMain replaces them for every test, so no test run on a real machine,
-// a CI runner's included, can remove its accounts or its conflux.
+// the root -- the accounts conflux made, which reset removes too, and the installed conflux --
+// go through variables a test replaces, and TestMain replaces them for every test, so no test
+// run on a real machine, a CI runner's included, can remove its accounts or its conflux.
 func TestUninstallReachesTheMachineOnlyThroughItsSeams(t *testing.T) {
 	var accounts, installation bool
 
@@ -123,27 +128,23 @@ type failingRemove struct{ noService }
 func (failingRemove) Remove() error { return errors.New("systemctl disable failed") }
 
 // TestAFailedUninstallKeepsConflux: the installed conflux is what finishes an uninstall that
-// failed part way, so a step that fails keeps it, and the error says so.
+// failed part way, so a step that fails keeps it, and the error says so; every other step before
+// it is still taken.
 func TestAFailedUninstallKeepsConflux(t *testing.T) {
-	var installation bool
-
-	was := uninstallInstallation
-	uninstallInstallation = func() error { installation = true; return nil }
-
-	t.Cleanup(func() { uninstallInstallation = was })
-
+	d, _, accounts, installation := installedMachine(t, alphaDoc, "anchorabc")
 	withServices(t, failingRemove{})
-	asRoot(t, true)
-
-	t.Cleanup(paths.UseRoot(t.TempDir()))
 
 	_, errOut, code := capture(t, "uninstall", "--yes")
-	if code != ExitError || installation {
+	if code != ExitError || *installation {
 		t.Errorf("uninstall --yes with a removal that fails exited %d, removing the installed conflux: %v\n%s",
-			code, installation, errOut)
+			code, *installation, errOut)
 	}
 
 	if !strings.Contains(errOut, "systemctl disable failed") || !strings.Contains(errOut, "conflux uninstall") {
 		t.Errorf("the failed uninstall does not say what failed and that conflux was kept to finish it:\n%s", errOut)
+	}
+
+	if _, err := os.Stat(d.Root); !errors.Is(err, os.ErrNotExist) || !*accounts {
+		t.Errorf("a step after the failed one was not taken: root %v, accounts removed %v", err, *accounts)
 	}
 }

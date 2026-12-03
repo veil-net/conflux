@@ -234,7 +234,7 @@ func (scm) Remove() error {
 	err := withService(windows.SC_MANAGER_ALL_ACCESS, windows.SERVICE_ALL_ACCESS, func(s *mgr.Service) error {
 		// The deletion goes ahead whatever the stop says, and a service still running is
 		// deleted once it stops; but a stop that failed is said, since a supervisor still
-		// running holds files uninstall is about to remove.
+		// running holds files reset or uninstall is about to remove.
 		return errors.Join(stopService(s), s.Delete())
 	})
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {

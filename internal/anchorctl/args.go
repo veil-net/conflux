@@ -73,6 +73,9 @@ type StartMode struct {
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
 func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
+	// What it serves, which for a seed is nothing of this machine's.
+	c = c.Served()
+
 	m := StartMode{
 		TUN:     c.Mode == config.ModeTUN,
 		Dir:     anchorDir,

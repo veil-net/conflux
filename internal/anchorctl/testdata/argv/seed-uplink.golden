@@ -1,0 +1,13 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-uplink
+/dev/ttyUSB0:115200
+-port
+0
+-lan-discovery=no
+-tun=false
+-serve-exit=false
+-use-exit=false

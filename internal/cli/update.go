@@ -19,14 +19,14 @@ import (
 	"github.com/veil-net/conflux/internal/version"
 )
 
-// updateFrom, updateExecutable and updateAtTerminal are what a test points elsewhere: the release
-// an update reads, the file it replaces, and whether there is a terminal to ask at before it
-// replaces it (ui.IsTerminal, which a test's own stdin never is). On Unix, updateLink is the
-// fourth: the link it makes for sudo.
+// updateFrom, updateExecutable and atTerminal are what a test points elsewhere: the release
+// an update reads, the file it replaces, and whether there is a terminal to ask at before an
+// update replaces it or a reset or uninstall deletes the credential (ui.IsTerminal, which a
+// test's own stdin never is). On Unix, updateLink is the fourth: the link it makes for sudo.
 var (
 	updateFrom       = update.Source{}
 	updateExecutable = paths.InstalledExecutable
-	updateAtTerminal = ui.IsTerminal
+	atTerminal       = ui.IsTerminal
 )
 
 // installed says what the conflux an update replaces is, and whether it is a dev build. Nothing,
@@ -54,9 +54,9 @@ func installed(ctx context.Context, exe string, fresh bool) (says string, dev bo
 // askFirst asks at a terminal before update installs what, the release or the dev build, saying
 // first why it asks, and says whether to go on, and where not, update's exit. Off a terminal it
 // refuses, saying refused, as up refuses an IPv4 nobody is there to give; declined, nothing
-// changes, and the exit is a declined observe's or uninstall's, 2.
+// changes, and the exit is a declined observe's, reset's or uninstall's, 2.
 func askFirst(what, why, refused string) (exit int, ok bool) {
-	if !updateAtTerminal() {
+	if !atTerminal() {
 		return fail(errors.New(refused)), false
 	}
 

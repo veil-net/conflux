@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"os"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 )
 
 // TestALostManifestIsNotReplaced: a machine whose state names the anchor it was, and whose
@@ -24,12 +26,11 @@ func TestALostManifestIsNotReplaced(t *testing.T) {
 	// The ways out: the manifest put back, or an issued credential enrolled as the machine stands,
 	// either then started as it is configured, the refusal having left no anchor running, which
 	// nothing restarts (up would change a userspace or observing machine's mode); or, starting
-	// over, a copy of conflux.json kept, which the uninstall removes with conflux, the same build
-	// installed again (a dev build's credential is the dev tree's), and the verbs that take its
-	// taints and API; and where the steps are written out.
+	// over, a copy of conflux.json kept, which reset removes, conflux kept as it is, and the verbs
+	// that take its taints and API; and where the steps are written out.
 	for _, want := range []string{
-		"Put the manifest back, or, for a credential an issuer grants, conflux enrol --manifest FILE, and then conflux start", "copy of " + d.ConfigFile(), "conflux uninstall", "install the same build",
-		"conflux up, proxy or observe", "--taint", "--api", "credentials.md",
+		"Put the manifest back, or, for a credential an issuer grants, conflux enrol --manifest FILE, and then conflux start", "copy of " + d.ConfigFile(), "conflux reset",
+		"conflux up, proxy, seed or observe", "--taint", "--api", "credentials.md",
 	} {
 		if !Permanent(err) || !strings.Contains(err.Error(), want) {
 			t.Errorf("credential() = %v, want a refusal for good naming %q", err, want)
@@ -119,5 +120,37 @@ func TestAnEmptiedTaintListGetsTheGrantBack(t *testing.T) {
 
 	if got := configOf(t, d).Taints; !slices.Equal(got, []string{"t"}) {
 		t.Errorf("conflux.json's taints after the start are %v, want the grant, [t]", got)
+	}
+}
+
+// TestASeedWithNoPortThatStaysIsRefusedForGood: a seed is found at its port, so one with none in
+// conflux.json, none its credential lists and no uplink -- a hand-edited file, which conflux seed
+// would have refused -- is refused for good at the start, naming --port, rather than started on
+// one the kernel picks and moves at every restart; a credential that lists one is enough.
+func TestASeedWithNoPortThatStaysIsRefusedForGood(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	if err := config.Save(d, &config.Config{Mode: config.ModeSeed, Taints: []string{"t"}, APIBaseURL: is.srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+	if !Permanent(err) || !strings.Contains(err.Error(), "--port") {
+		t.Errorf("a seed with no port started, or was refused otherwise: %v", err)
+	}
+
+	m := stored(t, d)
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",
+		"chain":      base64.StdEncoding.EncodeToString([]byte("the first chain")),
+		"issuedAt":   m.IssuedAt().UTC().Format(enrol.ManifestTime),
+		"notAfter":   m.NotAfter().UTC().Format(enrol.ManifestTime),
+		"taints":     []string{"t"},
+		"listenPort": 4711,
+	})
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
+		t.Errorf("a seed on the port its credential lists was refused: %v", err)
 	}
 }

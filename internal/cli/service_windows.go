@@ -74,7 +74,7 @@ func scmExit(code int) (svcSpecific bool, exitCode uint32) {
 // anchor so it says goodbye, then signal, then kill -- rather than reporting Stopped
 // and leaving peers to discover the departure by timeout. Stop is accepted from the
 // start: a bring-up can take ninety seconds, or keep failing, and `conflux down`, a
-// restart and `uninstall` must not wait it out.
+// restart, `reset` and `uninstall` must not wait it out.
 //
 // svc.Run reports Stopped itself once this returns, carrying what it returns: reporting
 // it here as well would tell the SCM the service stopped cleanly before the exit code

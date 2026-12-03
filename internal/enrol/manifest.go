@@ -200,9 +200,8 @@ func (e *TaintsError) Error() string {
 	}
 
 	b.WriteString("  A credential's taints are its issuer's to grant and never change, so a different one is a new\n" +
-		"  identity -- a new AnchorID and a new overlay address. Uninstalling removes conflux as well,\n" +
-		"  so install conflux again between the two:\n\n" +
-		"    conflux uninstall --yes\n")
+		"  identity -- a new AnchorID and a new overlay address:\n\n" +
+		"    conflux reset --yes\n")
 
 	if !e.Alpha {
 		b.WriteString("    conflux enrol --manifest FILE    (a credential its issuer granted in the taints you want)")
@@ -328,12 +327,17 @@ func (m *Manifest) Exit() bool {
 }
 
 // ListenPort is the UDP port the issuer listed this anchor at, which anchor binds when
-// conflux.json names none, or 0 when the document names none.
+// conflux.json names none, or 0 when the document names none or there is no document (a nil
+// m, before there is a credential).
 //
-// Read for one reason: a port below 1024 is one only a privileged process may bind on
-// most of the systems conflux runs on, and the supervisor gives anchord what its port
-// needs before anchord starts.
+// Read for two reasons: a port below 1024 is one only a privileged process may bind on most
+// of the systems conflux runs on, and the supervisor gives anchord what its port needs before
+// anchord starts; and a seed is found at its port, so it needs one that stays.
 func (m *Manifest) ListenPort() int {
+	if m == nil {
+		return 0
+	}
+
 	n, err := m.int("listenPort")
 	if err != nil || n < 0 || n > 65535 {
 		return 0

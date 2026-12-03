@@ -52,23 +52,10 @@ func runUp(ctx context.Context, args []string) int {
 		ipv4     = fs.String("ipv4", "", ipv4Usage)
 		noIPv4   = fs.Bool("no-ipv4", false, noIPv4Usage)
 		tunName  = fs.String("interface", "", "name for the network interface (default: the anchor's own, anchor and the start of its ID); macOS and the BSDs number their own")
-		uplink   = fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200")
-		noUplink = fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link")
-		noPeers  = fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies")
 		noSubnet = fs.Bool("no-subnet", false, subnetOffUsage)
-		apiBase  = fs.String("api", "", "enrolment API base URL")
-		port     = fs.Uint("port", 0, "UDP port to bind on every interface; omit to let the kernel pick one")
-		lanDisco = fs.String("lan-discovery", "auto",
-			"find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide")
-		peers repeated
+		m        = registerMedium(fs, portUsage, noPortUsage)
 	)
 
-	// Registered for the flag package and read through typedFlags, not through these
-	// values: what matters is whether they were written, not what they default to.
-	fs.Bool("no-port", false, "go back to letting the kernel pick the port")
-
-	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
-	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
 	registerExits(fs)
 	registerObserver(fs)
 
@@ -76,7 +63,6 @@ func runUp(ctx context.Context, args []string) int {
 
 	fs.Var(&taints, "taint", taintUsage)
 	fs.Var(&subnets, "subnet", subnetUsage)
-	fs.Var(&peers, "peers", "bootstrap entry as host:port; repeat for more. Enrolment supplies these, so this is an override")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -92,31 +78,16 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	var (
-		d   paths.Dirs
-		cfg *config.Config
-	)
-
-	if run != nil {
-		if cfg, err = run.fresh(*apiBase); err != nil {
-			return fail(err)
-		}
-	} else {
-		d = paths.Default()
-		if err := d.EnsureAll(); err != nil {
-			return fail(err)
-		}
-
-		if cfg, err = loadOrNew(d); err != nil {
-			return fail(err)
-		}
+	d, cfg, err := machineConfig(run, *m.apiBase)
+	if err != nil {
+		return fail(err)
 	}
 
 	// Before the warning below, because a flag that is going to be refused should be
 	// refused before this machine is told its proxies are being replaced. The
 	// announcement is not a lie -- nothing is saved until bring -- but reading
 	// "replaces that" and then an error is a worse way to learn you typo'd a port.
-	if err := chooseTuning(cfg, typedFlags(fs), *port, *lanDisco); err != nil {
+	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {
 		return fail(err)
 	}
 
@@ -142,16 +113,16 @@ func runUp(ctx context.Context, args []string) int {
 		cfg.TUNName = *tunName
 	}
 
-	if err := chooseUplink(cfg, *uplink, *noUplink); err != nil {
+	if err := chooseUplink(cfg, *m.uplink, *m.noUplink); err != nil {
 		return fail(err)
 	}
 
-	if err := choosePeers(cfg, peers, *noPeers); err != nil {
+	if err := choosePeers(cfg, m.peers, *m.noPeers); err != nil {
 		return fail(err)
 	}
 
-	if *apiBase != "" {
-		cfg.APIBaseURL = *apiBase
+	if *m.apiBase != "" {
+		cfg.APIBaseURL = *m.apiBase
 	}
 
 	if err := chooseSubnets(cfg, subnets, *noSubnet); err != nil {
@@ -305,7 +276,7 @@ func choosePort(cfg *config.Config, typed map[string]bool, value uint) error {
 		// by number without the request being ambiguous with not asking at all.
 		if value == 0 || value > 65535 {
 			return fmt.Errorf(
-				"--port %d is not a port: it must be 1-65535, and --no-port is how to go back to letting the kernel pick one",
+				"--port %d is not a port: it must be 1-65535, and --no-port is how to forget the kept one",
 				value)
 		}
 
@@ -380,7 +351,10 @@ func loadOrNew(d paths.Dirs) (*config.Config, error) {
 }
 
 // ipv4Usage and noIPv4Usage are the IPv4 flags' help, shared by up and proxy.
+// The port's help is up's and proxy's; seed's, which needs a port that stays, is its own.
 const (
+	portUsage   = "UDP port to bind on every interface, kept for every run after unless --ephemeral; with none kept, the credential's listenPort, else one the kernel picks"
+	noPortUsage = "forget the kept port: the credential's listenPort again, else one the kernel picks"
 	ipv4Usage   = "this machine's IPv4: an address, or address/length to route the rest of that range to peers, e.g. 10.128.0.7/24"
 	noIPv4Usage = "give this machine no IPv4 of its own; it still reaches IPv4 peers, and is reached by IPv6"
 )
@@ -534,9 +508,10 @@ func chooseUplink(cfg *config.Config, flagValue string, none bool) error {
 // way to keep the issuer's own list -- and to let the API move a bootstrap node
 // without every machine needing an edit -- is to pass no -peers at all.
 //
-// So --peers is an override for a realm the manifest does not describe, which in
-// practice means a test node. It persists, like every other setting here, because a
-// machine brought up against one has to come back to it after a reboot.
+// So --peers is an override for an entry the manifest does not list: a seed of the realm's
+// own, named as the ANCHORID@HOST:PORT it prints, or a test node. It persists, like every
+// other setting here, because a machine brought up against one has to come back to it after a
+// reboot.
 func choosePeers(cfg *config.Config, values []string, none bool) error {
 	switch {
 	case none && len(values) > 0:
@@ -769,4 +744,38 @@ func unique(values []string) []string {
 	}
 
 	return out
+}
+
+// mediumFlags are the flags of what an anchor runs over, which up, proxy and seed share: the
+// link, the bootstrap list, the API, the port and the tuning.
+type mediumFlags struct {
+	uplink, apiBase, lanDisco *string
+	noUplink, noPeers         *bool
+	port                      *uint
+	peers                     repeated
+}
+
+// registerMedium registers the medium's flags on fs, with the verb's own help for its port's
+// two, and returns what they are read through.
+func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlags {
+	m := &mediumFlags{
+		uplink:   fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200"),
+		noUplink: fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link"),
+		noPeers:  fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies"),
+		apiBase:  fs.String("api", "", "enrolment API base URL"),
+		port:     fs.Uint("port", 0, portUsage),
+		lanDisco: fs.String("lan-discovery", "auto",
+			"find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide"),
+	}
+
+	// Registered for the flag package and read through typedFlags, not through these
+	// values: what matters is whether they were written, not what they default to.
+	fs.Bool("no-port", false, noPortUsage)
+	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
+	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
+
+	fs.Var(&m.peers, "peers", "bootstrap entry as HOST:PORT, or ANCHORID@HOST:PORT to name the anchor expected there; "+
+		"repeat for more. Enrolment supplies these, so this is an override")
+
+	return m
 }

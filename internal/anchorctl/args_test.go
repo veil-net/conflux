@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +133,62 @@ var scenarios = map[string]StartMode{
 		LowLatency: true,
 		Dir:        "/var/lib/.conflux/anchor",
 	},
+	// A seed: userspace, nothing served, on the port the machines bootstrapping from it name.
+	"seed-port": {
+		Port: 4700,
+		Dir:  "/var/lib/.conflux/anchor",
+	},
+	"seed-uplink": {
+		Uplink: "/dev/ttyUSB0:115200",
+		Dir:    "/var/lib/.conflux/anchor",
+	},
+}
+
+// TestASeedStartsWithNothingServed: a seed's start is userspace with nothing of the
+// machine's on it -- no interface, proxy, subnet, exit or IPv4 -- whatever conflux.json keeps
+// for the next up or proxy, and with every setting of the medium it runs on.
+func TestASeedStartsWithNothingServed(t *testing.T) {
+	ip := "10.128.0.7/24"
+	no := false
+
+	c := &config.Config{
+		Mode:         config.ModeSeed,
+		Taints:       []string{"office"},
+		IPv4:         &ip,
+		Subnets:      []string{"10.0.0.0/24"},
+		ServeExit:    true,
+		TUNName:      "veil0",
+		Peers:        []string{"genesis.veilnet.com.au:4700"},
+		Port:         4700,
+		LowLatency:   true,
+		LANDiscovery: &no,
+	}
+
+	got := ModeFromConfig(c, "/var/lib/.conflux/anchor")
+
+	want := StartMode{
+		Dir:          "/var/lib/.conflux/anchor",
+		Peers:        []string{"genesis.veilnet.com.au:4700"},
+		Port:         4700,
+		LowLatency:   true,
+		LANDiscovery: &no,
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a seed starts as\n  %+v\nwant\n  %+v", got, want)
+	}
+
+	// The other exit, which conflux.json cannot keep beside the first: kept, it would send the
+	// seed's own internet traffic over the overlay.
+	c.ServeExit, c.UseExit = false, true
+
+	if got := ModeFromConfig(c, "/var/lib/.conflux/anchor"); !reflect.DeepEqual(got, want) {
+		t.Errorf("a seed that kept --use-exit starts as\n  %+v\nwant\n  %+v", got, want)
+	}
+
+	if c.Mode != config.ModeSeed || !c.UseExit || len(c.Subnets) != 1 || c.OverlayIPv4() != ip {
+		t.Errorf("reading a seed's start changed what conflux.json keeps: %+v", c)
+	}
 }
 
 func TestArgvGoldens(t *testing.T) {

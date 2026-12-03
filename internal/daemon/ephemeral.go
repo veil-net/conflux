@@ -96,7 +96,7 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	// Before anything is started: observing alone is the service's, and a run with no anchor
 	// would start an observer and an export only to refuse after them.
 	if !e.Config.Anchor() {
-		return &permanentError{err: errors.New("an ephemeral run is an anchor: up or proxy")}
+		return &permanentError{err: errors.New("an ephemeral run is an anchor: up, proxy or seed")}
 	}
 
 	// First, before anything holding the credential can crash: a core dump would put the
@@ -186,12 +186,7 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 
 	s.ctl = &anchorctl.Ctl{Bin: tools.Anchorctl, Socket: d.Socket(), Token: token, SetID: tools.SetID}
 
-	port := 0
-	if m != nil {
-		port = m.ListenPort()
-	}
-
-	p := s.privilegeFor(e.Config, port)
+	p := s.privilegeFor(e.Config, m.ListenPort())
 
 	if err := s.freshDaemonRun(p); err != nil {
 		return fmt.Errorf("prepare %s: %w", d.DaemonRun(), err)
@@ -423,7 +418,7 @@ func untilRenewal(m *enrol.Manifest) time.Duration {
 }
 
 // RemoveEphemeralRoot removes the root of an ephemeral run whose lock unlock holds, and lets the
-// lock go: the run's own end, and uninstall's for a run that was killed.
+// lock go: the run's own end, and reset's or uninstall's for a run that was killed.
 //
 // First, on Windows, the Wintun driver a TUN run's interface installed, through the library
 // that run placed in its root, while it is still there: Wintun keeps the driver while any
@@ -434,7 +429,7 @@ func untilRenewal(m *enrol.Manifest) time.Duration {
 // goes on being under no name, so a run starting after makes a lock of its own; on Windows,
 // where a file held open cannot be removed, once it is let go, and a run that took it in
 // between keeps both, since removing either then fails. Where something will not go, the lock
-// is kept, so the next run, or uninstall, finds a root to clear, and the error names it.
+// is kept, so the next run, reset or uninstall finds a root to clear, and the error names it.
 func RemoveEphemeralRoot(d paths.Dirs, unlock func()) error {
 	driver := deleteDriver(d)
 	lock := d.ServeLockFile()

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"strings"
 	"syscall"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -17,8 +16,8 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// An ephemeral run of up or proxy: one anchor, in the foreground, from a credential held in
-// memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
+// An ephemeral run of up, proxy or seed: one anchor, in the foreground, from a credential held
+// in memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
 
 const (
 	ephemeralUsage = "run in the foreground and keep nothing: the credential lives in memory, " +
@@ -27,7 +26,7 @@ const (
 		"It is never written"
 )
 
-// ephemeralFlags are the two flags up and proxy take for an ephemeral run.
+// ephemeralFlags are the two flags up, proxy and seed take for an ephemeral run.
 type ephemeralFlags struct {
 	on       *bool
 	manifest *string
@@ -86,7 +85,7 @@ func (f ephemeralFlags) prepare() (*ephemeralRun, error) {
 	return run, nil
 }
 
-// runCredential is the credential up or proxy decides the taints against: the one an
+// runCredential is the credential up, proxy or seed decides the taints against: the one an
 // ephemeral run was handed, or the one this machine holds.
 func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	if run != nil {
@@ -94,6 +93,26 @@ func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	}
 
 	return heldCredential(d)
+}
+
+// machineConfig is the configuration up, proxy and seed start from: for an ephemeral run, a
+// fresh one with nothing of the machine's (fresh); otherwise the machine's own, in its
+// directories, which this makes.
+func machineConfig(run *ephemeralRun, apiBase string) (paths.Dirs, *config.Config, error) {
+	if run != nil {
+		cfg, err := run.fresh(apiBase)
+
+		return paths.Dirs{}, cfg, err
+	}
+
+	d := paths.Default()
+	if err := d.EnsureAll(); err != nil {
+		return paths.Dirs{}, nil, err
+	}
+
+	cfg, err := loadOrNew(d)
+
+	return d, cfg, err
 }
 
 // fresh is the configuration an ephemeral run starts from: nothing of the machine's, and the
@@ -226,7 +245,7 @@ func reportEphemeral(d paths.Dirs, cfg *config.Config, u daemon.EphemeralUp) {
 	}
 
 	ui.Println()
-	reportAnchorRows(d, cfg, st)
+	reportAnchorRows(d, cfg, st, u.Manifest)
 	reportObserver(cfg, st.Observer)
 	ui.Field("anchord", u.Privilege.String())
 	if u.PairInMemory {
@@ -236,9 +255,7 @@ func reportEphemeral(d paths.Dirs, cfg *config.Config, u daemon.EphemeralUp) {
 	}
 	ui.Println()
 
-	if len(cfg.Taints) > 0 && (u.Manifest == nil || u.Manifest.Alpha()) {
-		ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n", strings.Join(cfg.Taints, " --taint "))
-	}
+	sayReachable(cfg, u.Manifest)
 
 	// How anchorctl's commands reach this anchor beside an installed one, which they
 	// otherwise reach first.

@@ -172,8 +172,8 @@ func offline(target string, cause error) error {
 }
 
 // DeleteDriver removes the Wintun driver from the machine through a library conflux placed
-// under d, for `conflux uninstall` and the removal of an ephemeral run's root. Nothing when no
-// library was ever placed.
+// under d, for `conflux reset`, `conflux uninstall` and the removal of an ephemeral run's root.
+// Nothing when no library was ever placed.
 //
 // WintunDeleteDriver removes it only while no adapter, conflux's or another program's, is in
 // use: it uninstalls the driver's INF with SetupUninstallOEMInf, unforced, which refuses an INF
@@ -204,9 +204,9 @@ func DeleteDriver(d paths.Dirs) error {
 }
 
 // driverLibrary is a library conflux placed in any set directory under d's bin, or "" where
-// there is none. Any set's, not only this build's: the conflux running uninstall may carry
-// another pair than the one the supervisor extracted -- an upgrade it has not restarted onto,
-// or none at all -- and every set's library is the one pinned release.
+// there is none. Any set's, not only this build's: the conflux running reset or uninstall may
+// carry another pair than the one the supervisor extracted -- an upgrade it has not restarted
+// onto, or none at all -- and every set's library is the one pinned release.
 func driverLibrary(d paths.Dirs) string {
 	sets, err := os.ReadDir(d.Libexec())
 	if err != nil {

@@ -186,19 +186,19 @@ func TestKeepCapsSaysWhyForWhatIsKept(t *testing.T) {
 }
 
 func TestListenPort(t *testing.T) {
-	if got := listenPort(&config.Config{Port: 4711}, 443); got != 4711 {
+	if got := ListenPort(&config.Config{Port: 4711}, 443); got != 4711 {
 		t.Errorf("conflux.json's port: %d", got)
 	}
 
-	if got := listenPort(&config.Config{}, 443); got != 443 {
+	if got := ListenPort(&config.Config{}, 443); got != 443 {
 		t.Errorf("the manifest's port: %d", got)
 	}
 
-	if got := listenPort(&config.Config{Uplink: "/dev/ttyS0", Port: 443}, 443); got != 0 {
+	if got := ListenPort(&config.Config{Uplink: "/dev/ttyS0", Port: 443}, 443); got != 0 {
 		t.Errorf("a link binds no port: %d", got)
 	}
 
-	if got := listenPort(observeCfg(), 443); got != 0 {
+	if got := ListenPort(observeCfg(), 443); got != 0 {
 		t.Errorf("observing alone binds no port: %d", got)
 	}
 }

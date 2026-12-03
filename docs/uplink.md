@@ -22,16 +22,20 @@ Two independent questions, and conflux keeps them independent:
 
 | | decides | exclusive? |
 |---|---|---|
-| `up` / `proxy` | what this machine gets out of the realm | yes — one daemon holds one anchor |
+| `up` / `proxy` / `seed` | what this machine gets out of the realm | yes — one daemon holds one anchor |
 | `--uplink` / nothing | what the anchor reaches the realm over | yes — one uplink or one socket, never both |
 
-So `--uplink` goes on either verb, and means the same thing on both:
+So `--uplink` goes on any of those verbs, and means the same thing on each:
 
 ```console
 $ sudo conflux up --uplink /dev/ttyUSB0:115200                 # a cable, and a host interface
 $ sudo conflux proxy 8080=127.0.0.1:3000 --uplink /dev/ttyS1   # a cable, and no host interface
+$ sudo conflux seed --uplink /dev/ttyS1 --no-port              # a cable, a seed's kept port forgotten
 $ sudo conflux up --no-uplink                                  # back to the host's network
 ```
+
+A seed on a link binds no socket, so it needs no `--port`; one that kept a port moves onto
+the link with `--no-port`, since a port and an uplink are refused together.
 
 `--no-uplink` is there because the answer is persisted. A second `conflux up` with no
 flag keeps the link the configuration names — the same rule the overlay address

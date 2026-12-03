@@ -67,7 +67,7 @@ func (l launchd) Reconcile(exe string, args ...string) error {
 // until it is once again enabled. This state persists across boots of the device." A
 // disabled label makes bootstrap fail with "Bootstrap failed: 5: Input/output error",
 // which names nothing. But an enable is itself an entry in that database, which outlives
-// the plist and which uninstall cannot remove, so it is written only where a disable is
+// the plist and which reset and uninstall cannot remove, so it is written only where a disable is
 // there to lift.
 func enableIfDisabled() {
 	out, _ := query("launchctl", "print-disabled", "system")

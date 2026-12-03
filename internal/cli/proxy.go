@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
-	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
@@ -70,35 +69,22 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	var (
-		d   paths.Dirs
-		cfg *config.Config
-	)
-
-	if run != nil {
-		if cfg, err = run.fresh(*f.apiBase); err != nil {
-			return fail(err)
-		}
-	} else {
-		// Registering the boot service needs root even though userspace mode itself
-		// needs nothing, and a proxy that vanishes at the next reboot is not what
-		// anyone asked for. An ephemeral run registers nothing; see run.root below.
+	// Registering the boot service needs root even though the anchor in userspace needs
+	// none: an anchor that vanishes at the next reboot is not what anyone asked for. An
+	// ephemeral run registers nothing; see run.root below.
+	if run == nil {
 		if err := needsRoot("registering the boot service", "proxy", args); err != nil {
-			return fail(err)
-		}
-
-		d = paths.Default()
-		if err := d.EnsureAll(); err != nil {
-			return fail(err)
-		}
-
-		if cfg, err = loadOrNew(d); err != nil {
 			return fail(err)
 		}
 	}
 
+	d, cfg, err := machineConfig(run, *f.medium.apiBase)
+	if err != nil {
+		return fail(err)
+	}
+
 	// Before the warning below; see the same move in up.go.
-	if err := chooseTuning(cfg, typedFlags(f.fs), *f.port, *f.lanDisco); err != nil {
+	if err := chooseTuning(cfg, typedFlags(f.fs), *f.medium.port, *f.medium.lanDisco); err != nil {
 		return fail(err)
 	}
 
@@ -135,20 +121,22 @@ func runProxy(ctx context.Context, args []string) int {
 	// machine offering none of them is an anchor with nothing to offer the realm.
 	if len(cfg.Proxies) == 0 && len(cfg.Subnets) == 0 && !cfg.ServeExit {
 		ui.Errf("no port specs given, and nothing else to serve: conflux proxy needs at least one,\n" +
-			"  like 8080=127.0.0.1:3000, or a --subnet or --serve-exit to route for the realm")
+			"  like 8080=127.0.0.1:3000, or a --subnet or --serve-exit to route for the realm.\n" +
+			"  An anchor that serves nothing, a bootstrap entry and relay for the realm, is\n" +
+			"  conflux seed --port PORT")
 
 		return ExitUsage
 	}
 
-	if *f.apiBase != "" {
-		cfg.APIBaseURL = *f.apiBase
+	if *f.medium.apiBase != "" {
+		cfg.APIBaseURL = *f.medium.apiBase
 	}
 
-	if err := chooseUplink(cfg, *f.uplink, *f.noUplink); err != nil {
+	if err := chooseUplink(cfg, *f.medium.uplink, *f.medium.noUplink); err != nil {
 		return fail(err)
 	}
 
-	if err := choosePeers(cfg, f.peers, *f.noPeers); err != nil {
+	if err := choosePeers(cfg, f.medium.peers, *f.medium.noPeers); err != nil {
 		return fail(err)
 	}
 
@@ -187,11 +175,11 @@ func runProxy(ctx context.Context, args []string) int {
 type proxyFlags struct {
 	fs *flag.FlagSet
 
-	taints, peers, subnets              repeated
-	ipv4, uplink, apiBase, lanDisco     *string
-	noIPv4, noUplink, noPeers, noSubnet *bool
-	port                                *uint
-	eph                                 ephemeralFlags
+	taints, subnets  repeated
+	ipv4             *string
+	noIPv4, noSubnet *bool
+	medium           *mediumFlags
+	eph              ephemeralFlags
 }
 
 func newProxyFlags() *proxyFlags {
@@ -220,19 +208,9 @@ func newProxyFlags() *proxyFlags {
 	f.ipv4 = fs.String("ipv4", "", ipv4Usage)
 
 	f.noIPv4 = fs.Bool("no-ipv4", false, noIPv4Usage)
-	f.uplink = fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200")
-	f.noUplink = fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link")
-	f.noPeers = fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies")
 	f.noSubnet = fs.Bool("no-subnet", false, subnetOffUsage)
-	f.apiBase = fs.String("api", "", "enrolment API base URL")
-	f.port = fs.Uint("port", 0, "UDP port to bind on every interface; omit to let the kernel pick one")
-	f.lanDisco = fs.String("lan-discovery", "auto",
-		"find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide")
+	f.medium = registerMedium(fs, portUsage, noPortUsage)
 
-	// Read through typedFlags rather than by value; see the same block in up.go.
-	fs.Bool("no-port", false, "go back to letting the kernel pick the port")
-	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
-	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
 	registerExits(fs)
 	registerObserver(fs)
 
@@ -240,7 +218,6 @@ func newProxyFlags() *proxyFlags {
 
 	fs.Var(&f.taints, "taint", taintUsage)
 	fs.Var(&f.subnets, "subnet", subnetUsage)
-	fs.Var(&f.peers, "peers", "bootstrap entry as host:port; repeat for more. Enrolment supplies these, so this is an override")
 
 	return f
 }

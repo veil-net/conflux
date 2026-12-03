@@ -1,6 +1,6 @@
 // Package account is the unprivileged account anchord runs as wherever its mode and the
 // host let it: one per machine, made by conflux the first time it is needed and removed by
-// `conflux uninstall`.
+// `conflux reset` and `conflux uninstall`.
 //
 // The command lines are rendered here, without a build tag, as the systemd unit and the
 // rc scripts are, so that every platform's are tested on every machine that builds
@@ -28,7 +28,7 @@ type Account struct {
 }
 
 // ErrConflict is an account or group of this installation's name that conflux did not
-// make. anchord does not run as it, and uninstall leaves it alone.
+// make. anchord does not run as it, and reset and uninstall leave it alone.
 var ErrConflict = errors.New("an account of that name exists and conflux did not make it")
 
 // Name is the installation's account: conflux, or _conflux where the platform names its
@@ -39,7 +39,8 @@ func Name() string { return nameFor(runtime.GOOS, "conflux") }
 // as Name is. One of its own rather than the installation's, which it cannot share: the
 // installed supervisor ends every process of its account each time it starts anchord, and an
 // ephemeral anchord running as that account would go with them. Made the first time an
-// ephemeral run needs it and kept, as the installation's is, until `conflux uninstall`.
+// ephemeral run needs it and kept, as the installation's is, until `conflux reset` or
+// `conflux uninstall`.
 func EphemeralName() string { return nameFor(runtime.GOOS, "conflux-ephemeral") }
 
 func nameFor(goos, base string) string {

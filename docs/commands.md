@@ -5,9 +5,9 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 
 ## The split
 
-conflux's: `up`, `proxy`, `observe`, `enrol`, `start`, `down`, `install`, `uninstall`,
-`renew`, `status`, `version`, `update`, `cert`, `help`, plus `anchorctl` as an escape hatch
-and a hidden `serve` the boot service runs.
+conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
+`uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus `anchorctl` as an
+escape hatch and a hidden `serve` the boot service runs.
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
 `events`, `metrics`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`, `taints`,
@@ -56,7 +56,7 @@ order moves. A Taints order's grant is kept there and reapplied over the credent
 set at every start; conflux still starts from the credential's set, and `conflux status`
 shows the credential's taints, since anchor reports no live set locally. A Subnets
 order's list is served in place of `conflux.json`'s until `up` or `proxy` sets the list
-again; see [modes.md](modes.md#the-last-set-wins).
+again, or a `seed` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
 
 ### The five collisions
 
@@ -86,8 +86,8 @@ guessed. Positional `PORT=BACKEND` specs and the flags `conflux proxy -h` lists 
 `--taint`, `--subnet` and the rest — are conflux's, in any order; any other flag prints both
 meanings and exits 2, and so does bare `conflux proxy`, with no spec and no flag. Flags are told
 from arguments as Go's flag package tells them by each verb with a flag set of its own — `up`,
-`proxy`, `observe`, `enrol`, `start`, `down`, `renew`, `install`, `uninstall`, `update`,
-`version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
+`proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
+`update`, `version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
 and `observe` take at their flags before their flag sets parse them. A flag that takes a value
 takes the next word for it, whatever it looks like: in `--taint --` the `--` is the taint's,
 and ends nothing. A `--` that is no flag's value ends the flags: every word after it is an
@@ -129,7 +129,7 @@ refusal names `down` and `start` and the escape hatch.
 
 ```
 conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-subnet] [--interface NAME]
-           [--uplink DEV | --no-uplink] [--peers HOST:PORT]... [--no-peers] [--api URL]
+           [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL]
            [--port N | --no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
            [--serve-exit | --no-serve-exit] [--use-exit | --no-use-exit]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
@@ -141,7 +141,7 @@ configuration, and registers the boot service.
 
 | Flag | Meaning |
 |---|---|
-| `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux uninstall --yes`, installing conflux again (uninstall removes it too) and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
+| `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux reset --yes` and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
 | `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any unicast address outside `198.18.0.0/15`; see below. |
 | `--no-ipv4` | no IPv4 of its own, without prompting. It still reaches IPv4 peers. |
 | `--subnet CIDR` | a network this machine forwards for the realm: an interface, a private network with no host bits set, or `'*'` for every private network on every interface, each optionally bound to some of this machine's taints as `SPEC@a+b`; repeat for more. It replaces a list a member's Subnets order set. See [modes.md](modes.md#--subnet-and-what-the-host-has-to-be). |
@@ -149,11 +149,11 @@ configuration, and registers the boot service.
 | `--interface NAME` | the network interface name. Default: the anchor's own, `anchor` and the start of its AnchorID, which `conflux status` shows. Linux and Windows honour it; macOS numbers its own `utunN` and the BSDs their own `tunN`, taking a name of that form as the unit to ask for, and `conflux status` says so rather than naming one that is not there. A name anchor would refuse — on Linux anything but 1 to 15 of letters, digits and `_.+@-` (what a firewall rule can match once the interface routes subnets or an exit, which a member's Subnets order can turn on at any time); on macOS `utun` followed by anything but a number — is refused here, for good, rather than retried. |
 | `--uplink DEV` | reach the realm over a link rather than the host's network: `/dev/ttyUSB0`, or `/dev/ttyUSB0:115200` with a line speed. See [uplink.md](uplink.md). |
 | `--no-uplink` | go back to the host's network on a machine configured for a link. |
-| `--peers HOST:PORT` | where to start looking for the realm; repeat for more. `ANCHORID@host:port` also names the anchor expected there. Enrolment supplies this, so it is an override — see below. |
+| `--peers HOST:PORT` | a bootstrap entry, where to start looking for the realm, as `HOST:PORT`, or `ANCHORID@HOST:PORT` to name the anchor expected there, as a seed prints it; repeat for more. Enrolment supplies these, so it is an override — see below. |
 | `--no-peers` | forget an override and go back to the list enrolment supplies. |
 | `--api URL` | the enrolment API base. Default `https://api.veilnet.com.au`. |
-| `--port N` | the UDP port to bind, 1–65535. Omit it and the kernel picks one. |
-| `--no-port` | go back to letting the kernel pick. |
+| `--port N` | the UDP port to bind, 1–65535, kept for every run after unless `--ephemeral`. With none kept, the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
+| `--no-port` | forget the kept port: the credential's `listenPort` again, else the kernel's choice. |
 | `--low-latency` | carry frames on QUIC datagrams: no head-of-line blocking between flows to one peer, and a lost frame stays lost rather than holding up the ones behind it. |
 | `--no-low-latency` | go back to carrying frames on streams. |
 | `--lan-discovery` | `yes`, `no`, or `auto`. Probe the networks this host is attached to for anchors of the same realm tree — a third bootstrap source, tried *with* the configured and remembered ones rather than as a fallback when they are empty. `auto` is the default and passes nothing, which leaves the answer to enrolment's own `lanDiscovery` and, failing that, to anchor, where it is on. Typing `auto` is the way back from a persisted `yes` or `no`. Refused as an explicit `yes` beside `--uplink`: there is no host network to probe and nothing on a cable to answer. It never replaces enrolment — the probe is sealed under the realm's root public key, which a machine only holds once it has enrolled. |
@@ -187,9 +187,10 @@ rather than by a daemon at the next boot.
 an omission. The enrolment manifest carries its issuer's own bootstrap list, and
 anchorctl fills that field from the manifest only when no flag named it, so passing
 nothing is what lets the API move a bootstrap node without every machine needing an
-edit. Name one only to reach a realm the manifest does not describe, which in practice
-means a test node. It persists like every other setting, so a machine brought up
-against one comes back to it after a reboot.
+edit. Name one to bootstrap from an entry the manifest does not list: a seed of the realm's
+own, as the `ANCHORID@HOST:PORT` that [`conflux seed`](#conflux-seed) prints, or a test node.
+It persists like every other setting, so a machine brought up against one comes back to it
+after a reboot.
 
 With neither `--ipv4` nor `--no-ipv4`, conflux asks — once in the machine's life. The
 answer is kept, "none" included, so re-running `up` or `proxy` asks nothing and never
@@ -211,7 +212,7 @@ Needs root.
 ```
 conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-ipv4]
               [--subnet CIDR... | --no-subnet] [--serve-exit | --no-serve-exit] [--use-exit | --no-use-exit]
-              [--uplink DEV | --no-uplink] [--peers HOST:PORT]... [--no-peers] [--api URL]
+              [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL]
               [--port N | --no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
               [--export HOST:PORT [--export-insecure]]
@@ -227,8 +228,8 @@ well as at the IPv6 address.
 `--subnet` and `--serve-exit` make it a userspace router: anchor forwards each
 connection from its own process, with nothing on the host set up and no privilege.
 With either, the port specs may be left out, and a machine offering none of the three
-is refused. `--use-exit` here covers only the anchor's own traffic, since nothing else
-on the host sees the overlay.
+is refused: an anchor that serves nothing is a seed, `conflux seed`. `--use-exit` here covers
+only the anchor's own traffic, since nothing else on the host sees the overlay.
 
 The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`: the network defaults to `tcp` and must
 be `tcp` or `udp`, the port is 1–65535, the backend is `host:port`, and a duplicate
@@ -236,6 +237,40 @@ overlay port is refused rather than silently keeping the last. See [modes.md](mo
 `conflux anchorctl proxy` for adding and removing them on an anchor already running.
 
 Needs root, only to register the boot service.
+
+## `conflux seed`
+
+```
+conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
+             [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL] [--low-latency | --no-low-latency]
+             [--lan-discovery yes|no|auto]
+             [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+             [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
+```
+
+Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
+and relay for the realm, which relays as its credential says, or, where that says nothing, unless it is behind a symmetric NAT. Same taint, uplink,
+peers, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export and ephemeral flags
+as `proxy`. It takes no port spec, subnet, exit, IPv4 or interface, each refused as a usage
+mistake (exit 2) naming the verb that takes it: `--interface` is `up`'s, the IPv4, subnet and
+exit flags `up`'s and `proxy`'s, and a port spec `proxy`'s. What `up` and `proxy` were given of
+those is kept for them, and its proxy specs are dropped.
+
+A seed needs a port that outlives a restart, since it is half of the entry others name. The
+first seed needs `--port`, kept for every run after, unless the credential it holds or is
+handed lists a `listenPort`, which anchor binds where `conflux.json` names none, or it rides an
+`--uplink`, which binds no socket; without any of them it is refused as a usage mistake naming
+`--port`, before anything is minted or saved. A seed that kept a port moves onto a link with
+`--uplink DEV --no-port`, since a port and an uplink are refused together. Once it is up it
+prints the entry other machines put in their `--peers`, `ANCHORID@HOST:PORT`, with this
+machine's AnchorID and port; on a link there is no port, and it says the link instead.
+
+A seed sets the served list to nothing, so it drops a member's Subnets order, as `--no-subnet`
+does; an order given to it while it runs makes it forward that list, which `conflux status`
+shows, until the next `conflux seed`.
+
+Needs root, only to register the boot service; `--ephemeral` needs none, as `proxy`'s.
+See [modes.md](modes.md#seed--conflux-seed).
 
 ## `conflux observe`
 
@@ -264,7 +299,7 @@ The options say what the observer is now, as anchorctl's `observe -start` does: 
 is off.
 
 On a machine that runs an anchor, this stops it and the machine leaves its realm, with its
-identity and every setting kept for the next `up` or `proxy` — the proxy specs aside, which it
+identity and every setting kept for the next `up`, `proxy` or `seed` — the proxy specs aside, which it
 clears as `up` does. So it asks first at a terminal, and off one is refused without `--yes`:
 anchorctl's bare `observe` only reports, and a script that meant that one must not stop an
 anchor. `conflux up --observe` observes beside the anchor instead.
@@ -297,8 +332,8 @@ retyping eight specs correctly from memory.
 
 | Situation | |
 |---|---|
-| not installed | exit 69, naming `install`, `up`, `proxy` and `observe` — there is no service to start |
-| installed, no configuration | exit 78, naming `up`, `proxy` and `observe` — there is nothing to start |
+| not installed | exit 69, naming `install`, `up`, `proxy`, `seed` and `observe` — there is no service to start |
+| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
 Needs root.
@@ -317,8 +352,9 @@ Registers the boot service. If a configuration exists it is also started; if not
 registers the service, says plainly that there is nothing to start, and exits 0. No
 configuration is invented.
 
-`up` and `proxy` call it internally after writing their configuration, so there is one
-path for "register and run" and one for "configure, persist, then register and run".
+`up`, `proxy`, `seed` and `observe` call it internally after writing their configuration, so
+there is one path for "register and run" and one for "configure, persist, then register and
+run".
 
 Registration is the point here. To start a machine that is already registered, that is
 `conflux start` — the two share the starting, so neither can drift into starting a
@@ -374,8 +410,8 @@ where the complaint would come from anchor instead of from the document that cau
 **It refuses to replace an existing manifest.** `up` enrols only when there is none,
 because a second enrolment is a second AnchorID and a second overlay address with every
 peer orphaned and nothing said; a verb that writes manifests must not be the way around
-that rule. `conflux uninstall` first, then install conflux again (uninstall removes it too),
-if replacing the identity is genuinely what you mean.
+that rule. `conflux reset` first, which deletes the credential and keeps conflux, if
+replacing the identity is genuinely what you mean.
 
 Everything is checked before a byte is written — the format version, the `kind` (a
 `realm` manifest mints anchors and does not start one), the `renewalAuth`, the renewal
@@ -466,6 +502,41 @@ while an ephemeral run is live, whose account goes too. Asks first, because ther
 copy of the credential anywhere; `--yes` skips the question, and a non-interactive run without
 `--yes` refuses rather than destroy an identity silently.
 
+## `conflux reset`
+
+```
+conflux reset [--yes]
+```
+
+Leaves the machine as the install script left it, as if conflux had never been started:
+everything `uninstall` removes but the installed executable — the boot service, the whole
+root with the configuration and the credential, the root a killed ephemeral run of the
+account running it left, the accounts conflux made, the BPF grant and the Wintun driver —
+while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
+`%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
+verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log
+stays, as the system's, as with `uninstall`. A step that fails is named, exit 1, and
+`conflux reset` can be run again to finish.
+
+It is the way to a new identity, or to a credential an issuer gave a machine that holds
+one — `enrol` refuses a second — without installing conflux again. Afterwards
+`conflux up`, `proxy`, `seed` or `observe` draws a new identity, and `conflux enrol
+--manifest FILE` installs an issuer's credential.
+
+Nothing is sent anywhere: the credential it deleted stays valid at its issuer, and the
+closing note says what of it reset cannot undo, read from the credential before it went. It
+names the credential by the AnchorID that ran under it, where one did, and says it is still
+valid at its issuer until its expiry, and that nothing here can withdraw it: an alpha
+credential cannot be revoked, one an issuer renews it can refuse to renew, so revoke it
+there, and a [fixed-term](credentials.md#a-credential-that-does-not-renew) one no issuer is
+asked to renew, so none can refuse it sooner. Where the credential can no longer be read,
+the expiry is the one `state.json` mirrored from it. One that has already expired is said to
+have, and nothing honours it any more. The note is printed also when a step failed, once the
+credential is gone.
+
+Asks first, as `uninstall` does, and is refused while an ephemeral run is live, whose
+account goes too. On a machine holding no credential it asks nothing and exits 0.
+
 ## `conflux status`
 
 conflux's state — service, mode, exit, taint, AnchorID, credential expiry, API, the
@@ -486,8 +557,12 @@ and why a capture that was running ended — with its options, and a `records` l
 records go: to the collector the export names, as each is made, or nowhere but the daemon's
 inventory. Observing alone, the mode line
 says so, and the anchor's settings — its taint, peers, address, served subnets and proxies — are
-left out: they are kept for the next `up` or `proxy`, and describe nothing that runs. The
+left out: they are kept for the next `up`, `proxy` or `seed`, and describe nothing that runs. The
 credential lines stay, since the observer runs under the machine's credential and renews it.
+A seed's mode line gives the `--peers` entry machines bootstrap from it with,
+`ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
+kept for `up` and `proxy`, unused. A list a member's Subnets order set is shown, since the seed
+forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`.
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued
@@ -500,8 +575,7 @@ one should not need a config file read to find out.
 
 A `refused` line appears when the machine is configured for taints its credential does
 not grant, which every start refuses for good. It names the set granted and the set
-configured, and the way out: `conflux uninstall --yes`, then install conflux again (uninstall
-removes it too) and `conflux up --taint` (or, for an issued credential, `conflux enrol` with
+configured, and the way out: `conflux reset --yes`, then `conflux up --taint` (or, for an issued credential, `conflux enrol` with
 one granted in the taints wanted) — a new
 identity, since a credential's taints never change. The usual cause is an alpha machine
 enrolled before the realm granted taints, whose credential grants none; nothing
@@ -577,9 +651,8 @@ Neither question moves the machine's identity: the credential stays the one tree
 other tree's anchor refuses it at every start, which the supervisor gives up on after three
 ([troubleshooting.md](troubleshooting.md)). Moving a machine between a dev build and the release
 is a new identity in the other tree, with a new AnchorID and a new overlay address:
-`sudo conflux uninstall --yes`, then install conflux again, the other build (uninstall removes
-conflux too; `CONFLUX_VERSION=dev-latest` names the dev build, [install.md](install.md)), and
-`sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
+`sudo conflux reset --yes`, then `sudo conflux update --dev` (or `sudo conflux update`, for the
+release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
 
 "Up to date" is a digest rather than a version string. The installed file is the release's
 binary, byte for byte, or it is not, so a rebuild of the same version (which a merge
@@ -676,7 +749,7 @@ rights, which are an account of its own's wherever its mode allows. A path that 
 can, or leave out `-out` and the key comes back to your terminal.
 
 One case is intercepted: when no daemon is running, conflux says so and names `start`,
-`up`, `proxy` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
+`up`, `proxy`, `seed` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
 that socket, which is true and no help to somebody holding conflux, who never started
 anchord. Everything else — including anchorctl's genuinely good explanations of every
 other refusal — passes through untouched.
@@ -696,7 +769,7 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `install`, `down`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else), and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, `observe` where there is no capture, `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet or an exit — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
 | 69 | nothing here to act on: nothing running, or no credential to renew |

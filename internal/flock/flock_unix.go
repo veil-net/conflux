@@ -61,7 +61,7 @@ const lockMax = 4 << 10
 
 // Held reports whether somebody holds the lock on path, asked for by its own name in a
 // directory anchord's account does not write: an ephemeral run's serve.lock, which status,
-// pass-through and uninstall ask after.
+// pass-through, reset and uninstall ask after.
 //
 // It is opened to read and never created, so asking makes no lock, and anything but a
 // regular file -- a symlink, a FIFO, a device -- is refused rather than opened or blocked on.

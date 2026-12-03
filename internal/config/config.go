@@ -2,7 +2,8 @@
 //
 // Three files, three lifetimes, deliberately not one:
 //
-//   - conflux.json  what the operator asked for. Written by up and proxy.
+//   - conflux.json  what the operator asked for. Written by up, proxy, seed, observe and
+//     enrol, and put back in conflux's form by every start.
 //   - state.json    what conflux derived. Written by the supervisor.
 //   - manifest.b64  the identity. Written once, at enrolment, and never replaced
 //     except to splice in a renewed chain.
@@ -25,11 +26,12 @@ import (
 	"github.com/veil-net/conflux/internal/paths"
 )
 
-// Mode is what this machine runs: one of anchor's two shapes, or no anchor at all.
+// Mode is what this machine runs: one of anchor's two shapes, a seed, or no anchor at all.
 // The two shapes are mutually exclusive in anchor itself, not merely in conflux: a
 // config carrying both a host interface and a reverse proxy is refused by
-// anchor.Config.validate before anything starts. The observer is no shape of an
-// anchor's, and runs beside either one or alone; see Observer.
+// anchor.Config.validate before anything starts. A seed is the userspace shape with
+// nothing served. The observer is no shape of an anchor's, and runs beside any of them
+// or alone; see Observer.
 type Mode string
 
 const (
@@ -44,11 +46,18 @@ const (
 	// at all, which is the whole reason it exists.
 	ModeProxy Mode = "proxy"
 
+	// ModeSeed runs an anchor in userspace that serves nothing of its own: no interface,
+	// no proxy, no subnet, no exit and no IPv4. What it is for is the realm -- a bootstrap
+	// entry other machines name in their peers, and a relay -- so it binds a port that
+	// outlives a restart, unless it rides an uplink, which binds none. The settings it
+	// does not use stay as they were for the next up or proxy, as observe keeps them.
+	ModeSeed Mode = "seed"
+
 	// ModeObserve runs the daemon's observer and no anchor, and what it does is inventory
 	// the cryptography of its own traffic. The observer runs under this machine's
 	// credential, as an identity its realm admits -- enrolled and renewed as an anchor's
-	// is -- and the anchor's settings stay as they were, unused, for the next up or proxy
-	// to come back to with the same identity.
+	// is -- and the anchor's settings stay as they were, unused, for the next up, proxy or
+	// seed to come back to with the same identity.
 	ModeObserve Mode = "observe"
 )
 
@@ -154,7 +163,9 @@ type Config struct {
 	// and dials its destination from a socket of its own.
 	//
 	// The list it starts with. A member's Subnets order replaces it until the next
-	// `up` or `proxy` that sets one: the last set is what is served.
+	// `up` or `proxy` that sets one, or the next `seed`, which sets it to nothing: the last
+	// set is what is served. A seed serves none of this list, which it keeps for the next
+	// `up` or `proxy`, but an order still reaches it.
 	Subnets []string `json:"subnets,omitempty"`
 
 	// Proxies are OVERLAYPORT[/NETWORK]=BACKEND specs. Userspace only -- with a
@@ -169,7 +180,8 @@ type Config struct {
 	//
 	// Orthogonal to Mode, which is the other question: the uplink is what the
 	// anchor talks to the realm over, and the mode is what this machine gets out
-	// of it. Either mode runs on either medium.
+	// of it. Every anchor -- tun, proxy or seed -- runs on either medium; observe, which runs
+	// no anchor, keeps it unused.
 	Uplink string `json:"uplink,omitempty"`
 
 	// Peers is where to start looking for the realm: "host:port", or
@@ -179,8 +191,8 @@ type Config struct {
 	// issuer's own bootstrap list, refreshed at every renewal, and anchorctl uses it
 	// for exactly the fields no flag named -- so passing nothing here is what lets the
 	// API move its bootstrap nodes without every machine needing reconfiguring. This
-	// is the override for pointing a machine at a realm the manifest does not
-	// know about, which in practice means testing.
+	// is the override for pointing a machine at an entry the manifest does not list: a
+	// seed, named as the "anchorxxx@host:port" it prints, or a test node.
 	Peers []string `json:"peers,omitempty"`
 
 	// Port is the UDP port to bind on every interface, or zero to let the kernel
@@ -273,8 +285,22 @@ func ObserverSupported(goos string) error {
 	return nil
 }
 
-// Anchor says whether this machine runs an anchor: in either of its shapes, and not when
-// it only observes.
+// SeedPort refuses a seed with no port that outlives a restart: one the kernel picks moves
+// at every start, and a bootstrap entry whose port moves is one nobody can name. Its port is
+// conflux.json's, else listenPort, the one its credential lists, which anchor binds where
+// conflux.json names none. An uplink binds no socket, so a seed on one needs none.
+func (c *Config) SeedPort(listenPort int) error {
+	if c.Port == 0 && c.Uplink == "" && listenPort == 0 {
+		return errors.New(
+			"a seed needs a fixed port, which the machines that bootstrap from it name in their --peers: " +
+				"give one with --port, such as --port 4700; one the kernel picks moves at every restart")
+	}
+
+	return nil
+}
+
+// Anchor says whether this machine runs an anchor: in any of its shapes, a seed included,
+// and not when it only observes.
 func (c *Config) Anchor() bool { return c.Mode != ModeObserve }
 
 // Exports says whether the observer's records go to a collector as they are made: an
@@ -282,6 +308,21 @@ func (c *Config) Anchor() bool { return c.Mode != ModeObserve }
 // inventory, which `anchorctl inventory` reads.
 func (c *Config) Exports() bool {
 	return c.Export != nil && c.Export.Enabled && c.Export.Flows
+}
+
+// Served is c as its anchor serves it: c itself, but for a seed, which serves nothing of the
+// machine's, a copy with no IPv4, subnet or exit -- what conflux.json keeps of them is for the
+// next up or proxy. Its medium -- peers, port, uplink, tuning -- is a seed's as much as any
+// anchor's.
+func (c *Config) Served() *Config {
+	if c.Mode != ModeSeed {
+		return c
+	}
+
+	s := *c
+	s.IPv4, s.Subnets, s.ServeExit, s.UseExit = nil, nil, false, false
+
+	return &s
 }
 
 // OverlayIPv4 is the configured IPv4, or "" when there is none.
@@ -329,6 +370,13 @@ func (c *Config) Validate() error {
 
 	case ModeProxy:
 
+	case ModeSeed:
+		if len(c.Proxies) > 0 {
+			return fmt.Errorf(
+				"mode is %q and %d proxy spec(s) are set: a seed serves none; conflux proxy publishes them",
+				c.Mode, len(c.Proxies))
+		}
+
 	case ModeObserve:
 		if c.Observer == nil {
 			return fmt.Errorf("mode is %q and no observer is set: observing with no anchor needs the observer", c.Mode)
@@ -341,7 +389,7 @@ func (c *Config) Validate() error {
 		}
 
 	default:
-		return fmt.Errorf("mode is %q, want %q, %q or %q", c.Mode, ModeTUN, ModeProxy, ModeObserve)
+		return fmt.Errorf("mode is %q, want %q, %q, %q or %q", c.Mode, ModeTUN, ModeProxy, ModeSeed, ModeObserve)
 	}
 
 	if c.Observer != nil {
@@ -404,7 +452,7 @@ func (c *Config) Validate() error {
 		if c.Port != 0 {
 			return fmt.Errorf(
 				"a port and an uplink are set together: an uplink carries layer 1 over %s and binds no socket, "+
-					"so there is no port to choose",
+					"so there is no port to choose; --no-port forgets the one kept",
 				c.Uplink)
 		}
 

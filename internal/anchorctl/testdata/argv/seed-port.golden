@@ -1,0 +1,10 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-port
+4700
+-tun=false
+-serve-exit=false
+-use-exit=false

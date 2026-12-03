@@ -149,10 +149,8 @@ func TestAnEphemeralSeedNeedsAPortToo(t *testing.T) {
 func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	d := seedRoot(t)
 
+	holdCredential(t, d, alphaDoc)
 	doc := base64.StdEncoding.EncodeToString([]byte(alphaDoc))
-	if err := config.SaveManifest(d, config.Envelope(doc)); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := config.SaveState(d, &config.State{AnchorID: "anchorabc"}); err != nil {
 		t.Fatal(err)
@@ -215,6 +213,11 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 
 	sameIdentity("proxy")
 
+	// up on Windows fetches the Wintun driver before it saves, which a test does not reach for.
+	if runtime.GOOS == "windows" {
+		return
+	}
+
 	capture(t, "seed")
 	capture(t, "up")
 
@@ -262,17 +265,28 @@ func seedConfig() *config.Config {
 	}
 }
 
-// orderSubnets has a member's Subnets order in force in d's anchor directory, as anchor keeps
-// one it was sent, for any anchor with a directory, a seed's included.
-func orderSubnets(t *testing.T, d paths.Dirs, dir string) {
+// orderSubnets puts the Subnets order a member sent in force in the anchor directory dir, as
+// anchor keeps one, for any anchor with a directory, a seed's included.
+func orderSubnets(t *testing.T, dir, order string) {
 	t.Helper()
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	order := `{"subnets": ["10.9.0.0/16"], "by": "anchororderer", "at": "2026-10-06T09:00:00Z"}`
 	if err := os.WriteFile(paths.SubnetsOrderFile(dir), []byte(order), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// anOrder is a member's Subnets order for 10.9.0.0/16.
+const anOrder = `{"subnets": ["10.9.0.0/16"], "by": "anchororderer", "at": "2026-10-06T09:00:00Z"}`
+
+// holdCredential gives d the credential doc, as enrol installs it.
+func holdCredential(t *testing.T, d paths.Dirs, doc string) {
+	t.Helper()
+
+	if err := config.SaveManifest(d, config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -340,7 +354,7 @@ func TestStatusSaysItIsASeed(t *testing.T) {
 // list again; what conflux.json keeps for up and proxy still is not said.
 func TestASeedSaysWhatAnOrderMadeItForward(t *testing.T) {
 	d := seedRoot(t)
-	orderSubnets(t, d, d.AnchorDir())
+	orderSubnets(t, d.AnchorDir(), anOrder)
 
 	out, _ := captureUI(t)
 
@@ -357,8 +371,8 @@ func TestASeedSaysWhatAnOrderMadeItForward(t *testing.T) {
 // anchor directory goes, as it does for an up or proxy that sets one.
 func TestASeedDropsASubnetOrder(t *testing.T) {
 	d := seedRoot(t)
-	orderSubnets(t, d, d.AnchorDir())
-	orderSubnets(t, d, d.RootAnchorDir())
+	orderSubnets(t, d.AnchorDir(), anOrder)
+	orderSubnets(t, d.RootAnchorDir(), anOrder)
 
 	// The boot service is a test's stand-in that refuses to install, after the order is gone.
 	capture(t, "seed", "--port", "4700", "--taint", "office")
@@ -454,9 +468,7 @@ func TestASeedTakesItsCredentialsPort(t *testing.T) {
 	d := seedRoot(t)
 
 	doc := strings.Replace(guardianDoc, `"ipv4": "10.20.0.7/24",`, `"ipv4": "10.20.0.7/24", "listenPort": 4711,`, 1)
-	if err := config.SaveManifest(d, config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))); err != nil {
-		t.Fatal(err)
-	}
+	holdCredential(t, d, doc)
 
 	// The boot service is a test's stand-in that refuses to install, after the save.
 	if _, errOut, _ := capture(t, "seed"); strings.Contains(errOut, "--port") {

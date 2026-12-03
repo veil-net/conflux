@@ -96,10 +96,10 @@ func TestModeRules(t *testing.T) {
 	}
 }
 
-// TestASeedNeedsAPortThatStays: the machines that bootstrap from a seed name its port, so it
+// TestSeedPort: the machines that bootstrap from a seed name its port, so it
 // needs one that outlives a restart -- conflux.json's, else the one its credential lists, which
 // anchor binds -- unless it rides a link, which binds none; refused, the error names --port.
-func TestASeedNeedsAPortThatStays(t *testing.T) {
+func TestSeedPort(t *testing.T) {
 	for _, tc := range []struct {
 		port       uint16
 		uplink     string

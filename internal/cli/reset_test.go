@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/base64"
 	"errors"
 	"os"
 	"strings"
@@ -27,9 +26,7 @@ func installedMachine(t *testing.T, doc, anchorID string) (d paths.Dirs, removed
 		t.Fatal(err)
 	}
 
-	if err := config.SaveManifest(d, config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))); err != nil {
-		t.Fatal(err)
-	}
+	holdCredential(t, d, doc)
 
 	if anchorID != "" {
 		if err := config.SaveState(d, &config.State{AnchorID: anchorID}); err != nil {
@@ -161,7 +158,7 @@ func TestResetSaysWhatItCannotUndo(t *testing.T) {
 				t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
 			}
 
-			for _, want := range append(c.want, "conflux up", "conflux enrol") {
+			for _, want := range append(c.want, "conflux up, proxy, seed or observe", "conflux enrol") {
 				if !strings.Contains(out, want) {
 					t.Errorf("reset's closing message does not say %q:\n%s", want, out)
 				}

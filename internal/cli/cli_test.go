@@ -1001,17 +1001,11 @@ func TestTaintsAreAskedForOrChecked(t *testing.T) {
 func TestASetListReplacesASubnetOrder(t *testing.T) {
 	d := pathstest.Root(t)
 
-	if err := os.MkdirAll(d.AnchorDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
 	orderFile := paths.SubnetsOrderFile(d.AnchorDir())
 
 	// What it says is printed to a terminal, and written by whoever could write the file.
 	order := `{"subnets": ["10.9.0.0/24@lab", "\u001b]0;owned\u0007eth9"], "by": "anchorordererexample\u001b[2J", "at": "2026-10-06T09:00:00Z"}`
-	if err := os.WriteFile(orderFile, []byte(order), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	orderSubnets(t, d.AnchorDir(), order)
 
 	shown, _ := captureUI(t)
 
@@ -1024,13 +1018,7 @@ func TestASetListReplacesASubnetOrder(t *testing.T) {
 
 	// A copy in the other anchor directory goes too, or the next anchord given that one
 	// would serve it again.
-	if err := os.MkdirAll(d.RootAnchorDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(paths.SubnetsOrderFile(d.RootAnchorDir()), []byte(order), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	orderSubnets(t, d.RootAnchorDir(), order)
 
 	if err := dropSubnetsOrder(d); err != nil {
 		t.Fatalf("dropSubnetsOrder: %v", err)

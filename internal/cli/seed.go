@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"flag"
+	"slices"
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
@@ -55,6 +57,10 @@ func runSeed(ctx context.Context, args []string) int {
 
 	fs.Var(&taints, "taint", taintUsage)
 	fs.Var(&peers, "peers", "bootstrap entry as host:port; repeat for more. Enrolment supplies these, so this is an override")
+
+	if !refuseServing(fs, args) {
+		return ExitUsage
+	}
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -147,6 +153,49 @@ func runSeed(ctx context.Context, args []string) int {
 	// The served list is set, to nothing: a Subnets order an earlier anchor was given goes,
 	// as it does for an up or proxy that sets one, since the last set is what is served.
 	return bring(ctx, d, cfg, "seed", true)
+}
+
+// servedBy is each flag of what a seed does not serve, with the verbs that serve it.
+var servedBy = map[string]string{
+	"interface":     "conflux up's",
+	"ipv4":          upAndProxy,
+	"no-ipv4":       upAndProxy,
+	"subnet":        upAndProxy,
+	"no-subnet":     upAndProxy,
+	"serve-exit":    upAndProxy,
+	"no-serve-exit": upAndProxy,
+	"use-exit":      upAndProxy,
+	"no-use-exit":   upAndProxy,
+}
+
+const upAndProxy = "conflux up's and conflux proxy's"
+
+// refuseServing refuses what args ask a seed to serve, as a usage mistake that names the verb
+// that serves it, above the usage: the first flag fs does not define, where it is up's or
+// proxy's, or else an argument, which proxy would take for a port spec. ok is false where it
+// refused; a help flag, or a flag no verb has, is left to the flag set.
+func refuseServing(fs *flag.FlagSet, args []string) (ok bool) {
+	flags, positional, foreign := splitFlags(fs, args)
+	if slices.ContainsFunc(flags, helpFlag) {
+		return true
+	}
+
+	name, _ := flagName(foreign)
+	verbs, served := servedBy[name]
+
+	switch {
+	case served:
+		ui.Errf("--%s is %s: a seed serves nothing of this machine's.\n", name, verbs)
+	case foreign == "" && len(positional) > 0:
+		ui.Errf("conflux seed takes no arguments, and got %q: a port spec is conflux proxy's,\n"+
+			"  and a seed serves nothing of this machine's.\n", positional[0])
+	default:
+		return true
+	}
+
+	usageMistake(fs)
+
+	return false
 }
 
 // sayServingNothing tells a machine that served something that a seed does not: its

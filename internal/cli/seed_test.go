@@ -26,27 +26,41 @@ func seedRoot(t *testing.T) paths.Dirs {
 
 // TestASeedTakesNothingToServe: a seed serves nothing of the machine's, so what would be
 // served -- a port spec, a subnet, an exit, an IPv4, an interface -- is a usage mistake,
-// refused before anything is written.
+// refused before anything is written, naming the verb that serves it.
 func TestASeedTakesNothingToServe(t *testing.T) {
 	d := seedRoot(t)
 
-	for _, args := range [][]string{
-		{"seed", "--port", "4700", "8080=127.0.0.1:3000"},
-		{"seed", "--port", "4700", "--subnet", "10.0.0.0/24"},
-		{"seed", "--port", "4700", "--no-subnet"},
-		{"seed", "--port", "4700", "--serve-exit"},
-		{"seed", "--port", "4700", "--use-exit"},
-		{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"},
-		{"seed", "--port", "4700", "--no-ipv4"},
-		{"seed", "--port", "4700", "--interface", "veil0"},
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"seed", "--port", "4700", "8080=127.0.0.1:3000"}, "a port spec is conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--", "8080=127.0.0.1:3000"}, "a port spec is conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--subnet", "10.0.0.0/24"}, "--subnet is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--no-subnet"}, "--no-subnet is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--serve-exit"}, "--serve-exit is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--use-exit=true"}, "--use-exit is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"}, "--ipv4 is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--no-ipv4"}, "--no-ipv4 is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--interface", "veil0"}, "--interface is conflux up's"},
 	} {
-		if _, errOut, code := capture(t, args...); code != ExitUsage {
-			t.Errorf("%v exited %d, want %d:\n%s", args, code, ExitUsage, errOut)
+		_, errOut, code := capture(t, c.args...)
+		if code != ExitUsage || !strings.Contains(errOut, c.want) || !strings.Contains(errOut, "conflux seed —") {
+			t.Errorf("%v exited %d, want %d naming %q above the usage:\n%s", c.args, code, ExitUsage, c.want, errOut)
 		}
 
 		if _, err := config.Load(d); err == nil {
-			t.Fatalf("%v wrote a configuration", args)
+			t.Fatalf("%v wrote a configuration", c.args)
 		}
+	}
+
+	// A flag no verb has is the flag set's to refuse, and a help flag still asks for the usage.
+	if _, errOut, code := capture(t, "seed", "--bogus"); code != ExitUsage || !strings.Contains(errOut, "flag provided but not defined") {
+		t.Errorf("seed --bogus exited %d:\n%s", code, errOut)
+	}
+
+	if out, _, code := capture(t, "seed", "-h", "--subnet", "10.0.0.0/24"); code != ExitOK || !strings.Contains(out, "conflux seed —") {
+		t.Errorf("seed -h before a flag of up's exited %d:\n%s", code, out)
 	}
 }
 

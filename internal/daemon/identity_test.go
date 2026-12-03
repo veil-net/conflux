@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"os"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 )
 
 // TestALostManifestIsNotReplaced: a machine whose state names the anchor it was, and whose
@@ -118,5 +120,37 @@ func TestAnEmptiedTaintListGetsTheGrantBack(t *testing.T) {
 
 	if got := configOf(t, d).Taints; !slices.Equal(got, []string{"t"}) {
 		t.Errorf("conflux.json's taints after the start are %v, want the grant, [t]", got)
+	}
+}
+
+// TestASeedWithNoPortThatStaysIsRefusedForGood: a seed is found at its port, so one with none in
+// conflux.json, none its credential lists and no uplink -- a hand-edited file, which conflux seed
+// would have refused -- is refused for good at the start, naming --port, rather than started on
+// one the kernel picks and moves at every restart; a credential that lists one is enough.
+func TestASeedWithNoPortThatStaysIsRefusedForGood(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	if err := config.Save(d, &config.Config{Mode: config.ModeSeed, Taints: []string{"t"}, APIBaseURL: is.srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+	if !Permanent(err) || !strings.Contains(err.Error(), "--port") {
+		t.Errorf("a seed with no port started, or was refused otherwise: %v", err)
+	}
+
+	m := stored(t, d)
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",
+		"chain":      base64.StdEncoding.EncodeToString([]byte("the first chain")),
+		"issuedAt":   m.IssuedAt().UTC().Format(enrol.ManifestTime),
+		"notAfter":   m.NotAfter().UTC().Format(enrol.ManifestTime),
+		"taints":     []string{"t"},
+		"listenPort": 4711,
+	})
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
+		t.Errorf("a seed on the port its credential lists was refused: %v", err)
 	}
 }

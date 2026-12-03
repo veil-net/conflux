@@ -168,6 +168,14 @@ func bringUp(
 		return anchorctl.Started{}, err
 	}
 
+	// A seed is found at its port: one the kernel picks moves at every start. conflux seed
+	// refuses it before anything is written; this is a file edited by hand.
+	if cfg.Mode == config.ModeSeed {
+		if err := cfg.SeedPort(m.ListenPort()); err != nil {
+			return anchorctl.Started{}, &permanentError{path: d.ConfigFile(), err: err}
+		}
+	}
+
 	// conflux.json mirrors the grant, and a list emptied by hand asked for nothing, which
 	// CheckTaints took as the grant: it gets the grant back, as up writes it, under the lock
 	// held here, so the file says again what the machine is in.

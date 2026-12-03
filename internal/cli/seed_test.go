@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
 )
@@ -159,5 +160,68 @@ func TestAProxyServingNothingNamesTheSeed(t *testing.T) {
 	_, errOut, code := capture(t, "proxy", "--taint", "office")
 	if code != ExitUsage || !strings.Contains(errOut, "conflux seed") {
 		t.Errorf("a proxy serving nothing exited %d, want %d naming conflux seed:\n%s", code, ExitUsage, errOut)
+	}
+}
+
+// seedConfig is a seed on 4700 that keeps, unused, what up and proxy were given.
+func seedConfig() *config.Config {
+	ip := "10.128.0.7/24"
+
+	return &config.Config{
+		Mode:      config.ModeSeed,
+		Taints:    []string{"office"},
+		Port:      4700,
+		IPv4:      &ip,
+		Subnets:   []string{"10.0.0.0/24"},
+		ServeExit: true,
+	}
+}
+
+// TestASeedSaysWhereToFindIt: once it is up, a seed says the --peers entry the machines that
+// bootstrap from it name -- its AnchorID and its port -- and nothing of what it keeps unused for
+// up and proxy: no IPv4, subnet or exit row. On a link it has no port to name.
+func TestASeedSaysWhereToFindIt(t *testing.T) {
+	d := seedRoot(t)
+	out, _ := captureUI(t)
+
+	report(d, seedConfig(), anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+
+	if !strings.Contains(out.String(), "--peers anchorabc@") || !strings.Contains(out.String(), ":4700") {
+		t.Errorf("a seed's report does not name its --peers entry:\n%s", out)
+	}
+
+	for _, row := range []string{"10.128.0.7", "10.0.0.0/24", "exit"} {
+		if strings.Contains(out.String(), row) {
+			t.Errorf("a seed's report shows %q, which it does not serve:\n%s", row, out)
+		}
+	}
+
+	out.Reset()
+
+	onLink := seedConfig()
+	onLink.Port, onLink.Uplink = 0, "/dev/ttyUSB0"
+	report(d, onLink, anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+
+	if strings.Contains(out.String(), "--peers anchorabc@") {
+		t.Errorf("a seed on a link names a port it does not have:\n%s", out)
+	}
+}
+
+// TestStatusSaysItIsASeed: status names the mode and the port, and, as for observe, none of
+// the settings kept unused for up and proxy.
+func TestStatusSaysItIsASeed(t *testing.T) {
+	d := seedRoot(t)
+	out, _ := captureUI(t)
+
+	reportConfig(d, seedConfig())
+
+	if !strings.Contains(out.String(), "seed") || !strings.Contains(out.String(), "4700") {
+		t.Errorf("status does not say it is a seed on 4700:\n%s", out)
+	}
+
+	for _, row := range []string{"10.128.0.7", "10.0.0.0/24", "exit"} {
+		if strings.Contains(out.String(), row) {
+			t.Errorf("status shows %q, which a seed does not serve:\n%s", row, out)
+		}
 	}
 }

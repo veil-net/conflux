@@ -211,6 +211,8 @@ func reportConfig(d paths.Dirs, cfg *config.Config) {
 		ui.Field("mode", "tun — interface "+interfaceLine(runtime.GOOS, cfg.TUNInterface(), ""))
 	case config.ModeProxy:
 		ui.Field("mode", "proxy — userspace, no host interface")
+	case config.ModeSeed:
+		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, ""))
 	case config.ModeObserve:
 		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
 
@@ -219,7 +221,9 @@ func reportConfig(d paths.Dirs, cfg *config.Config) {
 		return
 	}
 
-	if note := exitNote(cfg); note != "" {
+	seed := cfg.Mode == config.ModeSeed
+
+	if note := exitNote(cfg); note != "" && !seed {
 		ui.Field("exit", note)
 	}
 
@@ -229,6 +233,11 @@ func reportConfig(d paths.Dirs, cfg *config.Config) {
 	// the normal case and not a missing setting.
 	if len(cfg.Peers) > 0 {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
+	}
+
+	// What up and proxy were given, kept for them and serving nothing here.
+	if seed {
+		return
 	}
 
 	if ip := cfg.OverlayIPv4(); ip != "" {

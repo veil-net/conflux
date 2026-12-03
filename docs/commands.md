@@ -511,6 +511,9 @@ inventory. Observing alone, the mode line
 says so, and the anchor's settings — its taint, peers, address, served subnets and proxies — are
 left out: they are kept for the next `up` or `proxy`, and describe nothing that runs. The
 credential lines stay, since the observer runs under the machine's credential and renews it.
+A seed's mode line gives the `--peers` entry machines bootstrap from it with,
+`ANCHORID@HOST:PORT`, and its address, served subnets and exits are left out the same way: kept
+for `up` and `proxy`, unused.
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued

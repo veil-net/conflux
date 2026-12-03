@@ -93,6 +93,13 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 		m.TUNName = c.TUNInterface()
 	}
 
+	// A seed serves nothing of this machine's: what conflux.json keeps of the shapes it is
+	// not is for the next up or proxy, and is not passed. Its medium -- peers, port, uplink,
+	// tuning -- is a seed's as much as any anchor's.
+	if c.Mode == config.ModeSeed {
+		m.IPv4, m.Subnets, m.Proxies, m.ServeExit, m.UseExit = "", nil, nil, false, false
+	}
+
 	return m
 }
 

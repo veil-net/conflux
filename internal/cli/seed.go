@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"flag"
-	"slices"
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -147,12 +146,13 @@ const upAndProxy = "conflux up's and conflux proxy's"
 // refuseServing refuses what args ask a seed to serve, as a usage mistake that names the verb
 // that serves it, above the usage: the first flag fs does not define, where it is up's or
 // proxy's, or else an argument, which proxy would take for a port spec. ok is false where it
-// refused; a help flag, or a flag no verb has, is left to the flag set.
+// refused; a help flag the flag set reaches first, or a flag no verb has, is the flag set's.
 func refuseServing(fs *flag.FlagSet, args []string) (ok bool) {
-	flags, positional, foreign := splitFlags(fs, args)
-	if slices.ContainsFunc(flags, helpFlag) {
+	if helpFirst(fs, args) {
 		return true
 	}
+
+	_, positional, foreign := splitFlags(fs, args)
 
 	name, _ := flagName(foreign)
 	verbs, served := servedBy[name]
@@ -168,6 +168,38 @@ func refuseServing(fs *flag.FlagSet, args []string) (ok bool) {
 	}
 
 	usageMistake(fs)
+
+	return false
+}
+
+// helpFirst reports whether fs, parsing args, reaches a help flag before anything it stops at:
+// a flag it does not define, an argument, or the "--" that ends its flags. A flag's value is
+// read as fs reads it, so a help flag given as one is no help flag.
+func helpFirst(fs *flag.FlagSet, args []string) bool {
+	value := false
+
+	for _, a := range args {
+		switch {
+		case value:
+			value = false
+		case a == "--" || a == "-" || !strings.HasPrefix(a, "-"):
+			return false
+		case helpFlag(a):
+			return true
+		default:
+			name, ok := flagName(a)
+			if !ok {
+				return false
+			}
+
+			fl := fs.Lookup(name)
+			if fl == nil {
+				return false
+			}
+
+			value = !strings.Contains(a, "=") && !isBoolFlag(fl)
+		}
+	}
 
 	return false
 }

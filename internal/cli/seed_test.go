@@ -63,6 +63,16 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 	if out, _, code := capture(t, "seed", "-h", "--subnet", "10.0.0.0/24"); code != ExitOK || !strings.Contains(out, "conflux seed —") {
 		t.Errorf("seed -h before a flag of up's exited %d:\n%s", code, out)
 	}
+
+	// After it, or as another flag's value, a help flag is no help flag the flag set reaches.
+	for _, args := range [][]string{
+		{"seed", "--subnet", "10.0.0.0/24", "-h"},
+		{"seed", "--taint", "-h", "--subnet", "10.0.0.0/24"},
+	} {
+		if _, errOut, code := capture(t, args...); code != ExitUsage || !strings.Contains(errOut, "--subnet is conflux up's") {
+			t.Errorf("%v exited %d, want %d naming the verb that serves --subnet:\n%s", args, code, ExitUsage, errOut)
+		}
+	}
 }
 
 // TestASeedNeedsAPortThatStays: a bootstrap entry whose port moves at every restart is one

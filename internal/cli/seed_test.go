@@ -504,3 +504,46 @@ func TestAnInstalledSeedNeedsRoot(t *testing.T) {
 		t.Error("a seed refused for privilege wrote a configuration")
 	}
 }
+
+// TestASeedTakesTheMediumsSettings: a seed takes what up and proxy take of the medium, the
+// enrolment and the observer -- the taint to enrol in, its bootstrap entries, the API, the
+// observer and where it exports -- and writes them as they do.
+func TestASeedTakesTheMediumsSettings(t *testing.T) {
+	d := seedRoot(t)
+	taint := "brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"
+
+	_, errOut, _ := capture(t, "seed", "--port", "4700", "--taint", taint, "--peers", "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@seed.example:4700",
+		"--api", "https://api.example.com", "--observe", "--export", "collector.example:4317")
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, errOut)
+	}
+
+	if cfg.Mode != config.ModeSeed || len(cfg.Taints) != 1 || cfg.Taints[0] != taint ||
+		len(cfg.Peers) != 1 || cfg.Peers[0] != "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@seed.example:4700" ||
+		cfg.APIBaseURL != "https://api.example.com" || cfg.Observer == nil ||
+		cfg.Export == nil || cfg.Export.Endpoint != "collector.example:4317" {
+		t.Errorf("seed did not write what it was given: %+v", cfg)
+	}
+}
+
+// TestASeedReplacingAnInterfaceAsksNothing: a seed is still an anchor, under the same identity,
+// so a machine with an interface becomes one off a terminal without --yes, as proxy does.
+func TestASeedReplacingAnInterfaceAsksNothing(t *testing.T) {
+	d := seedRoot(t)
+	ip := "10.128.0.7/24"
+
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, IPv4: &ip}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut, _ := capture(t, "seed", "--port", "4700")
+	if strings.Contains(errOut, "--yes") {
+		t.Errorf("seed asked to replace an interface:\n%s", errOut)
+	}
+
+	if cfg, err := config.Load(d); err != nil || cfg.Mode != config.ModeSeed {
+		t.Errorf("seed off a terminal did not replace an interface: %+v, %v", cfg, err)
+	}
+}

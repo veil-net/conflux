@@ -498,6 +498,8 @@ func TestTheObserverOutlivesAnAnchorThatDoesNotComeUp(t *testing.T) {
 		// An interface on Windows, with wintun.net out of reach: no anchorctl start without it.
 		"whose driver cannot be had": {mode: config.ModeTUN, driver: errors.New("wintun.net did not answer"),
 			steps: []string{"wintun", "observe"}},
+		// A seed with no port that stays, which conflux.json can say only when edited by hand.
+		"a seed refused for its port": {mode: config.ModeSeed, steps: []string{"observe"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(fakeAnchorctlStatusEnv, "none")

@@ -168,14 +168,6 @@ func bringUp(
 		return anchorctl.Started{}, err
 	}
 
-	// A seed is found at its port: one the kernel picks moves at every start. conflux seed
-	// refuses it before anything is written; this is a file edited by hand.
-	if cfg.Mode == config.ModeSeed {
-		if err := cfg.SeedPort(m.ListenPort()); err != nil {
-			return anchorctl.Started{}, &permanentError{path: d.ConfigFile(), err: err}
-		}
-	}
-
 	// conflux.json mirrors the grant, and a list emptied by hand asked for nothing, which
 	// CheckTaints took as the grant: it gets the grant back, as up writes it, under the lock
 	// held here, so the file says again what the machine is in.
@@ -230,6 +222,15 @@ func bringUp(
 	// under the lock, which an edit since the fetch was decided may have taken out of TUN mode.
 	if cfg.Mode == config.ModeTUN && driver != nil {
 		return anchorctl.Started{}, driver
+	}
+
+	// A seed is found at its port: one the kernel picks moves at every start. conflux seed
+	// refuses it before anything is written; this is a file edited by hand. Part of the
+	// anchor's start too, so the observer beside it runs on.
+	if cfg.Mode == config.ModeSeed {
+		if err := cfg.SeedPort(m.ListenPort()); err != nil {
+			return anchorctl.Started{}, &permanentError{path: d.ConfigFile(), err: err}
+		}
 	}
 
 	started, err = ctl.Start(ctx, env, anchorctl.ModeFromConfig(cfg, dir))

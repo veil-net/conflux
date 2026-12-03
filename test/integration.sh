@@ -91,7 +91,7 @@ NOWHERE=192.0.2.1:4700
 
 # Reaped before as well as after. The trap does not fire when a run is cancelled -- a
 # SIGTERM ends bash without it, and SIGKILL is not catchable at all -- and on a machine
-# that is not thrown away afterwards a cancelled run leaves three fixed names for the
+# that is not thrown away afterwards a cancelled run leaves its fixed names for the
 # next run to collide with. `docker rm -f` shrugs at a name that is not there, so this
 # is a no-op on a clean machine.
 before=$(docker ps -aq | wc -l)
@@ -281,14 +281,14 @@ fi
 echo "C has probed the link 0 times: --lan-discovery no reached anchor"
 
 # E seeds: an anchor serving nothing, on a node with no /dev/net/tun, given a bootstrap entry
-# that cannot answer and no LAN discovery, so the only connection it can hold is one a machine
-# bootstrapping from it opens. C is then pointed at E alone -- --peers overrides the manifest's
-# list, and its discovery is still off -- so a connection on both sides is C bootstrapping from
-# the seed, by the entry the seed printed.
-say "node E seeds, with no TUN device, and C bootstraps from it alone"
+# that cannot answer, so the members it knows are the ones it finds on the link -- A and B, which
+# reach no realm node themselves. C is then pointed at E alone -- --peers overrides the
+# manifest's list, and C's discovery is still off -- so C reaching A is C bootstrapping from the
+# seed, by the entry the seed printed, and finding another member through it.
+say "node E seeds, with no TUN device, and C reaches A through it alone"
 boot cfx-e notun
 seed_out=$(docker exec cfx-e conflux seed --api "$API" --taint "$TAINT" --port 4711 \
-  --peers "$NOWHERE" --lan-discovery no)
+  --peers "$NOWHERE" --lan-discovery yes)
 printf '%s\n' "$seed_out"
 E_ID=$(anchor_id cfx-e)
 [ -n "$E_ID" ] || { echo "node E recorded no AnchorID" >&2; exit 1; }
@@ -296,7 +296,7 @@ case $seed_out in
   *"--peers $E_ID@HOST:4711"*) ;;
   *) echo "the seed did not print its --peers entry" >&2; exit 1 ;;
 esac
-docker exec cfx-e conflux status | grep -q "seed — userspace" \
+grep -q "seed — userspace" <<<"$(docker exec cfx-e conflux status)" \
   || { echo "E's status does not say it is a seed" >&2; exit 1; }
 # Userspace, as proxy's: its own account, with no_new_privs. What capability it holds, if
 # any, is the host's buffer sizes' (test/service.sh holds that), never an interface's.
@@ -309,38 +309,55 @@ esac
 E_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' cfx-e)
 docker exec cfx-c conflux up --peers "$E_ID@$E_IP:4711"
 SECONDS=0
-while [ "$SECONDS" -lt 60 ]; do
-  [ "$(connections cfx-c)" -gt 0 ] && [ "$(connections cfx-e)" -gt 0 ] && break
+until docker exec cfx-c ping -c1 -W1 10.128.0.1 >/dev/null 2>&1; do
+  if [ "$SECONDS" -ge 120 ]; then
+    echo "C did not reach A through the seed: C holds $(connections cfx-c) connection(s), E $(connections cfx-e)," \
+      "E found $(lan_found cfx-e) on the link" >&2
+    docker exec cfx-e conflux status >&2 || true
+    docker exec cfx-e journalctl -u conflux --no-pager -n 60 >&2 || true
+    exit 1
+  fi
   sleep 1
 done
-if [ "$(connections cfx-c)" -eq 0 ] || [ "$(connections cfx-e)" -eq 0 ]; then
-  echo "C did not bootstrap from the seed: C holds $(connections cfx-c), E $(connections cfx-e)" >&2
-  docker exec cfx-e conflux status >&2 || true
-  docker exec cfx-e journalctl -u conflux --no-pager -n 60 >&2 || true
-  exit 1
-fi
-echo "C holds $(connections cfx-c) connection(s), E $(connections cfx-e), after ${SECONDS}s"
+echo "C reaches A through the seed after ${SECONDS}s; E holds $(connections cfx-e) connection(s)"
+[ "$(lan_found cfx-c)" -eq 0 ] \
+  || { echo "C probed the link, so the seed is not what introduced it to A" >&2; exit 1; }
 
-# reset leaves C as the install script left it: no unit, no root, no account, and conflux where
-# the installer put it, which still runs and finds nothing configured; a second reset, with
-# nothing left, asks nothing and succeeds. It says the deleted credential stays valid at its
-# issuer, by C's AnchorID.
+# Gone before D's leg, which finds A and B on the link as it always has.
+docker rm -f cfx-e >/dev/null
+
+# reset leaves C as the install script left it: no unit or its wants link, no root, no account,
+# no anchord or interface, and conflux where the installer put it, which still runs and finds
+# nothing configured; a second reset, with nothing left, asks nothing and succeeds. It says the
+# deleted credential stays valid at its issuer, by C's AnchorID.
 say "reset leaves C as just installed: the identity gone, conflux kept"
 C_ID=$(anchor_id cfx-c)
+C_IF=$(interface cfx-c)
+[ -n "$C_IF" ] || { echo "C holds no interface before the reset" >&2; exit 1; }
 reset_out=$(docker exec cfx-c conflux reset --yes)
 printf '%s\n' "$reset_out"
 case $reset_out in
   *"$C_ID"*"still valid"*) ;;
   *) echo "reset did not say C's credential stays valid at its issuer" >&2; exit 1 ;;
 esac
-docker exec cfx-c sh -c 'test ! -e /etc/systemd/system/conflux.service && test ! -e /var/lib/.conflux' \
-  || { echo "reset left the unit or /var/lib/.conflux" >&2; exit 1; }
+docker exec cfx-c sh -c 'test ! -e /etc/systemd/system/conflux.service && test ! -e /var/lib/.conflux &&
+  test ! -L /etc/systemd/system/multi-user.target.wants/conflux.service' \
+  || { echo "reset left the unit, its wants link or /var/lib/.conflux" >&2; exit 1; }
+if anchord_creds cfx-c >/dev/null; then
+  echo "reset left anchord running" >&2
+  exit 1
+fi
+docker exec cfx-c sh -c "! ip link show $C_IF" >/dev/null 2>&1 \
+  || { echo "reset left C's interface $C_IF" >&2; exit 1; }
 if docker exec cfx-c id conflux >/dev/null 2>&1; then
   echo "reset left the conflux account" >&2
   exit 1
 fi
 docker exec cfx-c test -x /usr/local/bin/conflux || { echo "reset removed conflux" >&2; exit 1; }
 docker exec cfx-c conflux version >/dev/null || { echo "the conflux reset kept does not run" >&2; exit 1; }
+code=0
+docker exec cfx-c conflux status >/dev/null || code=$?
+[ "$code" = 78 ] || { echo "status after reset exited $code, want 78: nothing configured" >&2; exit 1; }
 docker exec cfx-c conflux reset || { echo "a second reset, with nothing left, failed" >&2; exit 1; }
 
 say "reboot A: it must come back by itself, same identity"

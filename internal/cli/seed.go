@@ -8,7 +8,6 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
-	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
@@ -63,29 +62,9 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	var (
-		d   paths.Dirs
-		cfg *config.Config
-	)
-
-	if run != nil {
-		if cfg, err = run.fresh(*m.apiBase); err != nil {
-			return fail(err)
-		}
-	} else {
-		// Registering the boot service needs root, as proxy's does, though the anchor needs none.
-		if err := needsRoot("registering the boot service", "seed", args); err != nil {
-			return fail(err)
-		}
-
-		d = paths.Default()
-		if err := d.EnsureAll(); err != nil {
-			return fail(err)
-		}
-
-		if cfg, err = loadOrNew(d); err != nil {
-			return fail(err)
-		}
+	d, cfg, err := machineConfig(run, *m.apiBase, "seed", args)
+	if err != nil {
+		return fail(err)
 	}
 
 	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {

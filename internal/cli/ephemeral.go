@@ -95,6 +95,32 @@ func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	return heldCredential(d)
 }
 
+// machineConfig is the configuration verb starts from in userspace: for an ephemeral run, a
+// fresh one with nothing of the machine's (fresh); otherwise the machine's own, once root is
+// had, which registering the boot service needs even though the anchor needs none -- an anchor
+// that vanishes at the next reboot is not what anyone asked for. An ephemeral run registers
+// nothing; see root.
+func machineConfig(run *ephemeralRun, apiBase, verb string, args []string) (paths.Dirs, *config.Config, error) {
+	if run != nil {
+		cfg, err := run.fresh(apiBase)
+
+		return paths.Dirs{}, cfg, err
+	}
+
+	if err := needsRoot("registering the boot service", verb, args); err != nil {
+		return paths.Dirs{}, nil, err
+	}
+
+	d := paths.Default()
+	if err := d.EnsureAll(); err != nil {
+		return paths.Dirs{}, nil, err
+	}
+
+	cfg, err := loadOrNew(d)
+
+	return d, cfg, err
+}
+
 // fresh is the configuration an ephemeral run starts from: nothing of the machine's, and the
 // handed credential's API and taints where there is one, as enrol would take them.
 func (r *ephemeralRun) fresh(apiFlag string) (*config.Config, error) {

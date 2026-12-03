@@ -12,19 +12,15 @@ import (
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/paths"
+	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
 
 // seedRoot roots conflux in a directory of the test's own, as root, and returns it.
 func seedRoot(t *testing.T) paths.Dirs {
 	t.Helper()
 
-	t.Cleanup(paths.UseRoot(t.TempDir()))
+	d := pathstest.Root(t)
 	asRoot(t, true)
-
-	d := paths.Default()
-	if err := d.EnsureAll(); err != nil {
-		t.Fatal(err)
-	}
 
 	return d
 }
@@ -223,14 +219,9 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	sameIdentity("up")
 }
 
-// TestTheSeedIsListed: conflux help lists it, and the hint for a machine with no configuration
-// names it beside up, proxy and observe.
+// TestTheSeedIsListed: the hint for a machine with no configuration names it beside up, proxy
+// and observe; help lists it as every verb (TestHelpListsEveryVisibleVerb).
 func TestTheSeedIsListed(t *testing.T) {
-	out, _, _ := capture(t, "help")
-	if !strings.Contains(out, "\n  seed ") {
-		t.Errorf("help does not list seed:\n%s", out)
-	}
-
 	if !strings.Contains(configureHint, "conflux seed") {
 		t.Errorf("the configure hint does not name seed:\n%s", configureHint)
 	}

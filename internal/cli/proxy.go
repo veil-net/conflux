@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
-	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
@@ -70,31 +69,9 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	var (
-		d   paths.Dirs
-		cfg *config.Config
-	)
-
-	if run != nil {
-		if cfg, err = run.fresh(*f.medium.apiBase); err != nil {
-			return fail(err)
-		}
-	} else {
-		// Registering the boot service needs root even though userspace mode itself
-		// needs nothing, and a proxy that vanishes at the next reboot is not what
-		// anyone asked for. An ephemeral run registers nothing; see run.root below.
-		if err := needsRoot("registering the boot service", "proxy", args); err != nil {
-			return fail(err)
-		}
-
-		d = paths.Default()
-		if err := d.EnsureAll(); err != nil {
-			return fail(err)
-		}
-
-		if cfg, err = loadOrNew(d); err != nil {
-			return fail(err)
-		}
+	d, cfg, err := machineConfig(run, *f.medium.apiBase, "proxy", args)
+	if err != nil {
+		return fail(err)
 	}
 
 	// Before the warning below; see the same move in up.go.

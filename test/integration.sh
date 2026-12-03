@@ -11,8 +11,9 @@
 # CI names api-dev for a hand-run with channel=dev-latest, whose build embeds anchor's dev-latest
 # (docs/testing.md, "The genesis node").
 #
-# The third node is the LAN-discovery control and joins late; everything before it is
-# the two-node test this file has always been.
+# The third node is the LAN-discovery control, then the node that bootstraps from the seed
+# and the one reset, and joins late; everything before it is the two-node test this file
+# has always been.
 set -euo pipefail
 
 IMAGE=${IMAGE:-conflux-systemd-test}
@@ -342,7 +343,7 @@ echo "C reaches A through the seed after ${SECONDS}s; E holds $(connections cfx-
 [ "$(lan_found cfx-c)" -eq 0 ] \
   || { echo "C probed the link, so the seed is not what introduced it to A" >&2; exit 1; }
 
-# Gone before D's leg, which finds A and B on the link as it always has.
+# Gone before D's leg, which finds A on the link as it always has.
 docker rm -f cfx-e >/dev/null
 
 # reset leaves C as the install script left it: no unit or its wants link, no root, no account,
@@ -364,7 +365,7 @@ docker exec cfx-c sh -c 'test ! -e /etc/systemd/system/conflux.service && test !
   || { echo "reset left the unit, its wants link or /var/lib/.conflux" >&2; exit 1; }
 # By its name, not its executable's path: the root it ran from is gone, so a survivor's exe
 # would read "(deleted)" and match no path.
-if docker exec cfx-c sh -c 'grep -qx anchord /proc/[0-9]*/comm' 2>/dev/null; then
+if docker exec cfx-c pidof anchord >/dev/null 2>&1; then
   echo "reset left anchord running" >&2
   exit 1
 fi

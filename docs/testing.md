@@ -295,7 +295,7 @@ then pointed at E with `up --peers <E>@<E's address>:4711`, which overrides the 
 list, and must reach A at `10.128.0.1`, its discovery counter still 0. C still holds the live
 realm nodes it met before, but A and B reach none of them: C bootstraps from the seed, by the
 entry it printed, and finds another member through it. E is removed
-before D's leg, which finds A and B on the link as it always has.
+before D's leg, which finds A on the link as it always has.
 
 C is then **reset**. `conflux reset --yes` must name C's AnchorID and say its credential is
 `still valid` at its issuer, and leave no unit or `wants` link, no `/var/lib/.conflux`, no

@@ -88,7 +88,7 @@ func Ask(prompt string) (string, error) {
 // Confirm asks a yes-or-no question that defaults to no.
 //
 // Defaulting to no, and treating anything that is not an explicit yes as no, because
-// each thing conflux asks this about acts as soon as it is answered: uninstall deletes an
+// each thing conflux asks this about acts as soon as it is answered: reset and uninstall delete an
 // identity that has no second copy anywhere, observe stops a running anchor, and update
 // replaces the installed conflux with one tree's build in place of what may be the other's.
 func Confirm(prompt string) bool {

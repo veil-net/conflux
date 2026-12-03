@@ -266,7 +266,7 @@ with a new AnchorID and a new overlay address. See
 **`up`, `proxy`, `seed` and `observe` are exclusive.** One daemon holds one anchor, and an
 anchor with a host interface can't also serve a reverse proxy — the kernel owns the
 overlay address in that mode, so a service just binds it directly — a seed serves nothing,
-and `observe` runs no anchor at all. Running any of them replaces the other, and conflux
+and `observe` runs no anchor at all. Running any of them replaces another, and conflux
 says so when it does.
 
 ## The four modes

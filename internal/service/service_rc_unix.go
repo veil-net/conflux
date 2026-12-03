@@ -41,7 +41,7 @@ var (
 // machine, as a file systemd's Remove could not remove is. The command's answer is forgiven once
 // the line is gone, which is what was asked for: sysrc -x refuses a variable that was never set.
 //
-// The script stays while the line does, so the next uninstall can ask again: rcctl answers
+// The script stays while the line does, so the next reset or uninstall can ask again: rcctl answers
 // nothing for a service whose script is not there. Where the question cannot be answered, the
 // command's own answer stands: a refusal is said, and a line it took out, or none there, is gone.
 func (e rcEnabled) remove(script string) error {

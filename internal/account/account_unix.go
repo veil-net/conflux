@@ -69,7 +69,7 @@ func EnsureNamed(name string) (*Account, error) {
 	// A group of the name is adopted as the account's own only when it lets nobody in: one
 	// conflux left when making the account failed half-way. One that lets anybody in is
 	// somebody else's, and adopting it would give each of them what the account's group is
-	// given -- passage to anchord, and on macOS the BPF devices -- and uninstall would then
+	// given -- passage to anchord, and on macOS the BPF devices -- and reset or uninstall would then
 	// delete a group they rely on.
 	if groupExists {
 		users, err := groupUsers(name, g.Gid)

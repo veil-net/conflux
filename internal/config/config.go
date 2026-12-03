@@ -3,7 +3,7 @@
 // Three files, three lifetimes, deliberately not one:
 //
 //   - conflux.json  what the operator asked for. Written by up, proxy, seed, observe and
-//     enrol.
+//     enrol, and put back in conflux's form by every start.
 //   - state.json    what conflux derived. Written by the supervisor.
 //   - manifest.b64  the identity. Written once, at enrolment, and never replaced
 //     except to splice in a renewed chain.
@@ -180,7 +180,8 @@ type Config struct {
 	//
 	// Orthogonal to Mode, which is the other question: the uplink is what the
 	// anchor talks to the realm over, and the mode is what this machine gets out
-	// of it. Every mode runs on either medium.
+	// of it. Every anchor -- tun, proxy or seed -- runs on either medium; observe, which runs
+	// no anchor, keeps it unused.
 	Uplink string `json:"uplink,omitempty"`
 
 	// Peers is where to start looking for the realm: "host:port", or

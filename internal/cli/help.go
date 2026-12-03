@@ -21,16 +21,17 @@ const overview = `conflux — put this machine on a VeilNet overlay
   conflux observe                     inventory the cryptography of this host's traffic
   conflux reset                       remove it all, identity included; keep conflux
 
-The first command enrols this machine, starts it, and registers a boot service, so
-a reboot brings it back with nothing typed. The second does the same without asking
+The first command enrols this machine, starts it, and registers a boot service, so a
+reboot brings it back with nothing typed. The second does the same without asking
 the kernel for anything, which is what to use where you cannot get CAP_NET_ADMIN.
 The third does too, and serves nothing of this machine's: other machines bootstrap
-from it, naming it in their --peers, and it relays for them. The fourth is any of
-those over a link instead of the host's IP network: --uplink decides the medium, and
-the command it is written on decides what this machine gets. The fifth joins nothing:
-it records whether each flow the host's traffic carries has a post-quantum key
-exchange, from every boot, and --observe on up, proxy or seed does the same beside an
-anchor. The last leaves the machine as the install script left it.
+from it, naming it in their --peers, and it relays for them unless its credential
+says not to. The fourth is any of those over a link instead of the host's IP
+network: --uplink decides the medium, and the command it is written on decides what
+this machine gets. The fifth joins nothing: it records whether each flow the host's
+traffic carries has a post-quantum key exchange, from every boot, and --observe on
+up, proxy or seed does the same beside an anchor. The last leaves the machine as the
+install script left it.
 `
 
 const collisions = `Five of conflux's names are also anchorctl's, and each is resolved rather than guessed:

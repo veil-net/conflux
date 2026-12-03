@@ -54,7 +54,7 @@ func installed(ctx context.Context, exe string, fresh bool) (says string, dev bo
 // askFirst asks at a terminal before update installs what, the release or the dev build, saying
 // first why it asks, and says whether to go on, and where not, update's exit. Off a terminal it
 // refuses, saying refused, as up refuses an IPv4 nobody is there to give; declined, nothing
-// changes, and the exit is a declined observe's or uninstall's, 2.
+// changes, and the exit is a declined observe's, reset's or uninstall's, 2.
 func askFirst(what, why, refused string) (exit int, ok bool) {
 	if !atTerminal() {
 		return fail(errors.New(refused)), false

@@ -52,7 +52,7 @@ func lock(path string, flags uint32) (func(), bool, error) {
 }
 
 // Held reports whether somebody holds the lock on path, asked for by its own name: an
-// ephemeral run's serve.lock, which status, pass-through and uninstall ask after. It is
+// ephemeral run's serve.lock, which status, pass-through, reset and uninstall ask after. It is
 // opened to read and never created, and anything but a regular file is refused, so asking
 // cannot be turned into SYSTEM creating a file wherever the name was made to lead. A file
 // that is not there is held by nobody.

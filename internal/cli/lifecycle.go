@@ -63,8 +63,8 @@ func runInstall(ctx context.Context, args []string) int {
 
 // install registers the service. standalone distinguishes `conflux install` typed by
 // a person, which reports and may start, from the internal call bring makes for `up`,
-// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller. Either has created the
-// directories already.
+// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller.
+// Either has created the directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()
 

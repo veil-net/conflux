@@ -42,8 +42,8 @@ func runSeed(ctx context.Context, args []string) int {
 
 	m := registerMedium(fs,
 		"UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given",
-		"forget the kept port, as a move onto an --uplink, which binds none, needs; a seed whose credential "+
-			"lists no port is refused until it is given one")
+		"forget the kept port, as a move onto an --uplink, which binds none, needs; off a link, a seed whose "+
+			"credential lists no port is then refused until it is given one")
 	registerObserver(fs)
 
 	eph := registerEphemeral(fs)

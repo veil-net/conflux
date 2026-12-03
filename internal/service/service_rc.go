@@ -55,7 +55,7 @@ func freebsdScript(name, exe string, args []string, pidFile string) (string, err
 # REQUIRE: NETWORKING syslogd
 # KEYWORD: shutdown
 #
-# Written by conflux install; conflux uninstall removes it.
+# Written by conflux install; conflux reset and conflux uninstall remove it.
 
 . /etc/rc.subr
 
@@ -86,7 +86,7 @@ func openbsdScript(exe string, args []string) (string, error) {
 
 	return fmt.Sprintf(`#!/bin/ksh
 #
-# Written by conflux install; conflux uninstall removes it.
+# Written by conflux install; conflux reset and conflux uninstall remove it.
 
 daemon=%s
 daemon_flags=%q
@@ -108,7 +108,7 @@ rc_cmd $1
 // the daemon class's own -cur and -max, which tc brings in. anchord starts with the
 // supervisor's limit, which Go hands a child however far it has raised its own.
 func openbsdClass() string {
-	return fmt.Sprintf(`# Written by conflux install; conflux uninstall removes it.
+	return fmt.Sprintf(`# Written by conflux install; conflux reset and conflux uninstall remove it.
 %s:\
 	:openfiles-cur=%[2]d:\
 	:openfiles-max=%[2]d:\

@@ -100,7 +100,8 @@ ends anchord with conflux, and nothing of the run outlives the container.
 |---|---|
 | `proxy --ephemeral` | nothing: an ordinary user, `--cap-drop ALL`, a read-only root with `--tmpfs /tmp` |
 | `up --ephemeral` | root, `--cap-add NET_ADMIN --device /dev/net/tun` |
-| `--observe` on either | `--cap-add NET_RAW` as well, and root ([observe.md](observe.md)). It sees the container's own network namespace: the host's traffic only with `--network host` |
+| `seed --ephemeral` | as `proxy --ephemeral`, with its `--port` published (`-p 4700:4700/udp`) |
+| `--observe` on any | `--cap-add NET_RAW` as well, and root ([observe.md](observe.md)). It sees the container's own network namespace: the host's traffic only with `--network host` |
 | `--subnet` or an exit | forwarding on before it starts, since a container cannot write `/proc/sys`: `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1`, the IPv4 one alone where the kernel has no IPv6 ([modes.md](modes.md)) |
 
 On Linux `anchord` and `anchorctl` run from memory. Where the host will not allow that

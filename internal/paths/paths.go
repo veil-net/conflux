@@ -10,8 +10,8 @@
 // each platform keeps a system service's data: what the operator asked for, the
 // identity, what conflux derived, the extracted anchor pair, the copy of conflux the
 // boot service runs, and, in run/, the socket, the token and the readiness marker. One
-// directory, so that the supervisor can keep it exactly as it should be and uninstall
-// can take all of it. It is fixed: nothing a person sets moves it.
+// directory, so that the supervisor can keep it exactly as it should be and reset and
+// uninstall can take all of it. It is fixed: nothing a person sets moves it.
 package paths
 
 import (
@@ -158,7 +158,7 @@ func (d Dirs) TokenFile() string { return filepath.Join(d.RunDir(), "token") }
 func (d Dirs) PrivilegeFile() string { return filepath.Join(d.Root, "anchord.priv") }
 
 // LockFile serialises everything that rewrites the configuration, the manifest or the state:
-// `up`, `proxy` and `observe` writing conflux.json, a start rewriting it and state.json in
+// `up`, `proxy`, `seed` and `observe` writing conflux.json, a start rewriting it and state.json in
 // conflux's form, a bring-up, the renewal timer, `conflux renew`, `conflux enrol`, and the
 // uplink watcher's count.
 //

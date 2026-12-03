@@ -110,7 +110,9 @@ $ sudo conflux up --peers ANCHORID@seed.example:4700     # on a machine bootstra
 
 A bootstrap entry is a port as well as an address, so a seed needs a fixed `--port`, kept
 for every run after it: one the kernel picks moves at every restart, and nobody could name
-it. Over an `--uplink` it binds no socket and needs none. Once it is up, conflux prints the
+it. A credential that lists the port its anchor is found at (an issuer's `listenPort`) gives
+it one, which anchor binds where conflux.json names none. Over an `--uplink` it binds no
+socket and needs none. Once it is up, conflux prints the
 `--peers` entry the others name, with this machine's AnchorID; the host part is whatever
 address they reach it at.
 

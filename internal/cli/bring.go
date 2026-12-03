@@ -272,11 +272,12 @@ func exitNote(cfg *config.Config) string {
 
 // report is what a person sees when it worked.
 func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) {
+	held, _ := heldCredential(d)
 
 	ui.Println()
 
 	if cfg.Anchor() {
-		reportAnchorRows(d, cfg, st)
+		reportAnchorRows(d, cfg, st, held)
 	}
 
 	reportObserver(cfg, st.Observer)
@@ -289,7 +290,6 @@ func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) 
 
 	// Only after a command that just decided the taint.
 	if verb == "up" || verb == "proxy" {
-		held, _ := heldCredential(d)
 		sayReachable(cfg, held)
 	}
 
@@ -311,8 +311,8 @@ func sayReachable(cfg *config.Config, held *enrol.Manifest) {
 	ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n", strings.Join(cfg.Taints, " --taint "))
 }
 
-// reportAnchorRows is what report says of the anchor.
-func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
+// reportAnchorRows is what report says of the anchor, run under the credential held.
+func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, held *enrol.Manifest) {
 	ui.Field("anchor", st.ID)
 
 	for _, a := range st.Overlay {
@@ -337,7 +337,7 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 
 	switch cfg.Mode {
 	case config.ModeSeed:
-		ui.Field("seed", seedLine(cfg, st.ID))
+		ui.Field("seed", seedLine(cfg, st.ID, held))
 	case config.ModeTUN:
 		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNInterface(), st.Interface))
 	default:
@@ -369,18 +369,28 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status) {
 
 // seedLine is what a seed is to the realm: the --peers entry the machines that bootstrap from
 // it name, its AnchorID and port, with HOST for whatever address they reach this machine at,
-// which conflux cannot know, and ANCHORID where the anchor has not said its own yet. On a link
-// there is no port, and nothing to name.
-func seedLine(cfg *config.Config, id string) string {
+// which conflux cannot know, and ANCHORID where the anchor has not said its own yet. The port
+// is conflux.json's, else the one held, its credential, lists, which anchor binds then. On a
+// link there is no port, and nothing to name.
+func seedLine(cfg *config.Config, id string, held *enrol.Manifest) string {
 	if cfg.Uplink != "" {
 		return "a bootstrap entry and relay for the realm, over " + cfg.Uplink
+	}
+
+	port := int(cfg.Port)
+	if port == 0 {
+		port = listenPort(held)
+	}
+
+	if port == 0 {
+		return "a bootstrap entry and relay for the realm, on a port the kernel picks at every start"
 	}
 
 	if id == "" {
 		id = "ANCHORID"
 	}
 
-	return fmt.Sprintf("a bootstrap entry and relay for the realm: --peers %s@HOST:%d", id, cfg.Port)
+	return fmt.Sprintf("a bootstrap entry and relay for the realm: --peers %s@HOST:%d", id, port)
 }
 
 // reportObserver says what the observer is doing and where its records go, for a machine

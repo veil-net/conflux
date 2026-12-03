@@ -29,8 +29,8 @@ func base(mode Mode) *Config {
 // process -- and the two exits are alternatives. Observing needs the observer and runs no
 // anchor, so serves no proxy; it runs beside either shape, and the anchor's other settings
 // stay through it, whether or not it exports. A seed is an anchor that serves nothing: no
-// proxy, and the settings it does not use kept for the next up or proxy; it needs a port
-// that outlives a restart, unless it rides a link, which binds none.
+// proxy, and the settings it does not use kept for the next up or proxy. The port it needs is
+// conflux seed's to ask for (TestASeedNeedsAPortThatStays), since its credential may name one.
 func TestModeRules(t *testing.T) {
 	ip := "10.128.0.7/24"
 
@@ -68,7 +68,7 @@ func TestModeRules(t *testing.T) {
 		"a seed":                        {ModeSeed, func(c *Config) {}, true, ""},
 		"a seed serving a proxy":        {ModeSeed, func(c *Config) { c.Proxies = []string{"8080=127.0.0.1:1"} }, false, "serves none"},
 		"a seed, settings kept":         {ModeSeed, func(c *Config) { c.IPv4, c.Subnets, c.ServeExit = &ip, []string{"10.0.0.0/24"}, true }, true, ""},
-		"a seed with no port":           {ModeSeed, func(c *Config) { c.Port = 0 }, false, "--port"},
+		"a seed with no port":           {ModeSeed, func(c *Config) { c.Port = 0 }, true, ""},
 		"a seed on a link":              {ModeSeed, func(c *Config) { c.Port, c.Uplink = 0, "/dev/ttyUSB0" }, true, ""},
 		"observing beside a seed":       {ModeSeed, func(c *Config) { c.Observer = &Observer{} }, true, ""},
 		"a mode nobody knows":           {"bridge", func(c *Config) {}, false, `want "tun", "proxy", "seed" or "observe"`},
@@ -93,6 +93,31 @@ func TestModeRules(t *testing.T) {
 				t.Errorf("the error should say %q; it said: %v", tc.says, err)
 			}
 		})
+	}
+}
+
+// TestASeedNeedsAPortThatStays: the machines that bootstrap from a seed name its port, so it
+// needs one that outlives a restart -- conflux.json's, else the one its credential lists, which
+// anchor binds -- unless it rides a link, which binds none; refused, the error names --port.
+func TestASeedNeedsAPortThatStays(t *testing.T) {
+	for _, tc := range []struct {
+		port       uint16
+		uplink     string
+		listenPort int
+		ok         bool
+	}{
+		{0, "", 0, false},
+		{4700, "", 0, true},
+		{0, "", 4711, true},
+		{0, "/dev/ttyUSB0", 0, true},
+	} {
+		c := base(ModeSeed)
+		c.Port, c.Uplink = tc.port, tc.uplink
+
+		err := c.SeedPort(tc.listenPort)
+		if tc.ok != (err == nil) || (err != nil && !strings.Contains(err.Error(), "--port")) {
+			t.Errorf("port %d, uplink %q, credential's %d: %v, want ok %v", tc.port, tc.uplink, tc.listenPort, err, tc.ok)
+		}
 	}
 }
 

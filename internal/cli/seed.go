@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -106,9 +107,15 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	// The credential held, or handed: read alone, which may list the port the seed is found at.
+	held, err := runCredential(run, d)
+	if err != nil {
+		return fail(err)
+	}
+
 	// Before anything is announced or minted: a seed with nothing to be found at is the
 	// command line missing a flag.
-	if err := cfg.SeedPort(); err != nil {
+	if err := cfg.SeedPort(listenPort(held)); err != nil {
 		ui.Errf("%v", err)
 
 		return ExitUsage
@@ -138,11 +145,6 @@ func runSeed(ctx context.Context, args []string) int {
 		cfg.APIBaseURL = *apiBase
 	}
 
-	held, err := runCredential(run, d)
-	if err != nil {
-		return fail(err)
-	}
-
 	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
@@ -154,6 +156,16 @@ func runSeed(ctx context.Context, args []string) int {
 	// The served list is set, to nothing: a Subnets order an earlier anchor was given goes,
 	// as it does for an up or proxy that sets one, since the last set is what is served.
 	return bring(ctx, d, cfg, "seed", true)
+}
+
+// listenPort is the port held lists its anchor at, or 0 where there is no credential or it
+// lists none.
+func listenPort(held *enrol.Manifest) int {
+	if held == nil {
+		return 0
+	}
+
+	return held.ListenPort()
 }
 
 // servedBy is each flag of what a seed does not serve, with the verbs that serve it.

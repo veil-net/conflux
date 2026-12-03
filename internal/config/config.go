@@ -282,10 +282,11 @@ func ObserverSupported(goos string) error {
 }
 
 // SeedPort refuses a seed with no port that outlives a restart: one the kernel picks moves
-// at every start, and a bootstrap entry whose port moves is one nobody can name. An uplink
-// binds no socket, so a seed on one needs none.
-func (c *Config) SeedPort() error {
-	if c.Port == 0 && c.Uplink == "" {
+// at every start, and a bootstrap entry whose port moves is one nobody can name. Its port is
+// conflux.json's, else listenPort, the one its credential lists, which anchor binds where
+// conflux.json names none. An uplink binds no socket, so a seed on one needs none.
+func (c *Config) SeedPort(listenPort int) error {
+	if c.Port == 0 && c.Uplink == "" && listenPort == 0 {
 		return errors.New(
 			"a seed needs a fixed port, which the machines that bootstrap from it name in their --peers: " +
 				"give one with --port, such as --port 4700; one the kernel picks moves at every restart")
@@ -370,10 +371,6 @@ func (c *Config) Validate() error {
 			return fmt.Errorf(
 				"mode is %q and %d proxy spec(s) are set: a seed serves none; conflux proxy publishes them",
 				c.Mode, len(c.Proxies))
-		}
-
-		if err := c.SeedPort(); err != nil {
-			return err
 		}
 
 	case ModeObserve:

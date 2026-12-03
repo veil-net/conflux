@@ -253,7 +253,8 @@ subnet, exit, IPv4 or interface, each refused as a usage mistake (exit 2); what 
 `proxy` were given of those is kept for them, and its proxy specs are dropped.
 
 `--port` is needed on the first seed, refused as a usage mistake naming it, unless
-`--uplink` is given, and kept after: a bootstrap entry's port has to outlive a restart.
+`--uplink` is given or the credential lists a `listenPort`, which anchor binds then, and
+kept after: a bootstrap entry's port has to outlive a restart.
 Once it is up it prints the entry other machines put in their `--peers`,
 `ANCHORID@HOST:PORT`, with this machine's AnchorID and port.
 

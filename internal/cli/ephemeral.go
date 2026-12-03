@@ -225,7 +225,7 @@ func reportEphemeral(d paths.Dirs, cfg *config.Config, u daemon.EphemeralUp) {
 	}
 
 	ui.Println()
-	reportAnchorRows(d, cfg, st)
+	reportAnchorRows(d, cfg, st, u.Manifest)
 	reportObserver(cfg, st.Observer)
 	ui.Field("anchord", u.Privilege.String())
 	if u.PairInMemory {

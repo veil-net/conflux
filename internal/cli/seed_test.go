@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"strings"
@@ -376,5 +377,36 @@ func TestASeedSaysWhatItNoLongerServes(t *testing.T) {
 				t.Errorf("a %s becoming a seed was told, wanting %q:\n%s", c.was, c.want, errOut)
 			}
 		})
+	}
+}
+
+// TestASeedTakesItsCredentialsPort: a credential that lists the port its anchor is found at is
+// what anchor binds where conflux.json names none, so a seed holding one needs no --port, and
+// says that port in the --peers entry it gives.
+func TestASeedTakesItsCredentialsPort(t *testing.T) {
+	d := seedRoot(t)
+
+	doc := strings.Replace(guardianDoc, `"ipv4": "10.20.0.7/24",`, `"ipv4": "10.20.0.7/24", "listenPort": 4711,`, 1)
+	if err := config.SaveManifest(d, config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))); err != nil {
+		t.Fatal(err)
+	}
+
+	// The boot service is a test's stand-in that refuses to install, after the save.
+	if _, errOut, _ := capture(t, "seed"); strings.Contains(errOut, "--port") {
+		t.Errorf("a seed whose credential lists its port was asked for one:\n%s", errOut)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil || cfg.Mode != config.ModeSeed || cfg.Port != 0 {
+		t.Fatalf("saved %+v, %v; want a seed that keeps no port of its own", cfg, err)
+	}
+
+	out, _ := captureUI(t)
+
+	report(d, cfg, anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+	reportConfig(d, cfg, &config.State{AnchorID: "anchorabc"})
+
+	if strings.Count(out.String(), "--peers anchorabc@HOST:4711") != 2 {
+		t.Errorf("a seed on its credential's port does not name it, in its report and status:\n%s", out)
 	}
 }

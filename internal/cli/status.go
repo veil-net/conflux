@@ -217,7 +217,9 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 			id = st.AnchorID
 		}
 
-		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id))
+		held, _ := heldCredential(d)
+
+		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
 	case config.ModeObserve:
 		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
 

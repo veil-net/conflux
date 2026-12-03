@@ -225,7 +225,7 @@ func bringUp(
 	}
 
 	// A seed is found at its port: one the kernel picks moves at every start. conflux seed
-	// refuses it before anything is written; this is a file edited by hand. Part of the
+	// refuses it before anything is minted or saved; this is a file edited by hand. Part of the
 	// anchor's start too, so the observer beside it runs on.
 	if cfg.Mode == config.ModeSeed {
 		if err := cfg.SeedPort(m.ListenPort()); err != nil {

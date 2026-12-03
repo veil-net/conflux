@@ -126,7 +126,7 @@ start is tried again. See [service.md](service.md).
 the next `conflux up`, `conflux proxy` or `conflux seed`, which come back with the identity and
 every setting it had — address, taints, subnets, exits, uplink — since none of them is cleared;
 a seed keeps the address, subnets and exits without serving them. The proxy specs
-are, as `up` clears them. Because the switch takes a machine out of its realm, and because
+are cleared, as `up` clears them. Because the switch takes a machine out of its realm, and because
 anchorctl's bare `observe` only reports, it asks first at a terminal, and off one is refused
 without `--yes`.
 

@@ -353,7 +353,7 @@ func loadOrNew(d paths.Dirs) (*config.Config, error) {
 // ipv4Usage and noIPv4Usage are the IPv4 flags' help, shared by up and proxy.
 // The port's help is up's and proxy's; seed's, which needs a port that stays, is its own.
 const (
-	portUsage   = "UDP port to bind on every interface; omit it for the credential's listenPort, else one the kernel picks"
+	portUsage   = "UDP port to bind on every interface, kept for every run after; with none kept, the credential's listenPort, else one the kernel picks"
 	noPortUsage = "forget the kept port: the credential's listenPort again, else one the kernel picks"
 	ipv4Usage   = "this machine's IPv4: an address, or address/length to route the rest of that range to peers, e.g. 10.128.0.7/24"
 	noIPv4Usage = "give this machine no IPv4 of its own; it still reaches IPv4 peers, and is reached by IPv6"

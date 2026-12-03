@@ -332,7 +332,7 @@ func (m *Manifest) Exit() bool {
 //
 // Read for two reasons: a port below 1024 is one only a privileged process may bind on most
 // of the systems conflux runs on, and the supervisor gives anchord what its port needs before
-// anchord starts; and a seed is found at its port, which it needs one of that stays.
+// anchord starts; and a seed is found at its port, so it needs one that stays.
 func (m *Manifest) ListenPort() int {
 	if m == nil {
 		return 0

@@ -152,7 +152,7 @@ configuration, and registers the boot service.
 | `--peers HOST:PORT` | a bootstrap entry, where to start looking for the realm, as `HOST:PORT`, or `ANCHORID@HOST:PORT` to name the anchor expected there, as a seed prints it; repeat for more. Enrolment supplies these, so it is an override — see below. |
 | `--no-peers` | forget an override and go back to the list enrolment supplies. |
 | `--api URL` | the enrolment API base. Default `https://api.veilnet.com.au`. |
-| `--port N` | the UDP port to bind, 1–65535, kept for every run after. Omit it and the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
+| `--port N` | the UDP port to bind, 1–65535, kept for every run after. With none kept, the credential's `listenPort` applies, where it lists one, else the kernel picks one. |
 | `--no-port` | forget the kept port: the credential's `listenPort` again, else the kernel's choice. |
 | `--low-latency` | carry frames on QUIC datagrams: no head-of-line blocking between flows to one peer, and a lost frame stays lost rather than holding up the ones behind it. |
 | `--no-low-latency` | go back to carrying frames on streams. |
@@ -249,7 +249,7 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
 ```
 
 Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
-and relay for the realm, which relays unless its credential says not to. Same taint, uplink,
+and relay for the realm, which relays as its credential says, or, where that says nothing, unless it is behind a symmetric NAT. Same taint, uplink,
 peers, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export and ephemeral flags
 as `proxy`. It takes no port spec, subnet, exit, IPv4 or interface, each refused as a usage
 mistake (exit 2) naming the verb that takes it: `--interface` is `up`'s, the IPv4, subnet and

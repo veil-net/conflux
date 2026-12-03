@@ -22,8 +22,9 @@ func runSeed(ctx context.Context, args []string) int {
 		"               [--ephemeral [--manifest FILE|-]]\n\n"+
 		"Runs an anchor in userspace that serves nothing of this machine's: no interface,\n"+
 		"no proxied service, no subnet, no exit, no IPv4. Other machines bootstrap from it,\n"+
-		"naming it in their --peers as ANCHORID@HOST:PORT, and it relays for them unless\n"+
-		"its credential says not to. It needs no TUN device and no CAP_NET_ADMIN.\n\n"+
+		"naming it in their --peers as ANCHORID@HOST:PORT, and it relays for them as its\n"+
+		"credential says, or, where that says nothing, unless it is behind a symmetric NAT.\n"+
+		"It needs no TUN device and no CAP_NET_ADMIN.\n\n"+
 		"It needs a fixed --port, kept for every run after, since a port the kernel picks\n"+
 		"moves at every restart; a credential that lists its port gives it one instead.\n"+
 		"With --uplink it rides a link, which binds none: a seed that kept a port moves\n"+

@@ -118,14 +118,18 @@ func confirmObserving(d paths.Dirs, cfg *config.Config, yes bool) bool {
 	}
 
 	shape := "a network interface"
-	if cfg.Mode == config.ModeProxy {
+
+	switch cfg.Mode {
+	case config.ModeProxy:
 		shape = "userspace"
+	case config.ModeSeed:
+		shape = "a seed, in userspace"
 	}
 
 	what := fmt.Sprintf("this machine runs an anchor (%s). Observing alone stops it: the machine leaves its realm\n"+
-		"  until the next conflux up or proxy, which come back with the identity and settings kept.\n"+
-		"  conflux up --observe or conflux proxy --observe observes beside the anchor instead,\n"+
-		"  and conflux anchorctl observe reports on a running observer.", shape)
+		"  until the next conflux up, proxy or seed, which come back with the identity and settings kept.\n"+
+		"  conflux up --observe, conflux proxy --observe or conflux seed --observe observes beside\n"+
+		"  the anchor instead, and conflux anchorctl observe reports on a running observer.", shape)
 
 	if !ui.IsTerminal() {
 		ui.Errf("%s\n  Pass --yes to say so explicitly; a scripted observe will not stop an anchor by default.", what)

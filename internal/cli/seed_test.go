@@ -225,3 +225,19 @@ func TestStatusSaysItIsASeed(t *testing.T) {
 		}
 	}
 }
+
+// TestObservingStopsASeedAndSaysSo: switching a seed to observing alone stops its anchor, so it
+// is asked as for any anchor, and the question names the seed rather than an interface it
+// never had, and the seed among the ways back.
+func TestObservingStopsASeedAndSaysSo(t *testing.T) {
+	d := seedRoot(t)
+	_, errOut := captureUI(t)
+
+	if confirmObserving(d, seedConfig(), false) {
+		t.Fatal("a seed was stopped for observing off a terminal without --yes")
+	}
+
+	if s := errOut.String(); !strings.Contains(s, "(a seed") || strings.Contains(s, "network interface") || !strings.Contains(s, "seed, which come back") {
+		t.Errorf("the question does not describe a seed:\n%s", s)
+	}
+}

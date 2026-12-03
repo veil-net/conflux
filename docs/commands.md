@@ -287,7 +287,7 @@ The options say what the observer is now, as anchorctl's `observe -start` does: 
 is off.
 
 On a machine that runs an anchor, this stops it and the machine leaves its realm, with its
-identity and every setting kept for the next `up` or `proxy` — the proxy specs aside, which it
+identity and every setting kept for the next `up`, `proxy` or `seed` — the proxy specs aside, which it
 clears as `up` does. So it asks first at a terminal, and off one is refused without `--yes`:
 anchorctl's bare `observe` only reports, and a script that meant that one must not stop an
 anchor. `conflux up --observe` observes beside the anchor instead.

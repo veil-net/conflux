@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"strings"
 	"syscall"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -236,9 +235,7 @@ func reportEphemeral(d paths.Dirs, cfg *config.Config, u daemon.EphemeralUp) {
 	}
 	ui.Println()
 
-	if len(cfg.Taints) > 0 && (u.Manifest == nil || u.Manifest.Alpha()) {
-		ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n", strings.Join(cfg.Taints, " --taint "))
-	}
+	sayReachable(cfg, u.Manifest)
 
 	// How anchorctl's commands reach this anchor beside an installed one, which they
 	// otherwise reach first.

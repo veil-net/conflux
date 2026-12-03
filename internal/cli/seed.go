@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"slices"
+	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
@@ -198,10 +199,14 @@ func refuseServing(fs *flag.FlagSet, args []string) (ok bool) {
 	return false
 }
 
-// sayServingNothing tells a machine that served something that a seed does not: its
-// interface, its proxied services, which go, and its subnets and exits, which are kept for
-// the next up or proxy.
+// sayServingNothing tells a machine that served something -- an interface, proxied services,
+// subnets or exits -- that a seed does not: the proxied services go, and the subnets and exits
+// are kept for the next up or proxy. A seed run again, or an observer, served none of it.
 func sayServingNothing(cfg *config.Config) {
+	if cfg.Mode != config.ModeTUN && cfg.Mode != config.ModeProxy {
+		return
+	}
+
 	var was []string
 
 	if cfg.Mode == config.ModeTUN {
@@ -220,24 +225,11 @@ func sayServingNothing(cfg *config.Config) {
 		return
 	}
 
+	said := was[0]
+	if n := len(was); n > 1 {
+		said = strings.Join(was[:n-1], ", ") + " and " + was[n-1]
+	}
+
 	ui.Errf("this machine had %s.\n"+
-		"  A seed serves none of it: it is a bootstrap entry and relay for the realm, and nothing else.",
-		joinAnd(was))
-}
-
-// joinAnd is the list as a sentence says it.
-func joinAnd(items []string) string {
-	switch len(items) {
-	case 0:
-		return ""
-	case 1:
-		return items[0]
-	}
-
-	out := items[0]
-	for _, s := range items[1 : len(items)-1] {
-		out += ", " + s
-	}
-
-	return out + " and " + items[len(items)-1]
+		"  A seed serves none of it: it is a bootstrap entry and relay for the realm, and nothing else.", said)
 }

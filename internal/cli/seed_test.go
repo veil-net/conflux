@@ -8,6 +8,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -314,5 +315,66 @@ func TestObservingStopsASeedAndSaysSo(t *testing.T) {
 
 	if s := errOut.String(); !strings.Contains(s, "(a seed") || strings.Contains(s, "network interface") || !strings.Contains(s, "seed, which come back") {
 		t.Errorf("the question does not describe a seed:\n%s", s)
+	}
+}
+
+// TestOnlyAnAnchorThatServesSaysHowToReachIt: the line that says how a machine reaches this one
+// on the alpha realm is for an anchor that serves something there, installed or ephemeral; a
+// seed serves nothing at its taint, so says none, run either way.
+func TestOnlyAnAnchorThatServesSaysHowToReachIt(t *testing.T) {
+	d := seedRoot(t)
+	out, _ := captureUI(t)
+
+	up := daemon.EphemeralUp{Status: anchorctl.Status{ID: "anchorabc", Running: true}}
+
+	reportEphemeral(d, seedConfig(), up)
+
+	if strings.Contains(out.String(), "Reachable from") {
+		t.Errorf("an ephemeral seed says how to reach it:\n%s", out)
+	}
+
+	out.Reset()
+
+	proxy := seedConfig()
+	proxy.Mode, proxy.Proxies = config.ModeProxy, []string{"8080=127.0.0.1:3000"}
+	reportEphemeral(d, proxy, up)
+
+	if !strings.Contains(out.String(), "Reachable from any machine that runs:  conflux up --taint office") {
+		t.Errorf("an ephemeral proxy does not say how to reach it:\n%s", out)
+	}
+}
+
+// TestASeedSaysWhatItNoLongerServes: a machine that served something -- an interface, proxied
+// services, subnets or exits -- is told, as it becomes a seed, that a seed serves none of it; a
+// seed run again, or an observer becoming one, served none of it, and is told nothing.
+func TestASeedSaysWhatItNoLongerServes(t *testing.T) {
+	ip := "10.128.0.7/24"
+
+	for _, c := range []struct {
+		was  config.Mode
+		want string
+	}{
+		{config.ModeTUN, "a network interface"},
+		{config.ModeProxy, "subnets or an exit"},
+		{config.ModeSeed, ""},
+		{config.ModeObserve, ""},
+	} {
+		t.Run(string(c.was), func(t *testing.T) {
+			d := seedRoot(t)
+
+			if err := config.Save(d, &config.Config{
+				Mode: c.was, Taints: []string{"office"}, Port: 4700, IPv4: &ip,
+				Subnets: []string{"10.0.0.0/24"}, ServeExit: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			_, errOut, _ := capture(t, "seed")
+
+			if said := strings.Contains(errOut, "A seed serves none of it"); said != (c.want != "") ||
+				!strings.Contains(errOut, c.want) {
+				t.Errorf("a %s becoming a seed was told, wanting %q:\n%s", c.was, c.want, errOut)
+			}
+		})
 	}
 }

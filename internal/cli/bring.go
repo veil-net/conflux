@@ -11,6 +11,7 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
@@ -286,20 +287,28 @@ func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) 
 
 	ui.Println()
 
-	// Only after a command that just decided the taint, and only for the alpha realm,
-	// where --taint is how a machine joins: an issued credential's taints are its
-	// issuer's to grant. One --taint per name: the flag takes one, and a comma inside
-	// one is refused.
-	if (verb == "up" || verb == "proxy") && len(cfg.Taints) > 0 {
-		if held, _ := heldCredential(d); held == nil || held.Alpha() {
-			ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n",
-				strings.Join(cfg.Taints, " --taint "))
-		}
+	// Only after a command that just decided the taint.
+	if verb == "up" || verb == "proxy" {
+		held, _ := heldCredential(d)
+		sayReachable(cfg, held)
 	}
 
 	if cfg.Observer != nil {
 		ui.Printf("What it has seen, by service and key exchange:  conflux inventory   (-cbom for a CycloneDX CBOM)\n")
 	}
+}
+
+// sayReachable says how another machine reaches this one, for an anchor that serves something
+// -- no seed, which serves nothing at its taint -- and only on the alpha realm, held the alpha
+// credential, or none yet, where --taint is how a machine joins: an issued credential's taints
+// are its issuer's to grant. One --taint per name: the flag takes one, and a comma inside one
+// is refused.
+func sayReachable(cfg *config.Config, held *enrol.Manifest) {
+	if cfg.Mode == config.ModeSeed || len(cfg.Taints) == 0 || (held != nil && !held.Alpha()) {
+		return
+	}
+
+	ui.Printf("Reachable from any machine that runs:  conflux up --taint %s\n", strings.Join(cfg.Taints, " --taint "))
 }
 
 // reportAnchorRows is what report says of the anchor.

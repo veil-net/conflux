@@ -477,3 +477,18 @@ func TestASeedTakesItsCredentialsPort(t *testing.T) {
 		t.Errorf("a seed on its credential's port does not name it, in its report and status:\n%s", out)
 	}
 }
+
+// TestAnInstalledSeedNeedsRoot: registering the boot service needs root, though the anchor in
+// userspace needs none, so a seed that is not ephemeral is refused for privilege, as proxy is.
+func TestAnInstalledSeedNeedsRoot(t *testing.T) {
+	d := seedRoot(t)
+	asRoot(t, false)
+
+	if _, errOut, code := capture(t, "seed", "--port", "4700"); code != ExitDenied {
+		t.Errorf("seed without root exited %d, want %d:\n%s", code, ExitDenied, errOut)
+	}
+
+	if _, err := config.Load(d); err == nil {
+		t.Error("a seed refused for privilege wrote a configuration")
+	}
+}

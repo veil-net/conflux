@@ -69,7 +69,16 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	d, cfg, err := machineConfig(run, *f.medium.apiBase, "proxy", args)
+	// Registering the boot service needs root even though the anchor in userspace needs
+	// none: an anchor that vanishes at the next reboot is not what anyone asked for. An
+	// ephemeral run registers nothing; see run.root below.
+	if run == nil {
+		if err := needsRoot("registering the boot service", "proxy", args); err != nil {
+			return fail(err)
+		}
+	}
+
+	d, cfg, err := machineConfig(run, *f.medium.apiBase)
 	if err != nil {
 		return fail(err)
 	}

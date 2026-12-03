@@ -78,24 +78,9 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	var (
-		d   paths.Dirs
-		cfg *config.Config
-	)
-
-	if run != nil {
-		if cfg, err = run.fresh(*m.apiBase); err != nil {
-			return fail(err)
-		}
-	} else {
-		d = paths.Default()
-		if err := d.EnsureAll(); err != nil {
-			return fail(err)
-		}
-
-		if cfg, err = loadOrNew(d); err != nil {
-			return fail(err)
-		}
+	d, cfg, err := machineConfig(run, *m.apiBase)
+	if err != nil {
+		return fail(err)
 	}
 
 	// Before the warning below, because a flag that is going to be refused should be

@@ -272,11 +272,12 @@ func exitNote(cfg *config.Config) string {
 
 // report is what a person sees when it worked.
 func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) {
-	held, _ := heldCredential(d)
+	var held *enrol.Manifest
 
 	ui.Println()
 
 	if cfg.Anchor() {
+		held, _ = heldCredential(d)
 		reportAnchorRows(d, cfg, st, held)
 	}
 

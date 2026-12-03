@@ -95,20 +95,14 @@ func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	return heldCredential(d)
 }
 
-// machineConfig is the configuration verb starts from in userspace: for an ephemeral run, a
-// fresh one with nothing of the machine's (fresh); otherwise the machine's own, once root is
-// had, which registering the boot service needs even though the anchor needs none -- an anchor
-// that vanishes at the next reboot is not what anyone asked for. An ephemeral run registers
-// nothing; see root.
-func machineConfig(run *ephemeralRun, apiBase, verb string, args []string) (paths.Dirs, *config.Config, error) {
+// machineConfig is the configuration up, proxy and seed start from: for an ephemeral run, a
+// fresh one with nothing of the machine's (fresh); otherwise the machine's own, in its
+// directories, which this makes.
+func machineConfig(run *ephemeralRun, apiBase string) (paths.Dirs, *config.Config, error) {
 	if run != nil {
 		cfg, err := run.fresh(apiBase)
 
 		return paths.Dirs{}, cfg, err
-	}
-
-	if err := needsRoot("registering the boot service", verb, args); err != nil {
-		return paths.Dirs{}, nil, err
 	}
 
 	d := paths.Default()

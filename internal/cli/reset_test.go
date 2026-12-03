@@ -204,3 +204,18 @@ func TestResetTakesAKilledEphemeralRunsRoot(t *testing.T) {
 		t.Errorf("reset left the killed run's root %s: %v", e.Root, err)
 	}
 }
+
+// TestResetNeedsRoot: what reset removes is root's -- the boot service, the root, the accounts --
+// so without root it is refused for privilege, and removes nothing.
+func TestResetNeedsRoot(t *testing.T) {
+	d, removed, accounts, _ := installedMachine(t, alphaDoc, "anchorabc")
+	asRoot(t, false)
+
+	if _, errOut, code := capture(t, "reset", "--yes"); code != ExitDenied {
+		t.Errorf("reset without root exited %d, want %d:\n%s", code, ExitDenied, errOut)
+	}
+
+	if *removed || *accounts || !config.HasManifest(d) {
+		t.Errorf("a reset refused for privilege removed something: service %v, accounts %v", *removed, *accounts)
+	}
+}

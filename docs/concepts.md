@@ -89,9 +89,11 @@ Three practical corollaries:
   set.
 
 `conflux status` prints the taints this machine's credential grants, and `conflux peers`
-has a `DATA` column that says `yes` or `no` per peer. That column is the only signal you
-will get, and it is the first thing to look at when two machines are up and cannot see
-each other.
+lists only the peers this machine can exchange data with, counting the rest on stderr.
+`conflux peers -all` lists every peer with a `DATA` column: `yes`, `blocked` where the taints
+keep two machines apart, `waiting` while they are still being compared, and `-` for another
+realm. That is the only signal you will get, and it is the first thing to look at when two
+machines are up and cannot see each other.
 
 ### Granted at enrolment
 

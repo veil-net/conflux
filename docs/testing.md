@@ -155,8 +155,8 @@ $ docker exec cfx-a conflux status      # same AnchorID, nothing typed
 
 A second container joining with the same taint gives a real two-node reachability
 test. The suite polls every second for up to two minutes and prints how long it took —
-around five seconds on the Docker bridge — and `conflux peers` shows `DATA yes` on
-the peer once the taints have been compared.
+around five seconds on the Docker bridge — and `conflux peers` lists the peer, which
+it does only once the taints have been compared and data may flow.
 
 Before B joins, A is held to its credential. The credential must grant the run's taint;
 an `up --taint` naming another is refused, naming `conflux reset`, with the identity

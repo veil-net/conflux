@@ -47,7 +47,7 @@ not the ten-character short form in the tables `peers` and `blocks` print. For e
 private network on the member, use `subnets -set '*'`.
 
 A block does not stop anything. A blocked anchor keeps running, outside the realm, and
-shows `DATA no` on every peer; nothing on the blocked machine needs to be done when the
+can exchange data with no peer, so its plain `peers` lists none; nothing on the blocked machine needs to be done when the
 block is lifted. Stopping the anchor on *this* machine is `conflux down`, which closes it
 gracefully and leaves the registration; see [service.md](service.md).
 

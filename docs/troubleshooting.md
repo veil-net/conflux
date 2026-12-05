@@ -90,15 +90,29 @@ In order of likelihood.
 instantly. Across test runs this took anywhere from 15 to 60 seconds after the second
 machine started — it varies, so do not read the first failed ping as a fault.
 
-**Then check the taints.** `conflux peers` has a `DATA` column:
+**Then check the taints.** Plain `conflux peers` lists only the peers this machine can
+exchange data with, and says on stderr how many it left out and why. `-all` lists every one,
+with a `REALM` column (your own realm starred) and a `DATA` column:
 
-```
-ANCHOR      OVERLAY                                  IPV4        HARDWARE           STATE      CONN     DATA  REACH     RTT
-i46dpakhug  fd80:c4b9:99ae:df9b:5261:d178:18f1:783c  10.128.0.2  ae:70:60:82:85:68  connected  out*,in  yes   nat-cone  990µs
-s5g3oefl2s  fd80:c4b9:99ae:a015:58f1:5b6e:b140:5e8e  -           5a:f0:a9:da:4e:32  connected  out      no    unknown   1.2ms
+```console
+$ sudo conflux peers
+ANCHOR      RELAY  STATE      CONN     IPV4        RTT
+i46dpakhug  yes    connected  out*,in  10.128.0.2  990µs
+1 of 2 peers can exchange data with you. Hidden: 1 blocked (-all shows them).
+
+$ sudo conflux peers -all
+ANCHOR      REALM        DATA     RELAY  STATE      CONN     IPV4        RTT
+i46dpakhug  k3v9qzt2mw*  yes      yes    connected  out*,in  10.128.0.2  990µs
+s5g3oefl2s  k3v9qzt2mw*  blocked  yes    connected  out      -           1.2ms
+* your realm
 ```
 
-`DATA no` on a peer you expected to reach means taint separation, and it is working as
+`DATA` is `yes`; `blocked`, a peer in your realm that data is refused to; `waiting`, one in
+your realm whose taints are not yet compared; or `-`, a peer in another realm, where data
+never flows. `-wide` shows every column, the overlay address among them, and `-ids` full
+IDs.
+
+`DATA blocked` on a peer you expected to reach means taint separation, and it is working as
 designed. Two anchors exchange data only if one carries every taint the other does —
 so `{office,laptop}` and `{office,desktop}` cannot talk despite sharing `office`. Read
 the table in [concepts.md](concepts.md).
@@ -109,7 +123,8 @@ changed, so a machine enrolled in the wrong one needs a new identity:
 `conflux reset --yes`, then `conflux up --taint` with the right one. A member's
 Taints order may also have moved one of them, which `status` does not show.
 
-**`DATA no` on every peer** can also mean this machine is blocked: a block leaves the
+**No peer that can exchange data** — plain `peers` printing `None of the N peers can exchange
+data with you` — can also mean this machine is blocked: a block leaves the
 anchor running, outside the realm, and every member treats it as an outsider. `conflux blocks` on
 another member lists the blocks in force; see [commands.md](commands.md#realm-control).
 
@@ -119,7 +134,7 @@ bootstrap node, which is a network problem rather than a conflux one.
 
 ## A peer is connected, has a round-trip time, and every ping times out
 
-`conflux peers` says `connected` and `DATA yes`, an RTT is reported, and `ping` gets
+`conflux peers` lists the peer as `connected`, an RTT is reported, and `ping` gets
 nothing back. That combination is not a peering problem at all — the control plane runs
 over UDP on the host's own interface and is in perfect health. It is the host's routing
 table: nothing sends overlay addresses to the overlay interface.

@@ -150,9 +150,10 @@ What changes that, and why:
   past `net.core.rmem_max`/`wmem_max` with `SO_RCVBUFFORCE`, which is `CAP_NET_ADMIN`'s.
   Where those limits are under 3670016 the account is given `CAP_NET_ADMIN` for it; raise
   them (`sysctl -w net.core.rmem_max=7340032 net.core.wmem_max=7340032`) and it is not.
-- **A port below 1024** — conflux.json's, or the credential's `listenPort` — adds
-  `CAP_NET_BIND_SERVICE` on Linux (unless `ip_unprivileged_port_start` already allows it),
-  and keeps `anchord` root on OpenBSD and on FreeBSD below `reservedhigh`.
+- **A port below 1024** — conflux.json's UDP `port`, the credential's `listenPort`, or a TCP
+  `fallbackListen` port such as `:443` — adds `CAP_NET_BIND_SERVICE` on Linux (unless
+  `ip_unprivileged_port_start` already allows it), and keeps `anchord` root on OpenBSD and
+  on FreeBSD below `reservedhigh`.
 - **An uplink's device** is opened through its group (`dialout`, `uucp`), which the account
   is given; one only root may open keeps `anchord` root. That group opens every device it
   owns, not only the uplink.

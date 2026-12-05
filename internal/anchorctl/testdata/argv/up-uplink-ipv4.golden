@@ -10,6 +10,12 @@ start
 -lan-discovery=no
 -tun=true
 -serve-exit=false
+-gateway=false
 -use-exit=false
+-fallback-peers=
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=0s
 -ipv4
 10.128.0.7/24

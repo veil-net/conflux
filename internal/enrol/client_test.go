@@ -460,3 +460,40 @@ func jsonDecode(r *http.Request, v any) error {
 
 	return json.NewDecoder(r.Body).Decode(v)
 }
+
+func TestRenewReadsFallbackPeers(t *testing.T) {
+	const aid = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+	const peer = aid + "@tls://seed.example:443"
+
+	for name, tc := range map[string]struct {
+		body    string
+		wantNil bool
+		wantLen int
+	}{
+		"valid list":      {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["` + peer + `"]}`, false, 1},
+		"explicit empty":  {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":[]}`, false, 0},
+		"explicit null":   {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":null}`, true, 0},
+		"omitted":         {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z"}`, true, 0},
+		"mixed bad entry": {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["` + peer + `","not-an-endpoint"]}`, true, 0},
+		"invalid entry":   {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["not-an-endpoint"]}`, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, s := server(t, func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, tc.body)
+			})
+			got, err := c.Renew(t.Context(), s.URL+alphaRenewPath, aid, asked)
+			if err != nil {
+				t.Fatalf("Renew: %v", err)
+			}
+			if tc.wantNil {
+				if got.FallbackPeers != nil {
+					t.Errorf("FallbackPeers = %v, want nil", *got.FallbackPeers)
+				}
+				return
+			}
+			if got.FallbackPeers == nil || len(*got.FallbackPeers) != tc.wantLen {
+				t.Errorf("FallbackPeers = %v, want non-nil len %d", got.FallbackPeers, tc.wantLen)
+			}
+		})
+	}
+}

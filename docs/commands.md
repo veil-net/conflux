@@ -131,7 +131,10 @@ refusal names `down` and `start` and the escape hatch.
 conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-subnet] [--interface NAME]
            [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL]
            [--port N | --no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
-           [--serve-exit | --no-serve-exit] [--use-exit | --no-use-exit]
+           [--serve-exit | --no-serve-exit] [--gateway | --no-gateway] [--use-exit | --no-use-exit]
+           [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
+           [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
+           [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
            [--export HOST:PORT [--export-insecure]]
 ```
@@ -158,8 +161,21 @@ configuration, and registers the boot service.
 | `--no-low-latency` | go back to carrying frames on streams. |
 | `--lan-discovery` | `yes`, `no`, or `auto`. Probe the networks this host is attached to for anchors of the same realm tree — a third bootstrap source, tried *with* the configured and remembered ones rather than as a fallback when they are empty. `auto` is the default and passes nothing, which leaves the answer to enrolment's own `lanDiscovery` and, failing that, to anchor, where it is on. Typing `auto` is the way back from a persisted `yes` or `no`. Refused as an explicit `yes` beside `--uplink`: there is no host network to probe and nothing on a cable to answer. It never replaces enrolment — the probe is sealed under the realm's root public key, which a machine only holds once it has enrolled. |
 | `--serve-exit` | offer this machine as a way out to the public internet. |
+| `--gateway` | run in forward-only gateway mode: still forwards traffic for `--serve-exit` or `--subnet`, but refuses overlay, host-IP, reverse-proxy and application traffic addressed to this machine itself. Requires `--serve-exit` or `--subnet`; refused beside `--ipv4`, `--use-exit` or reverse proxies. Never prompts for an IPv4. |
 | `--use-exit` | send this machine's own internet traffic over the overlay. |
-| `--no-serve-exit`, `--no-use-exit` | the way back from either. Every pair here takes `--x=false` as `--no-x`, and `--no-x=false` as neither, so a script that templates `--serve-exit=$X` never turns on what `X=false` meant to leave off. |
+| `--no-serve-exit`, `--no-gateway`, `--no-use-exit` | the way back from any of the three. Every pair here takes `--x=false` as `--no-x`, and `--no-x=false` as neither, so a script that templates `--serve-exit=$X` never turns on what `X=false` meant to leave off. |
+| `--fallback-peers SPEC` | stream-fallback endpoint as `ANCHORID@tls://HOST:PORT` or `ANCHORID@https://HOST[:PORT][/PATH]`, dialled when UDP cannot reach any peer; repeat for more. Enrolment supplies these, so it is an override — omit to keep the manifest's list across renewals. Refused beside `--uplink`. |
+| `--no-fallback-peers` | forget the override and go back to the `fallbackPeers` list enrolment supplies. |
+| `--fallback-listen ADDR` | TCP address for the stream-fallback listener, e.g. `:443`. Seeded once from the manifest at `conflux enrol`, and always passed explicitly to anchorctl so `conflux.json` controls whether a listener is opened. Refused beside `--uplink`. |
+| `--no-fallback-listen` | disable the stream-fallback listener and clear its domain, certificate, key and path. |
+| `--fallback-domain NAME` | DNS name for automatic ACME outer TLS on the stream-fallback listener (requires `--fallback-listen`, persistent state dir; alternative to `--fallback-cert`/`--fallback-key`). |
+| `--no-fallback-domain` | forget the ACME domain for the stream-fallback listener. |
+| `--fallback-cert FILE`, `--fallback-key FILE` | PEM certificate chain and private key files for the stream-fallback listener's outer TLS (set together; requires `--fallback-listen`; read inline by anchorctl so root-owned PEM files work when `anchord` drops privileges). |
+| `--no-fallback-cert` | forget the PEM certificate and key for the stream-fallback listener. |
+| `--fallback-path PATH` | HTTP path for the HTTPS stream-fallback carrier (default `/anchor`; requires `--fallback-listen`). |
+| `--no-fallback-path` | forget the custom stream-fallback HTTP path and go back to `/anchor`. |
+| `--fallback-after DURATION` | duration without UDP connectivity before dialling stream-fallback peers, e.g. `10s`. Refused beside `--uplink`. |
+| `--no-fallback-after` | forget the stream-fallback delay and go back to anchor's default (`10s`). |
 | `--observe` | run the observer beside the anchor: an inventory of the cryptography of this host's traffic. See [observe.md](observe.md#beside-an-anchor). Naming it, or either option below, says what the observer is now, and an option not given is off; naming none keeps what is configured. |
 | `--observe-loopback`, `--observe-hide-names` | observe the loopback interfaces too; leave the names flows were reached by out of the records. Each implies `--observe`. |
 | `--no-observe` | stop observing. |
@@ -173,10 +189,18 @@ the host's addresses change underneath it, and pinning one is a promise the host
 cannot keep. Name a port to write a firewall rule or a port-forward against; leave it
 alone otherwise. It is refused beside `--uplink`, which binds no socket at all.
 
-Neither exit is ever inherited from the enrolment manifest: conflux passes both in
-whichever direction they were set, because an anchor that became an internet exit
-because a document said so is the worst kind of surprise. They, and the subnets, are
-kept when a machine switches to `proxy`, which routes them from the anchor's own process.
+Neither exit nor gateway mode is ever inherited from the enrolment manifest: conflux
+passes all three in whichever direction they were set, because an anchor that became an
+internet exit or gateway because a document said so is the worst kind of surprise. They,
+and the subnets, are kept when a machine switches to `proxy`, which routes them from the
+anchor's own process.
+
+Stream-fallback peer overrides (`--fallback-peers`) follow the same rule as `--peers`:
+empty leaves the manifest's `fallbackPeers` in play across renewals. Stream-fallback
+listener settings (`--fallback-listen`, `--fallback-domain`, `--fallback-path`) and
+`--fallback-after` follow `export` and `ipv4`: `conflux enrol` validates and seeds them
+into `conflux.json` once, and conflux passes them explicitly on every start so
+`conflux.json` — never the manifest — decides whether a TCP fallback listener opens.
 
 `--uplink` is the medium and the verb is the mode, so the flag means the same thing
 on `proxy`, and neither answer constrains the other. A malformed spec, and the `fd:N`
@@ -211,16 +235,20 @@ Needs root.
 
 ```
 conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-ipv4]
-              [--subnet CIDR... | --no-subnet] [--serve-exit | --no-serve-exit] [--use-exit | --no-use-exit]
+              [--subnet CIDR... | --no-subnet] [--serve-exit | --no-serve-exit] [--gateway | --no-gateway] [--use-exit | --no-use-exit]
               [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL]
               [--port N | --no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
+              [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
+              [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
+              [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
               [--export HOST:PORT [--export-insecure]]
 ```
 
-Starts in userspace mode serving those backends. Same taint, IPv4, subnet, exit,
-uplink, peers, API, `--port`, `--low-latency`, `--lan-discovery`, observer and export
-flags as `up`, and the IPv4 is asked the same once. Specs and flags may be written in either order.
+Starts in userspace mode serving those backends. Same taint, IPv4, subnet, exit, gateway,
+uplink, peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer
+and export flags as `up`, and the IPv4 is asked the same once (never in `--gateway` mode).
+Specs and flags may be written in either order.
 
 With an IPv4 the anchor's own stack holds it, so a peer reaches these ports at it as
 well as at the IPv6 address.
@@ -243,18 +271,22 @@ Needs root, only to register the boot service.
 ```
 conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--peers [ANCHORID@]HOST:PORT]... [--no-peers] [--api URL] [--low-latency | --no-low-latency]
-             [--lan-discovery yes|no|auto]
+             [--lan-discovery yes|no|auto] [--fallback-peers SPEC]... [--no-fallback-peers]
+             [--fallback-listen ADDR | --no-fallback-listen] [--fallback-domain NAME | --no-fallback-domain]
+             [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
+             [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
 and relay for the realm, which relays as its credential says, or, where that says nothing, unless it is behind a symmetric NAT. Same taint, uplink,
-peers, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export and ephemeral flags
-as `proxy`. It takes no port spec, subnet, exit, IPv4 or interface, each refused as a usage
-mistake (exit 2) naming the verb that takes it: `--interface` is `up`'s, the IPv4, subnet and
-exit flags `up`'s and `proxy`'s, and a port spec `proxy`'s. What `up` and `proxy` were given of
-those is kept for them, and its proxy specs are dropped.
+peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export
+and ephemeral flags as `proxy`. It takes no port spec, subnet, exit, gateway, IPv4 or
+interface, each refused as a usage mistake (exit 2) naming the verb that takes it:
+`--interface` is `up`'s, the IPv4, subnet, exit and gateway flags `up`'s and `proxy`'s, and
+a port spec `proxy`'s. What `up` and `proxy` were given of those is kept for them, and its
+proxy specs are dropped.
 
 A seed needs a port that outlives a restart, since it is half of the entry others name. The
 first seed needs `--port`, kept for every run after, unless the credential it holds or is
@@ -416,24 +448,31 @@ replacing the identity is genuinely what you mean.
 Everything is checked before a byte is written — the format version, the `kind` (a
 `realm` manifest mints anchors and does not start one), the `renewalAuth`, the renewal
 host, the API and the renewal URL against the rule every start holds `apiBaseUrl` to, the
-address and the export block. A refused import leaves the machine exactly as it found it.
+address, the export block and any stream-fallback fields (`fallbackPeers`,
+`fallbackListen`, `fallbackDomain`, `fallbackPath`, `fallbackAfter`). A refused import
+leaves the machine exactly as it found it.
 
 **A document with no renewal fields at all is fixed-term, not broken.** That is what
-traveller hands out for a node in one of VeilNet's own ghost realms: a century-long
-credential and no renewal route. It installs with no `--api`, prints `renewal: none`,
-and is refused only if it has already expired, because nothing will ever bring it back.
-A document that names a `renewalAuth` but no `renewalUrl` is still refused: it says how
-to authenticate a renewal but not where to send it. If the document says `exit: true`,
-the closing hint is `conflux up --serve-exit`. conflux still serves an exit only when
-it is told to. See [credentials.md](credentials.md#a-credential-that-does-not-renew).
+traveller hands out for a node in one of VeilNet's own ghost realms or a genesis host: a
+century-long credential and no renewal route. It installs with no `--api`, prints
+`renewal: none`, and is refused only if it has already expired, because nothing will ever
+bring it back. A document that names a `renewalAuth` but no `renewalUrl` is still refused:
+it says how to authenticate a renewal but not where to send it. The closing `Next:` hint
+matches the node shape: `conflux up --serve-exit --gateway` for a gateway exit,
+`conflux up --serve-exit` for a plain exit, `conflux up --gateway --subnet SUBNET` for a
+subnet gateway, `conflux seed` for a fixed-term non-exit, non-gateway node with a
+`listenPort`, and `conflux up` otherwise. conflux still serves an exit or gateway mode
+only when told to. See [credentials.md](credentials.md#a-credential-that-does-not-renew).
 
-Two fields are copied out of the document **once** and into `conflux.json`, where
-`conflux status` shows them and you can change them: `ipv4`, the overlay address the
-issuer allocated, and `export`, where it suggests telemetry goes. Neither is re-read on
-a later start. That is the difference from the two exit flags, which conflux refuses to
-inherit at all — an exit flag would go on deciding what this machine does for other
-people, and these are a suggestion made once at commissioning time. `--ipv4` overrides
-the document.
+Three groups of fields are copied out of the document **once** and into `conflux.json`,
+where `conflux status` shows them and you can change them: `ipv4`, the overlay address the
+issuer allocated; `export`, where it suggests telemetry goes; and the stream-fallback
+listener fields (`fallbackListen`, `fallbackDomain`, `fallbackPath`) plus `fallbackAfter`.
+None of them is re-read on a later start, and `fallbackPeers` stays in `manifest.b64` like
+`bootstrap` so renewals keep it current. That is the difference from the exit and gateway
+flags, which conflux refuses to inherit at all — an exit or gateway flag would go on
+deciding what this machine forwards for other people, while these are a suggestion made
+once at commissioning time. `--ipv4` overrides the document.
 
 Then `sudo conflux up`, which finds the manifest and starts from it without enrolling.
 
@@ -452,9 +491,9 @@ Takes no arguments. A machine that only observes renews the same way, the observ
 The swap is hot — `anchorctl renew`, which calls `SetRealmCred`, and `anchorctl observe -cred`,
 which calls `SetObserverCred` — so the identity does not change and not one session is dropped. It is not a restart and does not need to be
 treated as one. The request restates the taints the manifest names, which a renewal
-cannot change. The fresh chain is written into the stored manifest, and so is the
-bootstrap list the answer carries, when it carries a usable one; `anchorctl renew`
-installs only the chain, so the list is the next start's.
+cannot change. The fresh chain is written into the stored manifest, and so are the
+bootstrap and `fallbackPeers` lists the answer carries, when usable; `anchorctl renew`
+installs only the chain, so the lists are the next start's.
 
 Renewal is automatic in two places already: once at every start, before the anchor is
 built, and again on a timer at two thirds of the credential's life. So this command is

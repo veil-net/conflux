@@ -68,6 +68,29 @@ func TestDecideTable(t *testing.T) {
 			cfg: &config.Config{Mode: config.ModeProxy, Uplink: "/dev/ttyUSB0:115200"}, h: tight, account: true},
 		{name: "linux proxy, port 443", goos: "linux", cfg: proxyCfg(), port: 443, h: roomy(), account: true,
 			caps: []string{capNetBindService}, why: "port 443"},
+		{name: "linux seed, fallback port 443", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 4700, FallbackListen: ":443"}, port: 4700, h: roomy(), account: true,
+			caps: []string{capNetBindService}, why: "port 443"},
+		{name: "linux seed, both UDP 80 and fallback 443", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 80, FallbackListen: ":443"}, port: 80, h: roomy(), account: true,
+			caps: []string{capNetBindService}, why: "port 80, and for port 443"},
+		{name: "linux seed, duplicate UDP 443 and fallback 443 deduped", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 443, FallbackListen: ":443"}, port: 443, h: roomy(), account: true,
+			caps: []string{capNetBindService}, why: "port 443"},
+		{name: "linux seed, fallback 443 with no ambient stays root", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 4700, FallbackListen: ":443"}, port: 4700, h: oldKernel,
+			why: "port 443"},
+		{name: "linux uplink ignores fallback port 443", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeSeed, Uplink: "/dev/ttyUSB0", FallbackListen: ":443"}, h: roomy(), account: true},
+		{name: "freebsd seed, fallback port 443", goos: "freebsd",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 4700, FallbackListen: ":443"}, port: 4700, h: roomy(),
+			why: "reserved"},
+		{name: "openbsd seed, fallback port 443", goos: "openbsd",
+			cfg: &config.Config{Mode: config.ModeSeed, Port: 4700, FallbackListen: ":443"}, port: 4700, h: roomy(),
+			why: "reserved"},
+		{name: "linux observe ignores kept fallback port 443", goos: "linux",
+			cfg: &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}, FallbackListen: ":443"}, h: roomy(), account: true,
+			caps: []string{capNetRaw}},
 		{name: "linux proxy, port 443 unprivileged by sysctl", goos: "linux", cfg: proxyCfg(), port: 443,
 			h: func() hostFacts { h := roomy(); h.unprivilegedPort = 80; return h }(), account: true},
 		{name: "linux tun", goos: "linux", cfg: tunCfg(), h: roomy(), account: true, caps: []string{capNetAdmin}},
@@ -260,6 +283,25 @@ func TestAnchordEnv(t *testing.T) {
 
 	if !slices.Contains(env, "ANCHORD_TOKEN=fresh") {
 		t.Error("anchord's environment has no token")
+	}
+}
+
+func TestFallbackListenPort(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		want int
+	}{
+		{"seed :443", &config.Config{Mode: config.ModeSeed, FallbackListen: ":443"}, 443},
+		{"seed ipv6 [::]:443", &config.Config{Mode: config.ModeSeed, FallbackListen: "[::]:443"}, 443},
+		{"seed :8443", &config.Config{Mode: config.ModeSeed, FallbackListen: ":8443"}, 8443},
+		{"seed :0 kernel picked", &config.Config{Mode: config.ModeSeed, FallbackListen: ":0"}, 0},
+		{"observe ignores fallback", &config.Config{Mode: config.ModeObserve, FallbackListen: ":443"}, 0},
+		{"uplink ignores fallback", &config.Config{Mode: config.ModeSeed, Uplink: "/dev/ttyUSB0", FallbackListen: ":443"}, 0},
+	} {
+		if got := FallbackListenPort(tc.cfg); got != tc.want {
+			t.Errorf("%s: FallbackListenPort = %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -331,6 +331,58 @@ func TestEnvelopeRedacts(t *testing.T) {
 	}
 }
 
+func TestManifestGatewayAndFallbackFields(t *testing.T) {
+	const peer1 = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed1.example:443"
+	const peer2 = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://seed2.example/anchor"
+
+	doc := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==",` +
+		`"notAfter":"2126-09-13T04:12:00.000Z","issuedAt":"2026-09-06T04:12:00.000Z",` +
+		`"exit":true,"gateway":true,"relay":true,` +
+		`"fallbackPeers":["` + peer1 + `"],` +
+		`"fallbackListen":":443","fallbackDomain":"gn1.veilnet.org","fallbackPath":"/fb","fallbackAfter":"15s"}`
+
+	m := manifest(t, doc)
+	if !m.Exit() || !m.Gateway() {
+		t.Fatalf("flags = exit:%v gateway:%v", m.Exit(), m.Gateway())
+	}
+	if got := m.FallbackPeers(); len(got) != 1 || got[0] != peer1 {
+		t.Errorf("FallbackPeers = %v, want [%s]", got, peer1)
+	}
+	if m.FallbackListen() != ":443" || m.FallbackDomain() != "gn1.veilnet.org" ||
+		m.FallbackPath() != "/fb" || m.FallbackAfter() != "15s" {
+		t.Errorf("fallback listener = %q %q %q %q", m.FallbackListen(), m.FallbackDomain(), m.FallbackPath(), m.FallbackAfter())
+	}
+
+	// Renewal with nil FallbackPeers preserves existing fallbackPeers.
+	kept, err := m.WithRenewal(Renewal{Chain: []byte("new"), NotAfter: time.Now()}, time.Now())
+	if err != nil {
+		t.Fatalf("WithRenewal(nil): %v", err)
+	}
+	if got := kept.FallbackPeers(); len(got) != 1 || got[0] != peer1 {
+		t.Errorf("nil FallbackPeers overwrote list: %v", got)
+	}
+
+	// Renewal with a fresh list replaces fallbackPeers.
+	fresh := []string{peer2}
+	updated, err := m.WithRenewal(Renewal{Chain: []byte("new"), NotAfter: time.Now(), FallbackPeers: &fresh}, time.Now())
+	if err != nil {
+		t.Fatalf("WithRenewal(fresh): %v", err)
+	}
+	if got := updated.FallbackPeers(); len(got) != 1 || got[0] != peer2 {
+		t.Errorf("updated FallbackPeers = %v, want [%s]", got, peer2)
+	}
+
+	// Renewal with an explicit empty slice clears fallbackPeers.
+	empty := []string{}
+	cleared, err := m.WithRenewal(Renewal{Chain: []byte("new"), NotAfter: time.Now(), FallbackPeers: &empty}, time.Now())
+	if err != nil {
+		t.Fatalf("WithRenewal(empty): %v", err)
+	}
+	if got := cleared.FallbackPeers(); len(got) != 0 {
+		t.Errorf("cleared FallbackPeers = %v, want empty", got)
+	}
+}
+
 // decodeToMap returns each field's value in compacted form, so that comparing two
 // documents compares what they say rather than how they were spaced -- the API
 // pretty-prints and Encode does not, and that difference is not a lost field.

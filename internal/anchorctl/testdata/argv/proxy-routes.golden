@@ -5,5 +5,10 @@ start
 /var/lib/.conflux/anchor
 -tun=false
 -serve-exit=true
+-gateway=false
 -use-exit=false
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=0s
 -serve-subnets=192.168.1.0/24,eth1

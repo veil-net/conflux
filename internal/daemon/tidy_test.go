@@ -22,7 +22,11 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 	s := &Supervisor{Dirs: dirs(t)}
 	d := s.Dirs
 
-	for _, dir := range []string{d.AnchorDir(), d.RootAnchorDir(), filepath.Join(d.AnchorDir(), "knowledge")} {
+	for _, dir := range []string{
+		d.AnchorDir(), d.RootAnchorDir(),
+		filepath.Join(d.AnchorDir(), "knowledge"),
+		filepath.Join(d.AnchorDir(), "fallback"),
+	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -31,18 +35,19 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 	files := map[string]bool{ // path: kept
 		d.ConfigFile(): true, d.StateFile(): true, d.ManifestFile(): true, d.DaemonConfigFile(): true,
 		d.PrivilegeFile(): true, d.LockFile(): true, d.ServeLockFile(): true, d.ServiceExecutable(): true,
-		d.ServiceExecutable() + ".old":                      true,
-		filepath.Join(d.Root, "stray"):                      false,
-		filepath.Join(d.Root, ".tmp-123"):                   true,
-		filepath.Join(d.Root, ".conflux-123"):               true,
-		filepath.Join(d.AnchorDir(), "bootstrap.json"):      true,
-		filepath.Join(d.AnchorDir(), "realmlinks"):          true,
-		filepath.Join(d.AnchorDir(), "subnets.json"):        true,
-		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"): true,
-		filepath.Join(d.AnchorDir(), "stray"):               false,
-		filepath.Join(d.AnchorDir(), ".realmlinks-1.tmp"):   false,
-		filepath.Join(d.RootAnchorDir(), "bootstrap.json"):  true,
-		filepath.Join(d.RootAnchorDir(), "stray"):           false,
+		d.ServiceExecutable() + ".old":                            true,
+		filepath.Join(d.Root, "stray"):                            false,
+		filepath.Join(d.Root, ".tmp-123"):                         true,
+		filepath.Join(d.Root, ".conflux-123"):                     true,
+		filepath.Join(d.AnchorDir(), "bootstrap.json"):            true,
+		filepath.Join(d.AnchorDir(), "realmlinks"):                true,
+		filepath.Join(d.AnchorDir(), "subnets.json"):              true,
+		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"):       true,
+		filepath.Join(d.AnchorDir(), "fallback", "acme-cert.pem"): true,
+		filepath.Join(d.AnchorDir(), "stray"):                     false,
+		filepath.Join(d.AnchorDir(), ".realmlinks-1.tmp"):         false,
+		filepath.Join(d.RootAnchorDir(), "bootstrap.json"):        true,
+		filepath.Join(d.RootAnchorDir(), "stray"):                 false,
 	}
 
 	for path := range files {

@@ -3,4 +3,9 @@ start
 -
 -tun=true
 -serve-exit=false
+-gateway=false
 -use-exit=false
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=0s

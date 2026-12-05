@@ -135,19 +135,25 @@ leaves a deployment behaving unlike its own configuration file:
 |---|---|
 | a port | the link is the medium and no socket is bound, so a port names nothing: `conflux up --uplink … --port 4711` is refused here, naming both flags, rather than by a daemon at the next boot |
 | `--lan-discovery yes` | there is no host network to probe and nothing on a cable to answer: refused here, naming both flags, like the port |
+| stream fallback (`--fallback-*`) | there is no host network socket to bind or dial over TCP/HTTPS on a cable: refused here, naming the clearing flags (`--no-fallback-listen`, `--no-fallback-peers`, `--no-fallback-after`) |
 | port mapping | there is no gateway on a cable and no port to forward |
 | hole punching | a point-to-point link has no translator to punch through |
 
 conflux does not ask for port mapping or hole punching, which is exactly what lets `conflux up --uplink /dev/ttyUSB0` work
-without also passing two flags to turn off. `--port` and `--lan-discovery` are the ones
+without also passing two flags to turn off. `--port`, `--lan-discovery` and `--fallback-*` are the ones
 of these that *are* conflux flags, so they are the ones that can collide — and conflux
-refuses either pair itself, naming both flags, rather than letting anchor refuse it at
+refuses any pair itself, naming the flags, rather than letting anchor refuse it at
 the next boot.
 
-A manifest can carry a port and a `lanDiscovery` too, and anchorctl takes either for a
-flag nobody typed. So beside an uplink conflux always types both, `-port 0` and, unless
-`--lan-discovery` was given, `-lan-discovery=no`: a guardian document that names a port
-or turns discovery on still starts on a cable.
+A manifest can carry a port, a `lanDiscovery` and stream-fallback fields too, and anchorctl
+takes any of them for a flag nobody typed. So beside an uplink conflux always types `-port 0`,
+`-lan-discovery=no` (unless `--lan-discovery` was given), `-fallback-peers=`,
+`-fallback-listen=`, `-fallback-domain=`, `-fallback-path=` and `-fallback-after=0s`: a
+manifest's port, `lanDiscovery` and `fallbackPeers` are suppressed automatically on a cable.
+Because `conflux enrol` (on a machine not already on an uplink) and `--ephemeral --manifest`
+seed `fallbackListen`/`fallbackDomain`/`fallbackPath`/`fallbackAfter` into the configuration,
+moving such a machine onto `--uplink` also clears them with `--no-fallback-listen` and
+`--no-fallback-after`, just as a kept port is cleared with `--no-port`.
 
 Everything conflux *does* offer works over a link, including `--subnet` and both
 modes: the uplink is beneath all of it.

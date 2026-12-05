@@ -301,7 +301,15 @@ func TestTuningSurvivesTheRoundTrip(t *testing.T) {
 	want.Port = 4711
 	want.LowLatency = true
 	want.ServeExit = true
+	want.Gateway = true
 	want.UseExit = true
+	want.FallbackPeers = []string{"anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443"}
+	want.FallbackListen = ":443"
+	want.FallbackDomain = "gn1.veilnet.org"
+	want.FallbackCert = "/etc/ssl/cert.pem"
+	want.FallbackKey = "/etc/ssl/key.pem"
+	want.FallbackPath = "/veil"
+	want.FallbackAfter = "15s"
 
 	if err := Save(d, want); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -313,8 +321,109 @@ func TestTuningSurvivesTheRoundTrip(t *testing.T) {
 	}
 
 	if got.Port != want.Port || got.LowLatency != want.LowLatency ||
-		got.ServeExit != want.ServeExit || got.UseExit != want.UseExit {
-		t.Errorf("tuning did not survive: port=%d lowLatency=%v serveExit=%v useExit=%v",
-			got.Port, got.LowLatency, got.ServeExit, got.UseExit)
+		got.ServeExit != want.ServeExit || got.Gateway != want.Gateway || got.UseExit != want.UseExit ||
+		len(got.FallbackPeers) != 1 || got.FallbackPeers[0] != want.FallbackPeers[0] ||
+		got.FallbackListen != want.FallbackListen || got.FallbackDomain != want.FallbackDomain ||
+		got.FallbackCert != want.FallbackCert || got.FallbackKey != want.FallbackKey ||
+		got.FallbackPath != want.FallbackPath || got.FallbackAfter != want.FallbackAfter {
+		t.Errorf("tuning/gateway/fallback did not survive round-trip: %+v", got)
+	}
+}
+
+func TestGatewayAndFallbackRules(t *testing.T) {
+	ip := "10.128.0.7/24"
+	const peer = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443"
+
+	for name, tc := range map[string]struct {
+		mode Mode
+		set  func(*Config)
+		ok   bool
+		says string
+	}{
+		"gateway with serveExit": {ModeTUN, func(c *Config) { c.ServeExit, c.Gateway = true, true }, true, ""},
+		"gateway with subnets":   {ModeTUN, func(c *Config) { c.Subnets, c.Gateway = []string{"10.0.0.0/24"}, true }, true, ""},
+		"gateway without exit or subnet": {
+			ModeTUN, func(c *Config) { c.Gateway = true }, false, "requires --serve-exit or --subnet",
+		},
+		"gateway with proxies": {
+			ModeProxy, func(c *Config) { c.ServeExit, c.Gateway = true, true }, false, "reverse proxies",
+		},
+		"gateway with ipv4": {
+			ModeTUN, func(c *Config) { c.ServeExit, c.Gateway, c.IPv4 = true, true, &ip }, false, "--ipv4",
+		},
+		"gateway with useExit": {
+			ModeTUN, func(c *Config) { c.Subnets, c.UseExit, c.Gateway = []string{"10.0.0.0/24"}, true, true }, false, "--use-exit",
+		},
+		"fallback listen self-signed": {
+			ModeSeed, func(c *Config) { c.FallbackListen, c.FallbackPath = ":443", "/anchor" }, true, "",
+		},
+		"fallback listen port 0": {
+			ModeSeed, func(c *Config) { c.FallbackListen = ":0" }, true, "",
+		},
+		"fallback listen acme": {
+			ModeSeed, func(c *Config) { c.FallbackListen, c.FallbackDomain = ":443", "gn1.veilnet.org" }, true, "",
+		},
+		"fallback listen cert+key": {
+			ModeSeed, func(c *Config) { c.FallbackListen, c.FallbackCert, c.FallbackKey = ":443", "/a.pem", "/a.key" }, true, "",
+		},
+		"fallback peers + after": {
+			ModeTUN, func(c *Config) { c.FallbackPeers, c.FallbackAfter = []string{peer}, "15s" }, true, "",
+		},
+		"fallback domain without listen": {
+			ModeSeed, func(c *Config) { c.FallbackDomain = "gn1.veilnet.org" }, false, "--fallback-listen",
+		},
+		"fallback path without listen": {
+			ModeSeed, func(c *Config) { c.FallbackPath = "/anchor" }, false, "--fallback-listen",
+		},
+		"fallback cert+key without listen": {
+			ModeSeed, func(c *Config) { c.FallbackCert, c.FallbackKey = "/a.pem", "/a.key" }, false, "--fallback-listen",
+		},
+		"fallback cert without key": {
+			ModeSeed, func(c *Config) { c.FallbackListen, c.FallbackCert = ":443", "/a.pem" }, false, "together",
+		},
+		"fallback key without cert": {
+			ModeSeed, func(c *Config) { c.FallbackListen, c.FallbackKey = ":443", "/a.key" }, false, "together",
+		},
+		"fallback domain with cert": {
+			ModeSeed, func(c *Config) {
+				c.FallbackListen, c.FallbackDomain, c.FallbackCert, c.FallbackKey = ":443", "gn1.veilnet.org", "/a.pem", "/a.key"
+			}, false, "alternatives",
+		},
+		"fallback negative after": {
+			ModeTUN, func(c *Config) { c.FallbackAfter = "-5s" }, false, "negative",
+		},
+		"fallback malformed after": {
+			ModeTUN, func(c *Config) { c.FallbackAfter = "bogus" }, false, "duration",
+		},
+		"fallback beside uplink": {
+			ModeSeed, func(c *Config) { c.Port, c.Uplink, c.FallbackListen = 0, "/dev/ttyUSB0", ":443" }, false, "uplink",
+		},
+		"fallback peers beside uplink": {
+			ModeTUN, func(c *Config) { c.Uplink, c.FallbackPeers = "/dev/ttyUSB0", []string{peer} }, false, "uplink",
+		},
+		"fallback after > 0 beside uplink": {
+			ModeTUN, func(c *Config) { c.Uplink, c.FallbackAfter = "/dev/ttyUSB0", "5s" }, false, "uplink",
+		},
+		"fallback after 0s beside uplink accepted": {
+			ModeTUN, func(c *Config) { c.Uplink, c.FallbackAfter = "/dev/ttyUSB0", "0s" }, true, "",
+		},
+		"fallback malformed after beside uplink reports duration": {
+			ModeTUN, func(c *Config) { c.Uplink, c.FallbackAfter = "/dev/ttyUSB0", "bogus" }, false, "duration",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := base(tc.mode)
+			tc.set(c)
+
+			err := c.Validate()
+			switch {
+			case tc.ok && err != nil:
+				t.Errorf("refused: %v", err)
+			case !tc.ok && err == nil:
+				t.Error("accepted")
+			case !tc.ok && !strings.Contains(err.Error(), tc.says):
+				t.Errorf("error = %v, want substring %q", err, tc.says)
+			}
+		})
 	}
 }

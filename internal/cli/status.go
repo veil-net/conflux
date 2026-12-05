@@ -231,9 +231,7 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
 	served := cfg.Served()
 
-	if note := exitNote(served); note != "" {
-		ui.Field("exit", note)
-	}
+	reportExit(served)
 
 	ui.Field("taint", joinTaints(cfg.Taints))
 
@@ -241,6 +239,18 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 	// the normal case and not a missing setting.
 	if len(cfg.Peers) > 0 {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
+	}
+
+	if note := fallbackListenNote(cfg, ""); note != "" {
+		ui.Field("fallback", note)
+	}
+
+	if len(cfg.FallbackPeers) > 0 {
+		ui.Field("fallback peers", strings.Join(cfg.FallbackPeers, ", ")+" — overriding the enrolled list")
+	}
+
+	if cfg.FallbackAfter != "" {
+		ui.Field("fallback after", cfg.FallbackAfter)
 	}
 
 	if ip := served.OverlayIPv4(); ip != "" {

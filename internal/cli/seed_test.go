@@ -40,6 +40,8 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 		{[]string{"seed", "--port", "4700", "--subnet", "10.0.0.0/24"}, "--subnet is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--no-subnet"}, "--no-subnet is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--serve-exit"}, "--serve-exit is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--gateway"}, "--gateway is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--no-gateway"}, "--no-gateway is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--use-exit=true"}, "--use-exit is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"}, "--ipv4 is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--no-ipv4"}, "--no-ipv4 is conflux up's and conflux proxy's"},
@@ -230,6 +232,27 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	}
 
 	sameIdentity("up")
+
+	// Gateway mode is also kept across seed -> up (and served again on up).
+	d2 := seedRoot(t)
+	if err := config.Save(d2, &config.Config{
+		Mode:      config.ModeTUN,
+		Taints:    []string{taint},
+		ServeExit: true,
+		Gateway:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, "seed", "--port", "4700")
+	if cfg, err = config.Load(d2); err != nil || cfg.Mode != config.ModeSeed || !cfg.Gateway {
+		t.Fatalf("seed did not keep Gateway: %+v, %v", cfg, err)
+	}
+
+	capture(t, "up")
+	if cfg, err = config.Load(d2); err != nil || cfg.Mode != config.ModeTUN || !cfg.Gateway || !cfg.ServeExit {
+		t.Fatalf("up after seed did not restore Gateway+ServeExit: %+v, %v", cfg, err)
+	}
 }
 
 // TestTheSeedIsListed: the hint for a machine with no configuration names it beside up, proxy
@@ -437,7 +460,7 @@ func TestASeedSaysWhatItNoLongerServes(t *testing.T) {
 		want string
 	}{
 		{config.ModeTUN, "a network interface"},
-		{config.ModeProxy, "subnets or an exit"},
+		{config.ModeProxy, "subnets, an exit or gateway mode"},
 		{config.ModeSeed, ""},
 		{config.ModeObserve, ""},
 	} {
@@ -545,5 +568,35 @@ func TestASeedReplacingAnInterfaceAsksNothing(t *testing.T) {
 
 	if cfg, err := config.Load(d); err != nil || cfg.Mode != config.ModeSeed {
 		t.Errorf("seed off a terminal did not replace an interface: %+v, %v", cfg, err)
+	}
+}
+
+func TestASeedTakesFallbackSettings(t *testing.T) {
+	d := seedRoot(t)
+	fbPeer := "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://genesis.example.com/anchor"
+
+	_, errOut, _ := capture(t, "seed", "--port", "4700", "--taint", "office",
+		"--fallback-listen", ":443", "--fallback-domain", "seed.example.com",
+		"--fallback-path", "/veil", "--fallback-after", "5s",
+		"--fallback-peers", fbPeer)
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, errOut)
+	}
+
+	if cfg.FallbackListen != ":443" || cfg.FallbackDomain != "seed.example.com" ||
+		cfg.FallbackPath != "/veil" || cfg.FallbackAfter != "5s" ||
+		len(cfg.FallbackPeers) != 1 || cfg.FallbackPeers[0] != fbPeer {
+		t.Errorf("seed did not save fallback settings: %+v", cfg)
+	}
+
+	out, _ := captureUI(t)
+	report(d, cfg, anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+	reportConfig(d, cfg, &config.State{AnchorID: "anchorabc"})
+
+	if s := out.String(); strings.Count(s, ":443 (ACME seed.example.com, path /veil)") != 2 ||
+		strings.Count(s, fbPeer) != 2 {
+		t.Errorf("seed report/status missing fallback details:\n%s", s)
 	}
 }

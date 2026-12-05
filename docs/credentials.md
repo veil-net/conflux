@@ -151,12 +151,13 @@ arrival time is the start of the window the next two-thirds is taken of, so a ma
 that renews and reboots renews on the renewed credential's schedule, not the first
 one's.
 
-**So is the issuer's bootstrap list**, when the answer carries a usable, non-empty one:
-conflux writes it into the stored manifest in place of the old. `anchorctl renew`
-installs the chain and nothing else, so the running anchor keeps the list it started
-with and the next start uses the fresh one. An answer with no list, or one anchor would
-not dial, leaves the manifest's own. The taints are never rewritten: the renewal
-restated them.
+**So are the issuer's `bootstrap` and `fallbackPeers` lists**, when the answer carries
+usable ones: conflux writes them into the stored manifest in place of the old (`fallbackPeers`
+is cleared when the renewal explicitly sends an empty list, and preserved when omitted).
+`anchorctl renew` installs the chain and nothing else, so the running anchor keeps the
+lists it started with and the next start uses the fresh ones. An answer with no bootstrap
+list, or one anchor would not dial, leaves the manifest's own. The taints are never
+rewritten: the renewal restated them.
 
 A renewed chain the running anchor will not take is a failed renewal, even though it
 is on disk: the next start runs on it, and until then the timer keeps to the schedule
@@ -172,7 +173,8 @@ The renewal route is checked against nothing and gated on nothing:
 `POST /ghosts/alpha/renew` takes an AnchorID, which is the public half, and the taints
 the manifest names, `{"anchorId": "anchor…", "taints": ["…"]}` — the API keeps no record
 of them — and signs a fresh chain for it in those taints, answering
-`{"chain": "…", "notAfter": "…", "bootstrap": ["…"]}`. It works after expiry. An answer
+`{"chain": "…", "notAfter": "…", "bootstrap": ["…"], "fallbackPeers": ["…"]}` (`fallbackPeers`
+optional). It works after expiry. An answer
 whose `notAfter` has already passed by the issuer's clock — this one's, moved by the skew its
 `Date` measured, ahead or behind — is refused as a bad answer, as one whose chain is not
 base64 is, and counts as a failed renewal.

@@ -10,4 +10,10 @@ start
 -lan-discovery=no
 -tun=false
 -serve-exit=false
+-gateway=false
 -use-exit=false
+-fallback-peers=
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=0s

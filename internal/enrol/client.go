@@ -111,6 +111,11 @@ type Renewal struct {
 	// would skip. Nil keeps the manifest's own: a list is worth refreshing, never
 	// worth failing a renewal over, and never worth replacing with part of one.
 	Bootstrap []string
+
+	// FallbackPeers is the issuer's stream-fallback peer list as of this renewal,
+	// or nil when absent or carrying an invalid entry (keeping the manifest's own).
+	// A non-nil empty slice explicitly clears stale fallbackPeers from the manifest.
+	FallbackPeers *[]string
 }
 
 // SkewError means the local clock disagrees with the server's badly enough that
@@ -270,9 +275,10 @@ func (c *Client) Renew(ctx context.Context, renewalURL, anchorID string, taints 
 	}
 
 	var out struct {
-		Chain     string   `json:"chain"`
-		NotAfter  string   `json:"notAfter"`
-		Bootstrap []string `json:"bootstrap"`
+		Chain         string    `json:"chain"`
+		NotAfter      string    `json:"notAfter"`
+		Bootstrap     []string  `json:"bootstrap"`
+		FallbackPeers *[]string `json:"fallbackPeers"`
 	}
 
 	if err := c.do(ctx, http.MethodPost, renewalURL, body, c.Auth, &out); err != nil {
@@ -302,13 +308,29 @@ func (c *Client) Renew(ctx context.Context, renewalURL, anchorID string, taints 
 		return Renewal{}, fmt.Errorf("renew: the returned expiry %s has passed", out.NotAfter)
 	}
 
-	return Renewal{Chain: chain, NotAfter: notAfter.UTC(), Bootstrap: usableBootstrap(out.Bootstrap)}, nil
+	return Renewal{
+		Chain:         chain,
+		NotAfter:      notAfter.UTC(),
+		Bootstrap:     usableBootstrap(out.Bootstrap),
+		FallbackPeers: usableFallbackPeers(out.FallbackPeers),
+	}, nil
 }
 
 // usableBootstrap is the list when every entry is one anchor would dial, and nil
 // otherwise. See Renewal.Bootstrap.
 func usableBootstrap(list []string) []string {
 	if len(list) == 0 || config.ValidatePeers(list) != nil {
+		return nil
+	}
+
+	return list
+}
+
+// usableFallbackPeers validates a renewal's fallbackPeers field: nil when omitted
+// or carrying any entry anchor would refuse (leaving the manifest's list intact),
+// and a non-nil pointer (including to an empty slice) when valid.
+func usableFallbackPeers(list *[]string) *[]string {
+	if list == nil || config.ValidateFallbackPeers(*list) != nil {
 		return nil
 	}
 

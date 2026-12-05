@@ -204,6 +204,10 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		return err
 	}
 
+	if err := seedFallback(cfg, m); err != nil {
+		return err
+	}
+
 	// **The configuration first, then the manifest, and the order is the recovery
 	// story rather than a preference.**
 	//
@@ -245,11 +249,39 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		ui.Field("bootstrap", strings.Join(m.Bootstrap(), ", "))
 	}
 
-	// Said rather than obeyed: conflux passes -serve-exit itself on every start, so
-	// the issuer's word is only worth repeating to the person who decides.
-	if m.Exit() && !cfg.ServeExit {
+	if len(m.FallbackPeers()) > 0 {
+		ui.Field("fallback peers", strings.Join(m.FallbackPeers(), ", "))
+	}
+
+	if note := fallbackListenNote(cfg, ""); note != "" {
+		ui.Field("fallback", note)
+	}
+
+	// Said rather than obeyed: conflux passes -serve-exit and -gateway itself on every
+	// start, so the issuer's word is only worth repeating to the person who decides.
+	noIPv4Hint := ""
+	if cfg.OverlayIPv4() != "" {
+		noIPv4Hint = " --no-ipv4"
+	}
+
+	switch {
+	case m.Exit() && m.Gateway() && (!cfg.ServeExit || !cfg.Gateway):
+		ui.Field("exit", "commissioned as a gateway exit; conflux serves an exit and gateway mode only when told to")
+		ui.Printf("\nNext: sudo conflux up --serve-exit --gateway%s\n", noIPv4Hint)
+
+		return nil
+	case m.Exit() && !cfg.ServeExit:
 		ui.Field("exit", "commissioned as one; conflux serves an exit only when told to")
 		ui.Printf("\nNext: sudo conflux up --serve-exit\n")
+
+		return nil
+	case m.Gateway() && !cfg.Gateway:
+		ui.Field("gateway", "commissioned as a gateway; conflux runs gateway mode only when told to")
+		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s\n", noIPv4Hint)
+
+		return nil
+	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0:
+		ui.Printf("\nNext: sudo conflux seed\n")
 
 		return nil
 	}
@@ -440,6 +472,61 @@ func seedExport(cfg *config.Config, m *enrol.Manifest) error {
 	}
 
 	cfg.Export = &export
+
+	return nil
+}
+
+// seedFallback validates the manifest's stream-fallback fields and copies its listener
+// settings and fallbackAfter into cfg once, like seedExport. fallbackPeers stays in the
+// manifest (like bootstrap) so renewals keep it current without rewriting conflux.json.
+func seedFallback(cfg *config.Config, m *enrol.Manifest) error {
+	if err := config.ValidateFallbackPeers(m.FallbackPeers()); err != nil {
+		return fmt.Errorf("the manifest's fallbackPeers: %w", err)
+	}
+
+	listen, domain, path, after := m.FallbackListen(), m.FallbackDomain(), m.FallbackPath(), m.FallbackAfter()
+	if listen == "" && (domain != "" || path != "") {
+		return errors.New("the manifest sets fallbackDomain or fallbackPath without fallbackListen")
+	}
+
+	if listen != "" {
+		if err := config.ValidateFallbackListen(listen); err != nil {
+			return fmt.Errorf("the manifest's fallbackListen: %w", err)
+		}
+
+		if domain != "" {
+			if err := config.ValidateFallbackDomain(domain); err != nil {
+				return fmt.Errorf("the manifest's fallbackDomain: %w", err)
+			}
+		}
+
+		if path != "" {
+			if err := config.ValidateFallbackPath(path); err != nil {
+				return fmt.Errorf("the manifest's fallbackPath: %w", err)
+			}
+		}
+
+		if cfg.Uplink == "" && cfg.FallbackListen == "" {
+			cfg.FallbackListen = listen
+			if domain != "" && cfg.FallbackDomain == "" && cfg.FallbackCert == "" && cfg.FallbackKey == "" {
+				cfg.FallbackDomain = domain
+			}
+
+			if path != "" && cfg.FallbackPath == "" {
+				cfg.FallbackPath = path
+			}
+		}
+	}
+
+	if after != "" {
+		if err := config.ValidateFallbackAfter(after); err != nil {
+			return fmt.Errorf("the manifest's fallbackAfter: %w", err)
+		}
+
+		if cfg.Uplink == "" && cfg.FallbackAfter == "" {
+			cfg.FallbackAfter = after
+		}
+	}
 
 	return nil
 }

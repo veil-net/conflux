@@ -416,3 +416,95 @@ func TestTUNNamesThePlatformRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateFallbackSpecs(t *testing.T) {
+	const aid = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+
+	for _, ok := range []string{
+		aid + "@tls://seed.example:443",
+		aid + "@TLS://seed.example:443",
+		aid + "@tls://[2001:db8::1]:8443",
+		aid + "@https://seed.example",
+		aid + "@HTTPS://seed.example/",
+		aid + "@https://seed.example/anchor",
+		aid + "@https://seed.example:8443/v1/stream",
+		aid + "@https://[2001:db8::1]:8443/anchor",
+		aid + "@https://203.0.113.10/anchor",
+	} {
+		if err := ValidateFallbackPeer(ok); err != nil {
+			t.Errorf("ValidateFallbackPeer(%q) = %v, want nil", ok, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"",
+		"seed.example:443",
+		"notanid@tls://seed.example:443",
+		aid + "@tcp://seed.example:443",
+		aid + "@tls://seed.example",
+		aid + "@tls://seed.example:443/path",
+		aid + "@tls://seed.example:0",
+		aid + "@tls://seed.example:70000",
+		aid + "@https://seed.example:0/anchor",
+		aid + "@https://seed.example:70000/anchor",
+		aid + "@https://user@seed.example/anchor",
+		aid + "@https://seed.example/anchor?q=1",
+		aid + "@https://seed.example/anchor#frag",
+		aid + "@https://seed.example/anchor,other",
+		aid + "@https://seed.example/an chor",
+	} {
+		if err := ValidateFallbackPeer(bad); err == nil {
+			t.Errorf("ValidateFallbackPeer(%q) = nil, want error", bad)
+		}
+	}
+
+	for _, ok := range []string{":443", ":0", "[::]:443", "127.0.0.1:8443"} {
+		if err := ValidateFallbackListen(ok); err != nil {
+			t.Errorf("ValidateFallbackListen(%q): %v", ok, err)
+		}
+	}
+	if err := ValidateFallbackListen("443"); err == nil {
+		t.Error("ValidateFallbackListen(443) accepted bare port")
+	}
+	if got := FallbackListenPort(":443"); got != 443 {
+		t.Errorf("FallbackListenPort(:443) = %d, want 443", got)
+	}
+	if got := FallbackListenPort("[::]:443"); got != 443 {
+		t.Errorf("FallbackListenPort([::]:443) = %d, want 443", got)
+	}
+	if got := FallbackListenPort(":0"); got != 0 {
+		t.Errorf("FallbackListenPort(:0) = %d, want 0", got)
+	}
+
+	if err := ValidateFallbackDomain("gn1.veilnet.org"); err != nil {
+		t.Errorf("ValidateFallbackDomain(gn1.veilnet.org): %v", err)
+	}
+	for _, bad := range []string{"", "localhost", "203.0.113.10", "-bad.example", "bad..example"} {
+		if err := ValidateFallbackDomain(bad); err == nil {
+			t.Errorf("ValidateFallbackDomain(%q) = nil, want error", bad)
+		}
+	}
+
+	if err := ValidateFallbackPath(""); err != nil {
+		t.Errorf("ValidateFallbackPath(empty): %v", err)
+	}
+	if err := ValidateFallbackPath("/anchor"); err != nil {
+		t.Errorf("ValidateFallbackPath(/anchor): %v", err)
+	}
+	for _, bad := range []string{"/", "anchor", "/a?b", "/a#b", "/a b"} {
+		if err := ValidateFallbackPath(bad); err == nil {
+			t.Errorf("ValidateFallbackPath(%q) = nil, want error", bad)
+		}
+	}
+
+	for _, ok := range []string{"", "0s", "500ms", "15s"} {
+		if err := ValidateFallbackAfter(ok); err != nil {
+			t.Errorf("ValidateFallbackAfter(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"-1s", "ten"} {
+		if err := ValidateFallbackAfter(bad); err == nil {
+			t.Errorf("ValidateFallbackAfter(%q) = nil, want error", bad)
+		}
+	}
+}

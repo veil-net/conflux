@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -590,4 +592,230 @@ func ValidateTUNName(name, goos string) error {
 	}
 
 	return nil
+}
+
+// ValidateFallbackPeer applies anchor's stream-fallback endpoint grammar
+// (internal/fallback/endpoint.go): "anchorID@tls://host:port" or
+// "anchorID@https://host[:port][/path]". Every entry names its target anchor so
+// knocks stay target-bound behind proxies, and commas are refused because
+// anchorctl's -fallback-peers is comma-separated.
+func ValidateFallbackPeer(entry string) error {
+	if entry == "" {
+		return fmt.Errorf("fallback peer is empty")
+	}
+
+	if strings.Contains(entry, ",") {
+		return fmt.Errorf(
+			"fallback peer %q contains a comma, which would split it into two entries; use --fallback-peers twice instead", entry)
+	}
+
+	if strings.ContainsAny(entry, " \t\r\n") {
+		return fmt.Errorf("fallback peer %q contains whitespace", entry)
+	}
+
+	at := strings.IndexByte(entry, '@')
+	if at <= 0 {
+		return fmt.Errorf("fallback peer %q must name its target anchor as anchorID@tls://host:port or anchorID@https://host[:port][/path]", entry)
+	}
+
+	if err := ValidateAnchorID(entry[:at]); err != nil {
+		return fmt.Errorf("fallback peer %q: %w", entry, err)
+	}
+
+	u, err := url.Parse(entry[at+1:])
+	if err != nil {
+		return fmt.Errorf("fallback peer %q: %w", entry, err)
+	}
+
+	if u.User != nil {
+		return fmt.Errorf("fallback peer %q must not carry userinfo", entry)
+	}
+
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("fallback peer %q must not carry a query or fragment", entry)
+	}
+
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("fallback peer %q has no host", entry)
+	}
+
+	port := u.Port()
+
+	switch strings.ToLower(u.Scheme) {
+	case "tls":
+		if u.Path != "" {
+			return fmt.Errorf("fallback peer %q: tls endpoints take no path", entry)
+		}
+
+		if port == "" {
+			return fmt.Errorf("fallback peer %q: tls endpoints require a port", entry)
+		}
+
+		if err := validateFallbackPort(port); err != nil {
+			return fmt.Errorf("fallback peer %q: %w", entry, err)
+		}
+
+		return nil
+
+	case "https":
+		if port != "" {
+			if err := validateFallbackPort(port); err != nil {
+				return fmt.Errorf("fallback peer %q: %w", entry, err)
+			}
+		}
+
+		if u.Path != "" && u.Path != "/" {
+			if err := ValidateFallbackPath(u.Path); err != nil {
+				return fmt.Errorf("fallback peer %q: %w", entry, err)
+			}
+		}
+
+		return nil
+
+	default:
+		return fmt.Errorf("fallback peer %q: scheme must be tls or https", entry)
+	}
+}
+
+// ValidateFallbackPeers checks a whole stream-fallback peer list.
+func ValidateFallbackPeers(peers []string) error {
+	for _, p := range peers {
+		if err := ValidateFallbackPeer(p); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateFallbackPort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port %q must be 1-65535", port)
+	}
+
+	return nil
+}
+
+// ValidateFallbackListen checks a TCP listen address for the stream-fallback
+// listener, matching anchor's Config.validateFallback (host:port or :port, port 0-65535).
+func ValidateFallbackListen(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("fallbackListen %q is not [host]:port (for example :443): %w", addr, err)
+	}
+
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("fallbackListen %q: port %q must be 0-65535", addr, port)
+	}
+
+	return nil
+}
+
+// FallbackListenPort parses the TCP port from a fallback listen address, or 0
+// when empty, invalid, or port 0 (kernel-picked).
+func FallbackListenPort(addr string) int {
+	if addr == "" {
+		return 0
+	}
+
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return 0
+	}
+
+	return n
+}
+
+// ValidateFallbackDomain checks an ACME domain name, matching anchor's
+// fallback.ValidateDomain.
+func ValidateFallbackDomain(domain string) error {
+	if domain == "" || len(domain) > 253 {
+		return fmt.Errorf("invalid fallback ACME domain %q", domain)
+	}
+
+	if strings.ContainsAny(domain, " \t\r\n/:*@?") {
+		return fmt.Errorf("invalid fallback ACME domain %q", domain)
+	}
+
+	if _, err := netip.ParseAddr(domain); err == nil {
+		return fmt.Errorf("fallback ACME domain %q must be a DNS name, not an IP address", domain)
+	}
+
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return fmt.Errorf("fallback ACME domain %q must be a fully qualified DNS name", domain)
+	}
+
+	for _, lbl := range labels {
+		if len(lbl) == 0 || len(lbl) > 63 || lbl[0] == '-' || lbl[len(lbl)-1] == '-' {
+			return fmt.Errorf("invalid label in fallback ACME domain %q", domain)
+		}
+
+		for i := range len(lbl) {
+			c := lbl[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return fmt.Errorf("invalid character %q in fallback ACME domain %q", c, domain)
+			}
+		}
+	}
+
+	return nil
+}
+
+// ValidateFallbackPath checks a Carrier B HTTP path, matching anchor's
+// fallback.ValidatePath. Empty is valid and selects anchor's default (/anchor).
+func ValidateFallbackPath(p string) error {
+	if p == "" {
+		return nil
+	}
+
+	if p == "/" {
+		return fmt.Errorf("fallback path %q is reserved; omit for default /anchor or choose a subpath", p)
+	}
+
+	if p[0] != '/' {
+		return fmt.Errorf("fallback path %q must start with /", p)
+	}
+
+	for i := range len(p) {
+		c := p[i]
+		if c <= 0x20 || c == 0x7f || c == '?' || c == '#' {
+			return fmt.Errorf("fallback path %q contains invalid character %q", p, c)
+		}
+	}
+
+	return nil
+}
+
+// ValidateFallbackAfter checks a stream-fallback delay duration (non-negative
+// Go duration such as "10s"). Empty is valid and selects anchor's default.
+func ValidateFallbackAfter(s string) error {
+	_, err := parseFallbackAfter(s)
+
+	return err
+}
+
+func parseFallbackAfter(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("fallbackAfter %q is not a duration (for example 10s): %w", s, err)
+	}
+
+	if d < 0 {
+		return 0, fmt.Errorf("fallbackAfter %q must not be negative", s)
+	}
+
+	return d, nil
 }

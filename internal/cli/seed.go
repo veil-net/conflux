@@ -10,18 +10,19 @@ import (
 )
 
 // runSeed runs an anchor that serves nothing of this machine's: no interface, proxy, subnet,
-// exit or IPv4. What it is for is the realm -- a bootstrap entry other machines name in their
+// exit, gateway or IPv4. What it is for is the realm -- a bootstrap entry other machines name in their
 // --peers, and a relay -- so it takes the settings of the medium it runs on and nothing else,
 // and needs a port that outlives a restart. anchorctl has no seed, so nothing collides.
 func runSeed(ctx context.Context, args []string) int {
 	fs := verbFlags("seed", "conflux seed — be a bootstrap entry and relay for the realm, serving nothing\n\n"+
 		"  conflux seed [--port PORT | --no-port] [--uplink DEV | --no-uplink] [--taint T]\n"+
-		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--lan-discovery yes|no|auto]\n"+
+		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
+		"               [--fallback-listen ADDR | --no-fallback-listen] [--lan-discovery yes|no|auto]\n"+
 		"               [--low-latency | --no-low-latency] [--api URL]\n"+
 		"               [--observe | --no-observe] [--export HOST:PORT]\n"+
 		"               [--ephemeral [--manifest FILE|-]]\n\n"+
 		"Runs an anchor in userspace that serves nothing of this machine's: no interface,\n"+
-		"no proxied service, no subnet, no exit, no IPv4. Other machines bootstrap from it,\n"+
+		"no proxied service, no subnet, no exit, no gateway, no IPv4. Other machines bootstrap from it,\n"+
 		"naming it in their --peers as ANCHORID@HOST:PORT, and it relays for them as its\n"+
 		"credential says, or, where that says nothing, unless it is behind a symmetric NAT.\n"+
 		"It needs no TUN device and no CAP_NET_ADMIN.\n\n"+
@@ -29,8 +30,8 @@ func runSeed(ctx context.Context, args []string) int {
 		"moves at every restart; a credential that lists its port gives it one instead.\n"+
 		"With --uplink it rides a link, which binds none: a seed that kept a port moves\n"+
 		"onto one with --uplink DEV --no-port.\n\n"+
-		"What conflux up and conflux proxy were given -- an IPv4, subnets, exits -- is kept\n"+
-		"for the next of them, and not served here. Proxied services are dropped, as they\n"+
+		"What conflux up and conflux proxy were given -- an IPv4, subnets, exits and gateway mode --\n"+
+		"is kept for the next of them, and not served here. Proxied services are dropped, as they\n"+
 		"are by conflux up.\n\n"+
 		"With --observe the daemon observes beside the anchor: an inventory of the\n"+
 		"cryptography of this host's traffic, which conflux observe -h describes.\n\n"+
@@ -79,7 +80,12 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {
+	typed := typedFlags(fs)
+	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseFallback(cfg, typed, m); err != nil {
 		return fail(err)
 	}
 
@@ -125,6 +131,12 @@ func runSeed(ctx context.Context, args []string) int {
 		cfg.APIBaseURL = *m.apiBase
 	}
 
+	if run != nil {
+		if err := checkEphemeral(cfg); err != nil {
+			return fail(err)
+		}
+	}
+
 	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
@@ -147,6 +159,8 @@ var servedBy = map[string]string{
 	"no-subnet":     upAndProxy,
 	"serve-exit":    upAndProxy,
 	"no-serve-exit": upAndProxy,
+	"gateway":       upAndProxy,
+	"no-gateway":    upAndProxy,
 	"use-exit":      upAndProxy,
 	"no-use-exit":   upAndProxy,
 }
@@ -215,8 +229,9 @@ func helpFirst(fs *flag.FlagSet, args []string) bool {
 }
 
 // sayServingNothing tells a machine that served something -- an interface, proxied services,
-// subnets or exits -- that a seed does not: the proxied services go, and the subnets and exits
-// are kept for the next up or proxy. A seed run again, or an observer, served none of it.
+// subnets, exits or gateway mode -- that a seed does not: the proxied services go, and the
+// subnets, exits and gateway mode are kept for the next up or proxy. A seed run again, or an
+// observer, served none of it.
 func sayServingNothing(cfg *config.Config) {
 	if cfg.Mode != config.ModeTUN && cfg.Mode != config.ModeProxy {
 		return
@@ -232,8 +247,8 @@ func sayServingNothing(cfg *config.Config) {
 		was = append(was, "proxied services, which are dropped")
 	}
 
-	if len(cfg.Subnets) > 0 || cfg.ServeExit || cfg.UseExit {
-		was = append(was, "subnets or an exit, which are kept for the next up or proxy")
+	if len(cfg.Subnets) > 0 || cfg.ServeExit || cfg.UseExit || cfg.Gateway {
+		was = append(was, "subnets, an exit or gateway mode, which are kept for the next up or proxy")
 	}
 
 	if len(was) == 0 {

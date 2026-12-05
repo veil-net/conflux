@@ -176,7 +176,7 @@ func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 	}
 
 	seedRoot(t)
-	asRoot(t, false)
+	asRoot(t, runtime.GOOS == "windows")
 	outStr, errStr, code := capture(t, "seed", "--ephemeral", "--port", "4700", "--fallback-listen", ":443", "--fallback-domain", "fb.example.com")
 	if code == ExitOK || !strings.Contains(errStr, "--no-fallback-domain") {
 		t.Errorf("ephemeral seed with ACME exited %d, stderr:\n%s", code, errStr)

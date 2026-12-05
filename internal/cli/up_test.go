@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -304,17 +305,44 @@ func TestFallbackCertKeyResolvedToAbsolutePaths(t *testing.T) {
 }
 
 func TestGatewayCLIOrderingAndProxyAndReporting(t *testing.T) {
-	// 1. Pre-existing IPv4 with no taints: `up --serve-exit --gateway --no-ipv4` clears IPv4
+	// 1. Pre-existing IPv4 with no taints: `--serve-exit --gateway --no-ipv4` clears IPv4
 	// before chooseTaints calls cfg.Validate(), so it does not falsely fail with --no-ipv4.
 	d := seedRoot(t)
 	old := "10.128.0.7/24"
-	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, IPv4: &old}); err != nil {
+	if err := config.Save(d, &config.Config{Mode: config.ModeProxy, IPv4: &old}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, errOut, _ := capture(t, "up", "--serve-exit", "--gateway", "--no-ipv4")
+	_, errOut, _ := capture(t, "proxy", "--serve-exit", "--gateway", "--no-ipv4")
 	if strings.Contains(errOut, "--gateway cannot be used with --ipv4") {
-		t.Errorf("up --serve-exit --gateway --no-ipv4 falsely refused persisted IPv4:\n%s", errOut)
+		t.Errorf("proxy --serve-exit --gateway --no-ipv4 falsely refused persisted IPv4:\n%s", errOut)
+	}
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("proxy --serve-exit --gateway --no-ipv4 did not save config: %v", err)
+	}
+	if !cfg.ServeExit || !cfg.Gateway || cfg.OverlayIPv4() != "" || len(cfg.Taints) != 1 {
+		t.Errorf("proxy saved %+v, want serveExit+gateway, empty IPv4, 1 minted taint", cfg)
+	}
+
+	// Same path for `up` (skipped on Windows where bring() fetches Wintun).
+	if runtime.GOOS != "windows" {
+		dUp := seedRoot(t)
+		if err := config.Save(dUp, &config.Config{Mode: config.ModeTUN, IPv4: &old}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, _ = capture(t, "up", "--serve-exit", "--gateway", "--no-ipv4")
+		if strings.Contains(errOut, "--gateway cannot be used with --ipv4") {
+			t.Errorf("up --serve-exit --gateway --no-ipv4 falsely refused persisted IPv4:\n%s", errOut)
+		}
+		cfgUp, err := config.Load(dUp)
+		if err != nil {
+			t.Fatalf("up --serve-exit --gateway --no-ipv4 did not save config: %v", err)
+		}
+		if !cfgUp.ServeExit || !cfgUp.Gateway || cfgUp.OverlayIPv4() != "" || len(cfgUp.Taints) != 1 {
+			t.Errorf("up saved %+v, want serveExit+gateway, empty IPv4, 1 minted taint", cfgUp)
+		}
 	}
 
 	// 2. Fresh machine: `up --serve-exit --gateway --ipv4 10.128.0.7/24` refuses BEFORE minting a taint.
@@ -337,7 +365,7 @@ func TestGatewayCLIOrderingAndProxyAndReporting(t *testing.T) {
 	// 4. `proxy --serve-exit --gateway` (no port specs) saves cleanly.
 	d = seedRoot(t)
 	capture(t, "proxy", "--serve-exit", "--gateway", "--taint", "office")
-	cfg, err := config.Load(d)
+	cfg, err = config.Load(d)
 	if err != nil {
 		t.Fatalf("proxy --serve-exit --gateway did not save config: %v", err)
 	}

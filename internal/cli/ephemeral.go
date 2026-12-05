@@ -200,16 +200,26 @@ func (r *ephemeralRun) root(verb string, cfg *config.Config, args []string) erro
 	return nil
 }
 
+// checkEphemeral refuses settings that cannot work in an ephemeral run before any
+// taint is minted or printed.
+func checkEphemeral(cfg *config.Config) error {
+	if cfg.FallbackDomain != "" {
+		return errors.New(
+			"--fallback-domain uses ACME and requires a persistent state directory, which --ephemeral does not keep.\n" +
+				"  Pass --no-fallback-domain (and optionally --fallback-cert/--fallback-key), or run without --ephemeral")
+	}
+
+	return nil
+}
+
 // runEphemeral runs cfg in the foreground until it is stopped or anchord ends, and says so.
 func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) int {
 	if err := cfg.Validate(); err != nil {
 		return fail(err)
 	}
 
-	if cfg.FallbackDomain != "" {
-		return fail(errors.New(
-			"--fallback-domain uses ACME and requires a persistent state directory, which --ephemeral does not keep.\n" +
-				"  Pass --no-fallback-domain (or --fallback-cert/--fallback-key), or run without --ephemeral"))
+	if err := checkEphemeral(cfg); err != nil {
+		return fail(err)
 	}
 
 	d := paths.Ephemeral()

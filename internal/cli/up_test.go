@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"flag"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 )
 
@@ -158,6 +160,18 @@ func TestChooseFallbackFlags(t *testing.T) {
 			args:    []string{"--fallback-listen", ":443", "--no-fallback-listen"},
 			refused: true,
 		},
+		"contradicting no-fallback-listen with domain": {
+			args:    []string{"--no-fallback-listen", "--fallback-domain", "fb.example.com"},
+			refused: true,
+		},
+		"contradicting no-fallback-listen with cert": {
+			args:    []string{"--no-fallback-listen", "--fallback-cert", "/a.pem"},
+			refused: true,
+		},
+		"contradicting no-fallback-listen with path": {
+			args:    []string{"--no-fallback-listen", "--fallback-path", "/veil"},
+			refused: true,
+		},
 		"contradicting peers": {
 			args:    []string{"--fallback-peers", peerA, "--no-fallback-peers"},
 			refused: true,
@@ -267,5 +281,86 @@ func TestChooseIPv4InGatewayMode(t *testing.T) {
 
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "--no-ipv4") {
 		t.Fatalf("Validate with persisted IPv4 in gateway mode = %v, want --no-ipv4 hint", err)
+	}
+}
+
+func TestFallbackCertKeyResolvedToAbsolutePaths(t *testing.T) {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	fs.SetOutput(&bytes.Buffer{})
+	m := registerMedium(fs, "", "")
+
+	if err := fs.Parse([]string{"--fallback-listen", ":443", "--fallback-cert", "rel/cert.pem", "--fallback-key", "rel/key.pem"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg config.Config
+	if err := chooseFallback(&cfg, typedFlags(fs), m); err != nil {
+		t.Fatalf("chooseFallback: %v", err)
+	}
+
+	if !filepath.IsAbs(cfg.FallbackCert) || !filepath.IsAbs(cfg.FallbackKey) {
+		t.Errorf("relative cert/key not resolved to absolute: cert=%q key=%q", cfg.FallbackCert, cfg.FallbackKey)
+	}
+}
+
+func TestGatewayCLIOrderingAndProxyAndReporting(t *testing.T) {
+	// 1. Pre-existing IPv4 with no taints: `up --serve-exit --gateway --no-ipv4` clears IPv4
+	// before chooseTaints calls cfg.Validate(), so it does not falsely fail with --no-ipv4.
+	d := seedRoot(t)
+	old := "10.128.0.7/24"
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, IPv4: &old}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut, _ := capture(t, "up", "--serve-exit", "--gateway", "--no-ipv4")
+	if strings.Contains(errOut, "--gateway cannot be used with --ipv4") {
+		t.Errorf("up --serve-exit --gateway --no-ipv4 falsely refused persisted IPv4:\n%s", errOut)
+	}
+
+	// 2. Fresh machine: `up --serve-exit --gateway --ipv4 10.128.0.7/24` refuses BEFORE minting a taint.
+	seedRoot(t)
+	out, errOut, code := capture(t, "up", "--serve-exit", "--gateway", "--ipv4", "10.128.0.7/24")
+	if code == ExitOK || !strings.Contains(errOut, "--gateway") {
+		t.Errorf("up --gateway --ipv4 exited %d, stderr:\n%s", code, errOut)
+	}
+	if strings.Contains(out, "Minted a taint") {
+		t.Errorf("refused gateway+ipv4 printed a minted taint:\n%s", out)
+	}
+
+	// 3. `proxy --gateway` alone refuses with a gateway-specific message (never suggesting a proxy spec).
+	seedRoot(t)
+	_, errOut, code = capture(t, "proxy", "--gateway")
+	if code != ExitUsage || !strings.Contains(errOut, "gateway mode requires --serve-exit or --subnet") || strings.Contains(errOut, "8080=127.0.0.1:3000") {
+		t.Errorf("proxy --gateway exited %d, stderr:\n%s", code, errOut)
+	}
+
+	// 4. `proxy --serve-exit --gateway` (no port specs) saves cleanly.
+	d = seedRoot(t)
+	capture(t, "proxy", "--serve-exit", "--gateway", "--taint", "office")
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("proxy --serve-exit --gateway did not save config: %v", err)
+	}
+	if cfg.Mode != config.ModeProxy || !cfg.ServeExit || !cfg.Gateway {
+		t.Errorf("saved %+v, want proxy serveExit+gateway", cfg)
+	}
+
+	// 5. Reporting: subnet-only gateway uses "gateway" field (not "exit"), and :0 shows bound addr.
+	outBuf, _ := captureUI(t)
+	gwCfg := &config.Config{
+		Mode:           config.ModeTUN,
+		Taints:         []string{"office"},
+		Subnets:        []string{"10.0.0.0/24"},
+		Gateway:        true,
+		FallbackListen: ":0",
+	}
+	report(d, gwCfg, anchorctl.Status{ID: "anchorabc", Running: true, FallbackListen: "[::]:41234"}, "up")
+	reportConfig(d, gwCfg, &config.State{AnchorID: "anchorabc"})
+	s := outBuf.String()
+	if !strings.Contains(s, "gateway") || strings.Contains(s, "exit") {
+		t.Errorf("subnet-only gateway report/status should use gateway label, not exit:\n%s", s)
+	}
+	if !strings.Contains(s, "[::]:41234 (self-signed)") {
+		t.Errorf("report should show bound fallback address from status for :0:\n%s", s)
 	}
 }

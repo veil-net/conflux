@@ -149,8 +149,11 @@ A manifest can carry a port, a `lanDiscovery` and stream-fallback fields too, an
 takes any of them for a flag nobody typed. So beside an uplink conflux always types `-port 0`,
 `-lan-discovery=no` (unless `--lan-discovery` was given), `-fallback-peers=`,
 `-fallback-listen=`, `-fallback-domain=`, `-fallback-path=` and `-fallback-after=0s`: a
-commissioned document that names a port, turns discovery on or configures stream fallback
-still starts on a cable.
+manifest's port, `lanDiscovery` and `fallbackPeers` are suppressed automatically on a cable.
+Because `conflux enrol` (on a machine not already on an uplink) and `--ephemeral --manifest`
+seed `fallbackListen`/`fallbackDomain`/`fallbackPath`/`fallbackAfter` into the configuration,
+moving such a machine onto `--uplink` also clears them with `--no-fallback-listen` and
+`--no-fallback-after`, just as a kept port is cleared with `--no-port`.
 
 Everything conflux *does* offer works over a link, including `--subnet` and both
 modes: the uplink is beneath all of it.

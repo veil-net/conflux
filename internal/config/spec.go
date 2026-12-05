@@ -798,18 +798,24 @@ func ValidateFallbackPath(p string) error {
 // ValidateFallbackAfter checks a stream-fallback delay duration (non-negative
 // Go duration such as "10s"). Empty is valid and selects anchor's default.
 func ValidateFallbackAfter(s string) error {
+	_, err := parseFallbackAfter(s)
+
+	return err
+}
+
+func parseFallbackAfter(s string) (time.Duration, error) {
 	if s == "" {
-		return nil
+		return 0, nil
 	}
 
 	d, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("fallbackAfter %q is not a duration (for example 10s): %w", s, err)
+		return 0, fmt.Errorf("fallbackAfter %q is not a duration (for example 10s): %w", s, err)
 	}
 
 	if d < 0 {
-		return fmt.Errorf("fallbackAfter %q must not be negative", s)
+		return 0, fmt.Errorf("fallbackAfter %q must not be negative", s)
 	}
 
-	return nil
+	return d, nil
 }

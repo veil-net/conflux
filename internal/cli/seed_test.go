@@ -232,6 +232,27 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 	}
 
 	sameIdentity("up")
+
+	// Gateway mode is also kept across seed -> up (and served again on up).
+	d2 := seedRoot(t)
+	if err := config.Save(d2, &config.Config{
+		Mode:      config.ModeTUN,
+		Taints:    []string{taint},
+		ServeExit: true,
+		Gateway:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, "seed", "--port", "4700")
+	if cfg, err = config.Load(d2); err != nil || cfg.Mode != config.ModeSeed || !cfg.Gateway {
+		t.Fatalf("seed did not keep Gateway: %+v, %v", cfg, err)
+	}
+
+	capture(t, "up")
+	if cfg, err = config.Load(d2); err != nil || cfg.Mode != config.ModeTUN || !cfg.Gateway || !cfg.ServeExit {
+		t.Fatalf("up after seed did not restore Gateway+ServeExit: %+v, %v", cfg, err)
+	}
 }
 
 // TestTheSeedIsListed: the hint for a machine with no configuration names it beside up, proxy
@@ -439,7 +460,7 @@ func TestASeedSaysWhatItNoLongerServes(t *testing.T) {
 		want string
 	}{
 		{config.ModeTUN, "a network interface"},
-		{config.ModeProxy, "subnets or an exit"},
+		{config.ModeProxy, "subnets, an exit or gateway mode"},
 		{config.ModeSeed, ""},
 		{config.ModeObserve, ""},
 	} {

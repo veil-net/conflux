@@ -340,21 +340,6 @@ func (m *Manifest) Gateway() bool {
 	return gateway
 }
 
-// Relay is whether the issuer asked this anchor to relay (nil when omitted / auto).
-func (m *Manifest) Relay() *bool {
-	v, ok := m.raw["relay"]
-	if !ok {
-		return nil
-	}
-
-	var relay bool
-	if err := json.Unmarshal(v, &relay); err != nil {
-		return nil
-	}
-
-	return &relay
-}
-
 // FallbackPeers is the stream-fallback peer list the issuer supplied.
 func (m *Manifest) FallbackPeers() []string {
 	var out []string
@@ -430,8 +415,9 @@ func (m *Manifest) Bootstrap() []string {
 }
 
 // WithRenewal splices a renewal into the document: the chain, when it expires, when it
-// was received, and the issuer's bootstrap list when the answer carried one -- and
-// nothing else, but for `severedAt`, which goes. The taints stay: the renewal restated
+// was received, the issuer's bootstrap list when the answer carried one, and fallbackPeers
+// when the answer carried one (or cleared it with an explicit empty list) -- and nothing
+// else, but for `severedAt`, which goes. The taints stay: the renewal restated
 // them. `severedAt` is anchorctl's note, made when it minted the document, of when the
 // chain above the old credential lapsed; a renewal answers with no such date for the new
 // one, and nothing reads it to start, so it is dropped rather than left describing a chain

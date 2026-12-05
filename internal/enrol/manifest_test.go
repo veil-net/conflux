@@ -342,8 +342,8 @@ func TestManifestGatewayAndFallbackFields(t *testing.T) {
 		`"fallbackListen":":443","fallbackDomain":"gn1.veilnet.org","fallbackPath":"/fb","fallbackAfter":"15s"}`
 
 	m := manifest(t, doc)
-	if !m.Exit() || !m.Gateway() || m.Relay() == nil || !*m.Relay() {
-		t.Fatalf("flags = exit:%v gateway:%v relay:%v", m.Exit(), m.Gateway(), m.Relay())
+	if !m.Exit() || !m.Gateway() {
+		t.Fatalf("flags = exit:%v gateway:%v", m.Exit(), m.Gateway())
 	}
 	if got := m.FallbackPeers(); len(got) != 1 || got[0] != peer1 {
 		t.Errorf("FallbackPeers = %v, want [%s]", got, peer1)

@@ -258,25 +258,29 @@ func up(cfg *config.Config, st anchorctl.Status) bool {
 	return st.Observer.Running
 }
 
-// exitNote describes this machine's exit and gateway settings, or "" when it has none.
-func exitNote(cfg *config.Config) string {
+// reportExit prints this machine's exit and gateway settings, or nothing when it has none.
+func reportExit(cfg *config.Config) {
 	switch {
 	case cfg.ServeExit && cfg.Gateway:
-		return "serving a way out to the public internet for the realm (gateway mode — forward-only)"
+		ui.Field("exit", "serving a way out to the public internet for the realm (gateway mode — forward-only)")
 	case cfg.ServeExit:
-		return "serving a way out to the public internet for the realm"
+		ui.Field("exit", "serving a way out to the public internet for the realm")
 	case cfg.Gateway:
-		return "gateway mode — forward-only"
+		ui.Field("gateway", "forward-only")
 	case cfg.UseExit:
-		return "sending this machine's internet traffic over the overlay"
-	default:
-		return ""
+		ui.Field("exit", "sending this machine's internet traffic over the overlay")
 	}
 }
 
-// fallbackListenNote describes the configured stream-fallback listener, or "" when off.
-func fallbackListenNote(cfg *config.Config) string {
-	if cfg.FallbackListen == "" {
+// fallbackListenNote describes the stream-fallback listener, preferring the bound
+// address reported by a running anchor (important when configured as :0).
+func fallbackListenNote(cfg *config.Config, reported string) string {
+	addr := reported
+	if addr == "" {
+		addr = cfg.FallbackListen
+	}
+
+	if addr == "" {
 		return ""
 	}
 
@@ -294,7 +298,7 @@ func fallbackListenNote(cfg *config.Config) string {
 		details = append(details, "path "+cfg.FallbackPath)
 	}
 
-	return cfg.FallbackListen + " (" + strings.Join(details, ", ") + ")"
+	return addr + " (" + strings.Join(details, ", ") + ")"
 }
 
 // report is what a person sees when it worked.
@@ -379,9 +383,7 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 	// Said whenever it is true, never when it is false. conflux goes to some trouble
 	// not to become an internet exit by accident, and a machine that is one should
 	// not need a config file read to find out.
-	if note := exitNote(served); note != "" {
-		ui.Field("exit", note)
-	}
+	reportExit(served)
 
 	ui.Field("taint", joinTaints(cfg.Taints))
 
@@ -389,10 +391,8 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
 	}
 
-	if note := fallbackListenNote(cfg); note != "" {
+	if note := fallbackListenNote(cfg, st.FallbackListen); note != "" {
 		ui.Field("fallback", note)
-	} else if st.FallbackListen != "" {
-		ui.Field("fallback", st.FallbackListen)
 	}
 
 	if len(cfg.FallbackPeers) > 0 {

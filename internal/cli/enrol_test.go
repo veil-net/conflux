@@ -756,4 +756,47 @@ func TestEnrolNextHintsForNodeShapes(t *testing.T) {
 			}
 		})
 	}
+
+	// Fixed-term subnet-gateway with pre-existing cfg.Gateway == true must NOT suggest `conflux seed`.
+	d, path := site(t, subnetGatewayDoc)
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, Subnets: []string{"10.0.0.0/24"}, Gateway: true}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := captureUI(t)
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential (pre-existing gateway): %v", err)
+	}
+	if strings.Contains(out.String(), "conflux seed") || !strings.Contains(out.String(), "Next: sudo conflux up\n") {
+		t.Errorf("pre-existing gateway printed wrong Next hint:\n%s", out.String())
+	}
+
+	// Gateway exit manifest when conflux.json already has an IPv4 includes --no-ipv4 in Next:.
+	d, path = site(t, fallbackNodeDoc)
+	ip := "10.128.0.7/24"
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, IPv4: &ip}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = captureUI(t)
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential (pre-existing ipv4): %v", err)
+	}
+	if !strings.Contains(out.String(), "Next: sudo conflux up --serve-exit --gateway --no-ipv4") {
+		t.Errorf("gateway with pre-existing ipv4 missing --no-ipv4 hint:\n%s", out.String())
+	}
+
+	// Machine already on an uplink does not have fallback listener/after seeded by enrol.
+	d, path = site(t, fallbackNodeDoc)
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, Uplink: "/dev/ttyUSB0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential (pre-existing uplink): %v", err)
+	}
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FallbackListen != "" || cfg.FallbackDomain != "" || cfg.FallbackAfter != "" {
+		t.Errorf("enrol seeded fallback onto an uplink config: %+v", cfg)
+	}
 }

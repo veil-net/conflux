@@ -470,10 +470,12 @@ func TestRenewReadsFallbackPeers(t *testing.T) {
 		wantNil bool
 		wantLen int
 	}{
-		"valid list":     {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["` + peer + `"]}`, false, 1},
-		"explicit empty": {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":[]}`, false, 0},
-		"omitted":        {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z"}`, true, 0},
-		"invalid entry":  {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["not-an-endpoint"]}`, true, 0},
+		"valid list":      {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["` + peer + `"]}`, false, 1},
+		"explicit empty":  {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":[]}`, false, 0},
+		"explicit null":   {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":null}`, true, 0},
+		"omitted":         {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z"}`, true, 0},
+		"mixed bad entry": {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["` + peer + `","not-an-endpoint"]}`, true, 0},
+		"invalid entry":   {`{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z","fallbackPeers":["not-an-endpoint"]}`, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, s := server(t, func(w http.ResponseWriter, _ *http.Request) {

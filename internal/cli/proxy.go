@@ -125,6 +125,13 @@ func runProxy(ctx context.Context, args []string) int {
 	// Something to serve: a port, or a network or an exit to route for the realm. A
 	// machine offering none of them is an anchor with nothing to offer the realm.
 	if len(cfg.Proxies) == 0 && len(cfg.Subnets) == 0 && !cfg.ServeExit {
+		if cfg.Gateway {
+			ui.Errf("gateway mode requires --serve-exit or --subnet: a gateway only forwards traffic\n" +
+				"  for peers and refuses reverse proxies.")
+
+			return ExitUsage
+		}
+
 		ui.Errf("no port specs given, and nothing else to serve: conflux proxy needs at least one,\n" +
 			"  like 8080=127.0.0.1:3000, or a --subnet or --serve-exit to route for the realm.\n" +
 			"  An anchor that serves nothing, a bootstrap entry and relay for the realm, is\n" +
@@ -150,6 +157,20 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if run != nil {
+		if err := run.ipv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
+			return fail(err)
+		}
+
+		if err := checkEphemeral(cfg); err != nil {
+			return fail(err)
+		}
+	} else if *f.ipv4 != "" || *f.noIPv4 || cfg.Gateway {
+		if err := chooseIPv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
+			return fail(err)
+		}
+	}
+
 	if err := chooseTaints(cfg, f.taints, held); err != nil {
 		return fail(err)
 	}
@@ -160,15 +181,13 @@ func runProxy(ctx context.Context, args []string) int {
 	}
 
 	if run != nil {
-		if err := run.ipv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
-			return fail(err)
-		}
-
 		return runEphemeral(ctx, cfg, run)
 	}
 
-	if err := chooseIPv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
-		return fail(err)
+	if *f.ipv4 == "" && !*f.noIPv4 && !cfg.Gateway {
+		if err := chooseIPv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
+			return fail(err)
+		}
 	}
 
 	return bring(ctx, d, cfg, "proxy", len(f.subnets) > 0 || *f.noSubnet)
@@ -190,7 +209,7 @@ type proxyFlags struct {
 func newProxyFlags() *proxyFlags {
 	fs := verbFlags("proxy", "conflux proxy — publish a local service on the overlay, without an interface\n\n"+
 		"  conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS | --no-ipv4]\n"+
-		"                [--subnet CIDR... | --no-subnet] [--serve-exit [--gateway] | --use-exit]\n"+
+		"                [--subnet CIDR... | --no-subnet] [--serve-exit | --use-exit] [--gateway]\n"+
 		"                [--uplink DEV | --no-uplink] [--peers HOST:PORT | --no-peers]\n"+
 		"                [--fallback-peers SPEC | --no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]\n"+
 		"                [--observe | --no-observe] [--export HOST:PORT]\n"+

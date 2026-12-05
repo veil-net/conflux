@@ -19,7 +19,7 @@ import (
 //
 // Every line that matters is a key and a value, the key first: `anchor ID` from
 // start, and the tabwriter rows of status, `  overlay  ADDR`, `  interface  NAME`,
-// `  works until  TIME` and `  observer  NOTE`. So each is read by its leading fields, and
+// `  fallback  ADDR`, `  works until  TIME` and `  observer  NOTE`. So each is read by its leading fields, and
 // a line of any other shape is skipped.
 
 // Started is what a successful `start` reported.

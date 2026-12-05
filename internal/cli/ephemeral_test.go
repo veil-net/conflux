@@ -147,6 +147,11 @@ func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 		t.Fatalf("fresh did not seed fallback fields: %+v", cfg)
 	}
 
+	if cfg.ServeExit || cfg.Gateway || len(cfg.FallbackPeers) != 0 {
+		t.Fatalf("fresh inherited forbidden fields: serveExit=%v gateway=%v fallbackPeers=%v",
+			cfg.ServeExit, cfg.Gateway, cfg.FallbackPeers)
+	}
+
 	// Gateway mode in ephemeral run refuses explicit --ipv4 and does not inherit manifest IPv4.
 	gwCfg := &config.Config{Mode: config.ModeTUN, ServeExit: true, Gateway: true}
 	if err := run.ipv4(gwCfg, "10.128.0.7/24", false); err == nil || !strings.Contains(err.Error(), "--gateway") {
@@ -162,11 +167,30 @@ func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 		t.Errorf("gateway ephemeral run inherited manifest IPv4 %q", gwCfg.OverlayIPv4())
 	}
 
-	// ACME (--fallback-domain) is refused in ephemeral mode.
+	// ACME (--fallback-domain) is refused in ephemeral mode, and before minting a taint.
 	cfg.Mode = config.ModeSeed
 	cfg.Port = 4700
 	_, errOut := captureUI(t)
 	if code := runEphemeral(t.Context(), cfg, run); code == ExitOK || !strings.Contains(errOut.String(), "--no-fallback-domain") {
 		t.Errorf("runEphemeral with ACME exited %d, stderr:\n%s", code, errOut.String())
+	}
+
+	seedRoot(t)
+	asRoot(t, false)
+	outStr, errStr, code := capture(t, "seed", "--ephemeral", "--port", "4700", "--fallback-listen", ":443", "--fallback-domain", "fb.example.com")
+	if code == ExitOK || !strings.Contains(errStr, "--no-fallback-domain") {
+		t.Errorf("ephemeral seed with ACME exited %d, stderr:\n%s", code, errStr)
+	}
+	if strings.Contains(outStr, "Minted a taint") {
+		t.Errorf("ephemeral seed refused for ACME printed a minted taint:\n%s", outStr)
+	}
+
+	// Clearing manifest ACME with --no-fallback-domain passes validation and checkEphemeral.
+	cfg.FallbackDomain = ""
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("Validate after clearing FallbackDomain: %v", err)
+	}
+	if err := checkEphemeral(cfg); err != nil {
+		t.Errorf("checkEphemeral after clearing FallbackDomain: %v", err)
 	}
 }

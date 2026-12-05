@@ -43,10 +43,10 @@ disk is not trusted with a key.
   never written. Its taints are the run's, its API is the one it renews against (`--api`, if
   given, must name the same host), and its IPv4 allocation is the run's unless `--ipv4` or
   `--no-ipv4` says otherwise, or the run is a seed or `--gateway` node, which has none. Its
-  stream-fallback listener fields (`fallbackListen`, `fallbackPath`) and `fallbackAfter` are
-  likewise seeded unless overridden (`--no-fallback-listen`, `--no-fallback-domain`). The
-  issuer's export block is not applied: its headers are credentials, and nothing here may put
-  them on a command line or in a file.
+  stream-fallback listener fields (`fallbackListen`, `fallbackDomain`, `fallbackPath`) and
+  `fallbackAfter` are likewise seeded unless overridden (`--no-fallback-listen`,
+  `--no-fallback-domain`). The issuer's export block is not applied: its headers are
+  credentials, and nothing here may put them on a command line or in a file.
 
 ```console
 $ fetch-credential | conflux proxy --ephemeral --manifest - 8080=127.0.0.1:3000
@@ -76,8 +76,8 @@ anchord is given no `-dir`, so the anchor writes nothing at all. What that costs
 nothing a restart would have needed since there is none: a realm member's Taints order is
 refused (`RefusedNoDir`), and so is a Subnets order that replaces the list this run started
 with; ACME outer TLS (`--fallback-domain`) is refused because ACME requires a persistent
-cache directory (pass `--no-fallback-domain` or `--fallback-cert`/`--fallback-key`, or run
-without `--ephemeral`); the realm's knowledge — its blocks and its taint records — is held
+cache directory (pass `--no-fallback-domain` and optionally `--fallback-cert`/`--fallback-key`,
+or run without `--ephemeral`); the realm's knowledge — its blocks and its taint records — is held
 in memory, and anchor says so as it starts.
 
 ## Who runs it, and as what

@@ -460,9 +460,9 @@ bring it back. A document that names a `renewalAuth` but no `renewalUrl` is stil
 it says how to authenticate a renewal but not where to send it. The closing `Next:` hint
 matches the node shape: `conflux up --serve-exit --gateway` for a gateway exit,
 `conflux up --serve-exit` for a plain exit, `conflux up --gateway --subnet SUBNET` for a
-subnet gateway, `conflux seed` for a fixed-term non-exit node with a `listenPort`, and
-`conflux up` otherwise. conflux still serves an exit or gateway mode only when told to.
-See [credentials.md](credentials.md#a-credential-that-does-not-renew).
+subnet gateway, `conflux seed` for a fixed-term non-exit, non-gateway node with a
+`listenPort`, and `conflux up` otherwise. conflux still serves an exit or gateway mode
+only when told to. See [credentials.md](credentials.md#a-credential-that-does-not-renew).
 
 Three groups of fields are copied out of the document **once** and into `conflux.json`,
 where `conflux status` shows them and you can change them: `ipv4`, the overlay address the
@@ -491,9 +491,9 @@ Takes no arguments. A machine that only observes renews the same way, the observ
 The swap is hot — `anchorctl renew`, which calls `SetRealmCred`, and `anchorctl observe -cred`,
 which calls `SetObserverCred` — so the identity does not change and not one session is dropped. It is not a restart and does not need to be
 treated as one. The request restates the taints the manifest names, which a renewal
-cannot change. The fresh chain is written into the stored manifest, and so is the
-bootstrap list the answer carries, when it carries a usable one; `anchorctl renew`
-installs only the chain, so the list is the next start's.
+cannot change. The fresh chain is written into the stored manifest, and so are the
+bootstrap and `fallbackPeers` lists the answer carries, when usable; `anchorctl renew`
+installs only the chain, so the lists are the next start's.
 
 Renewal is automatic in two places already: once at every start, before the anchor is
 built, and again on a timer at two thirds of the credential's life. So this command is

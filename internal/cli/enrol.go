@@ -253,16 +253,21 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		ui.Field("fallback peers", strings.Join(m.FallbackPeers(), ", "))
 	}
 
-	if note := fallbackListenNote(cfg); note != "" {
+	if note := fallbackListenNote(cfg, ""); note != "" {
 		ui.Field("fallback", note)
 	}
 
 	// Said rather than obeyed: conflux passes -serve-exit and -gateway itself on every
 	// start, so the issuer's word is only worth repeating to the person who decides.
+	noIPv4Hint := ""
+	if cfg.OverlayIPv4() != "" {
+		noIPv4Hint = " --no-ipv4"
+	}
+
 	switch {
 	case m.Exit() && m.Gateway() && (!cfg.ServeExit || !cfg.Gateway):
 		ui.Field("exit", "commissioned as a gateway exit; conflux serves an exit and gateway mode only when told to")
-		ui.Printf("\nNext: sudo conflux up --serve-exit --gateway\n")
+		ui.Printf("\nNext: sudo conflux up --serve-exit --gateway%s\n", noIPv4Hint)
 
 		return nil
 	case m.Exit() && !cfg.ServeExit:
@@ -272,10 +277,10 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		return nil
 	case m.Gateway() && !cfg.Gateway:
 		ui.Field("gateway", "commissioned as a gateway; conflux runs gateway mode only when told to")
-		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET\n")
+		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s\n", noIPv4Hint)
 
 		return nil
-	case m.FixedTerm() && !m.Exit() && m.ListenPort() > 0:
+	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0:
 		ui.Printf("\nNext: sudo conflux seed\n")
 
 		return nil
@@ -501,7 +506,7 @@ func seedFallback(cfg *config.Config, m *enrol.Manifest) error {
 			}
 		}
 
-		if cfg.FallbackListen == "" {
+		if cfg.Uplink == "" && cfg.FallbackListen == "" {
 			cfg.FallbackListen = listen
 			if domain != "" && cfg.FallbackDomain == "" && cfg.FallbackCert == "" && cfg.FallbackKey == "" {
 				cfg.FallbackDomain = domain
@@ -518,7 +523,7 @@ func seedFallback(cfg *config.Config, m *enrol.Manifest) error {
 			return fmt.Errorf("the manifest's fallbackAfter: %w", err)
 		}
 
-		if cfg.FallbackAfter == "" {
+		if cfg.Uplink == "" && cfg.FallbackAfter == "" {
 			cfg.FallbackAfter = after
 		}
 	}

@@ -349,19 +349,6 @@ func (c *Config) Served() *Config {
 	return &s
 }
 
-// FallbackAfterDuration parses FallbackAfter, returning 0 when unset.
-func (c *Config) FallbackAfterDuration() (time.Duration, error) {
-	if err := ValidateFallbackAfter(c.FallbackAfter); err != nil {
-		return 0, err
-	}
-
-	if c.FallbackAfter == "" {
-		return 0, nil
-	}
-
-	return time.ParseDuration(c.FallbackAfter)
-}
-
 // OverlayIPv4 is the configured IPv4, or "" when there is none.
 func (c *Config) OverlayIPv4() string {
 	if c.IPv4 == nil {
@@ -491,6 +478,11 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	fallbackAfter, err := c.validateFallback()
+	if err != nil {
+		return err
+	}
+
 	if c.Uplink != "" {
 		spec, err := ParseUplinkSpec(c.Uplink)
 		if err != nil {
@@ -528,16 +520,12 @@ func (c *Config) Validate() error {
 		}
 
 		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || c.FallbackDomain != "" ||
-			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" || c.FallbackAfter != "" {
+			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" || fallbackAfter > 0 {
 			return fmt.Errorf(
 				"stream fallback and an uplink are set together: an uplink carries layer 1 over %s "+
 					"and binds no host network socket; clear fallback settings (--no-fallback-listen, --no-fallback-peers, --no-fallback-after) before moving onto a link",
 				c.Uplink)
 		}
-	}
-
-	if err := c.validateFallback(); err != nil {
-		return err
 	}
 
 	if err := ValidatePeers(c.Peers); err != nil {
@@ -555,56 +543,52 @@ func (c *Config) Validate() error {
 	return ValidateSubnets(c.Subnets, c.Taints)
 }
 
-func (c *Config) validateFallback() error {
+func (c *Config) validateFallback() (time.Duration, error) {
 	if err := ValidateFallbackPeers(c.FallbackPeers); err != nil {
-		return err
+		return 0, err
 	}
 
 	if c.FallbackListen != "" {
 		if err := ValidateFallbackListen(c.FallbackListen); err != nil {
-			return err
+			return 0, err
 		}
 	}
 
 	hasCert := c.FallbackCert != ""
 	hasKey := c.FallbackKey != ""
 	if (hasCert || hasKey) && c.FallbackListen == "" {
-		return errors.New("--fallback-cert and --fallback-key require --fallback-listen")
+		return 0, errors.New("--fallback-cert and --fallback-key require --fallback-listen")
 	}
 
 	if hasCert != hasKey {
-		return errors.New("--fallback-cert and --fallback-key must be set together")
+		return 0, errors.New("--fallback-cert and --fallback-key must be set together")
 	}
 
 	if c.FallbackDomain != "" {
 		if c.FallbackListen == "" {
-			return errors.New("--fallback-domain requires --fallback-listen")
+			return 0, errors.New("--fallback-domain requires --fallback-listen")
 		}
 
 		if hasCert || hasKey {
-			return errors.New("--fallback-domain and --fallback-cert/--fallback-key are alternatives; keep one with --no-fallback-domain or --no-fallback-cert")
+			return 0, errors.New("--fallback-domain and --fallback-cert/--fallback-key are alternatives; keep one with --no-fallback-domain or --no-fallback-cert")
 		}
 
 		if err := ValidateFallbackDomain(c.FallbackDomain); err != nil {
-			return err
+			return 0, err
 		}
 	}
 
 	if c.FallbackPath != "" {
 		if c.FallbackListen == "" {
-			return errors.New("--fallback-path requires --fallback-listen")
+			return 0, errors.New("--fallback-path requires --fallback-listen")
 		}
 
 		if err := ValidateFallbackPath(c.FallbackPath); err != nil {
-			return err
+			return 0, err
 		}
 	}
 
-	if _, err := c.FallbackAfterDuration(); err != nil {
-		return err
-	}
-
-	return nil
+	return parseFallbackAfter(c.FallbackAfter)
 }
 
 // Load reads the operator's intent. A missing file is fs.ErrNotExist and means

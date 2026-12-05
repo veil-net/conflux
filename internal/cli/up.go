@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -32,7 +33,7 @@ func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
 func runUp(ctx context.Context, args []string) int {
 	fs := verbFlags("up", "conflux up — join the overlay with a network interface\n\n"+
 		"  conflux up [--taint T] [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-subnet]\n"+
-		"             [--serve-exit [--gateway] | --use-exit] [--uplink DEV | --no-uplink]\n"+
+		"             [--serve-exit | --use-exit] [--gateway] [--uplink DEV | --no-uplink]\n"+
 		"             [--peers HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
 		"             [--fallback-listen ADDR | --no-fallback-listen] [--observe | --no-observe]\n"+
 		"             [--export HOST:PORT] [--ephemeral [--manifest FILE|-]]\n\n"+
@@ -140,6 +141,23 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	// Non-interactive IPv4 choices and ephemeral ACME checks run before chooseTaints so a
+	// refusal never prints a newly minted taint, and --no-ipv4 clears a persisted address
+	// before chooseTaints calls cfg.Validate.
+	if run != nil {
+		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
+			return fail(err)
+		}
+
+		if err := checkEphemeral(cfg); err != nil {
+			return fail(err)
+		}
+	} else if *ipv4 != "" || *noIPv4 || cfg.Gateway {
+		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
+			return fail(err)
+		}
+	}
+
 	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
@@ -151,15 +169,13 @@ func runUp(ctx context.Context, args []string) int {
 	}
 
 	if run != nil {
-		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
-			return fail(err)
-		}
-
 		return runEphemeral(ctx, cfg, run)
 	}
 
-	if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
-		return fail(err)
+	if *ipv4 == "" && !*noIPv4 && !cfg.Gateway {
+		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
+			return fail(err)
+		}
 	}
 
 	return bring(ctx, d, cfg, "up", len(subnets) > 0 || *noSubnet)
@@ -837,8 +853,9 @@ func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) e
 	}
 
 	switch {
-	case typed["no-fallback-listen"] && typed["fallback-listen"]:
-		return errors.New("--fallback-listen and --no-fallback-listen contradict each other")
+	case typed["no-fallback-listen"] && (typed["fallback-listen"] || typed["fallback-domain"] ||
+		typed["fallback-cert"] || typed["fallback-key"] || typed["fallback-path"]):
+		return errors.New("--no-fallback-listen contradicts --fallback-listen, --fallback-domain, --fallback-cert/--fallback-key and --fallback-path")
 	case typed["no-fallback-listen"]:
 		cfg.FallbackListen, cfg.FallbackDomain, cfg.FallbackCert, cfg.FallbackKey, cfg.FallbackPath = "", "", "", "", ""
 	case typed["fallback-listen"]:
@@ -881,7 +898,12 @@ func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) e
 				return errors.New("--fallback-cert cannot be empty; pass --no-fallback-cert to forget the certificate and key")
 			}
 
-			cfg.FallbackCert = *m.fallbackCert
+			abs, err := filepath.Abs(*m.fallbackCert)
+			if err != nil {
+				return fmt.Errorf("--fallback-cert: %w", err)
+			}
+
+			cfg.FallbackCert = abs
 		}
 
 		if typed["fallback-key"] {
@@ -889,7 +911,12 @@ func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) e
 				return errors.New("--fallback-key cannot be empty; pass --no-fallback-cert to forget the certificate and key")
 			}
 
-			cfg.FallbackKey = *m.fallbackKey
+			abs, err := filepath.Abs(*m.fallbackKey)
+			if err != nil {
+				return fmt.Errorf("--fallback-key: %w", err)
+			}
+
+			cfg.FallbackKey = abs
 		}
 	}
 

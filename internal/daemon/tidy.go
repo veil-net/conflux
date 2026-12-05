@@ -17,10 +17,11 @@ import (
 
 // anchorFiles are what anchor keeps in its -dir: the bootstrap cache, the realm links it
 // adopted, the realm's knowledge (the blocks in force and the taint records, a Taints
-// order's grant among them), and a list a member's Subnets order wrote. Nothing else there
-// is anchor's to read. anchor's own temporaries (.<name>-<random>.tmp) are a write anchord
-// did not finish, and no anchord runs while the directory is tidied.
-var anchorFiles = named("bootstrap.json", "realmlinks", "knowledge", "subnets.json")
+// order's grant among them), a list a member's Subnets order wrote, and the fallback ACME
+// cache (fallback/acme-*.pem). Nothing else there is anchor's to read. anchor's own
+// temporaries (.<name>-<random>.tmp) are a write anchord did not finish, and no anchord
+// runs while the directory is tidied.
+var anchorFiles = named("bootstrap.json", "realmlinks", "knowledge", "subnets.json", "fallback")
 
 // rootNames are the root's own entries: the files rootFiles lists, and the rest of what
 // conflux keeps there -- anchord's configuration, which is given to anchord's account where it

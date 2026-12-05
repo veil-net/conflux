@@ -1,0 +1,15 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-port
+4700
+-tun=false
+-serve-exit=false
+-gateway=false
+-use-exit=false
+-fallback-listen=:443
+-fallback-domain=gn1.veilnet.org
+-fallback-path=/anchor
+-fallback-after=0s

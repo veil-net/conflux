@@ -142,6 +142,40 @@ var scenarios = map[string]StartMode{
 		Uplink: "/dev/ttyUSB0:115200",
 		Dir:    "/var/lib/.conflux/anchor",
 	},
+	"up-gateway": {
+		TUN:            true,
+		ServeExit:      true,
+		Gateway:        true,
+		FallbackListen: ":443",
+		FallbackPath:   "/anchor",
+		Dir:            "/var/lib/.conflux/anchor",
+	},
+	"seed-fallback": {
+		Port:           4700,
+		FallbackListen: ":443",
+		FallbackPath:   "/anchor",
+		Dir:            "/var/lib/.conflux/anchor",
+	},
+	"seed-fallback-acme": {
+		Port:           4700,
+		FallbackListen: ":443",
+		FallbackDomain: "gn1.veilnet.org",
+		FallbackPath:   "/anchor",
+		Dir:            "/var/lib/.conflux/anchor",
+	},
+	"seed-fallback-cert": {
+		Port:           4700,
+		FallbackListen: ":443",
+		FallbackCert:   "/etc/ssl/cert.pem",
+		FallbackKey:    "/etc/ssl/key.pem",
+		Dir:            "/var/lib/.conflux/anchor",
+	},
+	"up-fallback-peers": {
+		TUN:           true,
+		FallbackPeers: []string{"anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443"},
+		FallbackAfter: "15s",
+		Dir:           "/var/lib/.conflux/anchor",
+	},
 }
 
 // TestASeedStartsWithNothingServed: a seed's start is userspace with nothing of the
@@ -152,26 +186,31 @@ func TestASeedStartsWithNothingServed(t *testing.T) {
 	no := false
 
 	c := &config.Config{
-		Mode:         config.ModeSeed,
-		Taints:       []string{"office"},
-		IPv4:         &ip,
-		Subnets:      []string{"10.0.0.0/24"},
-		ServeExit:    true,
-		TUNName:      "veil0",
-		Peers:        []string{"genesis.veilnet.com.au:4700"},
-		Port:         4700,
-		LowLatency:   true,
-		LANDiscovery: &no,
+		Mode:           config.ModeSeed,
+		Taints:         []string{"office"},
+		IPv4:           &ip,
+		Subnets:        []string{"10.0.0.0/24"},
+		ServeExit:      true,
+		Gateway:        true,
+		TUNName:        "veil0",
+		Peers:          []string{"genesis.veilnet.com.au:4700"},
+		Port:           4700,
+		LowLatency:     true,
+		LANDiscovery:   &no,
+		FallbackListen: ":443",
+		FallbackPath:   "/anchor",
 	}
 
 	got := ModeFromConfig(c, "/var/lib/.conflux/anchor")
 
 	want := StartMode{
-		Dir:          "/var/lib/.conflux/anchor",
-		Peers:        []string{"genesis.veilnet.com.au:4700"},
-		Port:         4700,
-		LowLatency:   true,
-		LANDiscovery: &no,
+		Dir:            "/var/lib/.conflux/anchor",
+		Peers:          []string{"genesis.veilnet.com.au:4700"},
+		Port:           4700,
+		LowLatency:     true,
+		LANDiscovery:   &no,
+		FallbackListen: ":443",
+		FallbackPath:   "/anchor",
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -276,7 +315,10 @@ func TestModeIsAlwaysExplicit(t *testing.T) {
 		// The value is the operator's; being written at all is conflux's. An omitted
 		// flag is a field anchorctl takes from the manifest, so each of these must
 		// appear with an explicit =true or =false whichever way it was set.
-		for _, must := range []string{"-tun=", "-serve-exit=", "-use-exit="} {
+		for _, must := range []string{
+			"-tun=", "-serve-exit=", "-gateway=", "-use-exit=",
+			"-fallback-listen=", "-fallback-domain=", "-fallback-path=", "-fallback-after=",
+		} {
 			if !strings.Contains(args, must) {
 				t.Errorf("%s: argv omits %s, which lets the manifest decide it", name, must)
 			}
@@ -340,6 +382,10 @@ func TestAnUplinkLeavesTheManifestNothingAnchorRefuses(t *testing.T) {
 
 		if mode.LANDiscovery == nil && !strings.Contains(argv, "-lan-discovery=no") {
 			t.Errorf("%s: an uplink argv leaves lan-discovery to the manifest: %s", name, argv)
+		}
+
+		if len(mode.FallbackPeers) == 0 && !slices.Contains(mode.Args(), "-fallback-peers=") {
+			t.Errorf("%s: an uplink argv leaves fallback-peers to the manifest: %s", name, argv)
 		}
 	}
 }

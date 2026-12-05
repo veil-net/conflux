@@ -1,0 +1,13 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-tun=true
+-serve-exit=true
+-gateway=true
+-use-exit=false
+-fallback-listen=:443
+-fallback-domain=
+-fallback-path=/anchor
+-fallback-after=0s

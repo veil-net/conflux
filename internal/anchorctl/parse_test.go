@@ -26,6 +26,7 @@ const startedOutput = `anchor ` + wantID + `
 const statusOutput = `10:40:44  reachability=nat-cone  mtu=65521  peers=3  up=2h14m0s
   anchor          ` + wantID + `
   underlay        203.0.113.9:41641
+  fallback        [::]:443
   overlay         fd80:c4b9:99ae:c540:9d81:a45c:141a:1ce5/48
   ipv4            10.128.0.7  sent from and answered at, translated
   hardware        5a:f0:a9:da:4e:32
@@ -106,6 +107,10 @@ func TestParseStatusReadsTheAnchor(t *testing.T) {
 
 	if st.Interface != "" {
 		t.Errorf("ParseStatus(statusOutput).Interface = %q, want none in userspace", st.Interface)
+	}
+
+	if st.FallbackListen != "[::]:443" {
+		t.Errorf("ParseStatus(statusOutput).FallbackListen = %q, want [::]:443", st.FallbackListen)
 	}
 
 	if got := ParseStatus(tunObservingOutput).Interface; got != "anchorqsgwfbu4s" {

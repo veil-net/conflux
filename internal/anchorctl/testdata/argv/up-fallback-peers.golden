@@ -1,0 +1,14 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-tun=true
+-serve-exit=false
+-gateway=false
+-use-exit=false
+-fallback-peers=anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=15s

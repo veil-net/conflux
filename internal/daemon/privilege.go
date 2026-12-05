@@ -203,24 +203,35 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 		}
 	}
 
+	// Check every distinct low port (< 1024) this anchor binds: its UDP listen
+	// port and, when stream fallback listens on TCP, its fallback listen port.
+	var lowPorts []int
 	if port > 0 && port < 1024 {
+		lowPorts = append(lowPorts, port)
+	}
+
+	if fbPort := FallbackListenPort(cfg); fbPort > 0 && fbPort < 1024 && !slices.Contains(lowPorts, fbPort) {
+		lowPorts = append(lowPorts, fbPort)
+	}
+
+	for _, lp := range lowPorts {
 		switch goos {
 		case "linux":
-			if port < h.unprivilegedPort {
+			if lp < h.unprivilegedPort {
 				if !h.ambient {
 					return asSupervisor(fmt.Sprintf("port %d is root's, and this kernel cannot give a capability to a "+
-						"process that is not root", port))
+						"process that is not root", lp))
 				}
 
-				grant(capNetBindService, "for port "+strconv.Itoa(port))
+				grant(capNetBindService, "for port "+strconv.Itoa(lp))
 			}
 		case "freebsd":
-			if port <= h.reservedHigh {
+			if lp <= h.reservedHigh {
 				return asSupervisor(fmt.Sprintf("port %d is reserved for root (net.inet.ip.portrange.reservedhigh is %d)",
-					port, h.reservedHigh))
+					lp, h.reservedHigh))
 			}
 		case "openbsd":
-			return asSupervisor(fmt.Sprintf("port %d is reserved for root on OpenBSD", port))
+			return asSupervisor(fmt.Sprintf("port %d is reserved for root on OpenBSD", lp))
 		}
 	}
 
@@ -361,6 +372,16 @@ func ListenPort(cfg *config.Config, manifestPort int) int {
 	}
 
 	return manifestPort
+}
+
+// FallbackListenPort is the TCP port the stream-fallback listener binds, or 0
+// when no anchor runs, an uplink is configured, or no fallback listener is set.
+func FallbackListenPort(cfg *config.Config) int {
+	if !cfg.Anchor() || cfg.Uplink != "" {
+		return 0
+	}
+
+	return config.FallbackListenPort(cfg.FallbackListen)
 }
 
 // String is the privilege as `conflux status` prints it.

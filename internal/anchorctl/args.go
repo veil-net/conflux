@@ -63,12 +63,29 @@ type StartMode struct {
 	// no, for Port's reason: a manifest's yes would reach anchor, which refuses it there.
 	LANDiscovery *bool
 
-	// ServeExit and UseExit route the public internet out of and into the overlay.
-	// Always passed, in both directions: the manifest does carry these two, and an
-	// anchor that became an exit because a document said so is a surprise conflux
-	// will not allow.
+	// ServeExit, UseExit and Gateway route the public internet out of and into the
+	// overlay and lock down forward-only gateway mode. Always passed, in both
+	// directions: the manifest carries these, and an anchor that silently became an
+	// exit or gateway because a document said so is a surprise conflux will not allow.
 	ServeExit bool
 	UseExit   bool
+	Gateway   bool
+
+	// FallbackPeers is the stream-fallback peer override list, or empty to let the
+	// manifest supply it (same rule as Peers). Beside an uplink it is passed empty so
+	// a manifest's fallbackPeers cannot reach anchor, which refuses fallback on a link.
+	FallbackPeers []string
+
+	// Stream-fallback listener settings. Always passed explicitly (empty / 0s when
+	// unset) so conflux.json -- never the manifest -- controls whether a TCP fallback
+	// listener is opened at runtime. Cert and key are passed with -inline=true so
+	// anchorctl (running as the supervisor) reads root-owned PEM files inline.
+	FallbackListen string
+	FallbackDomain string
+	FallbackCert   string
+	FallbackKey    string
+	FallbackPath   string
+	FallbackAfter  string
 }
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
@@ -85,11 +102,19 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 		Uplink:  c.Uplink,
 		Peers:   c.Peers,
 
-		Port:         c.Port,
-		LowLatency:   c.LowLatency,
-		LANDiscovery: c.LANDiscovery,
-		ServeExit:    c.ServeExit,
-		UseExit:      c.UseExit,
+		Port:           c.Port,
+		LowLatency:     c.LowLatency,
+		LANDiscovery:   c.LANDiscovery,
+		ServeExit:      c.ServeExit,
+		UseExit:        c.UseExit,
+		Gateway:        c.Gateway,
+		FallbackPeers:  c.FallbackPeers,
+		FallbackListen: c.FallbackListen,
+		FallbackDomain: c.FallbackDomain,
+		FallbackCert:   c.FallbackCert,
+		FallbackKey:    c.FallbackKey,
+		FallbackPath:   c.FallbackPath,
+		FallbackAfter:  c.FallbackAfter,
 	}
 
 	if m.TUN {
@@ -173,10 +198,48 @@ func (m StartMode) Args() []string {
 		args = append(args, "-tun-name", m.TUNName)
 	}
 
-	// Always both, in whichever direction, rather than leaving either to the
-	// manifest: an anchor that silently became an internet exit because a document
-	// said so would be a surprise of the worst kind. Off unless conflux was asked.
-	args = append(args, "-serve-exit="+boolText(m.ServeExit), "-use-exit="+boolText(m.UseExit))
+	// Always all three, in whichever direction, rather than leaving any to the
+	// manifest: an anchor that silently became an internet exit or gateway because a
+	// document said so would be a surprise of the worst kind. Off unless conflux was asked.
+	args = append(args,
+		"-serve-exit="+boolText(m.ServeExit),
+		"-gateway="+boolText(m.Gateway),
+		"-use-exit="+boolText(m.UseExit),
+	)
+
+	// FallbackPeers follows -peers: omitted when unset so the manifest's own
+	// fallbackPeers stays in play across renewals, except beside an uplink where an
+	// explicit empty value suppresses any manifest fallbackPeers.
+	switch {
+	case len(m.FallbackPeers) > 0:
+		args = append(args, "-fallback-peers="+strings.Join(m.FallbackPeers, ","))
+	case m.Uplink != "":
+		args = append(args, "-fallback-peers=")
+	}
+
+	// Fallback listener settings are seeded once at `conflux enrol` and always passed
+	// explicitly so conflux.json -- never the manifest -- controls whether a TCP
+	// fallback listener is opened (and so `--no-fallback-listen` or `--uplink` cleanly
+	// suppresses any listener fields carried in the manifest).
+	fallbackAfter := m.FallbackAfter
+	if fallbackAfter == "" {
+		fallbackAfter = "0s"
+	}
+
+	args = append(args,
+		"-fallback-listen="+m.FallbackListen,
+		"-fallback-domain="+m.FallbackDomain,
+		"-fallback-path="+m.FallbackPath,
+		"-fallback-after="+fallbackAfter,
+	)
+
+	if m.FallbackCert != "" || m.FallbackKey != "" {
+		args = append(args,
+			"-fallback-cert", m.FallbackCert,
+			"-fallback-key", m.FallbackKey,
+			"-inline=true",
+		)
+	}
 
 	if m.IPv4 != "" {
 		args = append(args, "-ipv4", m.IPv4)

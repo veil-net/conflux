@@ -16,7 +16,8 @@ import (
 func runSeed(ctx context.Context, args []string) int {
 	fs := verbFlags("seed", "conflux seed — be a bootstrap entry and relay for the realm, serving nothing\n\n"+
 		"  conflux seed [--port PORT | --no-port] [--uplink DEV | --no-uplink] [--taint T]\n"+
-		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--lan-discovery yes|no|auto]\n"+
+		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
+		"               [--fallback-listen ADDR | --no-fallback-listen] [--lan-discovery yes|no|auto]\n"+
 		"               [--low-latency | --no-low-latency] [--api URL]\n"+
 		"               [--observe | --no-observe] [--export HOST:PORT]\n"+
 		"               [--ephemeral [--manifest FILE|-]]\n\n"+
@@ -79,7 +80,12 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {
+	typed := typedFlags(fs)
+	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseFallback(cfg, typed, m); err != nil {
 		return fail(err)
 	}
 
@@ -147,6 +153,8 @@ var servedBy = map[string]string{
 	"no-subnet":     upAndProxy,
 	"serve-exit":    upAndProxy,
 	"no-serve-exit": upAndProxy,
+	"gateway":       upAndProxy,
+	"no-gateway":    upAndProxy,
 	"use-exit":      upAndProxy,
 	"no-use-exit":   upAndProxy,
 }

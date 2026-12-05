@@ -84,7 +84,12 @@ func runProxy(ctx context.Context, args []string) int {
 	}
 
 	// Before the warning below; see the same move in up.go.
-	if err := chooseTuning(cfg, typedFlags(f.fs), *f.medium.port, *f.medium.lanDisco); err != nil {
+	typed := typedFlags(f.fs)
+	if err := chooseTuning(cfg, typed, *f.medium.port, *f.medium.lanDisco); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseFallback(cfg, typed, f.medium); err != nil {
 		return fail(err)
 	}
 
@@ -185,8 +190,9 @@ type proxyFlags struct {
 func newProxyFlags() *proxyFlags {
 	fs := verbFlags("proxy", "conflux proxy — publish a local service on the overlay, without an interface\n\n"+
 		"  conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS | --no-ipv4]\n"+
-		"                [--subnet CIDR... | --no-subnet] [--serve-exit | --use-exit]\n"+
+		"                [--subnet CIDR... | --no-subnet] [--serve-exit [--gateway] | --use-exit]\n"+
 		"                [--uplink DEV | --no-uplink] [--peers HOST:PORT | --no-peers]\n"+
+		"                [--fallback-peers SPEC | --no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]\n"+
 		"                [--observe | --no-observe] [--export HOST:PORT]\n"+
 		"                [--ephemeral [--manifest FILE|-]]\n\n"+
 		"Runs the anchor entirely in userspace, so it needs no TUN device and no\n"+

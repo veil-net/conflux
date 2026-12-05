@@ -258,16 +258,43 @@ func up(cfg *config.Config, st anchorctl.Status) bool {
 	return st.Observer.Running
 }
 
-// exitNote describes this machine's exit settings, or "" when it has neither.
+// exitNote describes this machine's exit and gateway settings, or "" when it has none.
 func exitNote(cfg *config.Config) string {
 	switch {
+	case cfg.ServeExit && cfg.Gateway:
+		return "serving a way out to the public internet for the realm (gateway mode — forward-only)"
 	case cfg.ServeExit:
 		return "serving a way out to the public internet for the realm"
+	case cfg.Gateway:
+		return "gateway mode — forward-only"
 	case cfg.UseExit:
 		return "sending this machine's internet traffic over the overlay"
 	default:
 		return ""
 	}
+}
+
+// fallbackListenNote describes the configured stream-fallback listener, or "" when off.
+func fallbackListenNote(cfg *config.Config) string {
+	if cfg.FallbackListen == "" {
+		return ""
+	}
+
+	var details []string
+	switch {
+	case cfg.FallbackDomain != "":
+		details = append(details, "ACME "+cfg.FallbackDomain)
+	case cfg.FallbackCert != "":
+		details = append(details, "cert "+cfg.FallbackCert)
+	default:
+		details = append(details, "self-signed")
+	}
+
+	if cfg.FallbackPath != "" {
+		details = append(details, "path "+cfg.FallbackPath)
+	}
+
+	return cfg.FallbackListen + " (" + strings.Join(details, ", ") + ")"
 }
 
 // report is what a person sees when it worked.
@@ -360,6 +387,20 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 
 	if len(cfg.Peers) > 0 {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
+	}
+
+	if note := fallbackListenNote(cfg); note != "" {
+		ui.Field("fallback", note)
+	} else if st.FallbackListen != "" {
+		ui.Field("fallback", st.FallbackListen)
+	}
+
+	if len(cfg.FallbackPeers) > 0 {
+		ui.Field("fallback peers", strings.Join(cfg.FallbackPeers, ", ")+" — overriding the enrolled list")
+	}
+
+	if cfg.FallbackAfter != "" {
+		ui.Field("fallback after", cfg.FallbackAfter)
 	}
 
 	if !st.WorksUntil.IsZero() {

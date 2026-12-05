@@ -40,6 +40,8 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 		{[]string{"seed", "--port", "4700", "--subnet", "10.0.0.0/24"}, "--subnet is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--no-subnet"}, "--no-subnet is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--serve-exit"}, "--serve-exit is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--gateway"}, "--gateway is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--no-gateway"}, "--no-gateway is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--use-exit=true"}, "--use-exit is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"}, "--ipv4 is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--no-ipv4"}, "--no-ipv4 is conflux up's and conflux proxy's"},
@@ -545,5 +547,35 @@ func TestASeedReplacingAnInterfaceAsksNothing(t *testing.T) {
 
 	if cfg, err := config.Load(d); err != nil || cfg.Mode != config.ModeSeed {
 		t.Errorf("seed off a terminal did not replace an interface: %+v, %v", cfg, err)
+	}
+}
+
+func TestASeedTakesFallbackSettings(t *testing.T) {
+	d := seedRoot(t)
+	fbPeer := "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://genesis.example.com/anchor"
+
+	_, errOut, _ := capture(t, "seed", "--port", "4700", "--taint", "office",
+		"--fallback-listen", ":443", "--fallback-domain", "seed.example.com",
+		"--fallback-path", "/veil", "--fallback-after", "5s",
+		"--fallback-peers", fbPeer)
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, errOut)
+	}
+
+	if cfg.FallbackListen != ":443" || cfg.FallbackDomain != "seed.example.com" ||
+		cfg.FallbackPath != "/veil" || cfg.FallbackAfter != "5s" ||
+		len(cfg.FallbackPeers) != 1 || cfg.FallbackPeers[0] != fbPeer {
+		t.Errorf("seed did not save fallback settings: %+v", cfg)
+	}
+
+	out, _ := captureUI(t)
+	report(d, cfg, anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
+	reportConfig(d, cfg, &config.State{AnchorID: "anchorabc"})
+
+	if s := out.String(); strings.Count(s, ":443 (ACME seed.example.com, path /veil)") != 2 ||
+		strings.Count(s, fbPeer) != 2 {
+		t.Errorf("seed report/status missing fallback details:\n%s", s)
 	}
 }

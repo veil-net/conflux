@@ -243,6 +243,18 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
 	}
 
+	if note := fallbackListenNote(cfg); note != "" {
+		ui.Field("fallback", note)
+	}
+
+	if len(cfg.FallbackPeers) > 0 {
+		ui.Field("fallback peers", strings.Join(cfg.FallbackPeers, ", ")+" — overriding the enrolled list")
+	}
+
+	if cfg.FallbackAfter != "" {
+		ui.Field("fallback after", cfg.FallbackAfter)
+	}
+
 	if ip := served.OverlayIPv4(); ip != "" {
 		ui.Field("ipv4", ip)
 	}

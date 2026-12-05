@@ -133,3 +133,40 @@ func TestAnEphemeralProxyNeedsNoRoot(t *testing.T) {
 		t.Error("an unprivileged ephemeral up was let through")
 	}
 }
+
+func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
+	run := handedRun(t, fallbackNodeDoc)
+
+	cfg, err := run.fresh("")
+	if err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+
+	if cfg.FallbackListen != ":443" || cfg.FallbackDomain != "au-1.veilnet.com.au" ||
+		cfg.FallbackPath != "/veil" || cfg.FallbackAfter != "5s" {
+		t.Fatalf("fresh did not seed fallback fields: %+v", cfg)
+	}
+
+	// Gateway mode in ephemeral run refuses explicit --ipv4 and does not inherit manifest IPv4.
+	gwCfg := &config.Config{Mode: config.ModeTUN, ServeExit: true, Gateway: true}
+	if err := run.ipv4(gwCfg, "10.128.0.7/24", false); err == nil || !strings.Contains(err.Error(), "--gateway") {
+		t.Fatalf("ephemeral ipv4 accepted --ipv4 in gateway mode: %v", err)
+	}
+
+	gRun := handedRun(t, guardianDoc)
+	if err := gRun.ipv4(gwCfg, "", false); err != nil {
+		t.Fatalf("ephemeral ipv4 in gateway mode: %v", err)
+	}
+
+	if gwCfg.OverlayIPv4() != "" {
+		t.Errorf("gateway ephemeral run inherited manifest IPv4 %q", gwCfg.OverlayIPv4())
+	}
+
+	// ACME (--fallback-domain) is refused in ephemeral mode.
+	cfg.Mode = config.ModeSeed
+	cfg.Port = 4700
+	_, errOut := captureUI(t)
+	if code := runEphemeral(t.Context(), cfg, run); code == ExitOK || !strings.Contains(errOut.String(), "--no-fallback-domain") {
+		t.Errorf("runEphemeral with ACME exited %d, stderr:\n%s", code, errOut.String())
+	}
+}

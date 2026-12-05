@@ -32,9 +32,10 @@ func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
 func runUp(ctx context.Context, args []string) int {
 	fs := verbFlags("up", "conflux up — join the overlay with a network interface\n\n"+
 		"  conflux up [--taint T] [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-subnet]\n"+
-		"             [--uplink DEV | --no-uplink] [--peers HOST:PORT | --no-peers]\n"+
-		"             [--observe | --no-observe] [--export HOST:PORT]\n"+
-		"             [--ephemeral [--manifest FILE|-]]\n\n"+
+		"             [--serve-exit [--gateway] | --use-exit] [--uplink DEV | --no-uplink]\n"+
+		"             [--peers HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
+		"             [--fallback-listen ADDR | --no-fallback-listen] [--observe | --no-observe]\n"+
+		"             [--export HOST:PORT] [--ephemeral [--manifest FILE|-]]\n\n"+
 		"Enrols this machine if it has never been, starts an anchor in TUN mode, writes\n"+
 		"the configuration, and registers the boot service so a reboot needs nothing.\n\n"+
 		"With --uplink the realm is reached over a link rather than the host's network:\n"+
@@ -87,7 +88,12 @@ func runUp(ctx context.Context, args []string) int {
 	// refused before this machine is told its proxies are being replaced. The
 	// announcement is not a lie -- nothing is saved until bring -- but reading
 	// "replaces that" and then an error is a worse way to learn you typo'd a port.
-	if err := chooseTuning(cfg, typedFlags(fs), *m.port, *m.lanDisco); err != nil {
+	typed := typedFlags(fs)
+	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseFallback(cfg, typed, m); err != nil {
 		return fail(err)
 	}
 
@@ -296,11 +302,13 @@ const (
 		"omit it there and one is minted. Repeat for more than one. Fixed by the credential once enrolled"
 )
 
-// registerExits adds the two exit settings and their negations, read through
+// registerExits adds the exit and gateway settings and their negations, read through
 // typedFlags rather than by value.
 func registerExits(fs *flag.FlagSet) {
 	fs.Bool("serve-exit", false, "offer this machine as a way out to the public internet")
 	fs.Bool("no-serve-exit", false, "stop offering a way out")
+	fs.Bool("gateway", false, "forward-only gateway mode: carry --serve-exit or --subnet for peers and refuse traffic addressed to this machine")
+	fs.Bool("no-gateway", false, "leave gateway mode")
 	fs.Bool("use-exit", false, "send this machine's own internet traffic over the overlay")
 	fs.Bool("no-use-exit", false, "send this machine's internet traffic the ordinary way")
 }
@@ -326,6 +334,10 @@ func chooseTuning(cfg *config.Config, typed map[string]bool, port uint, lanDisco
 	cfg.LANDiscovery = lan
 
 	if cfg.ServeExit, err = chooseToggle("serve-exit", typed, cfg.ServeExit); err != nil {
+		return err
+	}
+
+	if cfg.Gateway, err = chooseToggle("gateway", typed, cfg.Gateway); err != nil {
 		return err
 	}
 
@@ -371,6 +383,19 @@ func chooseIPv4(cfg *config.Config, flagValue string, none bool) error {
 	switch {
 	case none && flagValue != "":
 		return errors.New("--ipv4 and --no-ipv4 contradict each other")
+
+	case cfg.Gateway:
+		if flagValue != "" {
+			return errors.New("--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address")
+		}
+
+		if none {
+			cfg.IPv4 = &answer
+		}
+
+		// Gateway mode carries no overlay IPv4 of its own, so never prompt for one;
+		// a persisted address is left for cfg.Validate to refuse with --no-ipv4.
+		return nil
 
 	case none:
 
@@ -747,25 +772,32 @@ func unique(values []string) []string {
 }
 
 // mediumFlags are the flags of what an anchor runs over, which up, proxy and seed share: the
-// link, the bootstrap list, the API, the port and the tuning.
+// link, the bootstrap list, stream fallback, the API, the port and the tuning.
 type mediumFlags struct {
-	uplink, apiBase, lanDisco *string
-	noUplink, noPeers         *bool
-	port                      *uint
-	peers                     repeated
+	uplink, apiBase, lanDisco                    *string
+	fallbackListen, fallbackDomain, fallbackCert *string
+	fallbackKey, fallbackPath, fallbackAfter     *string
+	noUplink, noPeers                            *bool
+	port                                         *uint
+	peers, fallbackPeers                         repeated
 }
 
 // registerMedium registers the medium's flags on fs, with the verb's own help for its port's
 // two, and returns what they are read through.
 func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlags {
 	m := &mediumFlags{
-		uplink:   fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200"),
-		noUplink: fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link"),
-		noPeers:  fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies"),
-		apiBase:  fs.String("api", "", "enrolment API base URL"),
-		port:     fs.Uint("port", 0, portUsage),
-		lanDisco: fs.String("lan-discovery", "auto",
-			"find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide"),
+		uplink:         fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200"),
+		noUplink:       fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link"),
+		noPeers:        fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies"),
+		apiBase:        fs.String("api", "", "enrolment API base URL"),
+		port:           fs.Uint("port", 0, portUsage),
+		lanDisco:       fs.String("lan-discovery", "auto", "find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide"),
+		fallbackListen: fs.String("fallback-listen", "", "TCP address for the stream-fallback listener, e.g. :443"),
+		fallbackDomain: fs.String("fallback-domain", "", "DNS name for automatic ACME outer TLS on the stream-fallback listener"),
+		fallbackCert:   fs.String("fallback-cert", "", "PEM certificate chain file for the stream-fallback listener's outer TLS"),
+		fallbackKey:    fs.String("fallback-key", "", "PEM private key file for the stream-fallback listener's outer TLS"),
+		fallbackPath:   fs.String("fallback-path", "", "HTTP path for the HTTPS stream-fallback carrier (default /anchor)"),
+		fallbackAfter:  fs.String("fallback-after", "", "duration without UDP connectivity before dialling stream-fallback peers, e.g. 10s"),
 	}
 
 	// Registered for the flag package and read through typedFlags, not through these
@@ -773,9 +805,127 @@ func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlag
 	fs.Bool("no-port", false, noPortUsage)
 	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
 	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
+	fs.Bool("no-fallback-peers", false, "forget the stream-fallback peer override and go back to the list enrolment supplies")
+	fs.Bool("no-fallback-listen", false, "disable the stream-fallback listener and clear its domain, certificate and path")
+	fs.Bool("no-fallback-domain", false, "forget the ACME domain for the stream-fallback listener")
+	fs.Bool("no-fallback-cert", false, "forget the PEM certificate and key for the stream-fallback listener")
+	fs.Bool("no-fallback-path", false, "forget the custom stream-fallback HTTP path and go back to /anchor")
+	fs.Bool("no-fallback-after", false, "forget the stream-fallback delay and go back to anchor's default")
 
 	fs.Var(&m.peers, "peers", "bootstrap entry as HOST:PORT, or ANCHORID@HOST:PORT to name the anchor expected there; "+
 		"repeat for more. Enrolment supplies these, so this is an override")
+	fs.Var(&m.fallbackPeers, "fallback-peers", "stream-fallback endpoint as ANCHORID@tls://HOST:PORT or ANCHORID@https://HOST[:PORT][/PATH]; "+
+		"repeat for more. Enrolment supplies these, so this is an override")
 
 	return m
+}
+
+// chooseFallback applies the stream-fallback settings, keeping persisted ones when omitted.
+func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) error {
+	switch {
+	case typed["no-fallback-peers"] && len(m.fallbackPeers) > 0:
+		return errors.New("--fallback-peers and --no-fallback-peers contradict each other")
+	case typed["no-fallback-peers"]:
+		cfg.FallbackPeers = nil
+	case len(m.fallbackPeers) > 0:
+		values := unique(m.fallbackPeers)
+		if err := config.ValidateFallbackPeers(values); err != nil {
+			return err
+		}
+
+		cfg.FallbackPeers = values
+	}
+
+	switch {
+	case typed["no-fallback-listen"] && typed["fallback-listen"]:
+		return errors.New("--fallback-listen and --no-fallback-listen contradict each other")
+	case typed["no-fallback-listen"]:
+		cfg.FallbackListen, cfg.FallbackDomain, cfg.FallbackCert, cfg.FallbackKey, cfg.FallbackPath = "", "", "", "", ""
+	case typed["fallback-listen"]:
+		if *m.fallbackListen == "" {
+			return errors.New("--fallback-listen cannot be empty; pass --no-fallback-listen to disable the stream-fallback listener")
+		}
+
+		if err := config.ValidateFallbackListen(*m.fallbackListen); err != nil {
+			return err
+		}
+
+		cfg.FallbackListen = *m.fallbackListen
+	}
+
+	switch {
+	case typed["no-fallback-domain"] && typed["fallback-domain"]:
+		return errors.New("--fallback-domain and --no-fallback-domain contradict each other")
+	case typed["no-fallback-domain"]:
+		cfg.FallbackDomain = ""
+	case typed["fallback-domain"]:
+		if *m.fallbackDomain == "" {
+			return errors.New("--fallback-domain cannot be empty; pass --no-fallback-domain to forget it")
+		}
+
+		if err := config.ValidateFallbackDomain(*m.fallbackDomain); err != nil {
+			return err
+		}
+
+		cfg.FallbackDomain = *m.fallbackDomain
+	}
+
+	switch {
+	case typed["no-fallback-cert"] && (typed["fallback-cert"] || typed["fallback-key"]):
+		return errors.New("--fallback-cert/--fallback-key and --no-fallback-cert contradict each other")
+	case typed["no-fallback-cert"]:
+		cfg.FallbackCert, cfg.FallbackKey = "", ""
+	default:
+		if typed["fallback-cert"] {
+			if *m.fallbackCert == "" {
+				return errors.New("--fallback-cert cannot be empty; pass --no-fallback-cert to forget the certificate and key")
+			}
+
+			cfg.FallbackCert = *m.fallbackCert
+		}
+
+		if typed["fallback-key"] {
+			if *m.fallbackKey == "" {
+				return errors.New("--fallback-key cannot be empty; pass --no-fallback-cert to forget the certificate and key")
+			}
+
+			cfg.FallbackKey = *m.fallbackKey
+		}
+	}
+
+	switch {
+	case typed["no-fallback-path"] && typed["fallback-path"]:
+		return errors.New("--fallback-path and --no-fallback-path contradict each other")
+	case typed["no-fallback-path"]:
+		cfg.FallbackPath = ""
+	case typed["fallback-path"]:
+		if *m.fallbackPath == "" {
+			return errors.New("--fallback-path cannot be empty; pass --no-fallback-path to go back to /anchor")
+		}
+
+		if err := config.ValidateFallbackPath(*m.fallbackPath); err != nil {
+			return err
+		}
+
+		cfg.FallbackPath = *m.fallbackPath
+	}
+
+	switch {
+	case typed["no-fallback-after"] && typed["fallback-after"]:
+		return errors.New("--fallback-after and --no-fallback-after contradict each other")
+	case typed["no-fallback-after"]:
+		cfg.FallbackAfter = ""
+	case typed["fallback-after"]:
+		if *m.fallbackAfter == "" {
+			return errors.New("--fallback-after cannot be empty; pass --no-fallback-after to go back to anchor's default")
+		}
+
+		if err := config.ValidateFallbackAfter(*m.fallbackAfter); err != nil {
+			return err
+		}
+
+		cfg.FallbackAfter = *m.fallbackAfter
+	}
+
+	return nil
 }

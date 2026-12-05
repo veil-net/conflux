@@ -140,6 +140,10 @@ func (r *ephemeralRun) fresh(apiFlag string) (*config.Config, error) {
 
 	cfg.Taints = taints
 
+	if err := seedFallback(cfg, r.m); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
 }
 
@@ -151,6 +155,12 @@ func (r *ephemeralRun) ipv4(cfg *config.Config, flagValue string, none bool) err
 	case none && flagValue != "":
 		return errors.New("--ipv4 and --no-ipv4 contradict each other")
 	case none:
+		cfg.IPv4 = new(string)
+
+		return nil
+	case cfg.Gateway && flagValue != "":
+		return errors.New("--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address")
+	case cfg.Gateway:
 		cfg.IPv4 = new(string)
 
 		return nil
@@ -194,6 +204,12 @@ func (r *ephemeralRun) root(verb string, cfg *config.Config, args []string) erro
 func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) int {
 	if err := cfg.Validate(); err != nil {
 		return fail(err)
+	}
+
+	if cfg.FallbackDomain != "" {
+		return fail(errors.New(
+			"--fallback-domain uses ACME and requires a persistent state directory, which --ephemeral does not keep.\n" +
+				"  Pass --no-fallback-domain (or --fallback-cert/--fallback-key), or run without --ephemeral"))
 	}
 
 	d := paths.Ephemeral()

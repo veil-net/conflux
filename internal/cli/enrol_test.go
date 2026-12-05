@@ -601,3 +601,159 @@ func TestEnrolRefusesAnOversizedManifest(t *testing.T) {
 		t.Error("the refused manifest was installed")
 	}
 }
+
+const fallbackNodeDoc = `{
+  "formatVersion": 1,
+  "kind": "anchor",
+  "realm": "34aa8de090970a18",
+  "genesis": "0011223344556677",
+  "identity": "b73928c5968473d0112233445566778899aabbccddeeff00112233445566778899",
+  "chain": "bm9kZS1jaGFpbg==",
+  "notAfter": "2126-10-03T11:25:49.000Z",
+  "taints": ["au"],
+  "listenPort": 4701,
+  "exit": true,
+  "gateway": true,
+  "bootstrap": ["genesis.veilnet.com.au:4700"],
+  "fallbackPeers": ["anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://genesis.veilnet.com.au/anchor"],
+  "fallbackListen": ":443",
+  "fallbackDomain": "au-1.veilnet.com.au",
+  "fallbackPath": "/veil",
+  "fallbackAfter": "5s",
+  "issuedAt": "2026-10-02T11:25:57.587Z"
+}`
+
+func TestEnrolSeedsFallbackListenerAndAfter(t *testing.T) {
+	d, path := site(t, fallbackNodeDoc)
+	out, _ := captureUI(t)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.FallbackListen != ":443" || cfg.FallbackDomain != "au-1.veilnet.com.au" ||
+		cfg.FallbackPath != "/veil" || cfg.FallbackAfter != "5s" {
+		t.Errorf("seeded fallback = %+v", cfg)
+	}
+
+	if len(cfg.FallbackPeers) != 0 {
+		t.Errorf("FallbackPeers = %v, want empty so manifest stays the source across renewals", cfg.FallbackPeers)
+	}
+
+	if cfg.ServeExit || cfg.Gateway {
+		t.Errorf("ServeExit=%v Gateway=%v, want both false until operator enables them", cfg.ServeExit, cfg.Gateway)
+	}
+
+	s := out.String()
+	for _, want := range []string{
+		"fallback peers",
+		"fallback",
+		":443 (ACME au-1.veilnet.com.au, path /veil)",
+		"Next: sudo conflux up --serve-exit --gateway",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("enrol output missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestEnrolRefusesBrokenFallbackBeforeWriting(t *testing.T) {
+	for name, doc := range map[string]string{
+		"bad fallbackPeers": strings.Replace(fallbackNodeDoc,
+			`"anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://genesis.veilnet.com.au/anchor"`,
+			`"https://genesis.veilnet.com.au/anchor"`, 1),
+		"bad fallbackListen":     strings.Replace(fallbackNodeDoc, `"fallbackListen": ":443"`, `"fallbackListen": "notaport"`, 1),
+		"domain without listen":  strings.Replace(fallbackNodeDoc, `  "fallbackListen": ":443",`+"\n", "", 1),
+		"bad fallbackPath":       strings.Replace(fallbackNodeDoc, `"fallbackPath": "/veil"`, `"fallbackPath": "/"`, 1),
+		"negative fallbackAfter": strings.Replace(fallbackNodeDoc, `"fallbackAfter": "5s"`, `"fallbackAfter": "-1s"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, path := site(t, doc)
+
+			if err := importCredential(d, path, "", ""); err == nil {
+				t.Fatalf("importCredential accepted %s", name)
+			}
+
+			if config.HasManifest(d) {
+				t.Error("refused import wrote manifest anyway")
+			}
+
+			if _, err := config.Load(d); err == nil {
+				t.Error("refused import wrote config anyway")
+			}
+		})
+	}
+}
+
+func TestEnrolDoesNotOverwriteOperatorFallback(t *testing.T) {
+	d, path := site(t, fallbackNodeDoc)
+
+	mine := &config.Config{
+		Mode:           config.ModeTUN,
+		Taints:         []string{"au"},
+		FallbackListen: ":8443",
+		FallbackAfter:  "20s",
+	}
+	if err := config.Save(d, mine); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.FallbackListen != ":8443" || cfg.FallbackDomain != "" || cfg.FallbackAfter != "20s" {
+		t.Errorf("operator fallback overwritten: %+v", cfg)
+	}
+}
+
+func TestEnrolNextHintsForNodeShapes(t *testing.T) {
+	genesisSeedDoc := `{
+  "formatVersion": 1,
+  "kind": "anchor",
+  "realm": "34aa8de090970a18",
+  "genesis": "0011223344556677",
+  "identity": "b73928c5968473d0112233445566778899aabbccddeeff00112233445566778899",
+  "chain": "bm9kZS1jaGFpbg==",
+  "notAfter": "2126-10-03T11:25:49.000Z",
+  "listenPort": 4700,
+  "relay": true,
+  "fallbackListen": ":443",
+  "issuedAt": "2026-10-02T11:25:57.587Z"
+}`
+	subnetGatewayDoc := strings.Replace(fallbackNodeDoc, `  "exit": true,`+"\n", "", 1)
+
+	for name, tc := range map[string]struct {
+		doc  string
+		want string
+	}{
+		"beta gateway exit": {fallbackNodeDoc, "Next: sudo conflux up --serve-exit --gateway"},
+		"plain exit":        {ghostNodeDoc, "Next: sudo conflux up --serve-exit\n"},
+		"subnet gateway":    {subnetGatewayDoc, "Next: sudo conflux up --gateway --subnet SUBNET"},
+		"genesis seed":      {genesisSeedDoc, "Next: sudo conflux seed"},
+		"guardian member":   {guardianDoc, "Next: sudo conflux up\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, path := site(t, tc.doc)
+			out, _ := captureUI(t)
+
+			if err := importCredential(d, path, "", ""); err != nil {
+				t.Fatalf("importCredential: %v", err)
+			}
+
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("got output:\n%s\nwant %q", out.String(), tc.want)
+			}
+		})
+	}
+}

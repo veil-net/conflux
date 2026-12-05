@@ -116,8 +116,8 @@ socket and needs none; a seed that kept a port moves onto a link with
 `--uplink DEV --no-port`. Once it is up, conflux prints the `--peers` entry the others name, with this
 machine's AnchorID; the host part is whatever address they reach it at.
 
-What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets and
-the exits stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
+What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets,
+the exits and gateway mode stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
 A seed sets the served list to nothing, so a Subnets order an earlier anchor was given goes
 with it ([The last set wins](#the-last-set-wins)). A member's Subnets order still reaches a
 running seed, as it does any anchor, and the seed then forwards what it names, from its own
@@ -208,10 +208,11 @@ conflux: this machine was running in TUN mode.
 
 The identity does not change. Only the mode does — along with what belonged to the
 other one: switching to TUN clears the proxy specs, which only userspace serves.
-Everything else is kept — the subnets and exits, which either mode routes, and the IPv4,
-the taints, which are the credential's, the uplink, the peers, the port and low latency.
-`--no-subnet`, `--no-serve-exit` and `--no-use-exit` are the way back from routing on
-either verb.
+Everything else is kept — the subnets, exits and gateway mode, which either mode routes
+(gateway mode requires `--serve-exit` or `--subnet` and refuses `--ipv4`, `--use-exit` and
+reverse proxies), and the IPv4, the taints, which are the credential's, the uplink, the
+peers, stream fallback, the port and low latency. `--no-subnet`, `--no-serve-exit`,
+`--no-gateway` and `--no-use-exit` are the way back from routing on either verb.
 
 Switching to `conflux seed` keeps the identity too, and asks nothing, since the anchor stays:
 it clears the proxy specs and serves none of what it keeps. `up` or `proxy` after it serve

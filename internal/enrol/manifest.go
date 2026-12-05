@@ -326,6 +326,78 @@ func (m *Manifest) Exit() bool {
 	return exit
 }
 
+// Gateway is whether the issuer commissioned this anchor in forward-only gateway mode.
+//
+// **Read to say so, and never obeyed**, like Exit: conflux passes -gateway itself on
+// every start, and `conflux enrol` reads it only to print the matching `Next:` command.
+func (m *Manifest) Gateway() bool {
+	var gateway bool
+
+	if v, ok := m.raw["gateway"]; ok {
+		_ = json.Unmarshal(v, &gateway)
+	}
+
+	return gateway
+}
+
+// Relay is whether the issuer asked this anchor to relay (nil when omitted / auto).
+func (m *Manifest) Relay() *bool {
+	v, ok := m.raw["relay"]
+	if !ok {
+		return nil
+	}
+
+	var relay bool
+	if err := json.Unmarshal(v, &relay); err != nil {
+		return nil
+	}
+
+	return &relay
+}
+
+// FallbackPeers is the stream-fallback peer list the issuer supplied.
+func (m *Manifest) FallbackPeers() []string {
+	var out []string
+
+	if v, ok := m.raw["fallbackPeers"]; ok {
+		_ = json.Unmarshal(v, &out)
+	}
+
+	return out
+}
+
+// FallbackListen is the TCP address for the stream-fallback listener suggested by
+// the issuer (seeded once at `conflux enrol`, never obeyed behind conflux.json).
+func (m *Manifest) FallbackListen() string {
+	s, _ := m.string("fallbackListen")
+
+	return s
+}
+
+// FallbackDomain is the ACME domain for the stream-fallback listener suggested by
+// the issuer (seeded once at `conflux enrol`).
+func (m *Manifest) FallbackDomain() string {
+	s, _ := m.string("fallbackDomain")
+
+	return s
+}
+
+// FallbackPath is the Carrier B HTTP path suggested by the issuer (seeded once at
+// `conflux enrol`).
+func (m *Manifest) FallbackPath() string {
+	s, _ := m.string("fallbackPath")
+
+	return s
+}
+
+// FallbackAfter is the UDP fallback delay duration string suggested by the issuer
+// (seeded once at `conflux enrol`).
+func (m *Manifest) FallbackAfter() string {
+	s, _ := m.string("fallbackAfter")
+
+	return s
+}
+
 // ListenPort is the UDP port the issuer listed this anchor at, which anchor binds when
 // conflux.json names none, or 0 when the document names none or there is no document (a nil
 // m, before there is a credential).
@@ -393,6 +465,14 @@ func (m *Manifest) WithRenewal(r Renewal, issuedAt time.Time) (*Manifest, error)
 
 	if len(r.Bootstrap) > 0 {
 		fields["bootstrap"] = r.Bootstrap
+	}
+
+	if r.FallbackPeers != nil {
+		if len(*r.FallbackPeers) > 0 {
+			fields["fallbackPeers"] = *r.FallbackPeers
+		} else {
+			delete(next.raw, "fallbackPeers")
+		}
 	}
 
 	for field, v := range fields {

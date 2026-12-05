@@ -245,6 +245,30 @@ type Config struct {
 	ServeExit bool `json:"serveExit,omitempty"`
 	UseExit   bool `json:"useExit,omitempty"`
 
+	// Gateway runs this anchor in forward-only gateway mode: it still forwards
+	// traffic for ServeExit or Subnets, but refuses all overlay, host-IP,
+	// reverse-proxy and application data addressed to this anchor itself.
+	//
+	// Off by default and always passed explicitly, like ServeExit and UseExit.
+	Gateway bool `json:"gateway,omitempty"`
+
+	// FallbackPeers are stream-fallback endpoints ("anchorID@tls://host:port" or
+	// "anchorID@https://host[:port][/path]") dialled when UDP cannot reach any
+	// peer. Empty leaves the manifest's own fallbackPeers in play, refreshed at
+	// every renewal, exactly like Peers.
+	FallbackPeers []string `json:"fallbackPeers,omitempty"`
+
+	// Stream-fallback listener settings. Seeded once from the manifest at
+	// `conflux enrol` (like Export and IPv4) and always passed explicitly to
+	// anchorctl so conflux.json -- never the manifest -- controls whether a TCP
+	// fallback listener is opened at runtime.
+	FallbackListen string `json:"fallbackListen,omitempty"`
+	FallbackDomain string `json:"fallbackDomain,omitempty"`
+	FallbackCert   string `json:"fallbackCert,omitempty"`
+	FallbackKey    string `json:"fallbackKey,omitempty"`
+	FallbackPath   string `json:"fallbackPath,omitempty"`
+	FallbackAfter  string `json:"fallbackAfter,omitempty"`
+
 	TUNName    string `json:"tunName,omitempty"`
 	APIBaseURL string `json:"apiBaseUrl,omitempty"`
 
@@ -311,18 +335,31 @@ func (c *Config) Exports() bool {
 }
 
 // Served is c as its anchor serves it: c itself, but for a seed, which serves nothing of the
-// machine's, a copy with no IPv4, subnet or exit -- what conflux.json keeps of them is for the
-// next up or proxy. Its medium -- peers, port, uplink, tuning -- is a seed's as much as any
-// anchor's.
+// machine's, a copy with no IPv4, subnet, exit or gateway -- what conflux.json keeps of them
+// is for the next up or proxy. Its medium -- peers, port, uplink, fallback, tuning -- is a
+// seed's as much as any anchor's.
 func (c *Config) Served() *Config {
 	if c.Mode != ModeSeed {
 		return c
 	}
 
 	s := *c
-	s.IPv4, s.Subnets, s.ServeExit, s.UseExit = nil, nil, false, false
+	s.IPv4, s.Subnets, s.ServeExit, s.UseExit, s.Gateway = nil, nil, false, false, false
 
 	return &s
+}
+
+// FallbackAfterDuration parses FallbackAfter, returning 0 when unset.
+func (c *Config) FallbackAfterDuration() (time.Duration, error) {
+	if err := ValidateFallbackAfter(c.FallbackAfter); err != nil {
+		return 0, err
+	}
+
+	if c.FallbackAfter == "" {
+		return 0, nil
+	}
+
+	return time.ParseDuration(c.FallbackAfter)
 }
 
 // OverlayIPv4 is the configured IPv4, or "" when there is none.
@@ -407,6 +444,29 @@ func (c *Config) Validate() error {
 				"and useExit sends this host's internet to an exit. Keep one, with --no-use-exit or --no-serve-exit")
 	}
 
+	if c.Gateway {
+		if !c.ServeExit && len(c.Subnets) == 0 {
+			return errors.New(
+				"gateway mode requires --serve-exit or --subnet: a gateway only forwards traffic for peers")
+		}
+
+		if len(c.Proxies) > 0 {
+			return errors.New(
+				"--gateway cannot be used with reverse proxies: gateway mode refuses all traffic addressed to this anchor; " +
+					"pass --no-gateway to leave gateway mode")
+		}
+
+		if c.UseExit {
+			return errors.New("--gateway cannot be used with --use-exit")
+		}
+
+		if c.OverlayIPv4() != "" {
+			return errors.New(
+				"--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address; " +
+					"pass --no-ipv4")
+		}
+	}
+
 	if err := ValidateTaints(c.Taints); err != nil {
 		return err
 	}
@@ -466,6 +526,18 @@ func (c *Config) Validate() error {
 					"so there is no host network to probe and nothing on a cable to answer",
 				c.Uplink)
 		}
+
+		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || c.FallbackDomain != "" ||
+			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" || c.FallbackAfter != "" {
+			return fmt.Errorf(
+				"stream fallback and an uplink are set together: an uplink carries layer 1 over %s "+
+					"and binds no host network socket; clear fallback settings (--no-fallback-listen, --no-fallback-peers, --no-fallback-after) before moving onto a link",
+				c.Uplink)
+		}
+	}
+
+	if err := c.validateFallback(); err != nil {
+		return err
 	}
 
 	if err := ValidatePeers(c.Peers); err != nil {
@@ -481,6 +553,58 @@ func (c *Config) Validate() error {
 	}
 
 	return ValidateSubnets(c.Subnets, c.Taints)
+}
+
+func (c *Config) validateFallback() error {
+	if err := ValidateFallbackPeers(c.FallbackPeers); err != nil {
+		return err
+	}
+
+	if c.FallbackListen != "" {
+		if err := ValidateFallbackListen(c.FallbackListen); err != nil {
+			return err
+		}
+	}
+
+	hasCert := c.FallbackCert != ""
+	hasKey := c.FallbackKey != ""
+	if (hasCert || hasKey) && c.FallbackListen == "" {
+		return errors.New("--fallback-cert and --fallback-key require --fallback-listen")
+	}
+
+	if hasCert != hasKey {
+		return errors.New("--fallback-cert and --fallback-key must be set together")
+	}
+
+	if c.FallbackDomain != "" {
+		if c.FallbackListen == "" {
+			return errors.New("--fallback-domain requires --fallback-listen")
+		}
+
+		if hasCert || hasKey {
+			return errors.New("--fallback-domain and --fallback-cert/--fallback-key are alternatives; keep one with --no-fallback-domain or --no-fallback-cert")
+		}
+
+		if err := ValidateFallbackDomain(c.FallbackDomain); err != nil {
+			return err
+		}
+	}
+
+	if c.FallbackPath != "" {
+		if c.FallbackListen == "" {
+			return errors.New("--fallback-path requires --fallback-listen")
+		}
+
+		if err := ValidateFallbackPath(c.FallbackPath); err != nil {
+			return err
+		}
+	}
+
+	if _, err := c.FallbackAfterDuration(); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // Load reads the operator's intent. A missing file is fs.ErrNotExist and means

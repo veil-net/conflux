@@ -36,7 +36,7 @@ The root holds that and nothing else. At every start the supervisor empties `run
 from the root whatever conflux or anchor did not put there, leaving only a temporary file young
 enough to be another conflux command's write in progress. Before every start of `anchord` it
 removes from both anchor directories, which `anchord`'s account writes in while it runs,
-everything but anchor's `bootstrap.json`, `realmlinks`, `knowledge/` and `subnets.json`. `bin/`
+everything but anchor's `bootstrap.json`, `realmlinks`, `knowledge/`, `subnets.json` and `fallback/`. `bin/`
 it keeps to the live set the same way.
 
 Every directory is `0700` — one found wider is narrowed, and one another account owns is refused —
@@ -78,7 +78,7 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 
 | Field | Meaning |
 |---|---|
-| `mode` | `tun`, `proxy`, `seed`, an anchor in userspace that serves nothing and needs a `port` (its credential's `listenPort`, or an `uplink`, does instead), or `observe`, which runs the observer and no anchor. Under `seed` the anchor's `ipv4`, `subnets` and exits are kept, unused, for the next `up` or `proxy`, and under `observe` all its fields below for the next `up`, `proxy` or `seed`; `proxies` is refused under either. See [modes.md](modes.md). |
+| `mode` | `tun`, `proxy`, `seed`, an anchor in userspace that serves nothing and needs a `port` (its credential's `listenPort`, or an `uplink`, does instead), or `observe`, which runs the observer and no anchor. Under `seed` the anchor's `ipv4`, `subnets`, exits and `gateway` are kept, unused, for the next `up` or `proxy`, and under `observe` all its fields below for the next `up`, `proxy` or `seed`; `proxies` is refused under either. See [modes.md](modes.md). |
 | `observer` | `{}`, with `loopback` and `hideNames` each `true` where asked for: the daemon's observer runs, beside an anchor or, with `mode` `observe`, alone. Absent is off. Refused on FreeBSD and OpenBSD, which have no capture. Its records go out with the export's `flows`. See [observe.md](observe.md). |
 | `taints` | the compartments this machine's credential grants. Before enrolment they are the request: the one `--taint` named or `up`, `proxy`, `seed` or `observe` minted, which the enrolment asks for exactly. After it they mirror the grant, and every start checks them against the manifest, refusing for good when the two disagree: a credential's taints never change. One emptied by hand asks for nothing, so the start takes the grant and writes it back here. Empty only for an issued credential that grants none, which is its issuer realm's default compartment. Never written from the running anchor, which a member's Taints order may have moved. See [credentials.md](credentials.md#taints-are-the-credentials). |
 | `ipv4` | this machine's IPv4, an address or `address/length`. `tun` or `proxy`; kept, unused, under `seed` and `observe`. `""` records that the operator declined one, and absent that nobody has been asked yet — the difference is what keeps the question to once. |
@@ -90,6 +90,13 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 | `lowLatency` | carry layer-2 frames on QUIC datagrams instead of streams. Absent is false. Any mode but `observe`. |
 | `lanDiscovery` | probe the host's own networks for anchors of this realm tree. Any mode but `observe`. The one field here where **absent is not false**: it is `auto`, and it passes no flag at all, which is what leaves enrolment's own `lanDiscovery` in play. `false` and absent are different documents and `--lan-discovery no` writes the first of them. |
 | `serveExit`, `useExit` | route the public internet out of and into the overlay. Absent is false. `tun` or `proxy`, as `subnets`; anchor refuses the two together. |
+| `gateway` | forward-only gateway mode: forwards `serveExit` or `subnets` for peers and refuses overlay, host-IP, reverse-proxy and application traffic addressed to this machine itself. Absent is false. Requires `serveExit` or `subnets`; refused beside `proxies`, `useExit` or `ipv4`. Kept, unused, under `seed` and `observe`. |
+| `fallbackPeers` | stream-fallback peer override list (`ANCHORID@tls://HOST:PORT` or `ANCHORID@https://HOST[:PORT][/PATH]`). **Absent is the usual case**, like `peers`: anchorctl takes `fallbackPeers` from `manifest.b64`, refreshed at every renewal. Refused beside `uplink`. |
+| `fallbackListen` | TCP listen address for the stream-fallback listener, e.g. `:443`. Seeded once from the manifest at `conflux enrol`, and always passed explicitly to anchorctl so `conflux.json` controls whether a listener is opened. Refused beside `uplink`. |
+| `fallbackDomain` | DNS name for automatic ACME outer TLS on the stream-fallback listener (requires `fallbackListen`; alternative to `fallbackCert`/`fallbackKey`; cached under `anchor/fallback/`). Refused beside `uplink` and `--ephemeral`. |
+| `fallbackCert`, `fallbackKey` | paths to PEM certificate chain and private key files for the stream-fallback listener's outer TLS (set together; require `fallbackListen`; read inline by anchorctl). Refused beside `uplink`. |
+| `fallbackPath` | HTTP path for the HTTPS stream-fallback carrier (default `/anchor`; requires `fallbackListen`). Refused beside `uplink`. |
+| `fallbackAfter` | non-negative Go duration (e.g. `"10s"`) without UDP connectivity before dialling stream-fallback peers. Absent uses anchor's default (`10s`). Refused beside `uplink`. |
 | `tunName` | the interface name `--interface` asked for. `tun` only. Absent is the usual case: the anchor then names the interface after itself, `anchor` and the start of its AnchorID, on Linux and Windows, and macOS and the BSDs number their own. `conflux status` names the one it holds. |
 | `apiBaseUrl` | where enrolment and renewal are asked, as `--api` gave it: an absolute `https` URL. Absent means the default, `https://api.veilnet.com.au`. One that is not absolute, has no host name (a port alone is none), or is not `https` is refused at every start, and by `conflux enrol` before it installs one. |
 
@@ -187,14 +194,14 @@ daemon is actually obeying — so an override is visible rather than inferred.
 
 One base64 line: the anchor manifest the issuing API returned, holding the identity
 seed, the realm root, the credential chain, the taints it grants, the bootstrap list,
-the expiry and the renewal endpoint. A guardian-issued one also carries the bearer that
-renewal authenticates with, and may carry an `ipv4` and an `export` block that
-`conflux enrol` copies into `conflux.json` once. See
+any stream-fallback peer list, the expiry and the renewal endpoint. A guardian-issued or
+commissioned one may also carry a renewal bearer, an `ipv4`, an `export` block and
+stream-fallback listener fields that `conflux enrol` copies into `conflux.json` once. See
 [credentials.md](credentials.md).
 
-**Store it exactly as it arrived.** Do not decompose it. It is the identity, the chain
-and the bootstrap list together, conflux hands it to anchorctl whole, and a renewal
-rewrites the chain and the bootstrap list inside it: a seed copied out into a file of
+**Store it exactly as it arrived.** Do not decompose it. It is the identity, the chain,
+the bootstrap list and any `fallbackPeers` list together, conflux hands it to anchorctl
+whole, and a renewal rewrites the chain, the bootstrap list and `fallbackPeers` inside it: a seed copied out into a file of
 its own is one more copy of the key to keep at `0600`, and one the next renewal does
 not update.
 

@@ -4,10 +4,11 @@ package service
 
 import (
 	"fmt"
-
-	"github.com/veil-net/conflux/internal/paths"
+	"os"
+	"path/filepath"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // freebsd is rc(8): a script in /usr/local/etc/rc.d, enabled in rc.conf with sysrc.
@@ -23,6 +24,10 @@ func scriptPath() string { return "/usr/local/etc/rc.d/" + rcName }
 func (freebsd) Install(exe string, args ...string) error {
 	script, err := freebsdScript(rcName, exe, args, paths.Default().RCPidFile())
 	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(scriptPath()), 0o755); err != nil {
 		return err
 	}
 
@@ -54,7 +59,7 @@ func (freebsd) Stop() error {
 		return nil
 	}
 
-	return run("service", rcName, "stop")
+	return run("service", rcName, "onestop")
 }
 
 func (freebsd) Restart() error { return run("service", rcName, "restart") }
@@ -62,7 +67,7 @@ func (freebsd) Restart() error { return run("service", rcName, "restart") }
 func (freebsd) Installed() (bool, error) { return exists(scriptPath()) }
 
 func running() bool {
-	_, ok := query("service", rcName, "status")
+	_, ok := query("service", rcName, "onestatus")
 
 	return ok
 }

@@ -89,7 +89,7 @@ shape, and it is worth being honest about how it is bounded:
 
 The boot service is held to the same rule. It runs as root (SYSTEM on Windows) and
 starts whatever file it names at every boot, so it names a copy of conflux in the same
-`.conflux`, which `up`, `proxy`, `install` and `start` refresh, and never the file
+`.conflux`, which `up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` refresh, and never the file
 conflux was run from — a home directory or a download that another account could swap
 for a program of its own, to be run as root at the next start. On Windows the root's
 DACL is set by the first conflux command that creates it, extraction included, and a

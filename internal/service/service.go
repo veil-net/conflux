@@ -32,8 +32,8 @@ type Manager interface {
 
 	Stop() error
 
-	// Restart is an operator's start -- `up`, `proxy`, `start` -- and nothing else calls it,
-	// so it starts a service the manager had given up on as well.
+	// Restart is an operator's start -- `up`, `proxy`, `seed`, `observe`, `start` -- and nothing
+	// else calls it, so it starts a service the manager had given up on as well.
 	Restart() error
 
 	// Reconcile is Install as the running service does it at every start: the registration
@@ -91,7 +91,15 @@ func PlaceFrom(d paths.Dirs, src string) (string, error) {
 	// running is fine.
 	_ = os.Remove(dst + ".old")
 
-	if src == dst || sameFile(src, dst) {
+	if src == dst {
+		if err := ensureServiceMode(dst); err != nil {
+			return "", fmt.Errorf("secure %s for the boot service: %w", dst, err)
+		}
+
+		return dst, nil
+	}
+
+	if sameFile(src, dst) {
 		return dst, nil
 	}
 
@@ -132,7 +140,13 @@ func sameFile(a, b string) bool {
 	}
 
 	if os.SameFile(ai, bi) {
-		return true
+		f, err := os.Open(b)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+
+		return serviceFileOK(f, b)
 	}
 
 	fa, err := os.Open(a)
@@ -158,7 +172,10 @@ func sameFile(a, b string) bool {
 		}
 
 		if errA != nil || errB != nil {
-			return errors.Is(errA, io.ErrUnexpectedEOF) || errors.Is(errA, io.EOF)
+			eofA := errors.Is(errA, io.ErrUnexpectedEOF) || errors.Is(errA, io.EOF)
+			eofB := errors.Is(errB, io.ErrUnexpectedEOF) || errors.Is(errB, io.EOF)
+
+			return eofA && eofB && serviceFileOK(fb, b)
 		}
 	}
 }
@@ -202,6 +219,10 @@ func copyExecutable(src, dst string) error {
 	}
 
 	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	if err := paths.Restrict(tmp.Name(), false); err != nil {
 		return err
 	}
 

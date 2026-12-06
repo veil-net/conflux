@@ -259,7 +259,7 @@ every five seconds forever, where it now shows as failed.
 
 `Restart=on-failure`, not `always`, so a deliberate clean exit stays exited.
 
-`up`, `proxy` and `start` clear a failed unit before they restart it. systemd refuses
+`up`, `proxy`, `seed`, `observe` and `start` clear a failed unit before they restart it. systemd refuses
 every start of a unit started more than five times in ten seconds until the ten seconds
 are up, and a few quick attempts at a configuration that does not work are enough to get
 there; the operator's next start, with it fixed, is not one more of them.
@@ -298,7 +298,7 @@ a root `anchord` too, where the host's firewall answers only root, and stop its 
 commands' SELinux transitions; the supervisor sets `no_new_privs` itself on the `anchord`
 that runs nothing.
 
-`up`, `proxy`, `install`, `start` and `update` all register the unit as this conflux
+`up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` all register the unit as this conflux
 writes it, which is nothing at all when it is already exactly that — so an upgrade's unit
 reaches the machine with the upgrade.
 
@@ -312,7 +312,7 @@ Job at `/Library/LaunchDaemons/org.veilnet.conflux.plist`, label `org.veilnet.co
 stays exited. launchd has no way to name the exit codes that should not restart, so a
 supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70
 writes why to the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
-SCM is told; `conflux up`, `proxy`, `observe` or `start` starts it again. `ProcessType`
+SCM is told; `conflux up`, `proxy`, `seed`, `observe` or `start` starts it again. `ProcessType`
 is `Interactive` rather than the `Background` daemons default to, because `Background`
 brings a low-priority I/O class and App Nap eligibility, and a networking daemon the
 scheduler throttles is a support ticket nobody can diagnose.

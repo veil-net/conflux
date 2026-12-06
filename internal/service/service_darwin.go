@@ -40,6 +40,7 @@ func (l launchd) Install(exe string, args ...string) error {
 	// the old path until something unloaded it. Unloading here is also what makes the
 	// next Restart take the bootstrap branch, which is the single start.
 	_ = run("launchctl", "bootout", target)
+	l.waitUnloaded()
 
 	enableIfDisabled()
 
@@ -141,6 +142,7 @@ func bootstrapHint() string {
 // Each step tolerates its own failure, so a half-removed service can always be finished off.
 func (l launchd) Remove() error {
 	errs := []error{run("launchctl", "bootout", target)}
+	l.waitUnloaded()
 
 	if err := config.RemoveIfThere(plistPath); err != nil {
 		errs = append(errs, err)
@@ -151,6 +153,15 @@ func (l launchd) Remove() error {
 	}
 
 	return nil
+}
+
+// waitUnloaded waits for launchd to finish unloading the job after bootout, which returns
+// asynchronously while the supervisor is still tearing down anchord.
+func (l launchd) waitUnloaded() {
+	deadline := time.Now().Add(35 * time.Second)
+	for l.loaded() && time.Now().Before(deadline) {
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 // Restart asks first whether the job is loaded, and that is the question that keeps a

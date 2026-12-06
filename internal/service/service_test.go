@@ -66,4 +66,19 @@ func TestPlaceCopiesWhatTheServiceRuns(t *testing.T) {
 	if info, _ := os.Stat(placed); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
 		t.Errorf("the placed copy is %v, want it closed to everybody but its owner", info.Mode().Perm())
 	}
+
+	// A copy with matching bytes whose mode was widened is narrowed back to 0700.
+	if os.PathSeparator == '/' {
+		if err := os.Chmod(placed, 0o777); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := Place(d); err != nil {
+			t.Fatalf("Place after chmod 0777: %v", err)
+		}
+
+		if info, _ := os.Stat(placed); info.Mode().Perm() != 0o700 {
+			t.Errorf("Place left widened mode %04o, want 0700", info.Mode().Perm())
+		}
+	}
 }

@@ -98,13 +98,13 @@ func systemdUnit(exe string, args []string) string {
 // holds a space.
 func execLine(words []string) string {
 	literal := strings.NewReplacer("%", "%%", "$", "$$")
-	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
 
 	out := make([]string, len(words))
 
 	for i, w := range words {
 		w = literal.Replace(w)
-		if w == "" || strings.ContainsAny(w, " \t\n\"'\\;") {
+		if w == "" || strings.ContainsAny(w, " \t\n\r\"'\\;") {
 			w = `"` + quoted.Replace(w) + `"`
 		}
 

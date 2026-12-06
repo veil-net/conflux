@@ -2,6 +2,7 @@ package anchorctl
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,6 +116,11 @@ func TestParseStatusReadsTheAnchor(t *testing.T) {
 
 	if got := ParseStatus(tunObservingOutput).Interface; got != "anchorqsgwfbu4s" {
 		t.Errorf("ParseStatus(tunObservingOutput).Interface = %q, want anchorqsgwfbu4s", got)
+	}
+
+	spaced := strings.Replace(tunObservingOutput, "interface    anchorqsgwfbu4s", "interface    My VeilNet", 1)
+	if got := ParseStatus(spaced).Interface; got != "My VeilNet" {
+		t.Errorf("ParseStatus(spaced interface).Interface = %q, want %q", got, "My VeilNet")
 	}
 }
 

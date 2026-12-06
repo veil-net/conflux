@@ -35,7 +35,7 @@ func ParseStarted(stdout string) Started {
 	var s Started
 
 	for line := range strings.Lines(stdout) {
-		if id, ok := anchorID(strings.Fields(line)); ok {
+		if id, ok := cutRow(line, "anchor"); ok && singleToken(id) && strings.HasPrefix(id, "anchor") {
 			s.ID = id
 
 			break
@@ -92,26 +92,38 @@ func ParseStatus(stdout string) Status {
 	var st Status
 
 	for line := range strings.Lines(stdout) {
-		f := strings.Fields(line)
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
 
-		if id, ok := anchorID(f); ok {
+		if id, ok := cutTrimmed(trimmed, "anchor"); ok && singleToken(id) && strings.HasPrefix(id, "anchor") {
 			st.Running, st.ID = true, id
 
 			continue
 		}
 
 		switch {
-		case len(f) == 2 && f[0] == "overlay":
-			st.Overlay = append(st.Overlay, f[1])
-		case len(f) == 2 && f[0] == "interface":
-			st.Interface = f[1]
-		case len(f) == 2 && f[0] == "fallback":
-			st.FallbackListen = f[1]
-		case len(f) == 3 && f[0] == "works" && f[1] == "until":
-			st.WorksUntil, _ = time.Parse(time.RFC3339, f[2])
-		case len(f) >= 2 && f[0] == "observer":
-			note := strings.Join(f[1:], " ")
-			st.Observer = Observer{Running: !strings.HasPrefix(note, notObserving), Note: note}
+		case strings.HasPrefix(trimmed, "overlay"):
+			if v, ok := cutTrimmed(trimmed, "overlay"); ok && singleToken(v) {
+				st.Overlay = append(st.Overlay, v)
+			}
+		case strings.HasPrefix(trimmed, "interface"):
+			if v, ok := cutTrimmed(trimmed, "interface"); ok && v != "" {
+				st.Interface = v
+			}
+		case strings.HasPrefix(trimmed, "fallback"):
+			if v, ok := cutTrimmed(trimmed, "fallback"); ok && singleToken(v) {
+				st.FallbackListen = v
+			}
+		case strings.HasPrefix(trimmed, "works until"):
+			if v, ok := cutTrimmed(trimmed, "works until"); ok && singleToken(v) {
+				st.WorksUntil, _ = time.Parse(time.RFC3339, v)
+			}
+		case strings.HasPrefix(trimmed, "observer"):
+			if note, ok := cutTrimmed(trimmed, "observer"); ok && note != "" {
+				st.Observer = Observer{Running: !strings.HasPrefix(note, notObserving), Note: note}
+			}
 		}
 	}
 
@@ -122,21 +134,33 @@ func ParseStatus(stdout string) Status {
 // its `as` row, or "" where it names none.
 func ParseObserving(stdout string) string {
 	for line := range strings.Lines(stdout) {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "as" && strings.HasPrefix(f[1], "anchor") {
-			return f[1]
+		if id, ok := cutRow(line, "as"); ok && singleToken(id) && strings.HasPrefix(id, "anchor") {
+			return id
 		}
 	}
 
 	return ""
 }
 
-// anchorID reads the `anchor ID` line both commands print first.
-func anchorID(f []string) (string, bool) {
-	if len(f) == 2 && f[0] == "anchor" && strings.HasPrefix(f[1], "anchor") {
-		return f[1], true
+// cutRow trims surrounding whitespace and splits key from its value.
+func cutRow(line, key string) (string, bool) {
+	return cutTrimmed(strings.TrimSpace(line), key)
+}
+
+// cutTrimmed returns the trimmed remainder after key when s starts with key
+// followed by ASCII space or tab.
+func cutTrimmed(s, key string) (string, bool) {
+	rest, ok := strings.CutPrefix(s, key)
+	if !ok || len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+		return "", false
 	}
 
-	return "", false
+	return strings.TrimLeft(rest, " \t"), true
+}
+
+// singleToken reports whether s is non-empty and contains no ASCII whitespace.
+func singleToken(s string) bool {
+	return s != "" && !strings.ContainsAny(s, " \t")
 }
 
 // MetricConnections is the gauge conflux watches: how many QUIC connections the
@@ -155,14 +179,11 @@ const MetricConnections = "anchor_connections"
 // as absent rather than half-read.
 func ParseMetric(stdout, name string) (float64, bool) {
 	for line := range strings.Lines(stdout) {
-		f := strings.Fields(line)
-		if len(f) != 2 || f[0] != name {
-			continue
+		if val, ok := cutRow(line, name); ok && singleToken(val) {
+			v, err := strconv.ParseFloat(val, 64)
+
+			return v, err == nil
 		}
-
-		v, err := strconv.ParseFloat(f[1], 64)
-
-		return v, err == nil
 	}
 
 	return 0, false

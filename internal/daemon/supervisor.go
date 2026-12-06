@@ -575,6 +575,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	}
 
 	p := s.privilege(cfg)
+	defer s.releaseDrop()
 
 	// The BPF devices the account was given for an earlier observer, given back where this
 	// anchord does not read them through its own group: one that does not observe, or runs

@@ -135,7 +135,7 @@ func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 		changed = true
 	}
 
-	if fi.Mode().Perm() != mode {
+	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != mode {
 		return true, os.Chmod(path, mode)
 	}
 

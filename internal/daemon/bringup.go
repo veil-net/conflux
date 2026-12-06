@@ -365,10 +365,12 @@ func credential(
 
 	switch {
 	case !m.Renews():
-		if lapsed := time.Since(m.NotAfter()); lapsed > 0 {
-			return nil, nil, nil, &permanentError{path: d.ManifestFile(), err: fmt.Errorf(
-				"the credential expired %s ago, and anchor will not start on an expired one: %w; "+
-					"it has to be replaced", lapsed.Round(time.Minute), enrol.ErrDoesNotRenew)}
+		if !m.NotAfter().IsZero() {
+			if lapsed := time.Since(m.NotAfter()); lapsed > 0 {
+				return nil, nil, nil, &permanentError{path: d.ManifestFile(), err: fmt.Errorf(
+					"the credential expired %s ago, and anchor will not start on an expired one: %w; "+
+						"it has to be replaced", lapsed.Round(time.Minute), enrol.ErrDoesNotRenew)}
+			}
 		}
 	case st.AnchorID == "" && !m.NotAfter().IsZero() && time.Now().After(m.NotAfter()):
 		// A renewal names the anchor by the AnchorID it reported when it started, and anchor

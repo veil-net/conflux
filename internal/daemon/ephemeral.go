@@ -122,6 +122,8 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	// the lock held takes the marker beside it for this run's. IsLiveReady refuses one whose
 	// writer has gone anyway; this is for a writer's pid that something since was given.
 	if err := ClearReady(d); err != nil {
+		unlock()
+
 		return err
 	}
 
@@ -187,6 +189,7 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	s.ctl = &anchorctl.Ctl{Bin: tools.Anchorctl, Socket: d.Socket(), Token: token, SetID: tools.SetID}
 
 	p := s.privilegeFor(e.Config, m.ListenPort())
+	defer s.releaseDrop()
 
 	if err := s.freshDaemonRun(p); err != nil {
 		return fmt.Errorf("prepare %s: %w", d.DaemonRun(), err)
@@ -377,7 +380,7 @@ func (s *Supervisor) keepEphemeral(
 			now := time.Now()
 
 			switch {
-			case !m.Renews() && !now.Before(m.NotAfter()):
+			case !m.Renews() && !m.NotAfter().IsZero() && !now.Before(m.NotAfter()):
 				return &permanentError{err: fmt.Errorf("the credential ran out at %s, and it names nowhere to renew it",
 					m.NotAfter().UTC().Format(time.RFC3339))}
 			case !m.Renews() || !dueAt(m.IssuedAt(), m.NotAfter(), now):
@@ -394,7 +397,7 @@ func (s *Supervisor) keepEphemeral(
 			}
 
 			if err != nil {
-				if !time.Now().Before(m.NotAfter()) {
+				if !m.NotAfter().IsZero() && !time.Now().Before(m.NotAfter()) {
 					return fmt.Errorf("the credential ran out before it could be renewed: %w", err)
 				}
 
@@ -418,6 +421,10 @@ func (s *Supervisor) keepEphemeral(
 // run, and is not held off past it.
 func untilRenewal(m *enrol.Manifest) time.Duration {
 	if !m.Renews() {
+		if m.NotAfter().IsZero() {
+			return maxSleep
+		}
+
 		return min(max(time.Until(m.NotAfter()), 0), maxSleep)
 	}
 

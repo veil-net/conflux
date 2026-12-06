@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -67,31 +68,46 @@ func Intact(d paths.Dirs) (*Tools, error) {
 // Written in place, not by an atomic write: the record is only ever compared whole with the
 // pair's identities, so one a crash tore matches nothing, and costs that same read.
 func (t *Tools) Reverified() {
+	id := t.identities()
+	if id == "" {
+		return
+	}
+
 	path := filepath.Join(t.Dir, verifiedMarker)
 
-	if os.WriteFile(path, []byte(t.identities()), 0o600) == nil {
+	if os.WriteFile(path, []byte(id), 0o600) == nil {
 		_ = paths.Restrict(path, false)
 	}
 }
 
 // verified reports whether the pair's files are the ones last held to the digests.
 func (t *Tools) verified() bool {
+	id := t.identities()
+	if id == "" {
+		return false
+	}
+
 	b, err := os.ReadFile(filepath.Join(t.Dir, verifiedMarker))
 
-	return err == nil && string(b) == t.identities()
+	return err == nil && string(b) == id
 }
 
 // identities is the record of the pair's files as they are now, or "" for one that is gone.
 func (t *Tools) identities() string {
 	var b strings.Builder
 
-	for _, p := range []string{t.Anchord, t.Anchorctl} {
+	for _, p := range [2]string{t.Anchord, t.Anchorctl} {
 		fi, err := os.Stat(p)
 		if err != nil {
 			return ""
 		}
 
-		fmt.Fprintf(&b, "%s %d %s\n", filepath.Base(p), fi.Size(), fileIdentity(fi))
+		b.WriteString(filepath.Base(p))
+		b.WriteByte(' ')
+		b.WriteString(strconv.FormatInt(fi.Size(), 10))
+		b.WriteByte(' ')
+		b.WriteString(fileIdentity(fi))
+		b.WriteByte('\n')
 	}
 
 	return b.String()

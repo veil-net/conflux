@@ -21,7 +21,7 @@ func clearQuarantine(path string) {
 func cannotExecute(dir string) string {
 	return fmt.Sprintf(
 		"the anchor binaries were extracted to %s but will not run from there.\n"+
-			"  if this says \"killed: 9\", the binary's signature was rejected -- an Apple Silicon Mac\n"+
+			"  if this says \"signal: killed\", the binary's signature was rejected -- an Apple Silicon Mac\n"+
 			"  refuses a Mach-O with no code signature at all.\n"+
 			"  otherwise check that the filesystem is not mounted noexec.", dir)
 }

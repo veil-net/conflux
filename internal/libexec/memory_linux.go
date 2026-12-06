@@ -56,8 +56,26 @@ func AnchorctlInMemory() (*Tools, error) {
 	return &Tools{Anchorctl: ctl, SetID: anchor.SetID()}, nil
 }
 
+// memFile holds a sealed memfd path together with its *os.File so the descriptor
+// stays reachable (preventing finalizer close) without a shared mutable slice.
+type memFile struct {
+	path string
+	file *os.File
+}
+
 var (
-	memAnchorctl = sync.OnceValues(func() (string, error) { return memfd("anchorctl", anchor.Anchorctl()) })
+	memAnchorctlFile = sync.OnceValues(func() (memFile, error) { return memfd("anchorctl", anchor.Anchorctl()) })
+	memAnchordFile   = sync.OnceValues(func() (memFile, error) { return memfd("anchord", anchor.Anchord()) })
+
+	memAnchorctl = func() (string, error) {
+		m, err := memAnchorctlFile()
+		return m.path, err
+	}
+
+	memAnchord = func() (string, error) {
+		m, err := memAnchordFile()
+		return m.path, err
+	}
 
 	// ranInMemory is memAnchorctl run once, as an extraction is: what refuses to run it says
 	// so here, and an ephemeral run puts the pair on disk instead, rather than finding out at
@@ -91,12 +109,6 @@ var (
 
 		return path, nil
 	})
-
-	memAnchord = sync.OnceValues(func() (string, error) { return memfd("anchord", anchor.Anchord()) })
-
-	// held keeps every memory file's *os.File reachable, so no finalizer closes a descriptor a
-	// path names.
-	held []*os.File
 )
 
 // starts starts the program at path, and ends it as soon as it has started, before it has
@@ -115,9 +127,9 @@ func starts(path string) error {
 }
 
 // memfd is a sealed, executable memory file holding content, by the name a process sees it at.
-func memfd(name string, content []byte) (string, error) {
+func memfd(name string, content []byte) (memFile, error) {
 	if !anchor.Supported {
-		return "", fmt.Errorf("%w: this build carries no anchor binaries", ErrNoMemoryExec)
+		return memFile{}, fmt.Errorf("%w: this build carries no anchor binaries", ErrNoMemoryExec)
 	}
 
 	const flags = unix.MFD_CLOEXEC | unix.MFD_ALLOW_SEALING
@@ -130,7 +142,7 @@ func memfd(name string, content []byte) (string, error) {
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("%w: memfd_create: %v", ErrNoMemoryExec, err)
+		return memFile{}, fmt.Errorf("%w: memfd_create: %v", ErrNoMemoryExec, err)
 	}
 
 	f := os.NewFile(uintptr(fd), name)
@@ -140,17 +152,15 @@ func memfd(name string, content []byte) (string, error) {
 	if _, err := f.Write(content); err != nil {
 		_ = f.Close()
 
-		return "", fmt.Errorf("write %s into memory: %w", name, err)
+		return memFile{}, fmt.Errorf("write %s into memory: %w", name, err)
 	}
 
 	const seals = unix.F_SEAL_SEAL | unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_WRITE
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals); err != nil {
 		_ = f.Close()
 
-		return "", fmt.Errorf("seal %s in memory: %w", name, err)
+		return memFile{}, fmt.Errorf("seal %s in memory: %w", name, err)
 	}
 
-	held = append(held, f)
-
-	return "/proc/self/fd/" + strconv.Itoa(fd), nil
+	return memFile{path: "/proc/self/fd/" + strconv.Itoa(fd), file: f}, nil
 }

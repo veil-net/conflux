@@ -265,6 +265,8 @@ func TestUsageMakesNothing(t *testing.T) {
 
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
 
 	d := paths.Default()
 
@@ -282,6 +284,12 @@ func TestUsageMakesNothing(t *testing.T) {
 	}
 
 	done()
+
+	if temporary {
+		if _, err := os.Stat(filepath.Dir(bin)); !os.IsNotExist(err) {
+			t.Errorf("help left temporary directory %s behind (%v)", filepath.Dir(bin), err)
+		}
+	}
 
 	if entries, _ := os.ReadDir(tmp); len(entries) > 0 {
 		t.Errorf("help left %d entries in the temporary directory after done", len(entries))

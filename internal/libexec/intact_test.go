@@ -115,3 +115,29 @@ func TestAnExtractionIsTakenOnAStat(t *testing.T) {
 		t.Error("a set this process extracted is not recorded as holding this build's bytes")
 	}
 }
+
+func TestEmptyVerifiedMarkerAndMissingBinaryNotVerified(t *testing.T) {
+	dir := t.TempDir()
+	tools := toolsAt(dir, "deadbeef")
+
+	if err := os.WriteFile(filepath.Join(dir, verifiedMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if tools.verified() {
+		t.Fatal("empty .verified matched missing binaries")
+	}
+
+	tools.Reverified()
+	if b, err := os.ReadFile(filepath.Join(dir, verifiedMarker)); err == nil && len(b) == 0 {
+		// Reverified must not write an empty marker when binaries cannot be stat'd.
+		if err := os.Remove(filepath.Join(dir, verifiedMarker)); err != nil {
+			t.Fatal(err)
+		}
+
+		tools.Reverified()
+		if _, err := os.Stat(filepath.Join(dir, verifiedMarker)); !os.IsNotExist(err) {
+			t.Fatalf("Reverified wrote an empty marker for unstatable binaries: %v", err)
+		}
+	}
+}

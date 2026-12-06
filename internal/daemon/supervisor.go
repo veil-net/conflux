@@ -684,9 +684,13 @@ func (s *Supervisor) exec(p Privilege, args []string, observing bool) (*child, e
 // lines is a writer for anchord's output, delivering it a line at a time to the tail
 // and the reporter.
 func (s *Supervisor) lines() *LineWriter {
+	rep := s.Reporter
+
 	return &LineWriter{Emit: func(line string) {
 		s.tail.add(line)
-		s.report().Step("anchord: %s", line)
+		if rep != nil {
+			rep.Step("anchord: %s", line)
+		}
 	}}
 }
 
@@ -703,7 +707,38 @@ type LineWriter struct {
 // out rather than held.
 const maxLine = 64 << 10
 
+func trimCR(b []byte) []byte {
+	for len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
+
+	return b
+}
+
 func (w *LineWriter) Write(p []byte) (int, error) {
+	if len(w.buf) == 0 {
+		start := 0
+
+		for {
+			i := bytes.IndexByte(p[start:], '\n')
+			if i < 0 {
+				break
+			}
+
+			w.Emit(string(trimCR(p[start : start+i])))
+			start += i + 1
+		}
+
+		if start < len(p) {
+			w.buf = append(w.buf, p[start:]...)
+			if len(w.buf) >= maxLine {
+				w.Flush()
+			}
+		}
+
+		return len(p), nil
+	}
+
 	w.buf = append(w.buf, p...)
 
 	start := 0
@@ -714,7 +749,7 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 			break
 		}
 
-		w.Emit(string(bytes.TrimRight(w.buf[start:start+i], "\r")))
+		w.Emit(string(trimCR(w.buf[start : start+i])))
 		start += i + 1
 	}
 
@@ -765,6 +800,8 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 		}
 
 		select {
+		case <-c.exited:
+			return c.gone("before it was ready", s.tail)
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(wait):

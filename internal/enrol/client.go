@@ -46,21 +46,7 @@ var defaultHTTP = &http.Client{
 	// request aimed somewhere conflux did not choose, and one that follows it to
 	// plain http hands a renewal bearer to the path. Go keeps an Authorization
 	// header across a same-host redirect, so the scheme is checked as well.
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host != via[0].URL.Host {
-			return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, req.URL.Host)
-		}
-
-		if err := config.CheckAPIURL(req.URL.String()); err != nil {
-			return err
-		}
-
-		if len(via) >= maxRedirects {
-			return errors.New("too many redirects")
-		}
-
-		return nil
-	},
+	CheckRedirect: config.CheckRedirect(true, maxRedirects),
 }
 
 // Client talks to the enrolment API.
@@ -361,16 +347,17 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Aut
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
-		resp.Body.Close()
-	}()
+	defer resp.Body.Close()
 
 	c.recordSkew(resp)
 
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return fmt.Errorf("read the response: %w", err)
+	}
+
+	if len(b) > maxBody {
+		return fmt.Errorf("the response exceeded %d bytes", maxBody)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

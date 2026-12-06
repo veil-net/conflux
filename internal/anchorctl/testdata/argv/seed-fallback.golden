@@ -13,3 +13,4 @@ start
 -fallback-domain=
 -fallback-path=/anchor
 -fallback-after=0s
+-fallback-advertise=https://seed.example.com/anchor,tls://seed.example.com:443

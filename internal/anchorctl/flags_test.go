@@ -69,11 +69,12 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		}.Args()},
 		{"start-gateway-fallback", anchorctl.StartMode{
 			TUN: true, Dir: "/tmp/x", ServeExit: true, Gateway: true,
-			FallbackPeers:  []string{"anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443"},
-			FallbackListen: ":443",
-			FallbackDomain: "gn1.veilnet.org",
-			FallbackPath:   "/anchor",
-			FallbackAfter:  "10s",
+			FallbackPeers:     []string{"anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443"},
+			FallbackListen:    ":443",
+			FallbackDomain:    "gn1.veilnet.org",
+			FallbackPath:      "/anchor",
+			FallbackAfter:     "10s",
+			FallbackAdvertise: []string{"https://gn1.veilnet.org/anchor"},
 		}.Args()},
 		{"start-fallback-cert", anchorctl.StartMode{
 			Dir:            "/tmp/x",

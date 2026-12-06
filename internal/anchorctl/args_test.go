@@ -151,10 +151,11 @@ var scenarios = map[string]StartMode{
 		Dir:            "/var/lib/.conflux/anchor",
 	},
 	"seed-fallback": {
-		Port:           4700,
-		FallbackListen: ":443",
-		FallbackPath:   "/anchor",
-		Dir:            "/var/lib/.conflux/anchor",
+		Port:              4700,
+		FallbackListen:    ":443",
+		FallbackPath:      "/anchor",
+		FallbackAdvertise: []string{"https://seed.example.com/anchor", "tls://seed.example.com:443"},
+		Dir:               "/var/lib/.conflux/anchor",
 	},
 	"seed-fallback-acme": {
 		Port:           4700,

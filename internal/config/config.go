@@ -262,12 +262,13 @@ type Config struct {
 	// `conflux enrol` (like Export and IPv4) and always passed explicitly to
 	// anchorctl so conflux.json -- never the manifest -- controls whether a TCP
 	// fallback listener is opened at runtime.
-	FallbackListen string `json:"fallbackListen,omitempty"`
-	FallbackDomain string `json:"fallbackDomain,omitempty"`
-	FallbackCert   string `json:"fallbackCert,omitempty"`
-	FallbackKey    string `json:"fallbackKey,omitempty"`
-	FallbackPath   string `json:"fallbackPath,omitempty"`
-	FallbackAfter  string `json:"fallbackAfter,omitempty"`
+	FallbackListen    string   `json:"fallbackListen,omitempty"`
+	FallbackDomain    string   `json:"fallbackDomain,omitempty"`
+	FallbackCert      string   `json:"fallbackCert,omitempty"`
+	FallbackKey       string   `json:"fallbackKey,omitempty"`
+	FallbackPath      string   `json:"fallbackPath,omitempty"`
+	FallbackAfter     string   `json:"fallbackAfter,omitempty"`
+	FallbackAdvertise []string `json:"fallbackAdvertise,omitempty"`
 
 	TUNName    string `json:"tunName,omitempty"`
 	APIBaseURL string `json:"apiBaseUrl,omitempty"`
@@ -520,7 +521,8 @@ func (c *Config) Validate() error {
 		}
 
 		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || c.FallbackDomain != "" ||
-			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" || fallbackAfter > 0 {
+			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" ||
+			len(c.FallbackAdvertise) > 0 || fallbackAfter > 0 {
 			return fmt.Errorf(
 				"stream fallback and an uplink are set together: an uplink carries layer 1 over %s "+
 					"and binds no host network socket; clear fallback settings (--no-fallback-listen, --no-fallback-peers, --no-fallback-after) before moving onto a link",
@@ -584,6 +586,16 @@ func (c *Config) validateFallback() (time.Duration, error) {
 		}
 
 		if err := ValidateFallbackPath(c.FallbackPath); err != nil {
+			return 0, err
+		}
+	}
+
+	if len(c.FallbackAdvertise) > 0 {
+		if c.FallbackListen == "" {
+			return 0, errors.New("--fallback-advertise requires --fallback-listen")
+		}
+
+		if err := ValidateFallbackAdvertise(c.FallbackAdvertise); err != nil {
 			return 0, err
 		}
 	}

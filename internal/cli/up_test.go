@@ -87,13 +87,14 @@ func TestChooseFallbackFlags(t *testing.T) {
 	peerB := "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://fb.example.com/veil"
 
 	preset := config.Config{
-		FallbackPeers:  []string{peerA},
-		FallbackListen: ":443",
-		FallbackDomain: "fb.example.com",
-		FallbackCert:   "/etc/cert.pem",
-		FallbackKey:    "/etc/key.pem",
-		FallbackPath:   "/veil",
-		FallbackAfter:  "5s",
+		FallbackPeers:     []string{peerA},
+		FallbackListen:    ":443",
+		FallbackDomain:    "fb.example.com",
+		FallbackCert:      "/etc/cert.pem",
+		FallbackKey:       "/etc/key.pem",
+		FallbackPath:      "/veil",
+		FallbackAdvertise: []string{"https://fb.example.com/veil"},
+		FallbackAfter:     "5s",
 	}
 
 	for name, tc := range map[string]struct {
@@ -106,7 +107,7 @@ func TestChooseFallbackFlags(t *testing.T) {
 			have: preset,
 			want: preset,
 		},
-		"set listener, acme, path, after, peers": {
+		"set listener, acme, path, advertise, after, peers": {
 			args: []string{
 				"--fallback-peers", peerA,
 				"--fallback-peers", peerB,
@@ -114,14 +115,18 @@ func TestChooseFallbackFlags(t *testing.T) {
 				"--fallback-listen", ":443",
 				"--fallback-domain", "fb.example.com",
 				"--fallback-path", "/veil",
+				"--fallback-advertise", "https://fb.example.com/veil",
+				"--fallback-advertise", "tls://fb.example.com:443",
+				"--fallback-advertise", "https://fb.example.com/veil",
 				"--fallback-after", "15s",
 			},
 			want: config.Config{
-				FallbackPeers:  []string{peerA, peerB},
-				FallbackListen: ":443",
-				FallbackDomain: "fb.example.com",
-				FallbackPath:   "/veil",
-				FallbackAfter:  "15s",
+				FallbackPeers:     []string{peerA, peerB},
+				FallbackListen:    ":443",
+				FallbackDomain:    "fb.example.com",
+				FallbackPath:      "/veil",
+				FallbackAdvertise: []string{"https://fb.example.com/veil", "tls://fb.example.com:443"},
+				FallbackAfter:     "15s",
 			},
 		},
 		"--no-fallback-listen clears listener and dependent fields": {
@@ -136,17 +141,18 @@ func TestChooseFallbackFlags(t *testing.T) {
 			have: preset,
 			args: []string{"--no-fallback-peers"},
 			want: config.Config{
-				FallbackListen: ":443",
-				FallbackDomain: "fb.example.com",
-				FallbackCert:   "/etc/cert.pem",
-				FallbackKey:    "/etc/key.pem",
-				FallbackPath:   "/veil",
-				FallbackAfter:  "5s",
+				FallbackListen:    ":443",
+				FallbackDomain:    "fb.example.com",
+				FallbackCert:      "/etc/cert.pem",
+				FallbackKey:       "/etc/key.pem",
+				FallbackPath:      "/veil",
+				FallbackAdvertise: []string{"https://fb.example.com/veil"},
+				FallbackAfter:     "5s",
 			},
 		},
-		"--no-fallback-domain, cert, path, after": {
+		"--no-fallback-domain, cert, path, advertise, after": {
 			have: preset,
-			args: []string{"--no-fallback-domain", "--no-fallback-cert", "--no-fallback-path", "--no-fallback-after"},
+			args: []string{"--no-fallback-domain", "--no-fallback-cert", "--no-fallback-path", "--no-fallback-advertise", "--no-fallback-after"},
 			want: config.Config{
 				FallbackPeers:  []string{peerA},
 				FallbackListen: ":443",
@@ -171,6 +177,18 @@ func TestChooseFallbackFlags(t *testing.T) {
 		},
 		"contradicting no-fallback-listen with path": {
 			args:    []string{"--no-fallback-listen", "--fallback-path", "/veil"},
+			refused: true,
+		},
+		"contradicting no-fallback-listen with advertise": {
+			args:    []string{"--no-fallback-listen", "--fallback-advertise", "none"},
+			refused: true,
+		},
+		"contradicting advertise": {
+			args:    []string{"--fallback-advertise", "none", "--no-fallback-advertise"},
+			refused: true,
+		},
+		"bad --fallback-advertise refused": {
+			args:    []string{"--fallback-advertise", "tls://localhost:443"},
 			refused: true,
 		},
 		"contradicting peers": {
@@ -240,6 +258,7 @@ func TestChooseFallbackFlags(t *testing.T) {
 				cfg.FallbackCert != tc.want.FallbackCert ||
 				cfg.FallbackKey != tc.want.FallbackKey ||
 				cfg.FallbackPath != tc.want.FallbackPath ||
+				!slices.Equal(cfg.FallbackAdvertise, tc.want.FallbackAdvertise) ||
 				cfg.FallbackAfter != tc.want.FallbackAfter {
 				t.Errorf("got %+v, want %+v", cfg, tc.want)
 			}

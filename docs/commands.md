@@ -134,7 +134,8 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--serve-exit | --no-serve-exit] [--gateway | --no-gateway] [--use-exit | --no-use-exit]
            [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
            [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
-           [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
+           [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
+           [--fallback-after DURATION | --no-fallback-after]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
            [--export HOST:PORT [--export-insecure]]
 ```
@@ -167,14 +168,16 @@ configuration, and registers the boot service.
 | `--fallback-peers SPEC` | stream-fallback endpoint as `ANCHORID@tls://HOST:PORT` or `ANCHORID@https://HOST[:PORT][/PATH]`, dialled when UDP cannot reach any peer; repeat for more. Enrolment supplies these, so it is an override — omit to keep the manifest's list across renewals. Refused beside `--uplink`. |
 | `--no-fallback-peers` | forget the override and go back to the `fallbackPeers` list enrolment supplies. |
 | `--fallback-listen ADDR` | TCP address for the stream-fallback listener, e.g. `:443`. Seeded once from the manifest at `conflux enrol`, and always passed explicitly to anchorctl so `conflux.json` controls whether a listener is opened. Refused beside `--uplink`. |
-| `--no-fallback-listen` | disable the stream-fallback listener and clear its domain, certificate, key and path. |
+| `--no-fallback-listen` | disable the stream-fallback listener and clear its domain, certificate, key, path and advertised URLs. |
 | `--fallback-domain NAME` | DNS name for automatic ACME outer TLS on the stream-fallback listener (requires `--fallback-listen`, persistent state dir; alternative to `--fallback-cert`/`--fallback-key`). |
 | `--no-fallback-domain` | forget the ACME domain for the stream-fallback listener. |
 | `--fallback-cert FILE`, `--fallback-key FILE` | PEM certificate chain and private key files for the stream-fallback listener's outer TLS (set together; requires `--fallback-listen`; read inline by anchorctl so root-owned PEM files work when `anchord` drops privileges). |
 | `--no-fallback-cert` | forget the PEM certificate and key for the stream-fallback listener. |
 | `--fallback-path PATH` | HTTP path for the HTTPS stream-fallback carrier (default `/anchor`; requires `--fallback-listen`). |
 | `--no-fallback-path` | forget the custom stream-fallback HTTP path and go back to `/anchor`. |
-| `--fallback-after DURATION` | duration without UDP connectivity before dialling stream-fallback peers, e.g. `10s`. Refused beside `--uplink`. |
+| `--fallback-advertise URL` | fallback URL to gossip to peers as `tls://HOST:PORT` or `https://HOST[:PORT][/PATH]` (up to 4, repeat for more), or `none` to disable advertising (requires `--fallback-listen`). When omitted, anchor auto-derives advertised endpoints from the listener's domain or discovered public IP. |
+| `--no-fallback-advertise` | forget custom stream-fallback advertised URLs and let anchor auto-derive them. |
+| `--fallback-after DURATION` | duration without UDP connectivity before dialling configured or gossiped stream-fallback endpoints, e.g. `10s`. Refused beside `--uplink`. |
 | `--no-fallback-after` | forget the stream-fallback delay and go back to anchor's default (`10s`). |
 | `--observe` | run the observer beside the anchor: an inventory of the cryptography of this host's traffic. See [observe.md](observe.md#beside-an-anchor). Naming it, or either option below, says what the observer is now, and an option not given is off; naming none keeps what is configured. |
 | `--observe-loopback`, `--observe-hide-names` | observe the loopback interfaces too; leave the names flows were reached by out of the records. Each implies `--observe`. |
@@ -240,7 +243,8 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--port N | --no-port] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
               [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
               [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
-              [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
+              [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
+              [--fallback-after DURATION | --no-fallback-after]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
               [--export HOST:PORT [--export-insecure]]
 ```
@@ -274,7 +278,8 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--lan-discovery yes|no|auto] [--fallback-peers SPEC]... [--no-fallback-peers]
              [--fallback-listen ADDR | --no-fallback-listen] [--fallback-domain NAME | --no-fallback-domain]
              [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
-             [--fallback-path PATH | --no-fallback-path] [--fallback-after DURATION | --no-fallback-after]
+             [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
+             [--fallback-after DURATION | --no-fallback-after]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```

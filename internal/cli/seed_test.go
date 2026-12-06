@@ -577,8 +577,8 @@ func TestASeedTakesFallbackSettings(t *testing.T) {
 
 	_, errOut, _ := capture(t, "seed", "--port", "4700", "--taint", "office",
 		"--fallback-listen", ":443", "--fallback-domain", "seed.example.com",
-		"--fallback-path", "/veil", "--fallback-after", "5s",
-		"--fallback-peers", fbPeer)
+		"--fallback-path", "/veil", "--fallback-advertise", "https://seed.example.com/veil",
+		"--fallback-after", "5s", "--fallback-peers", fbPeer)
 
 	cfg, err := config.Load(d)
 	if err != nil {
@@ -587,6 +587,7 @@ func TestASeedTakesFallbackSettings(t *testing.T) {
 
 	if cfg.FallbackListen != ":443" || cfg.FallbackDomain != "seed.example.com" ||
 		cfg.FallbackPath != "/veil" || cfg.FallbackAfter != "5s" ||
+		len(cfg.FallbackAdvertise) != 1 || cfg.FallbackAdvertise[0] != "https://seed.example.com/veil" ||
 		len(cfg.FallbackPeers) != 1 || cfg.FallbackPeers[0] != fbPeer {
 		t.Errorf("seed did not save fallback settings: %+v", cfg)
 	}
@@ -595,7 +596,7 @@ func TestASeedTakesFallbackSettings(t *testing.T) {
 	report(d, cfg, anchorctl.Status{ID: "anchorabc", Running: true}, "seed")
 	reportConfig(d, cfg, &config.State{AnchorID: "anchorabc"})
 
-	if s := out.String(); strings.Count(s, ":443 (ACME seed.example.com, path /veil)") != 2 ||
+	if s := out.String(); strings.Count(s, ":443 (ACME seed.example.com, path /veil, advertise https://seed.example.com/veil)") != 2 ||
 		strings.Count(s, fbPeer) != 2 {
 		t.Errorf("seed report/status missing fallback details:\n%s", s)
 	}

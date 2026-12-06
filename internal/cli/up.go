@@ -795,7 +795,7 @@ type mediumFlags struct {
 	fallbackKey, fallbackPath, fallbackAfter     *string
 	noUplink, noPeers                            *bool
 	port                                         *uint
-	peers, fallbackPeers                         repeated
+	peers, fallbackPeers, fallbackAdvertise      repeated
 }
 
 // registerMedium registers the medium's flags on fs, with the verb's own help for its port's
@@ -813,7 +813,7 @@ func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlag
 		fallbackCert:   fs.String("fallback-cert", "", "PEM certificate chain file for the stream-fallback listener's outer TLS"),
 		fallbackKey:    fs.String("fallback-key", "", "PEM private key file for the stream-fallback listener's outer TLS"),
 		fallbackPath:   fs.String("fallback-path", "", "HTTP path for the HTTPS stream-fallback carrier (default /anchor)"),
-		fallbackAfter:  fs.String("fallback-after", "", "duration without UDP connectivity before dialling stream-fallback peers, e.g. 10s"),
+		fallbackAfter:  fs.String("fallback-after", "", "duration without UDP connectivity before dialling configured or gossiped stream-fallback endpoints, e.g. 10s"),
 	}
 
 	// Registered for the flag package and read through typedFlags, not through these
@@ -822,16 +822,19 @@ func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlag
 	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
 	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
 	fs.Bool("no-fallback-peers", false, "forget the stream-fallback peer override and go back to the list enrolment supplies")
-	fs.Bool("no-fallback-listen", false, "disable the stream-fallback listener and clear its domain, certificate and path")
+	fs.Bool("no-fallback-listen", false, "disable the stream-fallback listener and clear its domain, certificate, path and advertised URLs")
 	fs.Bool("no-fallback-domain", false, "forget the ACME domain for the stream-fallback listener")
 	fs.Bool("no-fallback-cert", false, "forget the PEM certificate and key for the stream-fallback listener")
 	fs.Bool("no-fallback-path", false, "forget the custom stream-fallback HTTP path and go back to /anchor")
+	fs.Bool("no-fallback-advertise", false, "forget custom stream-fallback advertised URLs and let anchor auto-derive them")
 	fs.Bool("no-fallback-after", false, "forget the stream-fallback delay and go back to anchor's default")
 
 	fs.Var(&m.peers, "peers", "bootstrap entry as HOST:PORT, or ANCHORID@HOST:PORT to name the anchor expected there; "+
 		"repeat for more. Enrolment supplies these, so this is an override")
 	fs.Var(&m.fallbackPeers, "fallback-peers", "stream-fallback endpoint as ANCHORID@tls://HOST:PORT or ANCHORID@https://HOST[:PORT][/PATH]; "+
 		"repeat for more. Enrolment supplies these, so this is an override")
+	fs.Var(&m.fallbackAdvertise, "fallback-advertise", "fallback URL to gossip to peers as tls://HOST:PORT or https://HOST[:PORT][/PATH] (up to 4, repeat for more), "+
+		"or \"none\" to disable advertising (requires --fallback-listen)")
 
 	return m
 }
@@ -854,10 +857,11 @@ func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) e
 
 	switch {
 	case typed["no-fallback-listen"] && (typed["fallback-listen"] || typed["fallback-domain"] ||
-		typed["fallback-cert"] || typed["fallback-key"] || typed["fallback-path"]):
-		return errors.New("--no-fallback-listen contradicts --fallback-listen, --fallback-domain, --fallback-cert/--fallback-key and --fallback-path")
+		typed["fallback-cert"] || typed["fallback-key"] || typed["fallback-path"] || len(m.fallbackAdvertise) > 0):
+		return errors.New("--no-fallback-listen contradicts --fallback-listen, --fallback-domain, --fallback-cert/--fallback-key, --fallback-path and --fallback-advertise")
 	case typed["no-fallback-listen"]:
 		cfg.FallbackListen, cfg.FallbackDomain, cfg.FallbackCert, cfg.FallbackKey, cfg.FallbackPath = "", "", "", "", ""
+		cfg.FallbackAdvertise = nil
 	case typed["fallback-listen"]:
 		if *m.fallbackListen == "" {
 			return errors.New("--fallback-listen cannot be empty; pass --no-fallback-listen to disable the stream-fallback listener")
@@ -935,6 +939,20 @@ func chooseFallback(cfg *config.Config, typed map[string]bool, m *mediumFlags) e
 		}
 
 		cfg.FallbackPath = *m.fallbackPath
+	}
+
+	switch {
+	case typed["no-fallback-advertise"] && len(m.fallbackAdvertise) > 0:
+		return errors.New("--fallback-advertise and --no-fallback-advertise contradict each other")
+	case typed["no-fallback-advertise"]:
+		cfg.FallbackAdvertise = nil
+	case len(m.fallbackAdvertise) > 0:
+		values := unique(m.fallbackAdvertise)
+		if err := config.ValidateFallbackAdvertise(values); err != nil {
+			return err
+		}
+
+		cfg.FallbackAdvertise = values
 	}
 
 	switch {

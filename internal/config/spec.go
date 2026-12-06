@@ -622,59 +622,69 @@ func ValidateFallbackPeer(entry string) error {
 		return fmt.Errorf("fallback peer %q: %w", entry, err)
 	}
 
-	u, err := url.Parse(entry[at+1:])
+	if _, _, _, _, err := parseFallbackEndpointURL("fallback peer", entry, entry[at+1:]); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func parseFallbackEndpointURL(kind, raw, rest string) (scheme, host, port, path string, err error) {
+	u, err := url.Parse(rest)
 	if err != nil {
-		return fmt.Errorf("fallback peer %q: %w", entry, err)
+		return "", "", "", "", fmt.Errorf("%s %q: %w", kind, raw, err)
 	}
 
 	if u.User != nil {
-		return fmt.Errorf("fallback peer %q must not carry userinfo", entry)
+		return "", "", "", "", fmt.Errorf("%s %q must not carry userinfo", kind, raw)
 	}
 
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("fallback peer %q must not carry a query or fragment", entry)
+		return "", "", "", "", fmt.Errorf("%s %q must not carry a query or fragment", kind, raw)
 	}
 
-	host := u.Hostname()
+	host = u.Hostname()
 	if host == "" {
-		return fmt.Errorf("fallback peer %q has no host", entry)
+		return "", "", "", "", fmt.Errorf("%s %q has no host", kind, raw)
 	}
 
-	port := u.Port()
+	port = u.Port()
+	scheme = strings.ToLower(u.Scheme)
 
-	switch strings.ToLower(u.Scheme) {
+	switch scheme {
 	case "tls":
 		if u.Path != "" {
-			return fmt.Errorf("fallback peer %q: tls endpoints take no path", entry)
+			return "", "", "", "", fmt.Errorf("%s %q: tls endpoints take no path", kind, raw)
 		}
 
 		if port == "" {
-			return fmt.Errorf("fallback peer %q: tls endpoints require a port", entry)
+			return "", "", "", "", fmt.Errorf("%s %q: tls endpoints require a port", kind, raw)
 		}
 
 		if err := validateFallbackPort(port); err != nil {
-			return fmt.Errorf("fallback peer %q: %w", entry, err)
+			return "", "", "", "", fmt.Errorf("%s %q: %w", kind, raw, err)
 		}
 
-		return nil
+		return scheme, host, port, "", nil
 
 	case "https":
-		if port != "" {
-			if err := validateFallbackPort(port); err != nil {
-				return fmt.Errorf("fallback peer %q: %w", entry, err)
-			}
+		if port == "" {
+			port = "443"
+		} else if err := validateFallbackPort(port); err != nil {
+			return "", "", "", "", fmt.Errorf("%s %q: %w", kind, raw, err)
 		}
 
-		if u.Path != "" && u.Path != "/" {
-			if err := ValidateFallbackPath(u.Path); err != nil {
-				return fmt.Errorf("fallback peer %q: %w", entry, err)
-			}
+		path = u.Path
+		if path == "" || path == "/" {
+			path = "/anchor"
+		} else if err := ValidateFallbackPath(path); err != nil {
+			return "", "", "", "", fmt.Errorf("%s %q: %w", kind, raw, err)
 		}
 
-		return nil
+		return scheme, host, port, path, nil
 
 	default:
-		return fmt.Errorf("fallback peer %q: scheme must be tls or https", entry)
+		return "", "", "", "", fmt.Errorf("%s %q: scheme must be tls or https", kind, raw)
 	}
 }
 
@@ -822,4 +832,229 @@ func parseFallbackAfter(s string) (time.Duration, error) {
 	}
 
 	return d, nil
+}
+
+const (
+	// Anchor's proto.MaxFallbackEndpoints and proto.MaxFallbackEndpointBytes.
+	maxFallbackEndpoints     = 4
+	maxFallbackEndpointBytes = 256
+)
+
+var (
+	// Non-global IPv4 and IPv4-embedding/discard IPv6 ranges refused in gossiped
+	// fallback advertisements, matching anchor's internal/fallback/endpoint.go.
+	prefixFallbackDiscard = netip.MustParsePrefix("100::/64")        // RFC 6666 discard / fallback placeholder
+	prefixIPv4ThisNet     = netip.MustParsePrefix("0.0.0.0/8")       // RFC 1122 "this network"
+	prefixIPv4Reserved    = netip.MustParsePrefix("240.0.0.0/4")     // RFC 1112 reserved
+	prefixIPv4Translated  = netip.MustParsePrefix("::ffff:0:0:0/96") // RFC 2765 IPv4-translated
+	prefixNAT64WellKnown  = netip.MustParsePrefix("64:ff9b::/96")    // RFC 6052 well-known NAT64
+	prefixNAT64Local      = netip.MustParsePrefix("64:ff9b:1::/48")  // RFC 8215 local-use NAT64
+)
+
+// ValidateFallbackAdvertise checks a stream-fallback advertisement list, matching
+// anchor's Config.validateFallback and fallback.ValidateGossipURL: either a single
+// "none" entry to opt out of gossiping fallback endpoints, or up to 4 unique
+// globally routable tls://host:port / https://host[:port][/path] URLs (<= 256 bytes
+// canonical). Commas are refused because anchorctl's -fallback-advertise is
+// comma-separated.
+func ValidateFallbackAdvertise(entries []string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+
+	var hasNone bool
+	for _, raw := range entries {
+		if raw == "" {
+			return fmt.Errorf("fallback advertise entry is empty")
+		}
+
+		if strings.Contains(raw, ",") {
+			return fmt.Errorf(
+				"fallback advertise %q contains a comma, which would split it into two entries; use --fallback-advertise twice instead", raw)
+		}
+
+		if strings.EqualFold(strings.TrimSpace(raw), "none") {
+			hasNone = true
+		}
+	}
+
+	if hasNone {
+		if len(entries) != 1 {
+			return fmt.Errorf(`fallback advertise: "none" cannot be combined with advertised URLs`)
+		}
+
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(entries))
+	for _, raw := range entries {
+		if strings.ContainsAny(raw, " \t\r\n") {
+			return fmt.Errorf("fallback advertise %q contains whitespace", raw)
+		}
+
+		if strings.Contains(raw, "%") {
+			return fmt.Errorf("fallback advertise %q must not contain percent-encoding", raw)
+		}
+
+		scheme, host, port, path, err := parseFallbackEndpointURL("fallback advertise", raw, raw)
+		if err != nil {
+			return err
+		}
+
+		if strings.HasSuffix(host, ".") || isSpecialGossipHost(host) {
+			return fmt.Errorf("fallback advertise %q targets a local, invalid, or non-unicast host", raw)
+		}
+
+		if addr, err := netip.ParseAddr(host); err == nil {
+			host = addr.String()
+		} else {
+			host = strings.ToLower(host)
+		}
+
+		var canon string
+		if scheme == "tls" {
+			canon = "tls://" + net.JoinHostPort(host, port)
+		} else {
+			h := host
+			if strings.Contains(h, ":") {
+				h = "[" + h + "]"
+			}
+			if port != "" && port != "443" {
+				h = net.JoinHostPort(host, port)
+			}
+			canon = "https://" + h + path
+		}
+
+		if len(canon) > maxFallbackEndpointBytes {
+			return fmt.Errorf("fallback advertise %q exceeds %d bytes", canon, maxFallbackEndpointBytes)
+		}
+
+		seen[canon] = struct{}{}
+	}
+
+	if len(seen) > maxFallbackEndpoints {
+		return fmt.Errorf("fallback advertise: %d unique endpoints, limit is %d", len(seen), maxFallbackEndpoints)
+	}
+
+	return nil
+}
+
+func isSpecialGossipHost(host string) bool {
+	if host == "" || strings.Contains(host, "%") {
+		return true
+	}
+
+	h := strings.TrimRight(strings.ToLower(host), ".")
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+
+	if addr, err := netip.ParseAddr(h); err == nil {
+		if addr.Zone() != "" || addr.Is4In6() || !addr.IsGlobalUnicast() || isReservedGossipAddr(addr) {
+			return true
+		}
+
+		return false
+	}
+
+	return !isValidGossipDNSName(h)
+}
+
+func isReservedGossipAddr(addr netip.Addr) bool {
+	if addr.Is4() {
+		return prefixIPv4ThisNet.Contains(addr) || prefixIPv4Reserved.Contains(addr)
+	}
+
+	if prefixFallbackDiscard.Contains(addr) ||
+		prefixIPv4Translated.Contains(addr) ||
+		prefixNAT64WellKnown.Contains(addr) ||
+		prefixNAT64Local.Contains(addr) {
+		return true
+	}
+
+	// Deprecated IPv4-compatible IPv6 range ::/96 (e.g. ::127.0.0.1).
+	b := addr.As16()
+	for i := range 12 {
+		if b[i] != 0 {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isValidGossipDNSName(h string) bool {
+	if len(h) == 0 || len(h) > 253 {
+		return false
+	}
+
+	labels := strings.Split(h, ".")
+	if len(labels) < 2 {
+		return false
+	}
+
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+
+		for i := range len(label) {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+
+	tld := labels[len(labels)-1]
+	hasAlpha := false
+	for i := range len(tld) {
+		if tld[i] >= 'a' && tld[i] <= 'z' {
+			hasAlpha = true
+			break
+		}
+	}
+	if !hasAlpha {
+		return false
+	}
+
+	if len(labels) <= 4 {
+		allInt := true
+		for _, lbl := range labels {
+			if !isNumericOrHexLabel(lbl) {
+				allInt = false
+				break
+			}
+		}
+		if allInt {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isNumericOrHexLabel(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+
+	if strings.HasPrefix(s, "0x") && len(s) > 2 {
+		for i := 2; i < len(s); i++ {
+			c := s[i]
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return true
 }

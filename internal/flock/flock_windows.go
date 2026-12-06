@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/veil-net/conflux/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -57,7 +58,7 @@ func lock(path string, flags uint32) (func(), bool, error) {
 // cannot be turned into SYSTEM creating a file wherever the name was made to lead. A file
 // that is not there is held by nobody.
 func Held(path string) (bool, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, config.OpenUntrusted, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -67,7 +68,7 @@ func Held(path string) (bool, error) {
 	}
 	defer f.Close()
 
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if fi, err := f.Stat(); err != nil || !config.Untrusted(fi, lockMax) {
 		return false, fmt.Errorf("the lock %s is not a regular file", path)
 	}
 

@@ -45,6 +45,12 @@ func TestGroupUsersFrom(t *testing.T) {
 			users: "_spotlight       89\ncarol            450\n",
 			want:  []string{"alice", "bob", "carol"},
 		},
+		"dscl, wrapped GroupMembership continuation lines": {
+			goos: "darwin", gid: "450",
+			group: "GroupMembership:\n alice bob\n dave\nPrimaryGroupID: 450\n",
+			users: "",
+			want:  []string{"alice", "bob", "dave"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := groupUsersFrom(tc.goos, tc.group, tc.users, tc.gid); !slices.Equal(got, tc.want) {

@@ -23,7 +23,7 @@ var Version = "1.2.4"
 
 // Channel is "dev" in a dev build -- conflux's `dev-latest`, whose anchor is anchor's
 // `dev-latest`, pinned to the dev tree -- and empty in a release. Injected the same way, by
-// release.yml for a build of dev.
+// release.yml for a dev build of a branch.
 var Channel = ""
 
 // Dev reports whether this is a dev build.

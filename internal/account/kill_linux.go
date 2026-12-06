@@ -54,12 +54,12 @@ func processesOf(uid int) ([]int, error) {
 			continue
 		}
 
-		ruid, euid, err := uidsOf(pid)
+		ruid, euid, dead, err := uidsOf(pid)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // gone already
 		}
 
-		if err == nil && (ruid == want || euid == want) && !zombie(pid) {
+		if err == nil && !dead && (ruid == want || euid == want) {
 			pids = append(pids, pid)
 		}
 	}
@@ -67,37 +67,32 @@ func processesOf(uid int) ([]int, error) {
 	return pids, nil
 }
 
-func uidsOf(pid int) (ruid, euid string, err error) {
+// uidsOf reads real/effective UIDs and whether the process is already a zombie/dead
+// (Z/X, waiting only for its parent to reap it) in a single pass over /proc/<pid>/status.
+func uidsOf(pid int) (ruid, euid string, dead bool, err error) {
 	f, err := os.Open("/proc/" + strconv.Itoa(pid) + "/status")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	defer f.Close()
 
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if rest, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
+		line := sc.Text()
+		if rest, ok := strings.CutPrefix(line, "State:"); ok {
+			if rest = strings.TrimSpace(rest); len(rest) > 0 && (rest[0] == 'Z' || rest[0] == 'X') {
+				dead = true
+			}
+
+			continue
+		}
+
+		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
 			if fields := strings.Fields(rest); len(fields) >= 2 {
-				return fields[0], fields[1], nil
+				return fields[0], fields[1], dead, nil
 			}
 		}
 	}
 
-	return "", "", errors.New("no Uid line")
-}
-
-// zombie reports a process that has exited and waits only for its parent to reap it,
-// which no signal ends and which holds nothing.
-func zombie(pid int) bool {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return true
-	}
-
-	// The state follows the command name, which is in parentheses and may hold anything.
-	if i := strings.LastIndexByte(string(b), ')'); i >= 0 && i+2 < len(b) {
-		return b[i+2] == 'Z' || b[i+2] == 'X'
-	}
-
-	return false
+	return "", "", false, errors.New("no Uid line")
 }

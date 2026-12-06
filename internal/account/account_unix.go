@@ -172,10 +172,20 @@ func groupUsersFrom(goos, group, users, gid string) []string {
 	var out []string
 
 	if goos == "darwin" {
+		inMembership := false
 		for line := range strings.Lines(group) {
 			if rest, ok := strings.CutPrefix(line, "GroupMembership:"); ok {
+				inMembership = true
 				out = append(out, strings.Fields(rest)...)
+				continue
 			}
+
+			if inMembership && len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+				out = append(out, strings.Fields(line)...)
+				continue
+			}
+
+			inMembership = false
 		}
 
 		for line := range strings.Lines(users) {
@@ -280,9 +290,15 @@ func RemoveNamed(name string) error {
 	var errs []error
 
 	for i, c := range removeCommands(runtime.GOOS, name, useraddErr == nil) {
-		// The group, which userdel and pw take with the account where the host is set to.
+		// The group, which userdel and pw take with the account where the host is set to,
+		// left alone when another account still uses it.
 		if i > 0 {
-			if _, err := user.LookupGroup(name); err != nil {
+			g, err := user.LookupGroup(name)
+			if err != nil {
+				continue
+			}
+
+			if others, err := groupUsers(name, g.Gid); err != nil || len(others) > 0 {
 				continue
 			}
 		}

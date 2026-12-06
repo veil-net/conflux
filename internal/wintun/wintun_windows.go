@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -95,19 +96,7 @@ func download(ctx context.Context) ([]byte, error) {
 	}
 
 	client := &http.Client{
-		// Replacing net/http's own policy replaces its limit too, which a same-host loop
-		// would otherwise run into only at the download's timeout.
-		CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if r.URL.Host != via[0].URL.Host {
-				return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, r.URL.Host)
-			}
-
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after %d redirects", len(via))
-			}
-
-			return nil
-		},
+		CheckRedirect: config.CheckRedirect(true, 10),
 	}
 
 	resp, err := client.Do(req)
@@ -165,7 +154,7 @@ func offline(target string, cause error) error {
 	return fmt.Errorf(
 		"a network interface on Windows needs wintun.dll, and it could not be fetched: %w\n\n"+
 			"  Download wintun-%s.zip from https://www.wintun.net and put\n"+
-			"  bin\\%s\\wintun.dll at:\n"+
+			"  wintun\\bin\\%s\\wintun.dll at:\n"+
 			"    %s\n\n"+
 			"  Or run \"conflux proxy PORT=BACKEND\", which needs no interface at all",
 		cause, Version, runtime.GOARCH, target)
@@ -185,18 +174,20 @@ func DeleteDriver(d paths.Dirs) error {
 		return nil
 	}
 
-	dll, err := windows.LoadDLL(path)
+	// LoadLibraryEx with LOAD_LIBRARY_SEARCH_SYSTEM32 loads path directly while
+	// restricting its DLL imports (setupapi.dll, cfgmgr32.dll) to System32, never CWD.
+	h, err := windows.LoadLibraryEx(path, 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if err != nil {
 		return fmt.Errorf("load %s to remove the driver: %w", path, err)
 	}
-	defer dll.Release()
+	defer func() { _ = windows.FreeLibrary(h) }()
 
-	proc, err := dll.FindProc("WintunDeleteDriver")
+	addr, err := windows.GetProcAddress(h, "WintunDeleteDriver")
 	if err != nil {
 		return err
 	}
 
-	if ok, _, callErr := proc.Call(); ok == 0 && !errors.Is(callErr, windows.ERROR_INF_IN_USE_BY_DEVICES) {
+	if ok, _, callErr := syscall.SyscallN(addr); ok == 0 && !errors.Is(callErr, windows.ERROR_INF_IN_USE_BY_DEVICES) {
 		return fmt.Errorf("remove the Wintun driver: %w", callErr)
 	}
 

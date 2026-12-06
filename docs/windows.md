@@ -59,7 +59,7 @@ conflux says exactly what to do:
 conflux: a network interface on Windows needs wintun.dll, and it could not be fetched: …
 
   Download wintun-0.14.1.zip from https://www.wintun.net and put
-  bin\amd64\wintun.dll at:
+  wintun\bin\amd64\wintun.dll at:
     C:\ProgramData\.conflux\bin\998ece52739a7c74\wintun.dll
 
   Or run "conflux proxy PORT=BACKEND", which needs no interface at all

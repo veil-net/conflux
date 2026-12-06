@@ -23,7 +23,7 @@ const startedOutput = `anchor ` + wantID + `
   hardware 5a:f0:a9:da:4e:32
 `
 
-const statusOutput = `10:40:44  reachability=nat-cone  mtu=65521  peers=3  up=2h14m0s
+const statusOutput = `10:40:44  reachability=nat-cone  mtu=65510  peers=3  up=2h14m0s
   anchor          ` + wantID + `
   underlay        203.0.113.9:41641
   fallback        [::]:443
@@ -54,7 +54,7 @@ const (
   fips140   off, Go Cryptographic Module latest
   observer  not observing: capture: reading the ring: network is down
 `
-	observingBesideOutput = `10:40:44  reachability=nat-cone  mtu=65521  peers=3  up=2h14m0s
+	observingBesideOutput = `10:40:44  reachability=nat-cone  mtu=65510  peers=3  up=2h14m0s
   anchor          ` + wantID + `
   fips140         on, Go Cryptographic Module v1.26.0
   works until     2026-10-04T10:40:39Z
@@ -172,14 +172,14 @@ const metricsOutput = `anchor_connections                                    1
 anchor_frames_flooded_total                           0
 anchor_gate_dropped_total{reason=not_quic}            0
 anchor_lan_peers_found_total{iface=eth0}              2
-anchor_overlay_mtu_bytes                              65521
+anchor_overlay_mtu_bytes                              65510
 anchor_rtt_seconds                                    n=4 mean=0.00214123575 min=0.001294105 max=0.002989687
 `
 
 func TestParseMetric(t *testing.T) {
 	for name, want := range map[string]float64{
 		MetricConnections:                          1,
-		"anchor_overlay_mtu_bytes":                 65521,
+		"anchor_overlay_mtu_bytes":                 65510,
 		"anchor_lan_peers_found_total{iface=eth0}": 2,
 	} {
 		v, ok := ParseMetric(metricsOutput, name)

@@ -691,7 +691,7 @@ func ValidateFallbackPeers(peers []string) error {
 
 func validateFallbackPort(port string) error {
 	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
+	if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
 		return fmt.Errorf("port %q must be 1-65535", port)
 	}
 
@@ -699,15 +699,19 @@ func validateFallbackPort(port string) error {
 }
 
 // ValidateFallbackListen checks a TCP listen address for the stream-fallback
-// listener, matching anchor's Config.validateFallback (host:port or :port, port 0-65535).
+// listener, matching anchor's fallback.ValidateListenAddr (host:port or :port, no
+// whitespace, numeric port 0-65535).
 func ValidateFallbackListen(addr string) error {
+	if strings.ContainsAny(addr, " \t\r\n") {
+		return fmt.Errorf("fallbackListen %q must not contain whitespace", addr)
+	}
+
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("fallbackListen %q is not [host]:port (for example :443): %w", addr, err)
 	}
 
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 0 || n > 65535 {
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return fmt.Errorf("fallbackListen %q: port %q must be 0-65535", addr, port)
 	}
 
@@ -787,7 +791,7 @@ func ValidateFallbackPath(p string) error {
 
 	for i := range len(p) {
 		c := p[i]
-		if c <= 0x20 || c == 0x7f || c == '?' || c == '#' {
+		if c <= 0x20 || c >= 0x7f || c == '%' || c == '?' || c == '#' {
 			return fmt.Errorf("fallback path %q contains invalid character %q", p, c)
 		}
 	}

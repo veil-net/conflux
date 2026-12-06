@@ -87,7 +87,7 @@ func Decode(env config.Envelope) (*Manifest, error) {
 	}
 
 	for _, field := range []string{"identity", "genesis", "chain"} {
-		if v, _ := m.string(field); v == "" {
+		if v, _ := m.string(field); strings.TrimSpace(v) == "" {
 			return nil, fmt.Errorf("the credential carries no %s, so an anchor cannot be built from it", field)
 		}
 	}

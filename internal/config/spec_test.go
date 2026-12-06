@@ -452,6 +452,8 @@ func TestValidateFallbackSpecs(t *testing.T) {
 		aid + "@https://seed.example/anchor#frag",
 		aid + "@https://seed.example/anchor,other",
 		aid + "@https://seed.example/an chor",
+		aid + "@tls://seed.example:0443",
+		aid + "@tls://seed.example:+443",
 	} {
 		if err := ValidateFallbackPeer(bad); err == nil {
 			t.Errorf("ValidateFallbackPeer(%q) = nil, want error", bad)
@@ -463,8 +465,10 @@ func TestValidateFallbackSpecs(t *testing.T) {
 			t.Errorf("ValidateFallbackListen(%q): %v", ok, err)
 		}
 	}
-	if err := ValidateFallbackListen("443"); err == nil {
-		t.Error("ValidateFallbackListen(443) accepted bare port")
+	for _, bad := range []string{"443", " 127.0.0.1:443", "127.0.0.1:443 ", ":+443", ":-0"} {
+		if err := ValidateFallbackListen(bad); err == nil {
+			t.Errorf("ValidateFallbackListen(%q) = nil, want error", bad)
+		}
 	}
 	if got := FallbackListenPort(":443"); got != 443 {
 		t.Errorf("FallbackListenPort(:443) = %d, want 443", got)
@@ -491,7 +495,7 @@ func TestValidateFallbackSpecs(t *testing.T) {
 	if err := ValidateFallbackPath("/anchor"); err != nil {
 		t.Errorf("ValidateFallbackPath(/anchor): %v", err)
 	}
-	for _, bad := range []string{"/", "anchor", "/a?b", "/a#b", "/a b"} {
+	for _, bad := range []string{"/", "anchor", "/a?b", "/a#b", "/a b", "/a%20b", "/caf\u00e9"} {
 		if err := ValidateFallbackPath(bad); err == nil {
 			t.Errorf("ValidateFallbackPath(%q) = nil, want error", bad)
 		}

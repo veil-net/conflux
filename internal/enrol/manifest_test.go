@@ -70,6 +70,15 @@ func TestDecodeAlpha(t *testing.T) {
 	}
 }
 
+func TestDecodeRefusesWhitespaceRequiredFields(t *testing.T) {
+	for _, field := range []string{"identity", "genesis", "chain"} {
+		doc := strings.Replace(alphaDocument, `"`+field+`": "`, `"`+field+`": "   ", "_unused": "`, 1)
+		if _, err := Decode(envelope(t, doc)); err == nil {
+			t.Errorf("Decode accepted whitespace-only %s", field)
+		}
+	}
+}
+
 // TestWithRenewalIsLossless is the most important test here.
 //
 // A renewal rewrites the document on disk. If the rewrite went through a struct

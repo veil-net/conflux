@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"runtime"
@@ -126,6 +127,33 @@ func ParseAPIURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("%s is plain http (set %s=1 to override, for tests)", raw, InsecureAPIEnv)
 	default:
 		return nil, fmt.Errorf("%s has scheme %q, want https", raw, u.Scheme)
+	}
+}
+
+// CheckRedirect returns an http.Client CheckRedirect policy that holds every redirect
+// target to CheckAPIURL, caps the chain at max redirects, and -- when sameHost is true --
+// refuses redirects that leave the initial request's host. When cross-host redirects are
+// allowed, Authorization is stripped whenever the host changes so credentials never leak
+// to a subdomain or different port.
+func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, req.URL.Host)
+		}
+
+		if err := CheckAPIURL(req.URL.String()); err != nil {
+			return fmt.Errorf("redirect to %s: %w", req.URL, err)
+		}
+
+		if len(via) >= max {
+			return errors.New("too many redirects")
+		}
+
+		if !sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			req.Header.Del("Authorization")
+		}
+
+		return nil
 	}
 }
 

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -425,5 +427,52 @@ func TestGatewayAndFallbackRules(t *testing.T) {
 				t.Errorf("error = %v, want substring %q", err, tc.says)
 			}
 		})
+	}
+}
+
+func TestCheckRedirect(t *testing.T) {
+	t.Setenv(InsecureAPIEnv, "")
+
+	req := func(raw string) *http.Request {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return &http.Request{URL: u, Header: http.Header{"Authorization": []string{"Bearer secret"}}}
+	}
+
+	origin := req("https://api.example.com/v1")
+
+	sameHost := CheckRedirect(true, 2)
+	if err := sameHost(req("https://other.example.com/v2"), []*http.Request{origin}); err == nil || !strings.Contains(err.Error(), "refusing a redirect") {
+		t.Errorf("same-host policy allowed cross-host redirect: %v", err)
+	}
+
+	if err := sameHost(req("http://api.example.com/v2"), []*http.Request{origin}); err == nil || !strings.Contains(err.Error(), "plain http") {
+		t.Errorf("same-host policy allowed http downgrade: %v", err)
+	}
+
+	if err := sameHost(req("https://api.example.com/v3"), []*http.Request{origin, origin}); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Errorf("same-host policy exceeded redirect limit: %v", err)
+	}
+
+	crossHost := CheckRedirect(false, 2)
+	sub := req("https://sub.api.example.com/asset")
+	if err := crossHost(sub, []*http.Request{origin}); err != nil {
+		t.Fatalf("cross-host https redirect refused: %v", err)
+	}
+
+	if got := sub.Header.Get("Authorization"); got != "" {
+		t.Errorf("cross-host redirect kept Authorization header %q", got)
+	}
+
+	same := req("https://api.example.com/next")
+	if err := crossHost(same, []*http.Request{origin}); err != nil {
+		t.Fatalf("same-host redirect under cross-host policy refused: %v", err)
+	}
+
+	if got := same.Header.Get("Authorization"); got != "Bearer secret" {
+		t.Errorf("same-host redirect stripped Authorization header: %q", got)
 	}
 }

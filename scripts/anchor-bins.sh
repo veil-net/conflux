@@ -86,7 +86,7 @@ mkdir -p "$DEST"
 # also what keeps anchoradmin out: it can mint realm roots, it lives beside the other
 # two in release/, and nothing below copies a name that is not one of the fourteen.
 for f in "$DEST"/*; do
-  [ -e "$f" ] || continue
+  [ -e "$f" ] || [ -L "$f" ] || continue
   case " ${every[*]} " in
     *" $(basename "$f") "*) ;;
     *) echo "anchor-bins: removing $(basename "$f") -- not a target" >&2; rm -f "$f" ;;

@@ -662,3 +662,80 @@ func TestFetchHoldsTheManifestToTheRelease(t *testing.T) {
 		t.Fatalf("want a refusal of a release giving no digest, got %v", err)
 	}
 }
+
+func TestFetchDeduplicatesWant(t *testing.T) {
+	f := newRelease(pair())
+	_, src := f.serve(t, testPin, 1)
+
+	dir := t.TempDir()
+	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64", "anchord-linux-amd64"}, dir, quiet); err != nil {
+		t.Fatalf("Fetch with duplicate want: %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(entries) != 1 || entries[0].Name() != "anchord-linux-amd64" {
+		t.Errorf("dir entries = %v, want only anchord-linux-amd64 (no leaked temp file)", entries)
+	}
+}
+
+func TestFetchRedirectRules(t *testing.T) {
+	// Cross-host redirect strips Authorization.
+	var gotAuth string
+
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(storage.Close)
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/asset", http.StatusFound)
+	}))
+	t.Cleanup(api.Close)
+
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, api.URL+"/release", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer top-secret")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("cross-host redirect: %v", err)
+	}
+	resp.Body.Close()
+
+	if gotAuth != "" {
+		t.Errorf("storage host received Authorization %q, want empty", gotAuth)
+	}
+
+	// Too many redirects refused.
+	var loopURL string
+	loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, loopURL, http.StatusFound)
+	}))
+	t.Cleanup(loop.Close)
+	loopURL = loop.URL
+
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodGet, loop.URL, nil)
+	if resp, err := httpClient.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("redirect loop succeeded")
+	} else if !strings.Contains(err.Error(), "too many redirects") {
+		t.Errorf("redirect loop error = %v, want too many redirects", err)
+	}
+
+	// Downgrade to plain HTTP refused when InsecureAPIEnv is unset.
+	t.Setenv(config.InsecureAPIEnv, "")
+	downgradeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://storage.example.com/bin", nil)
+	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor", nil)
+	if err := httpClient.CheckRedirect(downgradeReq, []*http.Request{originReq}); err == nil || !strings.Contains(err.Error(), "plain http") {
+		t.Errorf("http downgrade error = %v, want plain http refusal", err)
+	}
+}

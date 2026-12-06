@@ -40,6 +40,7 @@ const (
 	fakeAnchorctlObserverEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER"
 	fakeAnchorctlCaptureEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_NO_CAPTURE"
 	fakeAnchorctlRenewedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_RENEWED"
+	fakeAnchorctlStartedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_STARTED"
 	fakeAnchorctlObservedEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVED"
 	fakeAnchorctlCredEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER_CRED"
 	fakeAnchordEnv           = "CONFLUX_TEST_FAKE_ANCHORD"
@@ -113,7 +114,18 @@ func fakeAnchorctl(args []string) int {
 	case "start":
 		// The manifest arrives on stdin, as it does for the real one, and is read to the end
 		// so the writer never meets a closed pipe.
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		if out := os.Getenv(fakeAnchorctlStartedEnv); out != "" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+
+				return 1
+			}
+
+			_ = os.WriteFile(out, b, 0o600)
+		} else {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
 
 		fmt.Print(fakeStarted)
 	case "renew":

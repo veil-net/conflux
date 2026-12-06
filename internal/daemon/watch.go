@@ -11,6 +11,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 )
 
 // The watcher, and why it has to exist.
@@ -214,8 +215,16 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 	s.report().Warn("the observer stopped (%s); starting it again", strings.TrimPrefix(was.Note, "not observing: "))
 
 	env, err := config.LoadManifest(s.Dirs)
-	if err == nil {
-		_, err = s.startObserver(ctx, cfg, env)
+	if err != nil {
+		err = fileErr(err)
+	} else {
+		var m *enrol.Manifest
+		m, err = enrol.Decode(env)
+		if err != nil {
+			err = &permanentError{path: s.Dirs.ManifestFile(), err: err}
+		} else if env, err = m.WithoutExport(env); err == nil {
+			_, err = s.startObserver(ctx, cfg, env)
+		}
 	}
 
 	if err == nil {

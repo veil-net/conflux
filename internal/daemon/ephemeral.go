@@ -210,8 +210,15 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 		}
 	}
 
+	// Strip any issuer "export" block before piping the manifest to anchorctl so
+	// ephemeral runs never apply an issuer's export block behind --export.
+	startEnv, err := m.WithoutExport(env)
+	if err != nil {
+		return err
+	}
+
 	if e.Config.Observer != nil {
-		if _, err := s.startObserver(ctx, e.Config, env); err != nil {
+		if _, err := s.startObserver(ctx, e.Config, startEnv); err != nil {
 			return err
 		}
 	}
@@ -227,7 +234,7 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 		return err
 	}
 
-	started, err := s.ctl.Start(ctx, env, anchorctl.ModeFromConfig(e.Config, ""))
+	started, err := s.ctl.Start(ctx, startEnv, anchorctl.ModeFromConfig(e.Config, ""))
 	if err != nil {
 		return err
 	}

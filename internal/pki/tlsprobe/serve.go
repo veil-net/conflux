@@ -139,7 +139,10 @@ func Serve(ctx context.Context, opts ServeOptions, seen func(Seen)) error {
 	stop := context.AfterFunc(ctx, func() { opts.Listener.Close() })
 	defer stop()
 
-	var wg sync.WaitGroup
+	var (
+		wg     sync.WaitGroup
+		seenMu sync.Mutex
+	)
 	defer wg.Wait()
 
 	for {
@@ -163,7 +166,9 @@ func Serve(ctx context.Context, opts ServeOptions, seen func(Seen)) error {
 				return h
 			})
 
+			seenMu.Lock()
 			seen(s)
+			seenMu.Unlock()
 		}
 
 		if opts.Once {
@@ -172,12 +177,7 @@ func Serve(ctx context.Context, opts ServeOptions, seen func(Seen)) error {
 			return nil
 		}
 
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-			handle()
-		}()
+		wg.Go(handle)
 	}
 }
 
@@ -247,7 +247,9 @@ func reply(conn *tls.Conn, s Seen) {
 
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 
-	for _, m := range []string{"GET ", "POST", "PUT ", "OPTI"} {
+	isHead := bytes.HasPrefix(first[:n], []byte("HEAD"))
+
+	for _, m := range []string{"GET ", "HEAD", "POST", "PUT ", "OPTI"} {
 		if bytes.HasPrefix(first[:n], []byte(m)) {
 			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n"+
 				"Connection: close\r\n\r\n", len(body))
@@ -256,6 +258,8 @@ func reply(conn *tls.Conn, s Seen) {
 		}
 	}
 
-	_, _ = conn.Write(body)
+	if !isHead {
+		_, _ = conn.Write(body)
+	}
 	_ = conn.CloseWrite()
 }

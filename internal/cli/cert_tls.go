@@ -262,6 +262,7 @@ func runCertServe(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer l.Close()
 
 	opts.Listener = l
 

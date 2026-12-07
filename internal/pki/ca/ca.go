@@ -621,6 +621,10 @@ func (c *CA) List(now time.Time) ([]Entry, error) {
 
 		e.Names = append(e.Names, x.EmailAddresses...)
 
+		for _, u := range x.URIs {
+			e.Names = append(e.Names, u.String())
+		}
+
 		switch r, ok := revoked[e.Serial]; {
 		case ok:
 			e.Status, e.Reason, e.RevokedAt = "revoked", r.Reason, r.At
@@ -642,8 +646,13 @@ func makeDir(dir string) error {
 		return err
 	}
 
-	// MkdirAll leaves a directory that was there as it found it: an empty one somebody made
-	// at 0755 for the CA is narrowed here, before anything is in it.
+	// Check ownership before modifying an existing directory so a foreign directory
+	// is refused untouched; an empty directory of our own (e.g. 0755 or 0775) is then
+	// narrowed to 0700 before anything is written in it.
+	if err := checkOwner(dir); err != nil {
+		return err
+	}
+
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}

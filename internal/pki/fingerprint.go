@@ -6,7 +6,6 @@ import (
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -156,17 +155,22 @@ func PublicKeyOf(o Object) (any, error) {
 
 // colonHex is bytes as OpenSSL prints a fingerprint: upper-case hex pairs between colons.
 func colonHex(b []byte) string {
-	h := strings.ToUpper(hex.EncodeToString(b))
-
-	var sb strings.Builder
-
-	for i := 0; i < len(h); i += 2 {
-		if i > 0 {
-			sb.WriteByte(':')
-		}
-
-		sb.WriteString(h[i : i+2])
+	if len(b) == 0 {
+		return ""
 	}
 
-	return sb.String()
+	const digits = "0123456789ABCDEF"
+
+	out := make([]byte, 3*len(b)-1)
+	for i, v := range b {
+		j := i * 3
+		if i > 0 {
+			out[j-1] = ':'
+		}
+
+		out[j] = digits[v>>4]
+		out[j+1] = digits[v&0x0f]
+	}
+
+	return string(out)
 }

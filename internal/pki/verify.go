@@ -201,9 +201,14 @@ func (r *Result) checkRevocation(chain []*x509.Certificate, opts VerifyOptions) 
 			}
 
 			if opts.At.Before(l.ThisUpdate) || (!l.NextUpdate.IsZero() && opts.At.After(l.NextUpdate)) {
-				r.fail(fmt.Sprintf("the revocation list from %s is valid from %s to %s, not at %s",
-					l.Issuer, l.ThisUpdate.UTC().Format(time.DateTime), l.NextUpdate.UTC().Format(time.DateTime),
-					opts.At.UTC().Format(time.DateTime)))
+				if l.NextUpdate.IsZero() {
+					r.fail(fmt.Sprintf("the revocation list from %s is valid from %s, not at %s",
+						l.Issuer, l.ThisUpdate.UTC().Format(time.DateTime), opts.At.UTC().Format(time.DateTime)))
+				} else {
+					r.fail(fmt.Sprintf("the revocation list from %s is valid from %s to %s, not at %s",
+						l.Issuer, l.ThisUpdate.UTC().Format(time.DateTime), l.NextUpdate.UTC().Format(time.DateTime),
+						opts.At.UTC().Format(time.DateTime)))
+				}
 			}
 
 			for _, e := range l.RevokedCertificateEntries {

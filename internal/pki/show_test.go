@@ -2,7 +2,6 @@ package pki
 
 import (
 	"bytes"
-	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"math/big"
@@ -184,6 +183,4 @@ func TestFingerprints(t *testing.T) {
 	if d, err := ParseDigest("SHA3-512"); err != nil || d != SHA3_512 {
 		t.Errorf("SHA3-512: %s %v", d, err)
 	}
-
-	_ = x509.ParseCertificate
 }

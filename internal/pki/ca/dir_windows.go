@@ -7,6 +7,9 @@ import (
 	"github.com/veil-net/conflux/internal/paths"
 )
 
+// checkOwner is checkDir on Windows, where ownership alone is checked before narrowing the DACL.
+func checkOwner(dir string) error { return checkDir(dir) }
+
 // checkDir refuses a CA directory another account owns: whoever owns it can grant themselves
 // the right to replace the CA's certificate, its key or its record of what it issued.
 func checkDir(dir string) error {

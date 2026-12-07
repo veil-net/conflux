@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // ErrNoTerminal is a secret asked for where nobody can type it.
@@ -48,7 +49,7 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 	got := make(chan answer, 1)
 
 	go func() {
-		line, err := bufio.NewReader(tty).ReadSlice('\n')
+		line, err := bufio.NewReader(tty).ReadBytes('\n')
 		got <- answer{trimEnding(append([]byte{}, line...)), err}
 
 		clear(line)
@@ -61,7 +62,9 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 			fmt.Fprintln(Errw)
 		}
 
-		if a.err != nil && len(a.line) == 0 {
+		if a.err != nil && (!errors.Is(a.err, io.EOF) || len(a.line) == 0) {
+			clear(a.line)
+
 			return nil, a.err
 		}
 

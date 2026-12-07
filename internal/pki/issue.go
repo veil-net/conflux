@@ -151,8 +151,19 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 		}
 
 		if tmpl.NotAfter.After(issuer.NotAfter) {
+			if !issuer.NotAfter.After(now) {
+				return nil, fmt.Errorf("the issuer expired %s and cannot sign new certificates",
+					issuer.NotAfter.UTC().Format(time.DateTime))
+			}
+
+			days := int(issuer.NotAfter.Sub(now).Hours() / 24)
+			if days < 1 {
+				return nil, fmt.Errorf("the issuer expires %s (less than a day left) and cannot issue a certificate for %d day(s)",
+					issuer.NotAfter.UTC().Format(time.DateTime), t.Days)
+			}
+
 			return nil, fmt.Errorf("the certificate would outlive its issuer, which expires %s: issue it for %d days or fewer",
-				issuer.NotAfter.UTC().Format(time.DateTime), int(issuer.NotAfter.Sub(now).Hours()/24))
+				issuer.NotAfter.UTC().Format(time.DateTime), days)
 		}
 
 		parent = issuer

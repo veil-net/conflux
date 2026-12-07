@@ -276,7 +276,9 @@ func TestTheCAIsGuarded(t *testing.T) {
 		t.Error("a CA was made over another")
 	}
 
-	if _, err := Open(t.TempDir()); err == nil || !strings.Contains(err.Error(), "ca.json") {
+	empty := t.TempDir()
+	_ = os.Chmod(empty, 0o700)
+	if _, err := Open(empty); err == nil || !strings.Contains(err.Error(), "ca.json") {
 		t.Errorf("opening a directory with no CA: %v", err)
 	}
 

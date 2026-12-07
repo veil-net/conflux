@@ -195,18 +195,7 @@ func printProbe(r tlsprobe.Report, system bool, unmet []string) {
 	}
 
 	for i, l := range r.Chain.Chain {
-		role := "leaf"
-
-		switch {
-		case l.Root && system:
-			role = "system root"
-		case l.Root:
-			role = "root"
-		case i > 0:
-			role = "intermediate"
-		}
-
-		ui.Printf("    %-13s %s: %s key, signed %s\n", role, l.Subject, l.Key.Name, l.Signature)
+		ui.Printf("    %-13s %s: %s key, signed %s\n", chainLinkRole(i, l.Root, system), l.Subject, l.Key.Name, l.Signature)
 	}
 
 	yes := func(b bool) string {

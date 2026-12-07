@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net"
 	"os"
@@ -253,15 +254,16 @@ func TestServeAnswersAndReports(t *testing.T) {
 	}
 }
 
-// TestProbeSaysWhatItFound: against a server of its chain, cert probe exits 0 and says the
-// handshake is post-quantum both ways; trusting another root, it exits 3 saying why; with
-// --require-pq-kex and classical groups, 3; with nothing listening, 1.
-func TestProbeSaysWhatItFound(t *testing.T) {
-	dir := t.TempDir()
-	pqServer(t, dir)
+// startTestTLSServer starts tlsprobe.Serve on 127.0.0.1:0 for the given cert chain and key.
+func startTestTLSServer(t *testing.T, chainPath, keyPath string) (string, []*x509.Certificate) {
+	t.Helper()
 
-	chain, _ := loadCerts(filepath.Join(dir, "chain.pem"))
-	key, err := loadKey(t.Context(), filepath.Join(dir, "server.key"), passFlags{file: new(string), env: new(string)})
+	chain, err := loadCerts(chainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := loadKey(t.Context(), keyPath, passFlags{file: new(string), env: new(string)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +288,17 @@ func TestProbeSaysWhatItFound(t *testing.T) {
 
 	t.Cleanup(func() { cancel(); <-done })
 
-	addr := l.Addr().String()
+	return l.Addr().String(), chain
+}
+
+// TestProbeSaysWhatItFound: against a server of its chain, cert probe exits 0 and says the
+// handshake is post-quantum both ways; trusting another root, it exits 3 saying why; with
+// --require-pq-kex and classical groups, 3; with nothing listening, 1.
+func TestProbeSaysWhatItFound(t *testing.T) {
+	dir := t.TempDir()
+	pqServer(t, dir)
+
+	addr, chain := startTestTLSServer(t, filepath.Join(dir, "chain.pem"), filepath.Join(dir, "server.key"))
 
 	out, _ := certIn(t, dir, ExitOK, "probe", addr, "--name", "server.test", "--ca", "root.pem", "--require-pq")
 	if !strings.Contains(out, "post-quantum    key exchange yes; authentication yes") ||
@@ -337,34 +349,12 @@ func TestAManagedCAEndToEnd(t *testing.T) {
 		t.Errorf("issue said: %s", stderr)
 	}
 
-	chain, _ := loadCerts(filepath.Join(dir, "server.pem"))
+	addr, chain := startTestTLSServer(t, filepath.Join(dir, "server.pem"), filepath.Join(dir, "server.key"))
 	if len(chain) != 2 || chain[1].Subject.CommonName != "E2E Issuing CA" {
 		t.Fatalf("the bundle is %d certificates", len(chain))
 	}
 
-	key, err := loadKey(t.Context(), filepath.Join(dir, "server.key"), passFlags{file: new(string), env: new(string)})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cert := tls.Certificate{PrivateKey: key, Leaf: chain[0], Certificate: [][]byte{chain[0].Raw, chain[1].Raw}}
-
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-
-	go func() {
-		_ = tlsprobe.Serve(ctx, tlsprobe.ServeOptions{Listener: l, Cert: cert}, func(tlsprobe.Seen) {})
-		close(done)
-	}()
-
-	t.Cleanup(func() { cancel(); <-done })
-
-	js, _ := certIn(t, dir, ExitOK, "probe", l.Addr().String(), "--name", "server.test", "--ca", "ca/root.pem", "--groups", "pq", "--require-pq", "--json")
+	js, _ := certIn(t, dir, ExitOK, "probe", addr, "--name", "server.test", "--ca", "ca/root.pem", "--groups", "pq", "--require-pq", "--json")
 
 	var r tlsprobe.Report
 	if err := json.Unmarshal([]byte(js), &r); err != nil || r.Version != "TLS 1.3" || r.GroupClass != pki.ClassHybrid ||
@@ -449,5 +439,20 @@ func TestPKCS12ExportAndImport(t *testing.T) {
 
 	if _, stderr := certIn(t, dir, ExitError, "show", "t.p12"); !strings.Contains(stderr, "p12 import") {
 		t.Errorf("show of a bundle said: %s", stderr)
+	}
+
+	// --out - writes the binary bundle to stdout rather than creating a file named "-".
+	out, _ := certIn(t, dir, ExitOK, "p12", "export", "--in", "all.pem", "--out", "-", "--p12-passphrase-file", "p12pass")
+	if len(out) == 0 {
+		t.Error("p12 export --out - wrote nothing to stdout")
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "-")); !os.IsNotExist(err) {
+		t.Errorf("p12 export --out - created a literal '-' file")
+	}
+
+	// --pubout contradicts --encrypt and --decrypt.
+	if _, stderr := certIn(t, dir, ExitError, "convert", "k4.pem", "--pubout", "pub.pem", "--encrypt"); !strings.Contains(stderr, "--pubout") {
+		t.Errorf("convert --pubout --encrypt said: %s", stderr)
 	}
 }

@@ -18,14 +18,14 @@ func serviceFileOK(f *os.File, path string) bool {
 }
 
 // ensureServiceMode verifies or repairs an in-place service executable when src == dst.
-func ensureServiceMode(path string) error {
+// Returns ok=false when dst is not owned by our effective account so PlaceFrom falls
+// through to copyExecutable and replaces it atomically.
+func ensureServiceMode(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer f.Close()
 
-	_, err = config.EnsureOwnedMode(f, path, 0o700)
-
-	return err
+	return config.EnsureOwnedMode(f, path, 0o700)
 }

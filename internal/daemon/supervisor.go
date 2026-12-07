@@ -716,46 +716,32 @@ func trimCR(b []byte) []byte {
 }
 
 func (w *LineWriter) Write(p []byte) (int, error) {
-	if len(w.buf) == 0 {
-		start := 0
-
-		for {
-			i := bytes.IndexByte(p[start:], '\n')
-			if i < 0 {
-				break
-			}
-
-			w.Emit(string(trimCR(p[start : start+i])))
-			start += i + 1
-		}
-
-		if start < len(p) {
-			w.buf = append(w.buf, p[start:]...)
-			if len(w.buf) >= maxLine {
-				w.Flush()
-			}
-		}
-
-		return len(p), nil
+	buffered := len(w.buf) > 0
+	src := p
+	if buffered {
+		w.buf = append(w.buf, p...)
+		src = w.buf
 	}
-
-	w.buf = append(w.buf, p...)
 
 	start := 0
 
 	for {
-		i := bytes.IndexByte(w.buf[start:], '\n')
+		i := bytes.IndexByte(src[start:], '\n')
 		if i < 0 {
 			break
 		}
 
-		w.Emit(string(trimCR(w.buf[start : start+i])))
+		w.Emit(string(trimCR(src[start : start+i])))
 		start += i + 1
 	}
 
-	// What is left of an unfinished line goes back to the front, so the buffer is
-	// reused rather than walked off the end of and reallocated.
-	w.buf = w.buf[:copy(w.buf, w.buf[start:])]
+	if buffered {
+		// What is left of an unfinished line goes back to the front, so the buffer is
+		// reused rather than walked off the end of and reallocated.
+		w.buf = w.buf[:copy(w.buf, w.buf[start:])]
+	} else if start < len(p) {
+		w.buf = append(w.buf, p[start:]...)
+	}
 
 	if len(w.buf) >= maxLine {
 		w.Flush()

@@ -50,9 +50,7 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 
 	go func() {
 		line, err := bufio.NewReader(tty).ReadBytes('\n')
-		got <- answer{trimEnding(append([]byte{}, line...)), err}
-
-		clear(line)
+		got <- answer{trimEnding(line), err}
 	}()
 
 	select {

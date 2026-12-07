@@ -1054,28 +1054,9 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 }
 
 func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {
-	var (
-		pub any
-		err error
-	)
-
-	if o := objs[0]; o.Kind == pki.KindEncryptedKey {
-		p8, err := decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass)
-		if err != nil {
-			return fail(err)
-		}
-
-		k, err := pki.ParsePrivateKey(p8)
-		if err != nil {
-			return fail(err)
-		}
-
-		pub = k.Public()
-	} else {
-		pub, err = pki.PublicKeyOf(o)
-		if err != nil {
-			return fail(err)
-		}
+	pub, err := publicKeyOf(ctx, objs[0], path, pass)
+	if err != nil {
+		return fail(err)
 	}
 
 	spki, err := pki.MarshalPublicKey(pub)
@@ -1126,15 +1107,10 @@ func runCertMatch(ctx context.Context, args []string) int {
 	return ExitOK
 }
 
-// publicKeyAt is the public key of the first thing at path that has one.
-func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) {
-	objs, err := pki.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	if objs[0].Kind == pki.KindEncryptedKey {
-		p8, err := decryptKey(ctx, objs[0].DER, "Passphrase for "+path+": ", pass)
+// publicKeyOf extracts the public key from o, decrypting it when o is an encrypted private key.
+func publicKeyOf(ctx context.Context, o pki.Object, path string, pass passFlags) (any, error) {
+	if o.Kind == pki.KindEncryptedKey {
+		p8, err := decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass)
 		if err != nil {
 			return nil, err
 		}
@@ -1147,7 +1123,17 @@ func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) 
 		return k.Public(), nil
 	}
 
-	return pki.PublicKeyOf(objs[0])
+	return pki.PublicKeyOf(o)
+}
+
+// publicKeyAt is the public key of the first thing at path that has one.
+func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) {
+	objs, err := pki.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return publicKeyOf(ctx, objs[0], path, pass)
 }
 
 func runCertFingerprint(_ context.Context, args []string) int {

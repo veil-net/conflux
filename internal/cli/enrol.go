@@ -197,6 +197,8 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 			if ipv4Flag != "" {
 				return errors.New("this machine is configured for --gateway, which cannot be used with --ipv4")
 			}
+
+			address = ""
 		} else {
 			cfg.IPv4 = &address
 		}

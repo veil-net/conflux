@@ -92,14 +92,15 @@ func PlaceFrom(d paths.Dirs, src string) (string, error) {
 	_ = os.Remove(dst + ".old")
 
 	if src == dst {
-		if err := ensureServiceMode(dst); err != nil {
+		ok, err := ensureServiceMode(dst)
+		if err != nil {
 			return "", fmt.Errorf("secure %s for the boot service: %w", dst, err)
 		}
 
-		return dst, nil
-	}
-
-	if sameFile(src, dst) {
+		if ok {
+			return dst, nil
+		}
+	} else if sameFile(src, dst) {
 		return dst, nil
 	}
 

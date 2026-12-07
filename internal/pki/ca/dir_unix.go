@@ -8,32 +8,34 @@ import (
 	"syscall"
 )
 
-// checkOwner refuses a non-directory or one another account owns, without rejecting a
+// statOwner refuses a non-directory or one another account owns, without rejecting a
 // widened mode that makeDir is about to narrow to 0700.
-func checkOwner(dir string) error {
+func statOwner(dir string) (os.FileInfo, error) {
 	st, err := os.Lstat(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch {
 	case !st.IsDir():
-		return fmt.Errorf("%s is not a directory", dir)
+		return nil, fmt.Errorf("%s is not a directory", dir)
 	case st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()):
-		return fmt.Errorf("%s belongs to another account, so it is not this account's CA to use", dir)
+		return nil, fmt.Errorf("%s belongs to another account, so it is not this account's CA to use", dir)
 	}
 
-	return nil
+	return st, nil
+}
+
+func checkOwner(dir string) error {
+	_, err := statOwner(dir)
+
+	return err
 }
 
 // checkDir refuses a CA directory another account owns, or one others may write: whoever can
 // write it can replace the CA's certificate, its key or its record of what it issued.
 func checkDir(dir string) error {
-	if err := checkOwner(dir); err != nil {
-		return err
-	}
-
-	st, err := os.Lstat(dir)
+	st, err := statOwner(dir)
 	if err != nil {
 		return err
 	}

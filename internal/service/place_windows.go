@@ -16,10 +16,14 @@ func serviceFileOK(_ *os.File, path string) bool {
 
 // ensureServiceMode restricts an in-place service executable to SYSTEM and
 // Administrators when src == dst.
-func ensureServiceMode(path string) error {
+func ensureServiceMode(path string) (bool, error) {
 	if paths.OnlyAdmins(path) {
-		return nil
+		return true, nil
 	}
 
-	return paths.Restrict(path, false)
+	if err := paths.Restrict(path, false); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }

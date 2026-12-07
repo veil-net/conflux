@@ -50,7 +50,14 @@ installer=$(dirname "$0")/../install.sh
   PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
   export PATH
   aside=""
-  restore_aside() { for p in $aside; do [ -e "$p.aside" ] && mv "$p.aside" "$p"; done; }
+  restore_aside() {
+    for p in $aside; do
+      if [ -e "$p.aside" ] || [ -L "$p.aside" ]; then
+        mv "$p.aside" "$p"
+      fi
+    done
+    aside=""
+  }
   trap restore_aside EXIT
   for c in curl wget; do
     while p=$(command -v "$c"); do

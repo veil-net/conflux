@@ -799,4 +799,29 @@ func TestEnrolNextHintsForNodeShapes(t *testing.T) {
 	if cfg.FallbackListen != "" || cfg.FallbackDomain != "" || cfg.FallbackAfter != "" {
 		t.Errorf("enrol seeded fallback onto an uplink config: %+v", cfg)
 	}
+
+	// Machine already in gateway mode skips a manifest's ipv4 (without saving or printing it)
+	// and refuses an explicit --ipv4.
+	d, path = site(t, guardianDoc)
+	if err := config.Save(d, &config.Config{Mode: config.ModeTUN, ServeExit: true, Gateway: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := importCredential(d, path, "", "10.128.0.9/24"); err == nil || !strings.Contains(err.Error(), "--gateway") {
+		t.Errorf("enrol --ipv4 on gateway config = %v, want --gateway refusal", err)
+	}
+
+	out, _ = captureUI(t)
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential (pre-existing gateway): %v", err)
+	}
+	cfg, err = config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OverlayIPv4() != "" {
+		t.Errorf("enrol seeded ipv4 %q onto a gateway config", cfg.OverlayIPv4())
+	}
+	if strings.Contains(out.String(), "  ipv4") {
+		t.Errorf("enrol printed unsaved ipv4 for a gateway config:\n%s", out.String())
+	}
 }

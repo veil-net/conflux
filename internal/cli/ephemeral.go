@@ -228,10 +228,17 @@ func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) in
 	defer stop()
 
 	// The first signal stops the run cleanly; a second is not waited for. The handlers go,
-	// so it ends conflux at once, and anchord with it.
+	// so it ends conflux at once, and anchord with it. done closes before stop() on a normal
+	// or error return so process-wide signal handlers are not reset without a signal.
+	done := make(chan struct{})
+	defer close(done)
+
 	go func() {
-		<-ctx.Done()
-		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		select {
+		case <-ctx.Done():
+			signal.Reset(os.Interrupt, syscall.SIGTERM)
+		case <-done:
+		}
 	}()
 
 	ui.Printf("Starting an ephemeral anchor: nothing is saved, and when it stops nothing of it remains.\n")

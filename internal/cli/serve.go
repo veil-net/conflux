@@ -77,7 +77,10 @@ func reconcileService(d paths.Dirs) {
 }
 
 func runSupervisor(ctx context.Context, sup *daemon.Supervisor) int {
-	notifyReadyWhen(sup.Ready)
+	nctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	notifyReadyWhen(nctx, sup.Ready)
 
 	return supervisorExit(sup.Run(ctx))
 }

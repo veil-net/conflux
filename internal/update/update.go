@@ -41,8 +41,8 @@ const (
 	DefaultRepo = "veil-net/conflux"
 
 	// ReleaseTag and DevTag are the two channels' tags, each of which release.yml moves to
-	// the newest build of its branch: `latest` to main's, the pre-release `dev-latest` to
-	// dev's.
+	// the newest build: `latest` to main's release, the pre-release `dev-latest` to a dev
+	// build of a branch.
 	ReleaseTag = "latest"
 	DevTag     = "dev-latest"
 
@@ -328,15 +328,5 @@ func statusErr(resp *http.Response, repo, tag string) error {
 // host, and refuses only a downgrade to plain http. What comes back is held to the digest
 // the release document gave, so the hop is safe.
 var httpClient = &http.Client{
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if err := config.CheckAPIURL(req.URL.String()); err != nil {
-			return err
-		}
-
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
-		}
-
-		return nil
-	},
+	CheckRedirect: config.CheckRedirect(false, 5),
 }

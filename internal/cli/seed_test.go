@@ -411,10 +411,13 @@ func TestASeedDropsASubnetOrder(t *testing.T) {
 // is asked as for any anchor, and the question names the seed rather than an interface it
 // never had, and the seed among the ways back.
 func TestObservingStopsASeedAndSaysSo(t *testing.T) {
-	d := seedRoot(t)
+	was := atTerminal
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { atTerminal = was })
+
 	_, errOut := captureUI(t)
 
-	if confirmObserving(d, seedConfig(), false) {
+	if confirmObserving(seedConfig(), false) {
 		t.Fatal("a seed was stopped for observing off a terminal without --yes")
 	}
 

@@ -42,6 +42,8 @@ func toSystemLog() {
 		return
 	}
 
+	go func() { _ = logger.Wait() }()
+
 	signal.Ignore(syscall.SIGPIPE)
 
 	_ = unix.Dup2(int(w.Fd()), int(os.Stdout.Fd()))

@@ -164,7 +164,7 @@ func runUp(ctx context.Context, args []string) int {
 
 	// Last, after everything typed has been checked: it may ask a question, and an answer
 	// given only to be told a flag was wrong is an answer given twice.
-	if err := config.ValidateSubnets(cfg.Subnets, cfg.Taints); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fail(err)
 	}
 
@@ -425,7 +425,7 @@ func chooseIPv4(cfg *config.Config, flagValue string, none bool) error {
 	case cfg.IPv4 != nil:
 		return nil
 
-	case !ui.IsTerminal():
+	case !atTerminal():
 		return errors.New(
 			"this machine has not been given an IPv4 yet and there is no terminal to ask at: pass --ipv4 ADDRESS or --no-ipv4")
 

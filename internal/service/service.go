@@ -192,19 +192,22 @@ func copyExecutable(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 
 	tmp, err := os.CreateTemp(filepath.Dir(dst), StagedPrefix+"*")
 	if err != nil {
+		in.Close()
+
 		return err
 	}
 
 	defer os.Remove(tmp.Name()) // nothing once it has been renamed
 
-	if _, err := io.Copy(tmp, in); err != nil {
+	_, copyErr := io.Copy(tmp, in)
+	in.Close() // close before Replace in case src == dst on Windows
+	if copyErr != nil {
 		tmp.Close()
 
-		return err
+		return copyErr
 	}
 
 	if err := tmp.Chmod(0o700); err != nil {

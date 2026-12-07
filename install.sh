@@ -221,7 +221,7 @@ next_steps() {
   run=${run:+$run }conflux
 
   found=$(command -v conflux 2>/dev/null) || found=""
-  if [ -n "$found" ] && [ "$found" != "$exe" ] && [ "$found" != "$sudolink" ]; then
+  if [ -n "$found" ] && ! [ "$found" -ef "$exe" ]; then
     say "" "Your PATH finds another conflux first, at $found. This one is $exe."
   fi
 
@@ -310,9 +310,8 @@ main() {
   # and run once before it replaces anything: the digest says these are the release's bytes,
   # this says they are a conflux that starts on this machine.
   new=$dir/.conflux.new
-  asroot mkdir -p "$dir"
-  asroot cp "$tmp/conflux" "$new"
-  asroot chmod 0755 "$new"
+  # shellcheck disable=SC2016 # Positional parameters are expanded by sh -c, not the outer shell
+  asroot sh -c 'mkdir -p "$1" && cp "$2" "$3" && chmod 0755 "$3"' sh "$dir" "$tmp/conflux" "$new"
 
   # cleanup removes the copy, once this is said.
   if ! now=$("$new" version </dev/null 2>&1) || [ "${now#conflux }" = "$now" ]; then

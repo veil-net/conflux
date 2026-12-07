@@ -137,7 +137,7 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
            [--fallback-after DURATION | --no-fallback-after]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
-           [--export HOST:PORT [--export-insecure]]
+           [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Enrols this machine if it has never been, starts an anchor in TUN mode, writes the
@@ -246,12 +246,12 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
               [--fallback-after DURATION | --no-fallback-after]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
-              [--export HOST:PORT [--export-insecure]]
+              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts in userspace mode serving those backends. Same taint, IPv4, subnet, exit, gateway,
-uplink, peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer
-and export flags as `up`, and the IPv4 is asked the same once (never in `--gateway` mode).
+uplink, peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer,
+export and ephemeral flags as `up`, and the IPv4 is asked the same once (never in `--gateway` mode).
 Specs and flags may be written in either order.
 
 With an IPv4 the anchor's own stack holds it, so a peer reaches these ports at it as
@@ -813,7 +813,7 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet or an exit — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
 | 69 | nothing here to act on: nothing running, or no credential to renew |

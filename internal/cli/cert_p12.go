@@ -59,7 +59,7 @@ func runP12Export(ctx context.Context, args []string) int {
 	chainPath := fs.String("chain", "", "more of the chain, the issuer first")
 	in := fs.String("in", "", "a PEM file holding the key and the certificates together, such as `openssl pkcs12 -nodes` writes; - is stdin")
 	name := fs.String("name", "", "the friendly name an importer shows; the certificate's CN when empty")
-	out := fs.String("out", "", "where to write the bundle")
+	out := fs.String("out", "", "where to write the bundle; - is stdout")
 	force := fs.Bool("force", false, "replace a bundle already at --out")
 	pass := registerPass(fs, "", "to open --key")
 	p12 := registerP12Pass(fs, "to protect it with")
@@ -77,13 +77,19 @@ func runP12Export(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	// The key's certificate first, wherever it was.
+	// The key's certificate first, wherever it was; check before prompting for a passphrase.
+	matched := false
 	for i, c := range certs {
 		if pki.SamePublicKey(c.PublicKey, key.Public()) {
 			certs[0], certs[i] = certs[i], certs[0]
+			matched = true
 
 			break
 		}
+	}
+
+	if !matched {
+		return fail(errors.New("none of the certificates matches the private key"))
 	}
 
 	if *name == "" {
@@ -94,10 +100,23 @@ func runP12Export(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	der, err := pki.EncodePKCS12(key, certs, pw, *name)
 	if err != nil {
 		return fail(err)
+	}
+
+	if *out == "-" {
+		if pki.StdoutIsTerminal() {
+			return fail(errors.New("refusing to write a binary PKCS#12 bundle to a terminal: name a file with --out, or redirect stdout"))
+		}
+
+		if _, err := pki.Stdout.Write(der); err != nil {
+			return fail(err)
+		}
+
+		return ExitOK
 	}
 
 	if err := pki.WriteFile(*out, der, 0o600, !*force); err != nil {
@@ -165,12 +184,7 @@ func exportInputs(ctx context.Context, in, keyPath, certPath, chainPath string, 
 
 			p8 := o.DER
 			if o.Kind == pki.KindEncryptedKey {
-				p, err := pass.get(ctx, "Passphrase for the key in "+in+": ", false)
-				if err != nil {
-					return nil, nil, err
-				}
-
-				if p8, err = pki.DecryptPrivateKey(o.DER, p); err != nil {
+				if p8, err = decryptKey(ctx, o.DER, "Passphrase for the key in "+in+": ", pass); err != nil {
 					return nil, nil, err
 				}
 			}

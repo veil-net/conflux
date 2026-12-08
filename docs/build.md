@@ -323,8 +323,10 @@ parameters. Why v1.26.0 and not the certified v1.0.0, and what may be claimed, i
 | `make test` / `make race` | the tests, under `GODEBUG=fips140=only` (`FIPSTEST=` without) |
 | `make cross` | vet all seven, test files included |
 | `make dist` | build all seven into `dist/`, with `SHA256SUMS` and the size gate |
-| `make golden` | rewrite the argv fixtures after an intended change |
+| `make golden` | rewrite the argv and `cert show` golden fixtures after an intended change |
 | `make image` | the systemd test image, from `dist/conflux-linux-amd64` |
+| `make container` | the published container image (`container/Dockerfile`), from `dist/` |
+| `make container-test` | run ephemeral proxy and TUN checks against the container image (needs Docker) |
 | `make service-test` | install and uninstall, in a container that boots systemd |
 | `make integration` | five nodes, one taint, over the real API (needs Docker) |
 | `make fmtcheck` `make lint` `make tidycheck` `make vulncheck` `make docscheck` | the utility checks, which run here rather than in CI |

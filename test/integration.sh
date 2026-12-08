@@ -110,6 +110,7 @@ NET=cfx-it
 # is a no-op on a clean machine.
 before=$(docker ps -aq | wc -l)
 reap() {
+  rm -f "${log:-}"
   docker rm -f cfx-a cfx-b cfx-c cfx-d cfx-e >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
@@ -135,12 +136,21 @@ say "the identity is 0600 and root's alone"
 # every one after it, is conflux's own account's, holding that alone, and everything the
 # rest of this run proves -- the realm, the overlay, the pings, a reboot -- is proved of it.
 say "anchord runs as its own account, with CAP_NET_ADMIN alone"
-anchord_creds() { # NODE
+anchord_creds() { # NODE [EXE_GLOB]
+  local glob=${2:-/var/lib/.conflux/bin/*/anchord}
   docker exec "$1" sh -c 'for p in /proc/[0-9]*; do
-    case "$(readlink "$p/exe" 2>/dev/null)" in /var/lib/.conflux/bin/*/anchord)
+    case "$(readlink "$p/exe" 2>/dev/null)" in '"$glob"')
       awk "/^Uid:/ { u = \$2 } /^CapEff:/ { c = \$2 } /^NoNewPrivs:/ { n = \$2 }
            END { printf \"uid=%s caps=%s nnp=%s\", u, c, n }" "$p/status"; exit 0;; esac
   done; exit 1'
+}
+fetch_alpha() {
+  local m
+  m=$(curl -fsS -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' \
+    -d "{\"taints\":[\"$TAINT\"]}" --max-time 30 "$API/ghosts/alpha" |
+    sed -n 's/^{"credentials":"\([A-Za-z0-9+/=]*\)"}$/\1/p')
+  [ -n "$m" ] || { echo "POST /ghosts/alpha did not answer with {\"credentials\": ...}" >&2; exit 1; }
+  printf '%s' "$m"
 }
 want="uid=$(docker exec cfx-a id -u conflux) caps=0000000000001000 nnp=0"
 got=$(anchord_creds cfx-a)
@@ -256,10 +266,7 @@ done
 # without enrolling again. --api asserts the manifest renews against the API it came from.
 say "node C is enrolled from a live alpha manifest, then joins with --lan-discovery no and no bootstrap list of its own"
 boot cfx-c
-manifest=$(curl -fsS -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' \
-  -d "{\"taints\":[\"$TAINT\"]}" --max-time 30 "$API/ghosts/alpha" |
-  sed -n 's/^{"credentials":"\([A-Za-z0-9+/=]*\)"}$/\1/p')
-[ -n "$manifest" ] || { echo "POST /ghosts/alpha did not answer with {\"credentials\": ...}" >&2; exit 1; }
+manifest=$(fetch_alpha)
 printf '%s' "$manifest" | docker exec -i cfx-c conflux enrol --api "$API" --manifest -
 unset manifest
 [ "$(grants cfx-c "$TAINT")" = 1 ] || { echo "C's credential does not grant $TAINT" >&2; exit 1; }
@@ -531,11 +538,8 @@ fi
 on_disk=$(docker exec cfx-d sh -c 'find / \( -path /proc -o -path /sys \) -prune -o -type f \
   \( -name anchord -o -name anchord.exe -o -name anchorctl \) -print')
 [ -z "$on_disk" ] || { echo "an ephemeral run put its pair on disk: $on_disk" >&2; exit 1; }
-d_creds=$(docker exec cfx-d sh -c 'for p in /proc/[0-9]*; do
-  case "$(readlink "$p/exe" 2>/dev/null)" in /memfd:anchord*)
-    awk "/^Uid:/ { u = \$2 } /^CapEff:/ { c = \$2 } END { printf \"uid=%s caps=%s\", u, c }" "$p/status"; exit 0;; esac
-done; exit 1')
-want="uid=$(docker exec cfx-d id -u conflux-ephemeral) caps=0000000000001000"
+d_creds=$(anchord_creds cfx-d '/memfd:anchord*')
+want="uid=$(docker exec cfx-d id -u conflux-ephemeral) caps=0000000000001000 nnp=0"
 echo "  anchord, from memory: $d_creds"
 [ "$d_creds" = "$want" ] || { echo "D's ephemeral anchord runs with $d_creds, or not from memory; want $want" >&2; exit 1; }
 D_IF=$(interface cfx-d)
@@ -552,10 +556,7 @@ docker exec cfx-d grep -q 'Nothing of the run remains' /tmp/ephemeral.log \
   || { docker exec cfx-d cat /tmp/ephemeral.log >&2; echo "D did not say it stopped cleanly" >&2; exit 1; }
 
 say "D runs ephemeral from a manifest piped in; killed outright, its anchord goes with it"
-manifest=$(curl -fsS -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' \
-  -d "{\"taints\":[\"$TAINT\"]}" --max-time 30 "$API/ghosts/alpha" |
-  sed -n 's/^{"credentials":"\([A-Za-z0-9+/=]*\)"}$/\1/p')
-[ -n "$manifest" ] || { echo "POST /ghosts/alpha did not answer with {\"credentials\": ...}" >&2; exit 1; }
+manifest=$(fetch_alpha)
 log=$(mktemp)
 printf '%s' "$manifest" | docker exec -i cfx-d conflux proxy --ephemeral --manifest - --no-ipv4 \
   8080=127.0.0.1:1 >"$log" 2>&1 &

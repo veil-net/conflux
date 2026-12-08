@@ -159,7 +159,7 @@ func (e *Export) Validate() error {
 				"export.metrics, export.traces, export.logs, export.flows")
 	}
 
-	if e.TraceSampleRatio < 0 || e.TraceSampleRatio > 1 {
+	if !(e.TraceSampleRatio >= 0 && e.TraceSampleRatio <= 1) {
 		return fmt.Errorf("export.traceSampleRatio is %v and is a fraction from 0 to 1", e.TraceSampleRatio)
 	}
 

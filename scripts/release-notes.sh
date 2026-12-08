@@ -97,7 +97,7 @@ summary() {
   python3 -c '
 import json, re, sys
 
-pr = json.loads(sys.argv[1])
+pr = json.load(sys.stdin)
 print(pr["title"].strip())
 
 body = re.sub(r"<!--.*?-->", "", pr.get("body") or "", flags=re.S).replace("\r\n", "\n")
@@ -110,7 +110,7 @@ for block in re.split(r"\n[ \t]*\n", body):
     else:
         print(" ".join(l.strip() for l in lines))
     break
-' "$doc"
+' <<< "$doc"
 }
 
 echo "conflux $TAG, built from \`$SHA\` on \`$BRANCH\`, with $anchor embedded."
@@ -144,7 +144,7 @@ while IFS=$'\t' read -r hash parents subject; do
     # GitHub's own merge message is "Merge pull request #N from owner/branch", with the title
     # as the body's first line; a message written by hand may carry it after "#N: " instead.
     if [[ $rest == ' from '* ]]; then
-      title=$(git log -1 --format=%b "$hash" | sed -n '/[^[:space:]]/{p;q;}')
+      title=$(git log -1 --format=%b "$hash" | awk '/[^[:space:]]/ && !seen { print; seen = 1 }')
     else
       title=${rest#:}
       title=${title# }

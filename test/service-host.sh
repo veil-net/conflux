@@ -35,7 +35,7 @@ esac
 LABEL=org.veilnet.conflux
 
 # The API the observing leg enrols its one anonymous alpha credential at: the tree the embedded
-# anchord is pinned to, which CI names by the pull request's base.
+# anchord is pinned to, which CI names by the channel it tests.
 API=${VEILNET_API:-https://api.veilnet.com.au}
 
 # logs prints what the service wrote to the system's log: the unified log, which a logger(1)
@@ -63,8 +63,9 @@ mkdir -p "$(dirname "$installed")"
 cp "$CONFLUX" "$installed"
 CONFLUX=$installed
 if [ "$os" = windows ]; then
+  # Preserve REG_EXPAND_SZ and unexpanded %SystemRoot% entries, as install.ps1 does.
   # shellcheck disable=SC2016 # PowerShell's variables, for PowerShell to expand
-  powershell.exe -NoProfile -Command '$d = Join-Path $env:ProgramFiles conflux; $p = [Environment]::GetEnvironmentVariable("Path", "Machine"); if (($p -split ";") -notcontains $d) { [Environment]::SetEnvironmentVariable("Path", "$p;$d", "Machine") }'
+  powershell.exe -NoProfile -Command '$d = Join-Path ([Environment]::GetFolderPath("ProgramFiles")) conflux; $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Control\Session Manager\Environment", $true); try { $p = $k.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind = $k.GetValueKind("Path"); if (($p -split ";") -notcontains $d) { $k.SetValue("Path", ($p.TrimEnd(";") + ";" + $d), $kind) } } finally { $k.Close() }'
 fi
 
 say "install registers and starts nothing"
@@ -206,6 +207,7 @@ alive() { # PID
   if [ "$os" = darwin ]; then kill -0 "$1" 2>/dev/null; else grep -qi anchord <<<"$(tasklist //FI "PID eq $1" 2>/dev/null)"; fi
 }
 elog=$(mktemp)
+trap 'rm -f "${elog:-}"' EXIT
 eph_start "$elog"
 first=$(eph_pid) || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
 if [ "$os" = darwin ]; then

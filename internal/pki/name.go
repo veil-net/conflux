@@ -72,7 +72,7 @@ func ParseName(s string) (pkix.Name, error) {
 			return pkix.Name{}, fmt.Errorf("the subject's %s is empty", k)
 		}
 
-		if k == "C" && (len(v) != 2 || strings.ToUpper(v) != v) {
+		if k == "C" && (len(v) != 2 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z') {
 			return pkix.Name{}, fmt.Errorf("the subject's C is a two-letter country code in capitals (ISO 3166), not %q", v)
 		}
 

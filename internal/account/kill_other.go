@@ -16,16 +16,14 @@ func Kill(uid int) error {
 	id := strconv.Itoa(uid)
 
 	for round := 0; round < 50; round++ {
-		// pgrep exits 1 when nothing matched.
-		if err := exec.Command("pgrep", "-U", id).Run(); err != nil {
+		// pkill exits 1 when nothing matched.
+		if err := exec.Command("pkill", "-KILL", "-U", id).Run(); err != nil {
 			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
 				return nil
 			}
 
-			return fmt.Errorf("pgrep -U %s: %w", id, err)
+			return fmt.Errorf("pkill -KILL -U %s: %w", id, err)
 		}
-
-		_ = exec.Command("pkill", "-KILL", "-U", id).Run()
 
 		time.Sleep(20 * time.Millisecond)
 	}

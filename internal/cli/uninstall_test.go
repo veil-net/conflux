@@ -80,8 +80,8 @@ func TestUninstallTakesAStaleEphemeralRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if d, stale := staleEphemeral(root); !stale || d.Root != root {
-		t.Fatalf("staleEphemeral(%s) = %v, %v: a killed run's root is not taken for stale", root, d, stale)
+	if d, run := ephemeralAt(root); run != staleRun || d.Root != root {
+		t.Fatalf("ephemeralAt(%s) = %v, %v: a killed run's root is not taken for stale", root, d, run)
 	}
 
 	unlock, err := flock.Acquire(paths.Dirs{Root: root}.ServeLockFile())
@@ -90,7 +90,7 @@ func TestUninstallTakesAStaleEphemeralRoot(t *testing.T) {
 	}
 	defer unlock()
 
-	if _, stale := staleEphemeral(root); stale {
+	if _, run := ephemeralAt(root); run == staleRun {
 		t.Error("a root a run holds is taken for stale")
 	}
 }

@@ -54,11 +54,6 @@ func lock(path string, how int) (func(), bool, error) {
 	}, true, nil
 }
 
-// lockMax bounds a lock file HeldUntrusted asks after. Neither anchord nor the supervisor
-// writes anything in its lock; config.Untrusted takes a bound, and a page is more than any
-// lock holds.
-const lockMax = 4 << 10
-
 // Held reports whether somebody holds the lock on path, asked for by its own name in a
 // directory anchord's account does not write: an ephemeral run's serve.lock, which status,
 // pass-through, reset and uninstall ask after.

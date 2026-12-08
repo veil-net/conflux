@@ -16,15 +16,18 @@ import (
 // a TUN, which is the only mode that changes one; each is a command anchor itself runs,
 // asked the way anchor asks it.
 func probeHost(cfg *config.Config) hostFacts {
+	rmem, _ := sysctlInt("/proc/sys/net/core/rmem_max")
+	wmem, _ := sysctlInt("/proc/sys/net/core/wmem_max")
+
 	h := hostFacts{
 		ambient:          ambientSupported(),
-		rmemMax:          sysctlInt("/proc/sys/net/core/rmem_max"),
-		wmemMax:          sysctlInt("/proc/sys/net/core/wmem_max"),
+		rmemMax:          rmem,
+		wmemMax:          wmem,
 		unprivilegedPort: 1024,
 		device:           deviceFacts(cfg.Uplink),
 	}
 
-	if n := sysctlInt("/proc/sys/net/ipv4/ip_unprivileged_port_start"); n > 0 {
+	if n, ok := sysctlInt("/proc/sys/net/ipv4/ip_unprivileged_port_start"); ok && n >= 0 {
 		h.unprivilegedPort = n
 	}
 
@@ -95,13 +98,16 @@ func ambientSupported() bool {
 	return err == nil
 }
 
-func sysctlInt(path string) int {
+func sysctlInt(path string) (int, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 
-	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		return 0, false
+	}
 
-	return n
+	return n, true
 }

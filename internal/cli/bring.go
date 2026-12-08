@@ -298,6 +298,10 @@ func fallbackListenNote(cfg *config.Config, reported string) string {
 		details = append(details, "path "+cfg.FallbackPath)
 	}
 
+	if len(cfg.FallbackAdvertise) > 0 {
+		details = append(details, "advertise "+strings.Join(cfg.FallbackAdvertise, ", "))
+	}
+
 	return addr + " (" + strings.Join(details, ", ") + ")"
 }
 

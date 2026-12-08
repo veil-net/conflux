@@ -228,8 +228,11 @@ func Write(path string, objs []Object, der, force bool) error {
 		return fmt.Errorf("DER holds one object, and this is %d: write PEM, or one at a time", len(objs))
 	}
 
+	isKey := false
+
 	for _, o := range objs {
 		secret = secret || o.Secret()
+		isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
 
 		if der {
 			data = o.DER
@@ -237,8 +240,6 @@ func Write(path string, objs []Object, der, force bool) error {
 			data = append(data, o.PEM()...)
 		}
 	}
-
-	isKey := secret || (len(objs) > 0 && objs[0].Kind == KindEncryptedKey)
 
 	if path == "-" {
 		if secret && StdoutIsTerminal() {

@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/veil-net/conflux/internal/enrol"
-	"github.com/veil-net/conflux/internal/paths"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,8 +16,10 @@ import (
 	"time"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/libexec"
+	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/wintun"
 )
 

@@ -32,7 +32,7 @@ cleanup
 up() {
   local name=$1
   for _ in $(seq 60); do
-    if logs "$name" | grep -q '^Running in the foreground'; then
+    if grep -q '^Running in the foreground' <<<"$(logs "$name")"; then
       return 0
     fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then

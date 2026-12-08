@@ -135,7 +135,7 @@ jobs:
   # The container suites, on a hosted runner: the boot service under a real systemd --
   # with every branch of what anchord runs as taken, the hosts it depends on made inside
   # the container, and the observer under one credential enrolled at the live API of the
-  # base's tree ($VEILNET_API above) -- and five nodes against that API, whose anchord is
+  # channel being tested ($VEILNET_API above) -- and five nodes against that API, whose anchord is
   # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
   # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
   # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
@@ -174,8 +174,8 @@ jobs:
         run: make -j3 -O service-test integration container-test
 
   # FreeBSD and OpenBSD, which no hosted runner is: each in a VM on a hosted Linux runner.
-  # First install.sh, as a person runs it, against the published release of the base's side
-  # ($CONFLUX_VERSION above, handed to the VM on its command line), with nothing to download
+  # First install.sh, as a person runs it, against the published release of the channel
+  # being tested ($CONFLUX_VERSION above, handed to the VM on its command line), with nothing to download
   # with but the base system's fetch or ftp; then rc for real -- install registers
   # and starts nothing, anchord runs as conflux's own account in userspace and as root where
   # its kernel keeps a TUN and a low port for root, and uninstall leaves nothing, the account
@@ -228,7 +228,7 @@ jobs:
         if: matrix.os == 'openbsd'
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
         with:
-          release: "7.9"
+          release: "8.0"
           copyback: false
           run: CONFLUX_VERSION='${{ env.CONFLUX_VERSION }}' sh test/service-bsd.sh bin/conflux
 

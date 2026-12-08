@@ -70,6 +70,15 @@ func TestDecodeAlpha(t *testing.T) {
 	}
 }
 
+func TestDecodeRefusesWhitespaceRequiredFields(t *testing.T) {
+	for _, field := range []string{"identity", "genesis", "chain"} {
+		doc := strings.Replace(alphaDocument, `"`+field+`": "`, `"`+field+`": "   ", "_unused": "`, 1)
+		if _, err := Decode(envelope(t, doc)); err == nil {
+			t.Errorf("Decode accepted whitespace-only %s", field)
+		}
+	}
+}
+
 // TestWithRenewalIsLossless is the most important test here.
 //
 // A renewal rewrites the document on disk. If the rewrite went through a struct
@@ -380,6 +389,48 @@ func TestManifestGatewayAndFallbackFields(t *testing.T) {
 	}
 	if got := cleared.FallbackPeers(); len(got) != 0 {
 		t.Errorf("cleared FallbackPeers = %v, want empty", got)
+	}
+}
+
+func TestManifestWithoutExport(t *testing.T) {
+	plainEnv := config.Envelope(base64.StdEncoding.EncodeToString([]byte(
+		`{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch"}`)))
+	plain, err := Decode(plainEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := plain.WithoutExport(plainEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, plainEnv) {
+		t.Fatalf("WithoutExport changed a manifest with no export field")
+	}
+
+	withExpEnv := config.Envelope(base64.StdEncoding.EncodeToString([]byte(
+		`{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch","taints":["a"],"export":{"enabled":true,"endpoint":"c:4317","metrics":true}}`)))
+	withExp, err := Decode(withExpEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stripped, err := withExp.WithoutExport(withExpEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := Decode(stripped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Export() != nil {
+		t.Errorf("WithoutExport kept export: %s", dec.Export())
+	}
+	if got := dec.Taints(); len(got) != 1 || got[0] != "a" {
+		t.Errorf("WithoutExport lost taints: %v", got)
+	}
+	if withExp.Export() == nil {
+		t.Errorf("WithoutExport mutated the original Manifest")
 	}
 }
 

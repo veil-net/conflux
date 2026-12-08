@@ -33,10 +33,10 @@ OTEL=${OTEL:-$NAME-otel}
 BARE=${BARE:-$NAME-bare}
 
 # The collector the observer's records are exported to: anchor's own suite runs this one.
-OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.162.0}
+OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.166.0}
 
 # Where the observer's legs enrol their one credential, production's API when unset: it has to
-# be the tree the embedded anchord is pinned to, which CI names by the pull request's base. The
+# be the tree the embedded anchord is pinned to, which CI names by the channel it tests. The
 # taint is random, so the credential reaches nobody else in the realm.
 API=${VEILNET_API:-https://api.veilnet.com.au}
 TAINT="cfx-svc-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"

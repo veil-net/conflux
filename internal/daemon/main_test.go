@@ -40,6 +40,7 @@ const (
 	fakeAnchorctlObserverEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER"
 	fakeAnchorctlCaptureEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_NO_CAPTURE"
 	fakeAnchorctlRenewedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_RENEWED"
+	fakeAnchorctlStartedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_STARTED"
 	fakeAnchorctlObservedEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVED"
 	fakeAnchorctlCredEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER_CRED"
 	fakeAnchordEnv           = "CONFLUX_TEST_FAKE_ANCHORD"
@@ -73,7 +74,7 @@ anchor_gate_dropped_total{reason=not_quic}            0
 anchor_handshakes_total                               1
 anchor_lan_groups_joined_total                        1
 anchor_lan_probes_refused_total{reason=credential}    0
-anchor_overlay_mtu_bytes                              65521
+anchor_overlay_mtu_bytes                              65510
 anchor_peers_known                                    1
 anchor_resource_held{kind=conns}                      1
 anchor_rtt_seconds                                    n=4 mean=0.00214123575 min=0.001294105 max=0.002989687
@@ -113,7 +114,18 @@ func fakeAnchorctl(args []string) int {
 	case "start":
 		// The manifest arrives on stdin, as it does for the real one, and is read to the end
 		// so the writer never meets a closed pipe.
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		if out := os.Getenv(fakeAnchorctlStartedEnv); out != "" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+
+				return 1
+			}
+
+			_ = os.WriteFile(out, b, 0o600)
+		} else {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
 
 		fmt.Print(fakeStarted)
 	case "renew":

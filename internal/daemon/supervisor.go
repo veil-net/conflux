@@ -575,6 +575,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	}
 
 	p := s.privilege(cfg)
+	defer s.releaseDrop()
 
 	// The BPF devices the account was given for an earlier observer, given back where this
 	// anchord does not read them through its own group: one that does not observe, or runs
@@ -683,9 +684,13 @@ func (s *Supervisor) exec(p Privilege, args []string, observing bool) (*child, e
 // lines is a writer for anchord's output, delivering it a line at a time to the tail
 // and the reporter.
 func (s *Supervisor) lines() *LineWriter {
+	rep := s.Reporter
+
 	return &LineWriter{Emit: func(line string) {
 		s.tail.add(line)
-		s.report().Step("anchord: %s", line)
+		if rep != nil {
+			rep.Step("anchord: %s", line)
+		}
 	}}
 }
 
@@ -702,24 +707,41 @@ type LineWriter struct {
 // out rather than held.
 const maxLine = 64 << 10
 
+func trimCR(b []byte) []byte {
+	for len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
+
+	return b
+}
+
 func (w *LineWriter) Write(p []byte) (int, error) {
-	w.buf = append(w.buf, p...)
+	buffered := len(w.buf) > 0
+	src := p
+	if buffered {
+		w.buf = append(w.buf, p...)
+		src = w.buf
+	}
 
 	start := 0
 
 	for {
-		i := bytes.IndexByte(w.buf[start:], '\n')
+		i := bytes.IndexByte(src[start:], '\n')
 		if i < 0 {
 			break
 		}
 
-		w.Emit(string(bytes.TrimRight(w.buf[start:start+i], "\r")))
+		w.Emit(string(trimCR(src[start : start+i])))
 		start += i + 1
 	}
 
-	// What is left of an unfinished line goes back to the front, so the buffer is
-	// reused rather than walked off the end of and reallocated.
-	w.buf = w.buf[:copy(w.buf, w.buf[start:])]
+	if buffered {
+		// What is left of an unfinished line goes back to the front, so the buffer is
+		// reused rather than walked off the end of and reallocated.
+		w.buf = w.buf[:copy(w.buf, w.buf[start:])]
+	} else if start < len(p) {
+		w.buf = append(w.buf, p[start:]...)
+	}
 
 	if len(w.buf) >= maxLine {
 		w.Flush()
@@ -764,6 +786,8 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 		}
 
 		select {
+		case <-c.exited:
+			return c.gone("before it was ready", s.tail)
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(wait):

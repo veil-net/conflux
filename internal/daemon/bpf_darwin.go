@@ -5,7 +5,6 @@ package daemon
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -82,7 +81,7 @@ func grantBPF(gid int) error {
 			return err
 		}
 
-		if err := os.Chmod(d, 0o640|fs.ModeDevice|fs.ModeCharDevice); err != nil {
+		if err := os.Chmod(d, 0o640); err != nil {
 			return err
 		}
 	}
@@ -115,13 +114,13 @@ func RevokeBPF() error {
 			continue
 		}
 
-		if err := os.Chown(d, 0, 0); err != nil {
+		if err := os.Chmod(d, 0o600); err != nil {
 			errs = append(errs, err)
 
 			continue
 		}
 
-		if err := os.Chmod(d, 0o600); err != nil {
+		if err := os.Chown(d, 0, 0); err != nil {
 			errs = append(errs, err)
 		}
 	}

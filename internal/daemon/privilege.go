@@ -203,18 +203,19 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 		}
 	}
 
-	// Check every distinct low port (< 1024) this anchor binds: its UDP listen
-	// port and, when stream fallback listens on TCP, its fallback listen port.
-	var lowPorts []int
-	if port > 0 && port < 1024 {
-		lowPorts = append(lowPorts, port)
+	// Check every distinct port this anchor binds against the platform's privileged-port
+	// threshold: its UDP listen port and, when stream fallback listens on TCP, its
+	// fallback listen port.
+	var bindPorts []int
+	if port > 0 {
+		bindPorts = append(bindPorts, port)
 	}
 
-	if fbPort := FallbackListenPort(cfg); fbPort > 0 && fbPort < 1024 && !slices.Contains(lowPorts, fbPort) {
-		lowPorts = append(lowPorts, fbPort)
+	if fbPort := FallbackListenPort(cfg); fbPort > 0 && !slices.Contains(bindPorts, fbPort) {
+		bindPorts = append(bindPorts, fbPort)
 	}
 
-	for _, lp := range lowPorts {
+	for _, lp := range bindPorts {
 		switch goos {
 		case "linux":
 			if lp < h.unprivilegedPort {
@@ -231,7 +232,9 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 					lp, h.reservedHigh))
 			}
 		case "openbsd":
-			return asSupervisor(fmt.Sprintf("port %d is reserved for root on OpenBSD", lp))
+			if lp < 1024 {
+				return asSupervisor(fmt.Sprintf("port %d is reserved for root on OpenBSD", lp))
+			}
 		}
 	}
 

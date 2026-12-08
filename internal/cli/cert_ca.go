@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -107,6 +108,10 @@ func runCAInit(ctx context.Context, args []string) int {
 		return code
 	}
 
+	if err := required(fs, "name"); err != nil {
+		return fail(err)
+	}
+
 	o := ca.InitOptions{
 		Name: *name, Org: *org, Intermediate: *intermediate, RootDays: *days, IntermediateDays: *interDays,
 		LeafDays: *leafDays, CRLDays: *crlDays, CRLURLs: crlURLs, RSAPSS: *pss,
@@ -176,44 +181,11 @@ func runCAIssue(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	objs, err := pki.ReadFile(*csrPath)
-	if err != nil {
-		return fail(err)
-	}
-
-	if objs[0].Kind != pki.KindRequest {
-		return fail(fmt.Errorf("%s is a %s, not a certificate request", *csrPath, objs[0].Kind.Name()))
-	}
-
-	csr, err := x509.ParseCertificateRequest(objs[0].DER)
-	if err != nil {
-		return fail(err)
-	}
-
 	t := pki.Template{Profile: p, Days: *days, PathLen: -1}
 
-	if t.RawSubject, t.SANs, err = pki.FromRequest(csr); err != nil {
+	csr, err := applyCSR(&t, *csrPath, n)
+	if err != nil {
 		return fail(err)
-	}
-
-	cn := csr.Subject.CommonName
-
-	if *n.subject != "" {
-		if t.Subject, err = pki.ParseName(*n.subject); err != nil {
-			return fail(err)
-		}
-
-		t.RawSubject, cn = nil, pki.CommonName(t.Subject)
-	}
-
-	if len(n.sans) > 0 {
-		if t.SANs, err = n.names(); err != nil {
-			return fail(err)
-		}
-	}
-
-	if p.NeedsName() {
-		sansFromCN(cn, &t.SANs)
 	}
 
 	c, err := ca.Open(pos[0])
@@ -291,7 +263,7 @@ func runCARevoke(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	note("Revoked %s (%s), and published %s.", pki.FormatSerial(serial), pki.ReasonName(r), c.Dir+"/crl.pem")
+	note("Revoked %s (%s), and published %s.", pki.FormatSerial(serial), pki.ReasonName(r), filepath.Join(c.Dir, "crl.pem"))
 
 	return ExitOK
 }

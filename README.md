@@ -48,7 +48,7 @@ In a container, `ghcr.io/veil-net/conflux` runs the same release as an ephemeral
 which keeps nothing and is gone when the container stops: see [container.md](docs/container.md).
 
 The boot service runs a copy conflux places in its own directory (`/var/lib/.conflux/conflux` on Linux), which only root can
-change, and `up`, `proxy`, `install`, `start` and `update` keep that copy current. To
+change, and `up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` keep that copy current. To
 build from source instead, see [build.md](docs/build.md)
 (`make anchor-bins && make build`).
 
@@ -56,12 +56,6 @@ build from source instead, see [build.md](docs/build.md)
 
 ```console
 $ sudo conflux up
-An IPv4 lets the other machines on this network reach this one by a v4 address.
-A private address is advertised to them; give each machine that should be
-reachable on its own a different one. The IPv6 address is derived from this
-machine's identity and needs no answer.
-
-  IPv4 [e.g. 10.128.0.7/24, blank for none]: 10.128.0.1/24
 
 Minted a taint for this network:
 
@@ -75,6 +69,13 @@ any machine that runs
 is issued a credential in it too, and joins this network and nothing else. Anybody
 may ask for any name, so a taint is as private as it is hard to guess: keep it to
 the machines meant to join.
+
+An IPv4 lets the other machines on this network reach this one by a v4 address.
+A private address is advertised to them; give each machine that should be
+reachable on its own a different one. The IPv6 address is derived from this
+machine's identity and needs no answer.
+
+  IPv4 [e.g. 10.128.0.7/24, blank for none]: 10.128.0.1/24
 
 Starting.
 
@@ -179,7 +180,7 @@ $ sudo conflux up --uplink /dev/ttyUSB0:115200 --taint brhk-2mq9-tzva-6pjs-k4xe-
 ```
 
 `--uplink` decides the *medium*; the verb you put it on decides what the machine gets
-out of it. The two questions are independent, so it works on either command:
+out of it. The two questions are independent, so it works on `up`, `proxy` and `seed`:
 
 ```console
 $ sudo conflux up --uplink /dev/ttyUSB0:115200               # a cable, and an interface

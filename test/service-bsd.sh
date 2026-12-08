@@ -50,6 +50,15 @@ installer=$(dirname "$0")/../install.sh
   PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
   export PATH
   aside=""
+  restore_aside() {
+    for p in $aside; do
+      if [ -e "$p.aside" ] || [ -L "$p.aside" ]; then
+        mv "$p.aside" "$p"
+      fi
+    done
+    aside=""
+  }
+  trap restore_aside EXIT
   for c in curl wget; do
     while p=$(command -v "$c"); do
       case " $aside " in *" $p "*) fail "$p is still found after it was set aside" ;; esac
@@ -77,7 +86,7 @@ installer=$(dirname "$0")/../install.sh
     *"is already the $tag release"*) ;;
     *) fail "install.sh, run again, did not find the $tag release already installed" ;;
   esac
-  for p in $aside; do mv "$p.aside" "$p"; done
+  restore_aside
 )
 
 # FreeBSD's conflux runs the Go Cryptographic Module in FIPS 140-3 mode, here on the kernel it
@@ -101,6 +110,7 @@ fi
 # module does: FreeBSD makes and checks an ML-DSA certificate, OpenBSD refuses with 70.
 say "conflux cert runs where the module does, and refuses where it does not"
 certs=$(mktemp -d)
+trap 'rm -rf "${certs:-}"' EXIT
 if [ "$os" = freebsd ]; then
   "$CONFLUX" cert genkey --out "$certs/k.pem" || fail "cert genkey failed"
   "$CONFLUX" cert selfsign --key "$certs/k.pem" --subject CN=bsd.test --profile server --out "$certs/c.pem" ||
@@ -260,6 +270,7 @@ case $out in
 esac
 code=0
 out=$("$CONFLUX" up --observe --no-ipv4 2>&1) || code=$?
+[ "$code" != 0 ] || fail "conflux up --observe succeeded here, want refusal"
 case $out in
   *"no capture"*) ;;
   *) fail "conflux up --observe does not say there is no capture here (exit $code)" ;;

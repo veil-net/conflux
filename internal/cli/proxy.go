@@ -176,7 +176,7 @@ func runProxy(ctx context.Context, args []string) int {
 	}
 
 	// Last, as in up: the one step that may ask a question.
-	if err := config.ValidateSubnets(cfg.Subnets, cfg.Taints); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fail(err)
 	}
 

@@ -245,6 +245,18 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 	return pass, nil
 }
 
+// decryptKey decrypts a PKCS#8 encrypted private key DER block using pass and returns
+// its plaintext PKCS#8 DER bytes.
+func decryptKey(ctx context.Context, der []byte, prompt string, pass passFlags) ([]byte, error) {
+	p, err := pass.get(ctx, prompt, false)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(p)
+
+	return pki.DecryptPrivateKey(der, p)
+}
+
 // loadKey reads the private key at path, decrypting it with a passphrase from pass.
 func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, error) {
 	objs, err := pki.ReadFile(path)
@@ -257,12 +269,7 @@ func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, e
 		case pki.KindPrivateKey:
 			return pki.ParsePrivateKey(o.DER)
 		case pki.KindEncryptedKey:
-			p, err := pass.get(ctx, "Passphrase for "+path+": ", false)
-			if err != nil {
-				return nil, err
-			}
-
-			p8, err := pki.DecryptPrivateKey(o.DER, p)
+			p8, err := decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass)
 			if err != nil {
 				return nil, err
 			}
@@ -653,43 +660,9 @@ func runCertSign(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	objs, err := pki.ReadFile(*csrPath)
+	csr, err := applyCSR(&t, *csrPath, n)
 	if err != nil {
 		return fail(err)
-	}
-
-	if objs[0].Kind != pki.KindRequest {
-		return fail(fmt.Errorf("%s is a %s, not a certificate request", *csrPath, objs[0].Kind.Name()))
-	}
-
-	csr, err := x509.ParseCertificateRequest(objs[0].DER)
-	if err != nil {
-		return fail(err)
-	}
-
-	if t.RawSubject, t.SANs, err = pki.FromRequest(csr); err != nil {
-		return fail(err)
-	}
-
-	// The issuer has the last word on the names: --subject and --san replace the request's.
-	cn := csr.Subject.CommonName
-
-	if *n.subject != "" {
-		if t.Subject, err = pki.ParseName(*n.subject); err != nil {
-			return fail(err)
-		}
-
-		t.RawSubject, cn = nil, pki.CommonName(t.Subject)
-	}
-
-	if len(n.sans) > 0 {
-		if t.SANs, err = n.names(); err != nil {
-			return fail(err)
-		}
-	}
-
-	if t.Profile.NeedsName() {
-		sansFromCN(cn, &t.SANs)
 	}
 
 	issuers, err := loadCerts(*caPath)
@@ -816,6 +789,64 @@ func parseAt(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%q is not a time: give RFC 3339 (2026-11-01T08:00:00Z) or a date (2026-11-01)", s)
 }
 
+// applyCSR populates t's subject and SANs from the CSR at path, letting --subject and --san
+// override what the request asked for.
+func applyCSR(t *pki.Template, path string, n *nameFlags) (*x509.CertificateRequest, error) {
+	objs, err := pki.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if objs[0].Kind != pki.KindRequest {
+		return nil, fmt.Errorf("%s is a %s, not a certificate request", path, objs[0].Kind.Name())
+	}
+
+	csr, err := x509.ParseCertificateRequest(objs[0].DER)
+	if err != nil {
+		return nil, err
+	}
+
+	if t.RawSubject, t.SANs, err = pki.FromRequest(csr); err != nil {
+		return nil, err
+	}
+
+	// The issuer has the last word on the names: --subject and --san replace the request's.
+	cn := csr.Subject.CommonName
+
+	if *n.subject != "" {
+		if t.Subject, err = pki.ParseName(*n.subject); err != nil {
+			return nil, err
+		}
+
+		t.RawSubject, cn = nil, pki.CommonName(t.Subject)
+	}
+
+	if len(n.sans) > 0 {
+		if t.SANs, err = n.names(); err != nil {
+			return nil, err
+		}
+	}
+
+	if t.Profile.NeedsName() {
+		sansFromCN(cn, &t.SANs)
+	}
+
+	return csr, nil
+}
+
+func chainLinkRole(i int, root, system bool) string {
+	switch {
+	case root && system:
+		return "system root"
+	case root:
+		return "root"
+	case i > 0:
+		return "intermediate"
+	default:
+		return "leaf"
+	}
+}
+
 func printVerify(r pki.Result, system bool) {
 	if !r.Valid {
 		ui.Printf("Not valid: %s\n", r.Problem)
@@ -824,18 +855,7 @@ func printVerify(r pki.Result, system bool) {
 	}
 
 	for i, l := range r.Chain {
-		role := "leaf"
-
-		switch {
-		case l.Root && system:
-			role = "system root"
-		case l.Root:
-			role = "root"
-		case i > 0:
-			role = "intermediate"
-		}
-
-		ui.Printf("  %-15s %s\n", role, l.Subject)
+		ui.Printf("  %-15s %s\n", chainLinkRole(i, l.Root, system), l.Subject)
 		ui.Printf("  %-15s %s key (%s), signed %s (%s), until %s UTC\n", "", l.Key.Name, l.Key.Class,
 			l.Signature, l.SigClass, l.NotAfter.Format(time.DateTime))
 	}
@@ -945,6 +965,8 @@ func runCertConvert(ctx context.Context, args []string) int {
 		return fail(fmt.Errorf("--to is pem or der, not %q", *to))
 	case *encrypt && *decrypt:
 		return fail(errors.New("--encrypt and --decrypt contradict each other; --encrypt alone re-encrypts under a new passphrase"))
+	case *pubout != "" && (*encrypt || *decrypt):
+		return fail(errors.New("--pubout writes a public key, which takes neither --encrypt nor --decrypt"))
 	case *pubout != "" && *out.out != "":
 		return fail(errors.New("--pubout names where the public key goes; it takes no --out"))
 	case *pubout == "" && *out.out == "":
@@ -994,12 +1016,8 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 			return o, nil // re-encoded as it is
 		}
 
-		p, err := pass.get(ctx, "Passphrase for "+path+": ", false)
-		if err != nil {
-			return o, err
-		}
-
-		if p8, err = pki.DecryptPrivateKey(o.DER, p); err != nil {
+		var err error
+		if p8, err = decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass); err != nil {
 			return o, err
 		}
 	} else if decrypt {
@@ -1036,19 +1054,7 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 }
 
 func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {
-	o := objs[0]
-
-	if o.Kind == pki.KindEncryptedKey {
-		k, err := loadKey(ctx, path, pass)
-		if err != nil {
-			return fail(err)
-		}
-
-		p8, _ := pki.MarshalPrivateKey(k)
-		o = pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-	}
-
-	pub, err := pki.PublicKeyOf(o)
+	pub, err := publicKeyOf(ctx, objs[0], path, pass)
 	if err != nil {
 		return fail(err)
 	}
@@ -1101,15 +1107,15 @@ func runCertMatch(ctx context.Context, args []string) int {
 	return ExitOK
 }
 
-// publicKeyAt is the public key of the first thing at path that has one.
-func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) {
-	objs, err := pki.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+// publicKeyOf extracts the public key from o, decrypting it when o is an encrypted private key.
+func publicKeyOf(ctx context.Context, o pki.Object, path string, pass passFlags) (any, error) {
+	if o.Kind == pki.KindEncryptedKey {
+		p8, err := decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass)
+		if err != nil {
+			return nil, err
+		}
 
-	if objs[0].Kind == pki.KindEncryptedKey {
-		k, err := loadKey(ctx, path, pass)
+		k, err := pki.ParsePrivateKey(p8)
 		if err != nil {
 			return nil, err
 		}
@@ -1117,7 +1123,17 @@ func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) 
 		return k.Public(), nil
 	}
 
-	return pki.PublicKeyOf(objs[0])
+	return pki.PublicKeyOf(o)
+}
+
+// publicKeyAt is the public key of the first thing at path that has one.
+func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) {
+	objs, err := pki.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return publicKeyOf(ctx, objs[0], path, pass)
 }
 
 func runCertFingerprint(_ context.Context, args []string) int {

@@ -165,6 +165,18 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		return fmt.Errorf("%q is not an owner/name repository", src.Repo)
 	}
 
+	// Deduplicate want so repeated names never download into two staged temp files
+	// for the same destination or distort the missing count.
+	dedup := make([]string, 0, len(want))
+	seen := make(map[string]struct{}, len(want))
+	for _, name := range want {
+		if _, ok := seen[name]; !ok {
+			seen[name] = struct{}{}
+			dedup = append(dedup, name)
+		}
+	}
+	want = dedup
+
 	rel, err := lookup(ctx, src)
 	if err != nil {
 		return err
@@ -527,22 +539,13 @@ func statusErr(resp *http.Response, src Source) error {
 // httpClient is every request's. An asset download answers with a redirect to storage
 // on another host, so a cross-host hop is expected and cannot be refused outright.
 //
-// Two things make that safe. Go drops the Authorization header on a redirect to a
-// different host, so the token never reaches the storage host. And everything that comes
-// back is checked: manifest.json against the digest the release document gives, and each
-// binary against manifest.json's, so content substituted anywhere along the way fails a
-// compare. What is still refused is a downgrade: a redirect to plain http,
-// which would hand the bytes to anyone on the path.
+// Two things make that safe. CheckRedirect explicitly strips Authorization whenever
+// the host changes (including subdomains and port changes), so the token never leaves
+// the API host. And everything that comes back is checked: manifest.json against the
+// digest the release document gives, and each binary against manifest.json's, so
+// content substituted anywhere along the way fails a compare. What is still refused
+// is a downgrade: a redirect to plain http, which would hand the bytes to anyone on
+// the path.
 var httpClient = &http.Client{
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if err := config.CheckAPIURL(req.URL.String()); err != nil {
-			return err
-		}
-
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
-		}
-
-		return nil
-	},
+	CheckRedirect: config.CheckRedirect(false, 5),
 }

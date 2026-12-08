@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"runtime"
@@ -126,6 +127,33 @@ func ParseAPIURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("%s is plain http (set %s=1 to override, for tests)", raw, InsecureAPIEnv)
 	default:
 		return nil, fmt.Errorf("%s has scheme %q, want https", raw, u.Scheme)
+	}
+}
+
+// CheckRedirect returns an http.Client CheckRedirect policy that holds every redirect
+// target to CheckAPIURL, caps the chain at max redirects, and -- when sameHost is true --
+// refuses redirects that leave the initial request's host. When cross-host redirects are
+// allowed, Authorization is stripped whenever the host changes so credentials never leak
+// to a subdomain or different port.
+func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, req.URL.Host)
+		}
+
+		if err := CheckAPIURL(req.URL.String()); err != nil {
+			return fmt.Errorf("redirect to %s: %w", req.URL, err)
+		}
+
+		if len(via) >= max {
+			return errors.New("too many redirects")
+		}
+
+		if !sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			req.Header.Del("Authorization")
+		}
+
+		return nil
 	}
 }
 
@@ -262,12 +290,13 @@ type Config struct {
 	// `conflux enrol` (like Export and IPv4) and always passed explicitly to
 	// anchorctl so conflux.json -- never the manifest -- controls whether a TCP
 	// fallback listener is opened at runtime.
-	FallbackListen string `json:"fallbackListen,omitempty"`
-	FallbackDomain string `json:"fallbackDomain,omitempty"`
-	FallbackCert   string `json:"fallbackCert,omitempty"`
-	FallbackKey    string `json:"fallbackKey,omitempty"`
-	FallbackPath   string `json:"fallbackPath,omitempty"`
-	FallbackAfter  string `json:"fallbackAfter,omitempty"`
+	FallbackListen    string   `json:"fallbackListen,omitempty"`
+	FallbackDomain    string   `json:"fallbackDomain,omitempty"`
+	FallbackCert      string   `json:"fallbackCert,omitempty"`
+	FallbackKey       string   `json:"fallbackKey,omitempty"`
+	FallbackPath      string   `json:"fallbackPath,omitempty"`
+	FallbackAfter     string   `json:"fallbackAfter,omitempty"`
+	FallbackAdvertise []string `json:"fallbackAdvertise,omitempty"`
 
 	TUNName    string `json:"tunName,omitempty"`
 	APIBaseURL string `json:"apiBaseUrl,omitempty"`
@@ -520,7 +549,8 @@ func (c *Config) Validate() error {
 		}
 
 		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || c.FallbackDomain != "" ||
-			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" || fallbackAfter > 0 {
+			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" ||
+			len(c.FallbackAdvertise) > 0 || fallbackAfter > 0 {
 			return fmt.Errorf(
 				"stream fallback and an uplink are set together: an uplink carries layer 1 over %s "+
 					"and binds no host network socket; clear fallback settings (--no-fallback-listen, --no-fallback-peers, --no-fallback-after) before moving onto a link",
@@ -584,6 +614,16 @@ func (c *Config) validateFallback() (time.Duration, error) {
 		}
 
 		if err := ValidateFallbackPath(c.FallbackPath); err != nil {
+			return 0, err
+		}
+	}
+
+	if len(c.FallbackAdvertise) > 0 {
+		if c.FallbackListen == "" {
+			return 0, errors.New("--fallback-advertise requires --fallback-listen")
+		}
+
+		if err := ValidateFallbackAdvertise(c.FallbackAdvertise); err != nil {
 			return 0, err
 		}
 	}

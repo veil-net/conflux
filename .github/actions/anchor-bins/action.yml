@@ -2,7 +2,7 @@ name: anchor-bins
 description: >
   Populate anchor/bin with the pinned anchor binaries, fetched from a release of
   veil-net/anchor: `latest` for a release of conflux and what is tested against one,
-  `dev-latest`, anchor's dev build, for conflux's dev.
+  `dev-latest`, anchor's dev build, for a dev build of a branch.
 
 inputs:
   client-id:
@@ -24,7 +24,7 @@ inputs:
   tag:
     description: >
       The release of anchor to fetch, by its tag: `latest`, anchor's release, or
-      `dev-latest`, its dev build, which conflux's dev embeds and is tested against.
+      `dev-latest`, its dev build, which a dev build of a branch embeds and is tested against.
     required: false
     default: latest
 

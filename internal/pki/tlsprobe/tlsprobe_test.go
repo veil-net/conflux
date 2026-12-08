@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -280,5 +281,43 @@ func TestGroups(t *testing.T) {
 
 	if GroupClass(tls.MLKEM1024) != pki.ClassPQC || GroupClass(tls.X25519MLKEM768) != pki.ClassHybrid || GroupClass(tls.CurveP256) != pki.ClassClassical {
 		t.Error("the classes are wrong")
+	}
+}
+
+func TestServeSerializesSeenCallback(t *testing.T) {
+	root, cert := chain(t, pki.MLDSA87, pki.MLDSA65, pki.ProfileServer)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var count int
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		_ = Serve(ctx, ServeOptions{Cert: cert, Listener: l}, func(s Seen) {
+			count++
+		})
+	}()
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, _ = Probe(t.Context(), Options{Address: l.Addr().String(), ServerName: "server.test", Roots: []*x509.Certificate{root}})
+		})
+	}
+
+	wg.Wait()
+	cancel()
+	<-done
+
+	if count != 8 {
+		t.Errorf("seen called %d times, want 8", count)
 	}
 }

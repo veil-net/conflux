@@ -80,12 +80,13 @@ type StartMode struct {
 	// unset) so conflux.json -- never the manifest -- controls whether a TCP fallback
 	// listener is opened at runtime. Cert and key are passed with -inline=true so
 	// anchorctl (running as the supervisor) reads root-owned PEM files inline.
-	FallbackListen string
-	FallbackDomain string
-	FallbackCert   string
-	FallbackKey    string
-	FallbackPath   string
-	FallbackAfter  string
+	FallbackListen    string
+	FallbackDomain    string
+	FallbackCert      string
+	FallbackKey       string
+	FallbackPath      string
+	FallbackAfter     string
+	FallbackAdvertise []string
 }
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
@@ -102,19 +103,20 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 		Uplink:  c.Uplink,
 		Peers:   c.Peers,
 
-		Port:           c.Port,
-		LowLatency:     c.LowLatency,
-		LANDiscovery:   c.LANDiscovery,
-		ServeExit:      c.ServeExit,
-		UseExit:        c.UseExit,
-		Gateway:        c.Gateway,
-		FallbackPeers:  c.FallbackPeers,
-		FallbackListen: c.FallbackListen,
-		FallbackDomain: c.FallbackDomain,
-		FallbackCert:   c.FallbackCert,
-		FallbackKey:    c.FallbackKey,
-		FallbackPath:   c.FallbackPath,
-		FallbackAfter:  c.FallbackAfter,
+		Port:              c.Port,
+		LowLatency:        c.LowLatency,
+		LANDiscovery:      c.LANDiscovery,
+		ServeExit:         c.ServeExit,
+		UseExit:           c.UseExit,
+		Gateway:           c.Gateway,
+		FallbackPeers:     c.FallbackPeers,
+		FallbackListen:    c.FallbackListen,
+		FallbackDomain:    c.FallbackDomain,
+		FallbackCert:      c.FallbackCert,
+		FallbackKey:       c.FallbackKey,
+		FallbackPath:      c.FallbackPath,
+		FallbackAfter:     c.FallbackAfter,
+		FallbackAdvertise: c.FallbackAdvertise,
 	}
 
 	if m.TUN {
@@ -239,6 +241,10 @@ func (m StartMode) Args() []string {
 			"-fallback-key", m.FallbackKey,
 			"-inline=true",
 		)
+	}
+
+	if len(m.FallbackAdvertise) > 0 {
+		args = append(args, "-fallback-advertise="+strings.Join(m.FallbackAdvertise, ","))
 	}
 
 	if m.IPv4 != "" {

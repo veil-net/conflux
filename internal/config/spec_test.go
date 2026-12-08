@@ -452,6 +452,8 @@ func TestValidateFallbackSpecs(t *testing.T) {
 		aid + "@https://seed.example/anchor#frag",
 		aid + "@https://seed.example/anchor,other",
 		aid + "@https://seed.example/an chor",
+		aid + "@tls://seed.example:0443",
+		aid + "@tls://seed.example:+443",
 	} {
 		if err := ValidateFallbackPeer(bad); err == nil {
 			t.Errorf("ValidateFallbackPeer(%q) = nil, want error", bad)
@@ -463,8 +465,10 @@ func TestValidateFallbackSpecs(t *testing.T) {
 			t.Errorf("ValidateFallbackListen(%q): %v", ok, err)
 		}
 	}
-	if err := ValidateFallbackListen("443"); err == nil {
-		t.Error("ValidateFallbackListen(443) accepted bare port")
+	for _, bad := range []string{"443", " 127.0.0.1:443", "127.0.0.1:443 ", ":+443", ":-0"} {
+		if err := ValidateFallbackListen(bad); err == nil {
+			t.Errorf("ValidateFallbackListen(%q) = nil, want error", bad)
+		}
 	}
 	if got := FallbackListenPort(":443"); got != 443 {
 		t.Errorf("FallbackListenPort(:443) = %d, want 443", got)
@@ -491,7 +495,7 @@ func TestValidateFallbackSpecs(t *testing.T) {
 	if err := ValidateFallbackPath("/anchor"); err != nil {
 		t.Errorf("ValidateFallbackPath(/anchor): %v", err)
 	}
-	for _, bad := range []string{"/", "anchor", "/a?b", "/a#b", "/a b"} {
+	for _, bad := range []string{"/", "anchor", "/a?b", "/a#b", "/a b", "/a%20b", "/caf\u00e9"} {
 		if err := ValidateFallbackPath(bad); err == nil {
 			t.Errorf("ValidateFallbackPath(%q) = nil, want error", bad)
 		}
@@ -506,5 +510,56 @@ func TestValidateFallbackSpecs(t *testing.T) {
 		if err := ValidateFallbackAfter(bad); err == nil {
 			t.Errorf("ValidateFallbackAfter(%q) = nil, want error", bad)
 		}
+	}
+
+	// ValidateFallbackAdvertise
+	for _, ok := range [][]string{
+		nil,
+		{"none"},
+		{"NONE"},
+		{"tls://fb.example.com:443"},
+		{"https://fb.example.com/anchor", "tls://203.0.113.10:8443"},
+		{"https://[2001:db8::1]:8443/veil"},
+		// Duplicate URLs deduplicate before checking the 4-endpoint cap.
+		{"https://A.Example.COM/anchor", "https://a.example.com:443/anchor", "tls://b.example.com:443", "tls://c.example.com:443", "tls://d.example.com:443"},
+	} {
+		if err := ValidateFallbackAdvertise(ok); err != nil {
+			t.Errorf("ValidateFallbackAdvertise(%v) = %v, want nil", ok, err)
+		}
+	}
+
+	for _, bad := range [][]string{
+		{""},
+		{"none", "tls://fb.example.com:443"},
+		{"tls://fb.example.com:443,https://fb.example.com/anchor"},
+		{"tls://localhost:443"},
+		{"tls://sub.localhost:443"},
+		{"tls://127.0.0.1:443"},
+		{"tls://169.254.169.254:443"},
+		{"tls://0.0.0.0:443"},
+		{"tls://[::1]:443"},
+		{"tls://[100::1]:443"},
+		{"tls://[64:ff9b::1]:443"},
+		{"tls://[::ffff:127.0.0.1]:443"},
+		{"tls://metadata:443"},
+		{"tls://fb.example.com.:443"},
+		{"tls://0x7f.0.0.1:443"},
+		{"https://fb.example.com/a%20b"},
+		{"https://fb.example.com/" + strings.Repeat("a", 250)},
+		{"tls://a.example.com:443", "tls://b.example.com:443", "tls://c.example.com:443", "tls://d.example.com:443", "tls://e.example.com:443"},
+	} {
+		if err := ValidateFallbackAdvertise(bad); err == nil {
+			t.Errorf("ValidateFallbackAdvertise(%v) = nil, want error", bad)
+		}
+	}
+
+	// Config.Validate requires FallbackListen for FallbackAdvertise and refuses it beside Uplink.
+	cfgNoListen := &Config{Mode: ModeSeed, Port: 4700, Taints: []string{"t"}, FallbackAdvertise: []string{"none"}}
+	if err := cfgNoListen.Validate(); err == nil {
+		t.Error("Config.Validate accepted FallbackAdvertise without FallbackListen")
+	}
+	cfgUplink := &Config{Mode: ModeSeed, Uplink: "/dev/ttyUSB0", Taints: []string{"t"}, FallbackListen: ":443", FallbackAdvertise: []string{"none"}}
+	if err := cfgUplink.Validate(); err == nil {
+		t.Error("Config.Validate accepted FallbackAdvertise beside Uplink")
 	}
 }

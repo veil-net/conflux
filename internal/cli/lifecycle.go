@@ -484,7 +484,7 @@ func removeAllButConflux(d paths.Dirs) error {
 	// the run (macOS and the BSDs), and its root -- the token, and the pair where it could not
 	// run from memory -- which nothing else removes before a reboot. Under the root's lock, as
 	// a run's own clean-up is, so one starting now is not emptied out from under itself.
-	if e, stale := staleEphemeral(paths.EphemeralRoot()); stale {
+	if e, run := ephemeralAt(paths.EphemeralRoot()); run == staleRun {
 		errs = append(errs, removeEphemeralRoot(e))
 	}
 

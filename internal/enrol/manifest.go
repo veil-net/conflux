@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +53,12 @@ type Manifest struct {
 // encoding, the version, the kind and the three fields anchorctl requires, refused
 // here with conflux's words rather than a child process's.
 func Decode(env config.Envelope) (*Manifest, error) {
-	b, err := base64.StdEncoding.DecodeString(string(env))
+	b := make([]byte, base64.StdEncoding.DecodedLen(len(env)))
+	n, err := base64.StdEncoding.Decode(b, env)
 	if err != nil {
 		return nil, fmt.Errorf("the stored credential is not base64: %w", err)
 	}
+	b = b[:n]
 
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -87,7 +90,7 @@ func Decode(env config.Envelope) (*Manifest, error) {
 	}
 
 	for _, field := range []string{"identity", "genesis", "chain"} {
-		if v, _ := m.string(field); v == "" {
+		if v, _ := m.string(field); strings.TrimSpace(v) == "" {
 			return nil, fmt.Errorf("the credential carries no %s, so an anchor cannot be built from it", field)
 		}
 	}
@@ -103,7 +106,10 @@ func (m *Manifest) Encode() (config.Envelope, error) {
 		return nil, fmt.Errorf("encode manifest: %w", err)
 	}
 
-	return config.Envelope(base64.StdEncoding.EncodeToString(b)), nil
+	env := make(config.Envelope, base64.StdEncoding.EncodedLen(len(b)))
+	base64.StdEncoding.Encode(env, b)
+
+	return env, nil
 }
 
 // NotAfter is when the credential stops verifying. Zero if the document does not
@@ -235,6 +241,10 @@ func quoteTaints(names []string) string {
 
 // sameSet reports whether two lists name the same set, repeats and order aside.
 func sameSet(a, b []string) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+
 	in := func(set []string) map[string]bool {
 		m := make(map[string]bool, len(set))
 		for _, v := range set {
@@ -308,6 +318,23 @@ func (m *Manifest) Export() json.RawMessage {
 	}
 
 	return v
+}
+
+// WithoutExport returns orig unchanged when the manifest carries no "export" field,
+// otherwise a re-encoded envelope with "export" removed. anchorctl start and
+// anchorctl observe -start apply any "export" block present in a stdin manifest via
+// SetExport; conflux seeds "export" into conflux.json once at enrol and never obeys
+// it at run time (or in ephemeral mode), so envelopes piped to anchorctl must omit
+// it while manifest.b64 on disk stays intact.
+func (m *Manifest) WithoutExport(orig config.Envelope) (config.Envelope, error) {
+	if _, ok := m.raw["export"]; !ok {
+		return orig, nil
+	}
+
+	next := &Manifest{raw: maps.Clone(m.raw)}
+	delete(next.raw, "export")
+
+	return next.Encode()
 }
 
 // Exit is whether the issuer commissioned this anchor as an internet exit.

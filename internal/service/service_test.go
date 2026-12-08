@@ -66,4 +66,59 @@ func TestPlaceCopiesWhatTheServiceRuns(t *testing.T) {
 	if info, _ := os.Stat(placed); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
 		t.Errorf("the placed copy is %v, want it closed to everybody but its owner", info.Mode().Perm())
 	}
+
+	// A copy with matching bytes whose mode was widened is narrowed back to 0700.
+	if os.PathSeparator == '/' {
+		if err := os.Chmod(placed, 0o777); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := Place(d); err != nil {
+			t.Fatalf("Place after chmod 0777: %v", err)
+		}
+
+		if info, _ := os.Stat(placed); info.Mode().Perm() != 0o700 {
+			t.Errorf("Place left widened mode %04o, want 0700", info.Mode().Perm())
+		}
+
+		// When src == dst, PlaceFrom repairs a widened mode in place without rewriting.
+		if err := os.Chmod(placed, 0o777); err != nil {
+			t.Fatal(err)
+		}
+
+		before, err := os.Stat(placed)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := PlaceFrom(d, placed); err != nil {
+			t.Fatalf("PlaceFrom(dst, dst) after chmod 0777: %v", err)
+		}
+
+		after, err := os.Stat(placed)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if after.Mode().Perm() != 0o700 {
+			t.Errorf("PlaceFrom(dst, dst) left widened mode %04o, want 0700", after.Mode().Perm())
+		}
+
+		if !os.SameFile(before, after) {
+			t.Error("PlaceFrom(dst, dst) replaced an owned file instead of repairing it in place")
+		}
+	} else {
+		if _, err := PlaceFrom(d, placed); err != nil {
+			t.Fatalf("PlaceFrom(dst, dst): %v", err)
+		}
+	}
+
+	// PlaceFrom(dst, dst) fails when dst does not exist.
+	if err := os.Remove(placed); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PlaceFrom(d, placed); err == nil {
+		t.Error("PlaceFrom(dst, dst) on a missing file succeeded, want error")
+	}
 }

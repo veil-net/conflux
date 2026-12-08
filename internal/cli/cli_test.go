@@ -515,9 +515,9 @@ func TestProxyTellsItsFlagsFromItsSpecs(t *testing.T) {
 		{args: []string{"--lan-discovery", "no", spec}},
 		{args: []string{spec, "--lan-discovery=yes"}},
 		{args: []string{"--lan-discovery", "auto", spec}},
-		{args: []string{"--fallback-listen", ":443", "--fallback-domain", "fb.example.com", "--fallback-path", "/veil", "--fallback-after", "5s", spec}},
+		{args: []string{"--fallback-listen", ":443", "--fallback-domain", "fb.example.com", "--fallback-path", "/veil", "--fallback-advertise", "tls://fb.example.com:443", "--fallback-after", "5s", spec}},
 		{args: []string{"--fallback-cert", "/a.pem", "--fallback-key", "/k.pem", "--fallback-peers", "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://fb.example:443", spec}},
-		{args: []string{"--no-fallback-listen", "--no-fallback-peers", "--no-fallback-domain", "--no-fallback-cert", "--no-fallback-path", "--no-fallback-after", spec}},
+		{args: []string{"--no-fallback-listen", "--no-fallback-peers", "--no-fallback-domain", "--no-fallback-cert", "--no-fallback-path", "--no-fallback-advertise", "--no-fallback-after", spec}},
 		{
 			args:  []string{"--export", "c:4317", spec, "--observe-loopback", "53/udp=127.0.0.1:53"},
 			specs: []string{spec, "53/udp=127.0.0.1:53"},

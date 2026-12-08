@@ -155,7 +155,7 @@ func Probe(ctx context.Context, opts Options) (Report, error) {
 		ALPN:           st.NegotiatedProtocol,
 		Signature:      sig,
 		SignatureExact: exact,
-		SignatureClass: pki.SignatureClass(sigAlgOf(leaf)),
+		SignatureClass: pki.Describe(leaf.PublicKey).Class,
 		Presented:      pki.ChainClass(st.PeerCertificates),
 		Leaf:           leafOf(leaf),
 	}
@@ -168,17 +168,6 @@ func Probe(ctx context.Context, opts Options) (Report, error) {
 	})
 
 	return r, nil
-}
-
-// sigAlgOf is the certificate signature algorithm a key of leaf's kind signs with, for its
-// class: a handshake signed with an ML-DSA key is ML-DSA's.
-func sigAlgOf(leaf *x509.Certificate) x509.SignatureAlgorithm {
-	alg, err := pki.SignatureAlgorithm(leaf.PublicKey, false)
-	if err != nil {
-		return x509.UnknownSignatureAlgorithm
-	}
-
-	return alg
 }
 
 // explain names what a FIPS 140-3 mode client most often fails on.

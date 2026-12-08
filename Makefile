@@ -33,7 +33,7 @@ export GOFIPS140
 # there: "unknown GOFIPS140 version". Asked with the module switched off, `go env GOROOT`
 # names the toolchain go.mod selects, downloading it if need be, and its go is then the one
 # found.
-GOROOT_BIN := $(shell GOFIPS140=off go env GOROOT 2>/dev/null)
+GOROOT_BIN := $(shell GOFIPS140=off $(GO) env GOROOT 2>/dev/null)
 ifneq ($(GOROOT_BIN),)
 export PATH := $(GOROOT_BIN)/bin:$(PATH)
 endif

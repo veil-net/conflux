@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ func TestExportRefusesWhatAnchordRefuses(t *testing.T) {
 		"a certificate without its key": {func(e *Export) { e.ClientCert = &Secret{Path: "client.pem"} }, "go together"},
 		"a key without its certificate": {func(e *Export) { e.ClientKey = &Secret{Inline: []byte("pem")} }, "go together"},
 		"no signal":                     {func(e *Export) { e.Metrics = false }, "export.flows"},
+		"NaN trace sample ratio":        {func(e *Export) { e.TraceSampleRatio = math.NaN() }, "traceSampleRatio"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := good()

@@ -11,6 +11,11 @@ package flock
 
 import "time"
 
+// lockMax bounds a lock file Held/HeldUntrusted asks after. Neither anchord nor the
+// supervisor writes anything in its lock; config.Untrusted takes a bound, and a page is
+// more than any lock holds.
+const lockMax = 4 << 10
+
 // TryAcquire takes the lock if nobody holds it. ok is false when somebody does, and then
 // nothing is held and there is nothing to release.
 //

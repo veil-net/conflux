@@ -15,6 +15,7 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
@@ -80,10 +81,11 @@ func runStatus(ctx context.Context, args []string) int {
 	daemon := askDaemon(ctx, d, true)
 
 	st, _ := config.LoadState(d)
+	held, heldErr := heldCredential(d)
 
 	reportService()
-	reportConfig(d, cfg, st)
-	reportCredential(d, cfg, st)
+	reportConfigWith(d, cfg, st, held)
+	reportCredentialWith(cfg, st, held, heldErr)
 
 	reportBinaries(st)
 
@@ -199,6 +201,15 @@ func reportPrivilege(d paths.Dirs, running bool) {
 }
 
 func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
+	var held *enrol.Manifest
+	if cfg.Mode == config.ModeSeed {
+		held, _ = heldCredential(d)
+	}
+
+	reportConfigWith(d, cfg, st, held)
+}
+
+func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *enrol.Manifest) {
 	// Before the mode, because it is the medium the mode runs over.
 	if cfg.Uplink != "" {
 		ui.Field("uplink", cfg.Uplink+" — no host network under it")
@@ -216,8 +227,6 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 		if st != nil {
 			id = st.AnchorID
 		}
-
-		held, _ := heldCredential(d)
 
 		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
 	case config.ModeObserve:
@@ -264,10 +273,7 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 	}
 }
 
-func reportCredential(d paths.Dirs, cfg *config.Config, st *config.State) {
-	// Observing alone as beside an anchor: the observer runs under the same credential.
-	held, err := heldCredential(d)
-
+func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Manifest, err error) {
 	switch {
 	case err != nil:
 		ui.Field("credential", "unreadable: "+err.Error())

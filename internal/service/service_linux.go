@@ -92,8 +92,10 @@ func (s systemd) Install(exe string, args ...string) error {
 	// read and a stat, rather than a daemon-reload and an enable that would change nothing and
 	// cost most of what the restart that follows does.
 	if !wrote && !dropins {
-		if _, err := os.Lstat(wantsPath); err == nil {
-			return nil
+		if wantInfo, err := os.Stat(wantsPath); err == nil {
+			if unitInfo, err := os.Stat(unitPath); err == nil && os.SameFile(wantInfo, unitInfo) {
+				return nil
+			}
 		}
 	}
 

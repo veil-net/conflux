@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/veil-net/conflux/anchor"
@@ -56,12 +57,16 @@ type Tools struct {
 // ErrNoMemoryExec is a pair that cannot be run from memory here.
 var ErrNoMemoryExec = errors.New("this system will not run a program from memory")
 
+func unsupportedErr() error {
+	return fmt.Errorf(
+		"this conflux was built for %s/%s and carries no anchor binaries for it", runtime.GOOS, runtime.GOARCH)
+}
+
 // Ensure extracts this build's pair if it is not already there, and returns the
 // paths. Idempotent, atomic, and safe against another conflux doing the same thing.
 func Ensure(d paths.Dirs) (*Tools, error) {
 	if !anchor.Supported {
-		return nil, fmt.Errorf(
-			"this conflux was built for %s/%s and carries no anchor binaries for it", runtime.GOOS, runtime.GOARCH)
+		return nil, unsupportedErr()
 	}
 
 	root := d.Libexec()
@@ -136,8 +141,7 @@ var ErrNotExtracted = errors.New("the anchor binaries are not extracted there")
 // must not fill while its owner may be clearing it.
 func Extracted(d paths.Dirs) (*Tools, error) {
 	if !anchor.Supported {
-		return nil, fmt.Errorf(
-			"this conflux was built for %s/%s and carries no anchor binaries for it", runtime.GOOS, runtime.GOARCH)
+		return nil, unsupportedErr()
 	}
 
 	t := toolsIn(d)
@@ -163,6 +167,10 @@ func Extracted(d paths.Dirs) (*Tools, error) {
 // this process -- the one in memory as well, since the kernel opens its file before exec
 // closes its descriptor -- and can replace it, and where done does nothing.
 func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error) {
+	if !anchor.Supported {
+		return "", nil, false, unsupportedErr()
+	}
+
 	if t, err := Extracted(d); err == nil {
 		return t.Anchorctl, func() {}, false, nil
 	}
@@ -171,18 +179,13 @@ func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error)
 		return t.Anchorctl, func() {}, false, nil
 	}
 
-	if !anchor.Supported {
-		return "", nil, false, fmt.Errorf(
-			"this conflux was built for %s/%s and carries no anchor binaries for it", runtime.GOOS, runtime.GOARCH)
-	}
-
 	dir, err := os.MkdirTemp("", "conflux-usage-")
 	if err != nil {
 		return "", nil, false, err
 	}
 
 	bin = filepath.Join(dir, exeName("anchorctl"))
-	if err := writeExecutable(bin, anchor.Anchorctl(), paths.RestrictToOwner); err != nil {
+	if err := writeExecutable(bin, anchor.Anchorctl(), paths.RestrictToOwner, false); err != nil {
 		_ = os.RemoveAll(dir)
 
 		return "", nil, false, err
@@ -234,9 +237,9 @@ func extract(root, target string, t *Tools) error {
 		ctlErr error
 	)
 
-	wg.Go(func() { ctlErr = writeExecutable(staged.Anchorctl, anchor.Anchorctl(), paths.Restrict) })
+	wg.Go(func() { ctlErr = writeExecutable(staged.Anchorctl, anchor.Anchorctl(), paths.Restrict, true) })
 
-	err = writeExecutable(staged.Anchord, anchor.Anchord(), paths.Restrict)
+	err = writeExecutable(staged.Anchord, anchor.Anchord(), paths.Restrict, true)
 
 	wg.Wait()
 
@@ -290,7 +293,7 @@ func extract(root, target string, t *Tools) error {
 // The Close is not tidiness. On Linux, exec of a file that is still open for writing
 // anywhere in the system fails with ETXTBSY, and a deferred Close inside a loop is
 // exactly how that bug is usually written.
-func writeExecutable(path string, content []byte, restrict func(string, bool) error) error {
+func writeExecutable(path string, content []byte, restrict func(string, bool) error, syncFile bool) error {
 	prefault(content)
 
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
@@ -304,10 +307,12 @@ func writeExecutable(path string, content []byte, restrict func(string, bool) er
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 
-	if err := f.Sync(); err != nil {
-		f.Close()
+	if syncFile {
+		if err := f.Sync(); err != nil {
+			f.Close()
 
-		return fmt.Errorf("sync %s: %w", path, err)
+			return fmt.Errorf("sync %s: %w", path, err)
+		}
 	}
 
 	if err := f.Close(); err != nil {
@@ -358,14 +363,44 @@ func smoke(t *Tools) error {
 		return nil
 	}
 
-	// A bare "permission denied" on a 0700 file owned by the caller is the most
-	// confusing failure in this whole design, so name the two things that cause it.
-	if errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission denied") {
-		return fmt.Errorf("%s\n%s", cannotExecute(t.Dir), strings.TrimSpace(string(out)))
+	// A bare "permission denied" on a 0700 file owned by the caller, a SIGKILL from
+	// macOS code-signature rejection, or Windows Defender quarantine (ERROR_VIRUS_*)
+	// is the most confusing failure in this whole design, so name what causes it.
+	text := strings.TrimSpace(string(out))
+
+	if isExecBlocked(err) {
+		if text != "" {
+			return fmt.Errorf("%s\n%s", cannotExecute(t.Dir), text)
+		}
+
+		return fmt.Errorf("%s (%w)", cannotExecute(t.Dir), err)
 	}
 
-	return fmt.Errorf("the extracted anchorctl in %s did not run: %w\n%s",
-		t.Dir, err, strings.TrimSpace(string(out)))
+	if text != "" {
+		return fmt.Errorf("the extracted anchorctl in %s did not run: %w\n%s", t.Dir, err, text)
+	}
+
+	return fmt.Errorf("the extracted anchorctl in %s did not run: %w", t.Dir, err)
+}
+
+func isExecBlocked(err error) bool {
+	if errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission denied") {
+		return true
+	}
+
+	switch runtime.GOOS {
+	case "darwin":
+		return strings.Contains(err.Error(), "signal: killed")
+	case "windows":
+		const (
+			errVirusInfected = syscall.Errno(225)
+			errVirusDeleted  = syscall.Errno(226)
+		)
+
+		return errors.Is(err, errVirusInfected) || errors.Is(err, errVirusDeleted)
+	default:
+		return false
+	}
 }
 
 // WintunDLL is Windows' driver, which wintun.Ensure places beside anchord in the set
@@ -396,6 +431,10 @@ func Transient(e os.DirEntry) bool {
 // Only the supervisor calls it, once it holds its own set. Best-effort throughout: a
 // directory that will not go is probably in use.
 func Sweep(t *Tools) {
+	if t == nil || t.Dir == "" {
+		return
+	}
+
 	root, keep := filepath.Dir(t.Dir), t.SetID
 
 	entries, err := os.ReadDir(root)

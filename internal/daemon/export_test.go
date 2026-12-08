@@ -1,13 +1,19 @@
 package daemon
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -174,4 +180,79 @@ func read(t *testing.T, d paths.Dirs) []byte {
 	}
 
 	return b
+}
+
+// TestManifestExportIsStrippedBeforeAnchorctl: anchorctl start and observe -start apply
+// any "export" block present in a stdin manifest via SetExport; conflux seeds "export"
+// into conflux.json once at enrol and must never let the manifest override export at run
+// time while keeping manifest.b64 on disk intact.
+func TestManifestExportIsStrippedBeforeAnchorctl(t *testing.T) {
+	d := dirs(t)
+
+	rawDoc := `{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch",` +
+		`"taints":["office"],"notAfter":"` + time.Now().Add(24*time.Hour).UTC().Format(enrol.ManifestTime) + `",` +
+		`"export":{"enabled":true,"endpoint":"stale.example:4317","metrics":true}}`
+	env := config.Envelope(base64.StdEncoding.EncodeToString([]byte(rawDoc)))
+
+	if err := config.SaveManifest(d, env); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeProxy, Proxies: []string{"8080=127.0.0.1:3000"}, Taints: []string{"office"}, Observer: &config.Observer{}}
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	startedFile := filepath.Join(t.TempDir(), "started.b64")
+	observedFile := filepath.Join(t.TempDir(), "observed.b64")
+
+	t.Setenv(fakeAnchorctlEnv, "1")
+	t.Setenv(fakeAnchorctlStartedEnv, startedFile)
+	t.Setenv(fakeAnchorctlObservedEnv, observedFile)
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctl := &anchorctl.Ctl{Bin: exe, Socket: d.Socket(), Token: "tok", SetID: "test"}
+	s := &Supervisor{Dirs: d, ctl: ctl}
+
+	_, err = bringUp(context.Background(), d, ctl, nil, d.AnchorDir(), false, nil, func(e config.Envelope) (string, error) {
+		return s.startObserver(context.Background(), cfg, e)
+	})
+	if err != nil {
+		t.Fatalf("bringUp: %v", err)
+	}
+
+	for name, path := range map[string]string{"start": startedFile, "observe": observedFile} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s stdin: %v", name, err)
+		}
+
+		m, err := enrol.Decode(config.Envelope(b))
+		if err != nil {
+			t.Fatalf("decode %s stdin: %v", name, err)
+		}
+
+		if m.Export() != nil {
+			t.Errorf("%s received manifest with export block %s; want stripped", name, m.Export())
+		}
+	}
+
+	// Disk manifest.b64 must remain untouched.
+	onDisk, err := config.LoadManifest(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mDisk, err := enrol.Decode(onDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if mDisk.Export() == nil {
+		t.Errorf("manifest.b64 on disk lost its export block")
+	}
 }

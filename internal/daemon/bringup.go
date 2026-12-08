@@ -181,16 +181,24 @@ func bringUp(
 
 	st.BinSetID = ctl.SetID
 
+	// anchorctl start and observe -start apply any "export" block present in a stdin
+	// manifest via SetExport; conflux seeds "export" into conflux.json once at enrol
+	// and never obeys it at run time, while keeping manifest.b64 on disk untouched.
+	startEnv, err := m.WithoutExport(env)
+	if err != nil {
+		return anchorctl.Started{}, err
+	}
+
 	switch {
 	case observe == nil && renewed != nil && cfg.Observer != nil:
 		// The observer holds its credential apart from the anchor's, so a rebuild's renewal is
 		// installed on it as the timer's is. Before the anchor starts: none runs yet to take the
 		// chain, and the one about to starts on it.
-		if err := installRenewal(ctx, ctl, cfg, renewed); err != nil {
+		if err := ctl.ObserveRenew(ctx, renewed); err != nil {
 			r.Warn("could not install the renewed credential on the observer: %v", err)
 		}
 	case observe != nil:
-		id, err := observe(env)
+		id, err := observe(startEnv)
 
 		switch {
 		case err == nil:
@@ -233,7 +241,7 @@ func bringUp(
 		}
 	}
 
-	started, err = ctl.Start(ctx, env, anchorctl.ModeFromConfig(cfg, dir))
+	started, err = ctl.Start(ctx, startEnv, anchorctl.ModeFromConfig(cfg, dir))
 	if err != nil {
 		return anchorctl.Started{}, err
 	}
@@ -357,10 +365,12 @@ func credential(
 
 	switch {
 	case !m.Renews():
-		if lapsed := time.Since(m.NotAfter()); lapsed > 0 {
-			return nil, nil, nil, &permanentError{path: d.ManifestFile(), err: fmt.Errorf(
-				"the credential expired %s ago, and anchor will not start on an expired one: %w; "+
-					"it has to be replaced", lapsed.Round(time.Minute), enrol.ErrDoesNotRenew)}
+		if !m.NotAfter().IsZero() {
+			if lapsed := time.Since(m.NotAfter()); lapsed > 0 {
+				return nil, nil, nil, &permanentError{path: d.ManifestFile(), err: fmt.Errorf(
+					"the credential expired %s ago, and anchor will not start on an expired one: %w; "+
+						"it has to be replaced", lapsed.Round(time.Minute), enrol.ErrDoesNotRenew)}
+			}
 		}
 	case st.AnchorID == "" && !m.NotAfter().IsZero() && time.Now().After(m.NotAfter()):
 		// A renewal names the anchor by the AnchorID it reported when it started, and anchor

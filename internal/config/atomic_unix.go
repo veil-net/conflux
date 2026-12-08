@@ -59,6 +59,14 @@ func holds(path string, data []byte, perm fs.FileMode) (bool, error) {
 		return false, nil
 	}
 
+	return EnsureOwnedMode(f, path, perm)
+}
+
+// EnsureOwnedMode reports whether the open file f is owned by conflux's effective
+// account and held to perm (including setuid/setgid/sticky bits). One of ours whose
+// mode differs is given perm back through f, so the file inspected is the one whose
+// mode changes.
+func EnsureOwnedMode(f *os.File, path string, perm fs.FileMode) (bool, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return false, nil

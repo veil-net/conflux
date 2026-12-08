@@ -51,7 +51,7 @@ fi
 
 # Not a requirement, only worth knowing: enrolment is an ordinary HTTPS POST, and a
 # machine that cannot reach the API fails at the first `conflux up` rather than here.
-# The one integration.sh enrols at, which CI chooses by the pull request's base.
+# The one integration.sh enrols at, which CI chooses by the channel it tests.
 api=${VEILNET_API:-https://api.veilnet.com.au}
 if curl -fsS -o /dev/null --max-time 10 "$api/docs" 2>/dev/null; then
   note api "$api reachable"

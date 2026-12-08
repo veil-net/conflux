@@ -59,4 +59,9 @@ func TestSystemdUnitQuotesAnything(t *testing.T) {
 	if !strings.Contains(unit, want) {
 		t.Errorf("the unit has no\n  %s\n%s", want, unit)
 	}
+
+	nl := execLine([]string{"/bin/conflux", "a\nb\rc"})
+	if strings.ContainsAny(nl, "\n\r") || nl != `/bin/conflux "a\nb\rc"` {
+		t.Errorf("execLine did not escape CR/LF: %q", nl)
+	}
 }

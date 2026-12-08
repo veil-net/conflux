@@ -275,7 +275,10 @@ func (s Shown) Text(w io.Writer) {
 
 	if !s.ThisUpdate.IsZero() {
 		row("this update", s.ThisUpdate.Format(time.DateTime)+" UTC")
-		row("next update", s.NextUpdate.Format(time.DateTime)+" UTC")
+
+		if !s.NextUpdate.IsZero() {
+			row("next update", s.NextUpdate.Format(time.DateTime)+" UTC")
+		}
 	}
 
 	row("crl number", s.Number)

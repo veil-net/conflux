@@ -179,16 +179,27 @@ func stopService(s *mgr.Service) error {
 	}
 
 	var proc windows.Handle
+	defer func() {
+		if proc != 0 {
+			_ = windows.CloseHandle(proc)
+		}
+	}()
 
-	if status.ProcessId != 0 {
-		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, status.ProcessId); err == nil {
-			defer windows.CloseHandle(h)
+	openProc := func(pid uint32) {
+		if proc != 0 || pid == 0 {
+			return
+		}
 
-			if again, err := s.Query(); err == nil && again.ProcessId == status.ProcessId {
+		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+			if again, err := s.Query(); err == nil && again.ProcessId == pid {
 				proc = h
+			} else {
+				_ = windows.CloseHandle(h)
 			}
 		}
 	}
+
+	openProc(status.ProcessId)
 
 	// The handler's own stop budget is thirty seconds; the rest is the process's exit.
 	deadline := time.Now().Add(45 * time.Second)
@@ -209,6 +220,8 @@ func stopService(s *mgr.Service) error {
 		if err != nil {
 			return err
 		}
+
+		openProc(status.ProcessId)
 
 		if status.State == svc.Stopped {
 			break
@@ -268,7 +281,9 @@ func (scm) Stop() error {
 
 func (scm) Restart() error {
 	return notRegistered(withService(windows.SC_MANAGER_ALL_ACCESS, windows.SERVICE_ALL_ACCESS, func(s *mgr.Service) error {
-		_ = stopService(s)
+		if err := stopService(s); err != nil {
+			return err
+		}
 
 		return s.Start()
 	}))

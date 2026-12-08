@@ -305,6 +305,25 @@ func TestFallbackListenPort(t *testing.T) {
 	}
 }
 
+func TestDecideHonorsUnprivilegedPortThresholds(t *testing.T) {
+	cfg := &config.Config{Mode: config.ModeProxy, Proxies: []string{"8080=127.0.0.1:3000"}, Port: 4700}
+
+	linuxHigh := hostFacts{ambient: true, rmemMax: bufferFloor, wmemMax: bufferFloor, unprivilegedPort: 5000}
+	if p := decide("linux", cfg, 4700, linuxHigh); !slices.Contains(p.Caps, capNetBindService) {
+		t.Errorf("linux with unprivilegedPort=5000 and port 4700: caps=%v, want %s", p.Caps, capNetBindService)
+	}
+
+	linuxZero := hostFacts{ambient: true, rmemMax: bufferFloor, wmemMax: bufferFloor, unprivilegedPort: 0}
+	if p := decide("linux", cfg, 443, linuxZero); slices.Contains(p.Caps, capNetBindService) {
+		t.Errorf("linux with unprivilegedPort=0 and port 443: caps=%v, want no %s", p.Caps, capNetBindService)
+	}
+
+	freebsdHigh := hostFacts{reservedHigh: 5000}
+	if p := decide("freebsd", cfg, 4700, freebsdHigh); p.Account {
+		t.Errorf("freebsd with reservedHigh=5000 and port 4700: dropped to account %+v, want root", p)
+	}
+}
+
 // TestARecordedDirectoryIsOneOfTheTwo: anchord.priv names the anchor directory the last
 // anchord was given, and the next start copies from it; a record naming anything else is
 // read as naming none.

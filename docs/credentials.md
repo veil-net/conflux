@@ -316,12 +316,13 @@ On the alpha realm there is nobody to tell and nothing that could be done.
 The secret never reaches an argv, never gets its own file, and is covered by the same
 redaction that keeps the rest of the document out of logs.
 
-### `ipv4` and `export`, copied once
+### `ipv4`, `export` and fallback listener settings, copied once
 
 A guardian allocates overlay IPv4 addresses out of a range it keeps, and may say where
-telemetry should go. Both travel in the document, and `conflux enrol` copies them into
-`conflux.json` **once** — after that they are ordinary configuration, visible in
-`conflux status` and editable.
+telemetry should go or suggest stream-fallback listener settings (`fallbackListen`,
+`fallbackDomain`, `fallbackPath`) and `fallbackAfter`. These travel in the document, and
+`conflux enrol` copies them into `conflux.json` **once** — after that they are ordinary
+configuration, visible in `conflux status` and editable.
 
 Read once rather than obeyed on every start, and that is the same distinction that
 makes conflux refuse to inherit the two exit flags at all. An exit flag would go on
@@ -335,7 +336,7 @@ never consulted again.
 Renewal is the same exchange with a header on it: `POST` the renewal URL with the same
 body, `{"anchorId": "anchor…", "taints": [...]}` — the taints the manifest names, `[]`
 for a credential granting none — and `Authorization: Bearer <renewalSecret>`, and get
-back the same shape, `{"chain": "…", "notAfter": "…", "bootstrap": [...]}`. That URL is
+back the same shape, `{"chain": "…", "notAfter": "…", "bootstrap": [...], "fallbackPeers": [...]}` (`fallbackPeers` optional). That URL is
 where the configured API base came from in the first place — enrol reads it out of the
 document — so the two agree unless `--api` was passed to say otherwise, in which case
 they are checked against each other. Both are held, at enrol, to the rule every start holds

@@ -5,9 +5,9 @@ beneath it, and most of what follows is a way of reading that output.
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| `nothing is running here` | no daemon on the socket | `conflux start` if a configuration already exists, otherwise `conflux up`, `conflux proxy` or `conflux observe` |
+| `nothing is running here` | no daemon on the socket | `conflux start` if a configuration already exists, otherwise `conflux up`, `conflux proxy`, `conflux seed` or `conflux observe` |
 | `… needs root` (`… needs Administrator` on Windows) | every state-changing verb needs it | run the command it names — yours, flags and all — with `sudo`, or from an elevated PowerShell |
-| `status` exits 78 | never configured | `conflux up`, `conflux proxy` or `conflux observe` |
+| `status` exits 78 | never configured | `conflux up`, `conflux proxy`, `conflux seed` or `conflux observe` |
 | `has not been given an IPv4 yet and there is no terminal to ask at` | `up` or `proxy` in a script, on a machine never asked | pass `--ipv4 ADDRESS` or `--no-ipv4`; that is what they are for |
 | `this host has no IPv6, so its interface can hold only an IPv4`, in anchor's refusal, and `conflux up`, `start` or `install` names `--ipv4` | a TUN on a host whose kernel has no IPv6 (`ipv6.disable=1`), and the machine has no IPv4: `--no-ipv4`, or a blank answer to the prompt. No retry changes it, so the supervisor gives up after three | `sudo conflux up --ipv4 ADDRESS`, or `conflux proxy`, which needs no IPv6 from the host; see [modes.md](modes.md#tun--conflux-up) |
 | `is not a unicast address a host sends from` | a loopback, link-local, multicast or broadcast IPv4 | pick an address a host could send from; any other is accepted |

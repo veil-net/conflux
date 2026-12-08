@@ -1,8 +1,12 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"testing"
 	"time"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 )
 
 var (
@@ -105,5 +109,17 @@ func TestSleepIsNeverNegative(t *testing.T) {
 		if got := sleepUntilRenewal(issued, expires, now); got <= 0 {
 			t.Errorf("sleep at %v = %v", now, got)
 		}
+	}
+}
+
+func TestUntilRenewalNonRenewingWithoutNotAfter(t *testing.T) {
+	m, err := enrol.Decode(config.Envelope(base64.StdEncoding.EncodeToString([]byte(
+		`{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch"}`))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := untilRenewal(m); got != maxSleep {
+		t.Errorf("untilRenewal(fixed-term without notAfter) = %v, want %v", got, maxSleep)
 	}
 }

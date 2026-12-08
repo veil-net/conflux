@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"net"
 	"os"
 )
@@ -13,14 +14,18 @@ import (
 // Fifteen lines, and it is what makes Type=notify honest: `systemctl start conflux`
 // then returns when the machine is on the overlay, rather than when fork succeeded.
 // A dependent unit ordered After=conflux.service gets the same guarantee for free.
-func notifyReadyWhen(ready <-chan struct{}) {
+func notifyReadyWhen(ctx context.Context, ready <-chan struct{}) {
 	socket := os.Getenv("NOTIFY_SOCKET")
 	if socket == "" {
 		return
 	}
 
 	go func() {
-		<-ready
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return
+		}
 
 		// An abstract socket is spelled with a leading @ in the environment.
 		if socket[0] == '@' {

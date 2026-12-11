@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/enrol"
@@ -18,12 +19,15 @@ import (
 	"github.com/veil-net/conflux/internal/wintun"
 )
 
-// uninstallAccounts and uninstallInstallation are the two steps that reach past the root to
-// the machine itself -- the accounts conflux made, a step of reset and uninstall, and the
-// conflux the installer put in place, uninstall's alone -- and variables only so that every
-// test stands in for them (TestMain): a test run on a real machine, a CI runner's included,
-// never removes its accounts or its conflux.
+// installControlGroup, uninstallControlGroup, uninstallAccounts and uninstallInstallation are
+// the steps that reach past the root to the machine itself -- the control group, made by every
+// install and removed by reset and uninstall, the accounts conflux made, a step of reset and
+// uninstall, and the conflux the installer put in place, uninstall's alone -- and variables only
+// so that every test stands in for them (TestMain): a test run on a real machine, a CI runner's
+// included, never makes or removes its groups or accounts, or removes its conflux.
 var (
+	installControlGroup   = account.EnsureControlGroup
+	uninstallControlGroup = account.RemoveControlGroup
 	uninstallAccounts     = removeAccount
 	uninstallInstallation = removeInstallation
 )
@@ -67,6 +71,12 @@ func runInstall(ctx context.Context, args []string) int {
 // Either has created the directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()
+
+	// The group the control channel serves, before the service that serves it: whoever installs
+	// the app that uses the channel adds its user to it once install has returned.
+	if err := installControlGroup(); err != nil {
+		return fail(err)
+	}
 
 	exe, err := service.Place(d)
 	if err != nil {
@@ -494,8 +504,9 @@ func removeAllButConflux(d paths.Dirs) error {
 
 	errs = append(errs, os.RemoveAll(d.Root))
 
-	// The account anchord ran as, once nothing runs as it, if conflux made it.
-	errs = append(errs, uninstallAccounts())
+	// The account anchord ran as, once nothing runs as it, if conflux made it, and the control
+	// group, members and all.
+	errs = append(errs, uninstallAccounts(), uninstallControlGroup())
 
 	return errors.Join(errs...)
 }

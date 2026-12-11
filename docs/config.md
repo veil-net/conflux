@@ -331,6 +331,7 @@ into it. See [windows.md](windows.md#file-permissions).
 | `anchord.json` | kept | rewritten | rewritten | deleted | deleted |
 | extracted binaries | kept | kept | kept | deleted | deleted |
 | the installed `conflux` | kept | kept | kept | kept | deleted |
+| the control group | kept | kept | made, or adopted | removed | removed |
 
 An ephemeral run is outside this table: it reads and writes none of these files, and keeps
 its socket in a root of its own that goes when the run does, with its binaries in memory on

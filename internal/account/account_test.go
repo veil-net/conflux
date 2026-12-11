@@ -136,3 +136,46 @@ func TestHowToCreateSaysWhatToRun(t *testing.T) {
 		}
 	}
 }
+
+// TestControlGroupCommands: the control group is a plain group, made and removed with the
+// system's own tools, where the channel is served -- Linux, with shadow's tools or busybox's,
+// and macOS, through the directory service with an id picked for it -- and nowhere else.
+func TestControlGroupCommands(t *testing.T) {
+	for _, c := range []struct {
+		goos         string
+		shadow       bool
+		create, gone string
+	}{
+		{"linux", true, "groupadd --system conflux-control", "groupdel conflux-control"},
+		{"linux", false, "addgroup -S conflux-control", "delgroup conflux-control"},
+		{"darwin", false, "dscl . -create /Groups/conflux-control; " +
+			"dscl . -create /Groups/conflux-control PrimaryGroupID 212; " +
+			"dscl . -create /Groups/conflux-control RealName 'conflux control'; " +
+			"dscl . -create /Groups/conflux-control Password '*'",
+			"dscl . -delete /Groups/conflux-control"},
+		{"freebsd", false, "", ""},
+		{"openbsd", false, "", ""},
+	} {
+		join := func(cmds [][]string) string {
+			var out []string
+			for _, argv := range cmds {
+				out = append(out, shell(argv))
+			}
+
+			return strings.Join(out, "; ")
+		}
+
+		name := controlGroupFor(c.goos)
+		if got := join(controlCreateCommands(c.goos, name, c.shadow, 212)); got != c.create {
+			t.Errorf("%s shadow=%v makes the group with %q, want %q", c.goos, c.shadow, got, c.create)
+		}
+
+		if got := join(controlRemoveCommands(c.goos, name, c.shadow)); got != c.gone {
+			t.Errorf("%s shadow=%v removes the group with %q, want %q", c.goos, c.shadow, got, c.gone)
+		}
+	}
+
+	if got := controlGroupFor("windows"); got != "Conflux Control" {
+		t.Errorf("the Windows group is %q, want %q", got, "Conflux Control")
+	}
+}

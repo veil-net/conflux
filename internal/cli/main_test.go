@@ -11,13 +11,15 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// TestMain stands in for the boot manager, for reset's and uninstall's removal of the accounts
-// and for uninstall's of the installed conflux, and roots every conflux path in a directory of
+// TestMain stands in for the boot manager, for install's making of the control group, for reset's
+// and uninstall's removal of it and of the accounts, and for uninstall's of the installed conflux, and roots every conflux path in a directory of
 // the run's own before any test starts, so a test that does not root its own reaches nothing of
 // the machine's: neither its .conflux, nor the one service a machine has, nor its accounts or
 // its conflux.
 func TestMain(m *testing.M) {
 	services = func() service.Manager { return noService{} }
+	installControlGroup = func() error { return nil }
+	uninstallControlGroup = func() error { return nil }
 	uninstallAccounts = func() error { return nil }
 	uninstallInstallation = func() error { return nil }
 

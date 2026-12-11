@@ -373,6 +373,7 @@ it. See [config.md](docs/config.md) and
 | [commands.md](docs/commands.md) | Every command, every flag, what reaches anchorctl, and the exit codes. |
 | [config.md](docs/config.md) | The configuration file, the manifest, file modes, and the layout on each OS. |
 | [service.md](docs/service.md) | The boot service: systemd, launchd, rc on the BSDs, and the Windows service. |
+| [control.md](docs/control.md) | The control channel: the group whose members may run the VPN without root, and what it answers. |
 | [credentials.md](docs/credentials.md) | The two issuers, enrolment, the window, renewal, and what "the only copy" means. |
 | [windows.md](docs/windows.md) | `wintun.dll`, why it is not embedded, the pinned digest, and Defender. |
 | [security.md](docs/security.md) | What conflux adds to anchor's threat model: an executable on disk and a key in a file. FIPS 140-3 mode, and what may be claimed of it. |

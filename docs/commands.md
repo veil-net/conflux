@@ -389,6 +389,11 @@ Registers the boot service. If a configuration exists it is also started; if not
 registers the service, says plainly that there is nothing to start, and exits 0. No
 configuration is invented.
 
+First it makes the control group, `conflux-control` (`Conflux Control` on Windows), whose
+members may use the supervisor's [control channel](control.md); a group of that name already
+there is taken as conflux's. conflux adds nobody to it: whoever installs the app that uses the
+channel adds its user. The BSDs serve no channel and get no group.
+
 `up`, `proxy`, `seed` and `observe` call it internally after writing their configuration, so
 there is one path for "register and run" and one for "configure, persist, then register and
 run".
@@ -531,6 +536,7 @@ Removes everything conflux put on the machine, and leaves no trace of it:
   account's next run clears, or a reboot;
 - the accounts `anchord` ran as, once nothing runs as them, when conflux made them; an account
   of that name that conflux did not make is left alone;
+- the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it;
 - on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;
@@ -555,7 +561,8 @@ conflux reset [--yes]
 Leaves the machine as the install script left it, as if conflux had never been started:
 everything `uninstall` removes but the installed executable — the boot service, the whole
 root with the configuration and the credential, the root a killed ephemeral run of the
-account running it left, the accounts conflux made, the BPF grant and the Wintun driver —
+account running it left, the accounts conflux made, the control group, the BPF grant and the
+Wintun driver —
 while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
 `%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
 verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log

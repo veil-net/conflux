@@ -156,3 +156,10 @@ Each `anchord` runs in a job object of its own, which ends it — and anything i
 when it has gone, and when the supervisor's process ends, however that ends: the SCM
 terminating a service that overran its stop, or a crash, takes the daemon with it rather
 than leaving one holding the control socket.
+
+## The control channel
+
+The supervisor serves its [control channel](control.md) on the named pipe
+`\\.\pipe\conflux-control`, whose protected DACL grants SYSTEM, Administrators and the local
+group `Conflux Control`, which `conflux install` makes and `reset` and `uninstall` remove.
+Who is at the other end is read from the client's token, never from what it says.

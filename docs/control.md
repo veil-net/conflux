@@ -15,6 +15,30 @@ remove the group, with whoever was in it.
 
 The BSDs serve no channel, and have no group.
 
+## Where it is
+
+| platform | channel |
+|---|---|
+| Linux | the socket `/run/conflux/control.sock` |
+| macOS | the socket `/var/run/conflux/control.sock` |
+| Windows | the named pipe `\\.\pipe\conflux-control` |
+
+Never in `.conflux`, which stays root's alone. The socket is root's, group `conflux-control`,
+mode `0660`, so the kernel lets only root and the group's members connect, in a directory
+root owns and nobody else can write, made `0755` and given back that owner and mode at every
+start. One a supervisor left is replaced when the next starts, and it goes when the
+supervisor stops.
+
+The pipe's protected DACL grants SYSTEM and Administrators, and `Conflux Control` read and
+write, and nobody else anything; it takes local clients alone. Its first instance is made
+with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a pipe of that name somebody made first stops the
+supervisor rather than being shared, and one instance always waits while it serves. Read and
+write is what a client's ordinary open asks for (`GENERIC_READ | GENERIC_WRITE`, as Node's
+`net.connect` and Go make it), and it also lets a member make an instance of the pipe of
+their own beside the supervisor's, which a client should not talk to: one that checks that
+the process at the other end runs as SYSTEM (`GetNamedPipeServerProcessId`) is never
+answered by anybody else, and conflux's own CLI checks.
+
 ## A request and its answer
 
 One request per connection: one JSON object, at most 64 KiB, naming an operation in `op` and

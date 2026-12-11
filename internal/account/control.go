@@ -15,7 +15,7 @@ const ControlComment = "conflux control"
 // BSDs), which has no group.
 //
 // A group of this name is conflux's, whoever made it: install adopts one that is there already,
-// and reset and uninstall remove it. The name is the one the control socket's group and the
+// and reset and uninstall remove it. The name is the one the channel's socket's group and the
 // pipe's DACL name, and nothing else on the system means it.
 func ControlGroup() string { return controlGroupFor(runtime.GOOS) }
 

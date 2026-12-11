@@ -387,7 +387,9 @@ would be a lie.
 
 Registers the boot service. If a configuration exists it is also started; if not, it
 registers the service, says plainly that there is nothing to start, and exits 0. No
-configuration is invented.
+configuration is invented. On Linux, macOS and Windows it starts the service even then: its
+supervisor serves the [control channel](control.md) with nothing to start, and starts the anchor
+when a configuration is there and a `start` asks. On the BSDs it starts nothing.
 
 First it makes the control group, `conflux-control` (`Conflux Control` on Windows), whose
 members may use the supervisor's [control channel](control.md); a group of that name already

@@ -10,6 +10,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
@@ -97,6 +98,17 @@ func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 			return fail(err)
 		}
 
+		return installUnconfigured(d, mgr)
+	}
+
+	return startFromConfig(ctx, d, mgr, cfg, "install")
+}
+
+// installUnconfigured is install's word for a machine with nothing to start. Where the control
+// channel is served, the service is started all the same, so the channel answers as install
+// returns, and an app hands the first credential in over it; elsewhere it starts at boot.
+func installUnconfigured(d paths.Dirs, mgr service.Manager) int {
+	if control.Path() == "" {
 		ui.Printf("The boot service is registered and will start at boot.\n" +
 			"There is no configuration yet, so there is nothing to start now.\n\n" +
 			configureHint + "\n\n" +
@@ -105,7 +117,16 @@ func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 		return ExitOK
 	}
 
-	return startFromConfig(ctx, d, mgr, cfg, "install")
+	if _, err := restartWith(d, mgr); err != nil {
+		return fail(err)
+	}
+
+	ui.Printf("The boot service is registered and running, with nothing to start yet: members of\n"+
+		"%s can start it over the control channel once there is a configuration.\n\n"+
+		configureHint+"\n\n"+
+		"Each writes the configuration and starts it.\n", account.ControlGroup())
+
+	return ExitOK
 }
 
 // register names exe, the copy Place made, as the boot service, defined as this conflux

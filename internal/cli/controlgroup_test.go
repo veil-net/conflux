@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -15,6 +16,12 @@ type installsService struct {
 
 func (s installsService) Install(string, ...string) error {
 	*s.steps = append(*s.steps, "register")
+
+	return nil
+}
+
+func (s installsService) Restart() error {
+	*s.steps = append(*s.steps, "start")
 
 	return nil
 }
@@ -40,7 +47,7 @@ func TestInstallCreatesTheControlGroup(t *testing.T) {
 		t.Fatalf("install exited %d:\n%s", code, errOut)
 	}
 
-	if want := []string{"group", "register"}; !slices.Equal(steps, want) {
+	if want := []string{"group", "register"}; !slices.Equal(steps[:min(2, len(steps))], want) {
 		t.Errorf("install took %q, want %q", steps, want)
 	}
 }
@@ -70,5 +77,36 @@ func TestUninstallRemovesTheControlGroup(t *testing.T) {
 				t.Errorf("%s left the control group", verb)
 			}
 		})
+	}
+}
+
+// restartsService is a boot manager that registers what it is given and records each restart.
+type restartsService struct {
+	noService
+	restarts *int
+}
+
+func (restartsService) Install(string, ...string) error { return nil }
+func (r restartsService) Restart() error                { *r.restarts++; return nil }
+
+// TestInstallStartsTheServiceToServeTheChannel: where the control channel is served, install
+// with nothing configured starts the service, so the channel answers as install returns -- an
+// app hands its first credential in over it -- where the BSDs, which serve none, register the
+// service and start nothing, as before.
+func TestInstallStartsTheServiceToServeTheChannel(t *testing.T) {
+	restarts := 0
+
+	withServices(t, restartsService{restarts: &restarts})
+	asRoot(t, true)
+
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+
+	out, errOut, code := capture(t, "install")
+	if code != ExitOK {
+		t.Fatalf("install exited %d:\n%s", code, errOut)
+	}
+
+	if want := map[bool]int{true: 1, false: 0}[control.Path() != ""]; restarts != want {
+		t.Errorf("install with nothing configured restarted the service %d times, want %d:\n%s", restarts, want, out)
 	}
 }

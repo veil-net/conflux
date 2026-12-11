@@ -4,6 +4,12 @@ The supervisor, `conflux serve`, answers a short list of requests from the membe
 group, so that an app run by a signed-in user — the KyberSpace desktop app — can run the
 machine's VPN without root. This page is the channel's contract.
 
+Only the service's supervisor serves it, on Linux, macOS and Windows, from the moment it holds
+the root's `serve.lock`, and it stays up serving it whatever runs under it: with nothing
+configured, with a configuration it refuses, or once the watcher has given an anchor up, it starts
+nothing and waits for a `start` ([service.md](service.md#where-it-serves-the-control-channel)).
+A supervisor run with `--foreground`, and the BSDs', serve none.
+
 ## Who may use it
 
 The members of the control group: `conflux-control` on Linux and macOS, the local group

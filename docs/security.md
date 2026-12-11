@@ -117,7 +117,10 @@ ordinary user, anchord runs as that user. See [ephemeral.md](ephemeral.md#who-ru
   anchord      root — firewalld takes changes only from root, and anchord lets its port in through it
 ```
 
-The supervisor, `conflux serve`, stays root (SYSTEM on Windows). It has no listener, it
+The supervisor, `conflux serve`, stays root (SYSTEM on Windows). Its one listener is the
+[control channel](control.md) on Linux, macOS and Windows: a socket (a named pipe on Windows)
+outside the root that only root, SYSTEM, Administrators and the control group reach, each
+caller checked by the kernel's credentials for it, taking a short fixed list of requests. It
 owns the root-only state — the identity, and the binaries root executes — and it is the
 part that hands `anchord` exactly what its mode needs.
 

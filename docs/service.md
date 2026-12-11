@@ -11,7 +11,8 @@ systemd / launchd / rc / SCM
         ├── anchord -socket … -config …   its own account wherever that costs it nothing
         ├── the renewal timer, under the credential: beside an anchor, or observing alone
         ├── the watcher: a lost anchor, on an uplink an ended link, and an observer whose capture ended
-        └── the restart loop
+        ├── the restart loop
+        └── the control channel: Linux, macOS and Windows
 ```
 
 Registering `anchord` directly was the obvious alternative and does not work: anchord
@@ -114,6 +115,19 @@ there: its capture is a kernel trace session, which would go on copying every pa
 host carries after the daemon that started it was killed. A daemon that has already died is asked
 nothing: there is no anchor left to close, and its pid may belong to something else.
 
+### Where it serves the control channel
+
+On Linux, macOS and Windows the service's supervisor serves the [control channel](control.md)
+from the moment it holds `serve.lock`, and so stays up whatever runs under it. With nothing configured it
+starts no anchor and waits, serving; a configuration it refuses, a start refused, and an anchor
+the watcher gives up on are written to the log as on the BSDs, and it waits the same way, with no
+exit 78, 70 or 1 for the service manager to see. A `start` over the channel, or from root's
+`conflux start`, reads `conflux.json` again and starts the anchor it describes, without
+restarting the service. So `install` with nothing configured starts the service there, and its
+`conflux status` says it is running with nothing to start. A channel it cannot serve — the
+control group gone and not made again, the socket's directory not its own — ends it with exit 1,
+which the service manager restarts.
+
 ### When the supervisor itself dies
 
 A supervisor that is killed, rather than stopped, does not stop its `anchord`. systemd
@@ -146,7 +160,9 @@ the observer running, since an anchor that does not come up never takes it down:
 gives the anchor up instead (below). The rest — the configuration, the taints, a credential
 expired or from another tree — are refused before the observer runs, or refuse it as well,
 since it runs under the credential too, and stop the supervisor beside an observer as without
-one. Nothing to start at all is exit 78. Anything else the supervisor stops on — an
+one. Nothing to start at all is exit 78. All of that is the BSDs' alone: on Linux, macOS and
+Windows the service's supervisor serves the control channel, and never ends of its own accord
+(below); one run with `--foreground` ends on its answer as here. Anything else the supervisor stops on — an
 extraction onto a full disk, say — exits 1, which systemd, launchd and the Windows SCM
 restart. On the BSDs nothing does: FreeBSD's `daemon(8)` runs without `-r`, which would
 restart 78 and 70 as well, and OpenBSD's `rc.subr` does not supervise, so there a supervisor
@@ -253,9 +269,11 @@ inventory with it, which an anchor that cannot come up must never cause. The Win
 told the same.
 
 `RestartPreventExitStatus=78 70` is the two answers a restart would only repeat.
-`conflux serve` exits 78 when there is nothing to start and 70 when it has given up on
-something no retry changes; without this the unit would restart into the same answer
-every five seconds forever, where it now shows as failed.
+A `conflux serve` that serves no control channel — `--foreground`, or on the BSDs — exits 78
+when there is nothing to start and 70 when it has given up on something no retry changes;
+without this the unit would restart into the same answer every five seconds forever, where it
+now shows as failed. The service's own supervisor serves the channel and waits instead
+([above](#where-it-serves-the-control-channel)).
 
 `Restart=on-failure`, not `always`, so a deliberate clean exit stays exited.
 
@@ -310,8 +328,9 @@ Job at `/Library/LaunchDaemons/org.veilnet.conflux.plist`, label `org.veilnet.co
 
 `KeepAlive` is `{SuccessfulExit: false}` rather than `true`, so a deliberate clean exit
 stays exited. launchd has no way to name the exit codes that should not restart, so a
-supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70
-writes why to the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
+supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70 —
+one that serves no control channel, since the one that serves it waits instead — writes why to
+the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
 SCM is told; `conflux up`, `proxy`, `seed`, `observe` or `start` starts it again. `ProcessType`
 is `Interactive` rather than the `Background` daemons default to, because `Background`
 brings a low-priority I/O class and App Nap eligibility, and a networking daemon the
@@ -466,4 +485,6 @@ is the first thing to try when the service starts and the anchor does not — se
 [troubleshooting.md](troubleshooting.md). Stop the service first: a second supervisor for
 the same root is refused, since each stops the `anchord` the last one left. `anchord` is
 given what the service would give it; on Windows, a console has no `SeTcbPrivilege` to log
-`LOCAL SERVICE` on with, so there it runs as the console's account, and says so.
+`LOCAL SERVICE` on with, so there it runs as the console's account, and says so. It serves
+no control channel, and ends on what stops the anchor rather than waiting, so its exit is the
+answer.

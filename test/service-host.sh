@@ -68,16 +68,32 @@ if [ "$os" = windows ]; then
   powershell.exe -NoProfile -Command '$d = Join-Path ([Environment]::GetFolderPath("ProgramFiles")) conflux; $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Control\Session Manager\Environment", $true); try { $p = $k.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind = $k.GetValueKind("Path"); if (($p -split ";") -notcontains $d) { $k.SetValue("Path", ($p.TrimEnd(";") + ";" + $d), $kind) } } finally { $k.Close() }'
 fi
 
-say "install registers and starts nothing"
+# With nothing configured, install starts the service all the same, and its supervisor stays up
+# serving the control channel: on macOS the socket, root's, the control group's, 0660; on Windows
+# the pipe.
+say "install registers, and the service serves the channel with nothing to start"
 "$CONFLUX" install
 
 if [ "$os" = darwin ]; then
   [ -f "/Library/LaunchDaemons/$LABEL.plist" ] || fail "install wrote no plist"
-  if launchctl print "system/$LABEL" >/dev/null 2>&1; then
-    fail "install loaded the job, which starts it"
-  fi
+  launchctl print "system/$LABEL" >/dev/null 2>&1 || fail "install did not start the job"
+  sock=""
+  for _ in $(seq 40); do
+    sock=$(stat -f '%HT %Lp %Su %Sg' /var/run/conflux/control.sock 2>/dev/null || true)
+    [ -n "$sock" ] && break
+    sleep 0.5
+  done
+  [ "$sock" = "Socket 660 root conflux-control" ] || { logs >&2; fail "the control socket is ${sock:-missing}, want Socket 660 root conflux-control"; }
+  dscl . -read /Groups/conflux-control >/dev/null 2>&1 || fail "install made no control group"
 else
-  sc.exe query conflux | grep STOPPED >/dev/null || { sc.exe query conflux >&2; fail "the service is not registered and stopped"; }
+  sc.exe query conflux | grep RUNNING >/dev/null || { sc.exe query conflux >&2; fail "the service is not registered and running"; }
+  piped=1
+  for _ in $(seq 40); do
+    powershell.exe -NoProfile -Command 'if (Test-Path "\\.\pipe\conflux-control") { exit 0 } else { exit 1 }' && { piped=0; break; }
+    sleep 0.5
+  done
+  [ "$piped" = 0 ] || { logs >&2; fail "the service serves no control pipe"; }
+  net localgroup "Conflux Control" >/dev/null || fail "install made no control group"
   # Restarted when it stops with an error as well as when it dies: the supervisor's exit 1.
   sc.exe qfailureflag conflux | grep 'NONCRASH_FAILURES *: *TRUE' >/dev/null \
     || { sc.exe qfailureflag conflux >&2; fail "recovery does not cover a service that stops with an error"; }
@@ -93,18 +109,18 @@ else
     || fail "the service's DACL is $dacl (of $sd)"
 fi
 
-say "status: registered, nothing to start"
+say "status: running, nothing to start"
 code=0
 out=$("$CONFLUX" status 2>&1) || code=$?
 printf '%s\n' "$out"
 [ "$code" = 78 ] || fail "status exited $code with no configuration, want 78"
 case "$out" in
-  *"installed, not running"*) ;;
-  *) fail "status does not say the service is installed and not running" ;;
+  *"service      running"*) ;;
+  *) fail "status does not say the service is running" ;;
 esac
 
-say "down on a service that is not running"
-"$CONFLUX" down || fail "down failed on a service that was not running"
+say "down on a service with nothing to start"
+"$CONFLUX" down || fail "down failed on a service with nothing to start"
 
 if [ "$os" = darwin ]; then
   root="/Library/Application Support/.conflux"
@@ -252,6 +268,10 @@ if [ "$os" = darwin ]; then
   if dscl . -read /Users/_conflux-ephemeral >/dev/null 2>&1; then
     fail "the _conflux-ephemeral account survived uninstall"
   fi
+  if dscl . -read /Groups/conflux-control >/dev/null 2>&1; then
+    fail "the control group survived uninstall"
+  fi
+  [ ! -e /var/run/conflux/control.sock ] || fail "the control socket survived uninstall"
   bpf=$(stat -f '%Sg %Sp' /dev/bpf0)
   [ "$bpf" = "wheel crw-------" ] || fail "/dev/bpf0 is $bpf after uninstall, want root's alone: wheel crw-------"
   for d in /dev/bpf*; do
@@ -263,6 +283,9 @@ else
   fi
   if reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\conflux' >/dev/null 2>&1; then
     fail "the service's event source survived uninstall"
+  fi
+  if net localgroup "Conflux Control" >/dev/null 2>&1; then
+    fail "the control group survived uninstall"
   fi
   [ ! -e "$root" ] || fail "$root survived uninstall"
   # A running executable cannot delete itself, so its directory goes a few seconds after

@@ -77,6 +77,23 @@ type Supervisor struct {
 	// it nil.
 	Reconcile func()
 
+	// Channel, where set, serves the control channel for this supervisor: called once serve.lock
+	// is held, it starts serving and returns how to stop, or why it cannot serve, which ends Run
+	// as a failure for now. A supervisor that serves one never ends of its own accord: with
+	// nothing to start, a configuration it refuses, or an anchor it gave up on, it waits, serving,
+	// for Start. The service sets it where the platform serves a channel; a test and an ephemeral
+	// run leave it nil.
+	Channel func(*Supervisor) (stop func(), err error)
+
+	// extract is how the pair is had: libexec.Intact, but in a test.
+	extract func(paths.Dirs) (*libexec.Tools, error)
+
+	// wake is Start's, which the waiting supervisor takes; stopRun ends the anchor's run of the
+	// moment, where there is one.
+	mu      sync.Mutex
+	wake    chan struct{}
+	stopRun context.CancelFunc
+
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
 	tail  *ring
@@ -243,6 +260,16 @@ func (s *Supervisor) run(ctx context.Context) error {
 		s.report().Warn("could not put %s back to what conflux keeps there: %v", s.Dirs.Root, err)
 	}
 
+	if s.Channel != nil {
+		stop, err := s.Channel(s)
+		if err != nil {
+			return fmt.Errorf("serve the control channel: %w", err)
+		}
+		defer stop()
+
+		return s.serve(ctx, cfgErr)
+	}
+
 	// Nothing to supervise, or nothing it will start on, before anything is extracted.
 	// Distinguished from a failure so the unit can stop instead of restarting into the
 	// same answer every five seconds.
@@ -250,12 +277,113 @@ func (s *Supervisor) run(ctx context.Context) error {
 		return cfgErr
 	}
 
+	sweep, err := s.prepareRun()
+	if err != nil {
+		return err
+	}
+	defer sweep()
+
+	return s.loop(ctx)
+}
+
+// serve is run for a supervisor that serves the control channel: the anchor is run while there is
+// a configuration to start it from, and otherwise -- none, one refused, an anchor given up on --
+// the supervisor waits, serving, for Start, which reads the configuration again and starts it
+// afresh, an anchor running included. It ends only when ctx does.
+func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
+	s.mu.Lock()
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	s.mu.Unlock()
+
+	var sweep func()
+
+	defer func() {
+		if sweep != nil {
+			sweep()
+		}
+	}()
+
+	for {
+		err := cfgErr
+
+		if err == nil && sweep == nil {
+			sweep, err = s.prepareRun()
+		}
+
+		if err == nil {
+			run, stop := context.WithCancel(ctx)
+
+			s.mu.Lock()
+			s.stopRun = stop
+			s.mu.Unlock()
+
+			err = s.loop(run)
+
+			s.mu.Lock()
+			s.stopRun = nil
+			s.mu.Unlock()
+
+			stop()
+		}
+
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		// Having nothing to start is no refusal: nothing waits for it.
+		if err != nil && !errors.Is(err, ErrNotConfigured) {
+			s.report().Warn("%v", s.ended(err))
+		}
+
+		// The service is running, serving the channel, whatever runs under it.
+		s.signalStarted()
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.wake:
+		}
+
+		cfgErr = s.canonical()
+	}
+}
+
+// Start reads the configuration again and starts the anchor it describes, ending the one
+// running first: what the control channel's start asks of a supervisor that serves it.
+func (s *Supervisor) Start() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+
+	if s.stopRun != nil {
+		s.stopRun()
+	}
+}
+
+// prepareRun has the pair, held to this build's digests, and the token anchorctl reaches it with,
+// and returns how to wait for the sweep of older sets it starts.
+func (s *Supervisor) prepareRun() (wait func(), err error) {
+	extract := s.extract
+	if extract == nil {
+		extract = libexec.Intact
+	}
+
 	// Held to this build's digests, not only found whole: anchord runs from here as root,
 	// or as an account root gives what it needs, and a binary changed on disk is extracted
 	// again rather than run.
-	tools, err := libexec.Intact(s.Dirs)
+	tools, err := extract(s.Dirs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// This supervisor is the one running the service now, so no other set is in use by it.
@@ -263,14 +391,15 @@ func (s *Supervisor) run(ctx context.Context) error {
 	var sweep sync.WaitGroup
 
 	sweep.Go(func() { libexec.Sweep(tools) })
-	defer sweep.Wait()
 
 	s.tools = tools
 	s.tail = newRing(tailLines)
 
 	token, err := s.freshToken()
 	if err != nil {
-		return err
+		sweep.Wait()
+
+		return nil, err
 	}
 
 	s.ctl = &anchorctl.Ctl{
@@ -280,7 +409,7 @@ func (s *Supervisor) run(ctx context.Context) error {
 		SetID:  tools.SetID,
 	}
 
-	return s.loop(ctx)
+	return sweep.Wait, nil
 }
 
 // canonical reads conflux.json under the lock, as loadConfig decides, and rewrites it and

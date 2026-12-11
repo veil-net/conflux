@@ -15,6 +15,16 @@ remove the group, with whoever was in it.
 
 The BSDs serve no channel, and have no group.
 
+Who is at the other end is read from the kernel, never from anything the client says: on
+Linux the uid, group and supplementary groups it connected with (`SO_PEERCRED`,
+`SO_PEERGROUPS`); on macOS its uid and groups (`LOCAL_PEERCRED`, whose list holds the
+effective group and the first fifteen supplementary ones); on Windows its token, read by
+impersonating it once it has written its request. Root, and on Windows SYSTEM and an elevated
+Administrator, are always served; a member is served by its primary or a supplementary group;
+anybody else is answered `refused-not-member`, and nothing it asked is done. A process carries
+the groups it was started with, so a user added to the group is a member in a session started
+afterwards.
+
 ## Where it is
 
 | platform | channel |

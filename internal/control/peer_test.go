@@ -1,0 +1,242 @@
+//go:build linux || darwin
+
+package control
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// TestMain makes the test binary a client, where a test runs it as one: it sends the request in
+// CONFLUX_TEST_CONTROL_ASK to the socket in CONFLUX_TEST_CONTROL_AT, as whatever account it was
+// started as, and prints the answer.
+func TestMain(m *testing.M) {
+	if at := os.Getenv("CONFLUX_TEST_CONTROL_AT"); at != "" {
+		c, err := net.Dial("unix", at)
+		if err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(3)
+		}
+
+		_, _ = io.WriteString(c, os.Getenv("CONFLUX_TEST_CONTROL_ASK"))
+		_, _ = io.Copy(os.Stdout, c)
+
+		os.Exit(0)
+	}
+
+	os.Exit(m.Run())
+}
+
+// served is a Handler that answers status with what it was asked, and counts what it was asked.
+type served struct{ asked chan string }
+
+func (s served) Status(_ context.Context, report bool) Answer {
+	s.asked <- OpStatus
+
+	return Answer{OK: true, Status: &Status{Installed: true}, Report: map[bool]string{true: "report"}[report]}
+}
+
+func (s served) Start(context.Context, bool) Answer { s.asked <- OpStart; return Answer{OK: true} }
+func (s served) Down(context.Context) Answer        { s.asked <- OpDown; return Answer{OK: true} }
+
+// TestANonMemberIsRefusedByItsCredentials: who is at the other end is read from the kernel's
+// credentials for the connection -- its uid, its group and its supplementary groups -- never from
+// anything it says: root is always served, a member of the control group by its primary or a
+// supplementary group is served, and anybody else is answered refused-not-member, and nothing it
+// asked is done. The socket is opened to everybody here, so a non-member reaches the check the
+// kernel's 0660 otherwise refuses it before.
+func TestANonMemberIsRefusedByItsCredentials(t *testing.T) {
+	asked := make(chan string, 8)
+	path := openSocket(t, served{asked: asked}, groupOf(t, os.Getegid()))
+
+	member, outsider := clients(t, path)
+
+	for name, run := range map[string]func(string) []byte{"a member": member, "a non-member": outsider} {
+		var a Answer
+		if out := run(`{"op":"status"}`); json.Unmarshal(out, &a) != nil {
+			t.Fatalf("%s's answer is not JSON: %q", name, out)
+		} else if name == "a member" && (!a.OK || a.Status == nil) {
+			t.Errorf("%s was not served: %+v", name, a)
+		} else if name == "a non-member" && (a.OK || a.Reason != ReasonNotMember || a.Status != nil) {
+			t.Errorf("%s was answered %+v, want refused-not-member", name, a)
+		}
+	}
+
+	if got := drain(asked); !slices.Equal(got, []string{OpStatus}) {
+		t.Errorf("the handler was asked %q, want the member's status alone", got)
+	}
+}
+
+// clients are a member and a non-member of the group openSocket was given, each a function that
+// sends a request and returns the answer: as root, children of the test run as nobody, given
+// the group as a supplementary group or no group at all; as anybody else, the test itself, a
+// member by its own group, and a client of a socket whose group is root's, which it is not in.
+func clients(t *testing.T, path string) (member, outsider func(string) []byte) {
+	t.Helper()
+
+	if os.Geteuid() == 0 {
+		exe := shareable(t)
+		gid := uint32(os.Getegid())
+
+		as := func(groups ...uint32) func(string) []byte {
+			return func(req string) []byte {
+				return child(t, exe, path, req, &syscall.Credential{Uid: 65534, Gid: 65534, Groups: groups})
+			}
+		}
+
+		return as(gid), as()
+	}
+
+	gids, err := os.Getgroups()
+	if err != nil || os.Getegid() == 0 || slices.Contains(gids, 0) {
+		t.Fatalf("this account (gid %d, groups %v) is in group 0 and cannot be a non-member here", os.Getegid(), gids)
+	}
+
+	root := openSocket(t, served{asked: make(chan string, 8)}, groupOf(t, 0))
+
+	return func(req string) []byte { return ask(t, path, req) },
+		func(req string) []byte { return ask(t, root, req) }
+}
+
+// openSocket serves h at a socket of the test's own, for group, opened to everybody, and returns
+// where it is.
+func openSocket(t *testing.T, h Handler, group string) string {
+	t.Helper()
+
+	dir := reachable(t)
+	path := filepath.Join(dir, "c", "control.sock")
+
+	ln, err := Listen(path, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() { Serve(ctx, ln, group, h); close(done) }()
+
+	t.Cleanup(func() { cancel(); <-done })
+
+	return path
+}
+
+// ask sends req to the socket at path and returns the answer.
+func ask(t *testing.T, path, req string) []byte {
+	t.Helper()
+
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+
+	if _, err := io.WriteString(c, req); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := io.ReadAll(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+// child runs the test binary at exe as cred, a client of the socket at path.
+func child(t *testing.T, exe, path, req string, cred *syscall.Credential) []byte {
+	t.Helper()
+
+	cmd := exec.Command(exe)
+	cmd.Env = []string{"CONFLUX_TEST_CONTROL_AT=" + path, "CONFLUX_TEST_CONTROL_ASK=" + req}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the client as uid %d: %v: %s", cred.Uid, err, stderr.String())
+	}
+
+	return out
+}
+
+// shareable is a copy of the test binary that another account can run.
+func shareable(t *testing.T) string {
+	t.Helper()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exe := filepath.Join(reachable(t), "control.test")
+	if err := os.WriteFile(exe, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	return exe
+}
+
+// reachable is a directory of the test's own that every account can pass through.
+func reachable(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	for d := dir; d != filepath.Dir(d) && d != os.TempDir(); d = filepath.Dir(d) {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
+func groupOf(t *testing.T, gid int) string {
+	t.Helper()
+
+	g, err := user.LookupGroupId(strconv.Itoa(gid))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return g.Name
+}
+
+func drain(c chan string) []string {
+	var out []string
+
+	for {
+		select {
+		case s := <-c:
+			out = append(out, s)
+		default:
+			return out
+		}
+	}
+}

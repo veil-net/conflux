@@ -3,9 +3,12 @@
 package control
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -83,5 +86,32 @@ func TestTheDefaultEndpointIsOutsideTheRoot(t *testing.T) {
 		if got := pathFor(goos); got != p {
 			t.Errorf("%s: %q, want %q", goos, got, p)
 		}
+	}
+}
+
+// TestASocketTheGroupCannotBeGivenIsRefused: a socket that cannot be given to the control group
+// is not served at all, rather than served as the account's own. Only an account that is not
+// root can be refused a group, so as root there is nothing to see.
+func TestASocketTheGroupCannotBeGivenIsRefused(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may give a file any group")
+	}
+
+	gids, err := os.Getgroups()
+	if err != nil || os.Getegid() == 0 || slices.Contains(gids, 0) {
+		t.Skipf("this account (gid %d, groups %v) is in group 0", os.Getegid(), gids)
+	}
+
+	path := filepath.Join(t.TempDir(), "c", "control.sock")
+
+	ln, err := Listen(path, groupOf(t, 0))
+	if err == nil {
+		_ = ln.Close()
+
+		t.Fatalf("a socket the control group %s cannot be given was served", groupOf(t, 0))
+	}
+
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the refused socket was left at %s: %v", path, err)
 	}
 }

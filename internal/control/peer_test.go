@@ -111,14 +111,15 @@ func clients(t *testing.T, path string) (member, outsider func(string) []byte) {
 }
 
 // openSocket serves h at a socket of the test's own, for group, opened to everybody, and returns
-// where it is.
+// where it is. The file is given the test's own group, which any account may give it, and then
+// opened to everybody: who is served is the credentials' answer alone, here, not the file's.
 func openSocket(t *testing.T, h Handler, group string) string {
 	t.Helper()
 
 	dir := reachable(t)
 	path := filepath.Join(dir, "c", "control.sock")
 
-	ln, err := Listen(path, group)
+	ln, err := Listen(path, groupOf(t, os.Getegid()))
 	if err != nil {
 		t.Fatal(err)
 	}

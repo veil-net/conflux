@@ -49,7 +49,8 @@ func Listen(path, group string) (Listener, error) {
 
 	ln.SetUnlinkOnClose(true)
 
-	if err := os.Lchown(path, -1, gid); err == nil {
+	err = os.Lchown(path, -1, gid)
+	if err == nil {
 		err = os.Chmod(path, 0o660)
 	}
 

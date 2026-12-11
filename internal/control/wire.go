@@ -1,0 +1,145 @@
+// Package control is the supervisor's control channel: the requests members of the control
+// group may make of `conflux serve`, how they are read and answered, and where. One request per
+// connection, one JSON object at most MaxRequest bytes long, read strictly -- an operation, the
+// fields it takes and nothing else -- and one JSON answer, after which the connection is closed.
+// docs/control.md is the contract.
+package control
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+)
+
+// MaxRequest is the most of a request the channel reads. A request is a handful of words and,
+// with a credential, a few kilobytes; one that has not ended by here is refused.
+const MaxRequest = 64 << 10
+
+// The operations the channel serves.
+const (
+	OpStatus = "status" // what the machine's anchor is doing (Status)
+	OpStart  = "start"  // start the configured anchor, and keep it started across restarts
+	OpDown   = "down"   // stop the anchor, keep the supervisor serving, and keep it stopped
+)
+
+// fields are the fields each operation takes, op aside.
+var fields = map[string][]string{
+	OpStatus: {"report"},
+	OpStart:  {"report"},
+	OpDown:   nil,
+}
+
+// Ops are the operations the channel serves.
+func Ops() []string { return []string{OpStatus, OpStart, OpDown} }
+
+// The reasons a request is refused or fails: fixed codes, never sentences. An app turns them into
+// its own words; Detail is for a person at a terminal.
+const (
+	ReasonNotMember = "refused-not-member" // the caller is not root, SYSTEM or in the control group
+	ReasonUnknown   = "refused-unknown"    // an operation the channel does not serve, or a field it does not take
+	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes
+	ReasonFailed    = "failed"             // a request the channel took that did not succeed; Detail says why
+)
+
+// Request is one request, as Decode reads it.
+type Request struct {
+	Op string `json:"op"`
+
+	// Report asks status and start for the report root's `conflux status` prints, besides the
+	// fields: what a member's conflux status prints. An app has no use for it.
+	Report bool `json:"report,omitempty"`
+}
+
+// Decode reads one request from r, no more than MaxRequest bytes of it, and returns it, or the
+// reason it is refused (ReasonUnknown, ReasonMalformed) and no request. What follows the object
+// is not read: the answer comes next, and the connection ends with it.
+func Decode(r io.Reader) (Request, string) {
+	dec := json.NewDecoder(io.LimitReader(r, MaxRequest))
+
+	raw, err := object(dec)
+	if err != nil {
+		return Request{}, ReasonMalformed
+	}
+
+	var op string
+	if v := raw["op"]; len(v) == 0 || v[0] != '"' || json.Unmarshal(v, &op) != nil {
+		return Request{}, ReasonMalformed
+	}
+
+	takes, ok := fields[op]
+	if !ok {
+		return Request{}, ReasonUnknown
+	}
+
+	req := Request{Op: op}
+
+	for name, value := range raw {
+		switch {
+		case name == "op":
+		case !slices.Contains(takes, name):
+			return Request{}, ReasonUnknown
+		case name == "report":
+			b, ok := boolean(value)
+			if !ok {
+				return Request{}, ReasonMalformed
+			}
+
+			req.Report = b
+		}
+	}
+
+	return req, ""
+}
+
+// object reads one JSON object whose every key is a string named once, and returns its values,
+// each as it was written.
+func object(dec *json.Decoder) (map[string]json.RawMessage, error) {
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, errors.New("not an object")
+	}
+
+	raw := map[string]json.RawMessage{}
+
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+
+		key, ok := t.(string)
+		if !ok {
+			return nil, errors.New("a key that is not a string")
+		}
+
+		if _, dup := raw[key]; dup {
+			return nil, errors.New("a key named twice")
+		}
+
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+
+		raw[key] = v
+	}
+
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, errors.New("an object that does not end")
+	}
+
+	return raw, nil
+}
+
+// boolean is v as a JSON true or false, and whether it is one: null is neither.
+func boolean(v json.RawMessage) (b, ok bool) {
+	switch {
+	case bytes.Equal(v, []byte("true")):
+		return true, true
+	case bytes.Equal(v, []byte("false")):
+		return false, true
+	}
+
+	return false, false
+}

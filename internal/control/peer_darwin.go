@@ -48,8 +48,9 @@ func allowed(c Conn, group string) (bool, error) {
 		return false, err
 	}
 
+	// The list's first is the effective group, as SO_PEERCRED's gid is on Linux.
 	n := min(max(int(cred.Ngroups), 0), len(cred.Groups))
-	if slices.Contains(cred.Groups[:n], gid) {
+	if n > 0 && admits(cred.Uid, cred.Groups[0], cred.Groups[1:n], gid) {
 		return true, nil
 	}
 

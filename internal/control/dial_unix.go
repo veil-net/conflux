@@ -23,10 +23,17 @@ func dial(ctx context.Context, path string) (Conn, error) {
 	case err == nil:
 		uc := unixConn{c.(*net.UnixConn)}
 
-		if uid, err := peerUID(uc); err != nil || uid != ServingUID {
+		uid, err := peerUID(uc)
+		if err != nil {
 			_ = c.Close()
 
-			return nil, fmt.Errorf("%s is not served by root (uid %d, %v), so it is not conflux's", path, uid, err)
+			return nil, fmt.Errorf("could not read who serves %s: %w", path, err)
+		}
+
+		if uid != ServingUID {
+			_ = c.Close()
+
+			return nil, fmt.Errorf("%s is served by uid %d, not root, so it is not conflux's", path, uid)
 		}
 
 		return uc, nil

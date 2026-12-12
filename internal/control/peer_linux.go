@@ -23,26 +23,28 @@ func allowed(c Conn, group string) (bool, error) {
 	}
 
 	var (
-		cred    *unix.Ucred
-		groups  []uint32
-		credErr error
+		cred               *unix.Ucred
+		groups             []uint32
+		credErr, groupsErr error
 	)
 
 	if err := raw.Control(func(fd uintptr) {
 		if cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); credErr == nil && cred.Uid != 0 {
-			groups, credErr = peerGroups(int(fd))
+			groups, groupsErr = peerGroups(int(fd))
 		}
 	}); err != nil {
 		return false, err
 	}
 
+	// The credentials first, and alone: GetsockoptUcred hands back a zeroed Ucred beside its
+	// error, which would read as root's.
 	switch {
-	case credErr != nil && cred == nil:
+	case credErr != nil:
 		return false, credErr
 	case cred.Uid == 0:
 		return true, nil
-	case credErr != nil && !errors.Is(credErr, unix.ENOPROTOOPT):
-		return false, credErr
+	case groupsErr != nil && !errors.Is(groupsErr, unix.ENOPROTOOPT):
+		return false, groupsErr
 	}
 
 	gid, err := groupID(group)

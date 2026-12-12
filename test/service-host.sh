@@ -3,8 +3,9 @@
 #
 #   test/service-host.sh CONFLUX     (as root on macOS; as Administrator on Windows)
 #
-# What test/service.sh is for systemd: install registers and starts nothing, status and
-# down answer for a registered service with nothing to run, a userspace anchord runs as
+# What test/service.sh is for systemd: install starts the service serving the control channel
+# with nothing to run, status and down answer for it, down keeps the service serving and the
+# anchor stopped, a userspace anchord runs as
 # an account of its own -- _conflux on macOS, LOCAL SERVICE on Windows -- an observing one
 # captures as that account, given only what the capture needs, and uninstall leaves nothing
 # behind: launchd's disabled database, the SCM's entry, the account and the BPF devices'
@@ -122,6 +123,16 @@ esac
 say "down on a service with nothing to start"
 "$CONFLUX" down || fail "down failed on a service with nothing to start"
 
+# running is whether the service is: down keeps it running, serving the channel.
+running() {
+  if [ "$os" = darwin ]; then
+    grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)"
+  else
+    grep -q RUNNING <<<"$(sc.exe query conflux)"
+  fi
+}
+running || fail "down stopped the service, which serves the control channel with no anchor"
+
 if [ "$os" = darwin ]; then
   root="/Library/Application Support/.conflux"
 else
@@ -131,15 +142,17 @@ fi
 
 # A configuration conflux could have written, with an API that answers nothing: the
 # supervisor starts anchord, records what it started it as, and retries the enrolment.
-# The record is read rather than the process, which lives only as long as a try.
+# The record is read rather than the process, which lives only as long as a try. start, which
+# withdraws the down, waits for an anchor that cannot come up here, so it is left to wait in
+# the background and stopped once the record is read.
 say "in userspace anchord runs as an account of its own"
 (umask 077; printf '%s\n' '{"version":1,"mode":"proxy","proxies":["8080=127.0.0.1:3000"],"taints":["cfx-service-host"],"apiBaseUrl":"https://192.0.2.1:9","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}' > "$root/conflux.json")
+"$CONFLUX" start >/dev/null 2>&1 &
+starting=$!
 if [ "$os" = darwin ]; then
-  launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist"
   account='"as":"_conflux"'
   who='starting anchord as _conflux, with no privilege'
 else
-  sc.exe start conflux >/dev/null
   account='LOCAL SERVICE'
   who='starting anchord as NT AUTHORITY\LOCAL SERVICE, with no privilege'
 fi
@@ -164,7 +177,11 @@ for _ in $(seq 120); do
 done
 grep -qF "$who" <<<"$(logs)" || { logs >&2; fail "the system log does not say anchord started as its own account"; }
 grep -q 'enrolling' <<<"$(logs)" || { logs >&2; fail "anchord never answered on its socket as its own account"; }
+kill "$starting" 2>/dev/null || true
+wait "$starting" 2>/dev/null || true
 "$CONFLUX" down || fail "down failed on a running service"
+running || fail "down stopped the service with the anchor"
+[ -e "$root/down" ] || fail "down did not keep the machine down"
 
 # Observing alone comes all the way up, under the credential the observer runs as: one
 # anonymous alpha enrolment in a random taint at the API the embedded anchord is pinned to,

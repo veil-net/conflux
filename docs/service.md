@@ -121,10 +121,17 @@ On Linux, macOS and Windows the service's supervisor serves the [control channel
 from the moment it holds `serve.lock`, and so stays up whatever runs under it. With nothing configured it
 starts no anchor and waits, serving; a configuration it refuses, a start refused, and an anchor
 the watcher gives up on are written to the log as on the BSDs, and it waits the same way, with no
-exit 78, 70 or 1 for the service manager to see. A `start` over the channel, or from root's
-`conflux start`, reads `conflux.json` again and starts the anchor it describes, without
-restarting the service. So `install` with nothing configured starts the service there, and its
-`conflux status` says it is running with nothing to start. A channel it cannot serve — the
+exit 78, 70 or 1 for the service manager to see. A `start` over the channel reads `conflux.json`
+again and starts the anchor it describes, without restarting the service; root's `conflux start`
+restarts the service, whose new supervisor does the same. So `install` with nothing configured
+starts the service there, and its `conflux status` says it is running with nothing to start.
+
+A machine `down` stopped is kept down by a record in the root, `down`: while it is there the
+supervisor starts no anchor, however it was started, and waits, serving. A `down` over the
+channel stops the anchor the supervisor is running and answers once it has stopped; root's
+`conflux down` writes the record and restarts the service. A `start`, over the channel or from
+root, and `install`, `up`, `proxy`, `seed` and `observe` remove it before they start the anchor.
+`conflux serve --foreground` does not read it: run by hand, it runs what is configured. A channel it cannot serve — the
 control group gone and not made again, the socket's directory not its own — ends it with exit 1,
 which the service manager restarts.
 
@@ -192,7 +199,7 @@ Two pairs that are easy to confuse, because both look like they turn something o
 
 | | Pair | What it touches |
 |---|---|---|
-| now | `conflux start` / `conflux down` | the running anchor. The registration and the configuration are untouched, so a reboot behaves the same either way. |
+| now | `conflux start` / `conflux down` | the running anchor. The registration and the configuration are untouched. On Linux, macOS and Windows `down` keeps the anchor stopped through a reboot, with the service running, serving the control channel, until `start`; on the BSDs it stops the service, and a reboot starts it. |
 | permanently | `conflux install` / `conflux uninstall` | the boot registration. `uninstall` also deletes the configuration, the identity and conflux itself, leaving nothing. `conflux reset` does all of that but the last, and keeps conflux. |
 
 `down` then `start` is the restart. `install` starts a configured machine as well, but
@@ -363,11 +370,12 @@ that actually cause error 5. `enable` is run only for a label `launchctl print-d
 shows disabled, because an enable is itself an entry in that database, outliving the plist
 where `reset` and `uninstall` cannot reach it.
 
-`conflux down` uses `launchctl kill SIGTERM`, which stops the process and leaves the job
-loaded — stopped now, back at the next boot, which is exactly the semantics `down` needs —
-and waits for it to go, as `systemctl stop` does. A job that is not running, loaded or not,
-is already in the state `down` asks for, and says so rather than passing on launchd's
-"Could not find service" or its refusal to signal a job with no process.
+`conflux down` keeps the job running, serving the control channel, as on Linux and Windows: it
+records the down and restarts the job with `launchctl kickstart -k`. `reset` and `uninstall`
+stop it with `launchctl kill SIGTERM`, which leaves the job loaded, and wait for it to go, as
+`systemctl stop` does; a job that is not running, loaded or not, is already in the state they ask
+for, and says so rather than passing on launchd's "Could not find service" or its refusal to
+signal a job with no process.
 
 macOS needs no driver: `utun` is in the kernel and a root LaunchDaemon can open it.
 

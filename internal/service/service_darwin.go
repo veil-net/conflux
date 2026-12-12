@@ -180,8 +180,7 @@ func (l launchd) Restart() error {
 	return run("launchctl", "kickstart", "-k", target)
 }
 
-// Stop kills the process and leaves the job loaded, which is exactly the semantics
-// `conflux down` needs: stopped now, back at the next boot.
+// Stop kills the process and leaves the job loaded: stopped now, back at the next boot.
 //
 // A job that is not running -- not loaded at all, or loaded and stopped already -- is in
 // the state Stop is asked for, and saying so beats the refusal launchctl would give: "Could

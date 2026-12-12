@@ -318,8 +318,9 @@ jobs:
         shell: bash
         run: make buildcheck
 
-      # launchd and the SCM for real, which the suite only compiles: install registers and
-      # starts nothing, status and down answer, a userspace anchord serves as its own
+      # launchd and the SCM for real, which the suite only compiles: install starts the
+      # service serving the control channel with nothing to run, status and down answer, down
+      # keeps it running with no anchor, a userspace anchord serves as its own
       # account -- _conflux, or LOCAL SERVICE -- the observer captures as that account, under
       # the one credential enrolled here, at $VEILNET_API in a random taint, and uninstall
       # leaves nothing behind. As root on macOS; a Windows runner is an Administrator, and the

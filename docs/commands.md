@@ -360,7 +360,9 @@ configuration.
 
 The counterpart to `down`, and the reason it exists. `down` deliberately leaves the
 boot registration and the configuration in place, so there has to be a word for
-"bring that back now" that is not a reboot.
+"bring that back now": on Linux, macOS and Windows the only one, since a machine `down` stopped
+stays stopped through a reboot, and on the BSDs one that is not a reboot. It withdraws the down,
+as `install`, `up`, `proxy`, `seed` and `observe` do.
 
 It is mode-agnostic on purpose. `up` would do for a TUN machine, but `up` is not a
 resume: it re-decides the configuration, and on a userspace machine it changes the
@@ -378,10 +380,14 @@ Needs root.
 ## `conflux down`
 
 Stops the anchor now. The boot service stays registered and the configuration and
-identity stay on disk, so the next reboot brings the machine back exactly as it was,
-and `conflux start` brings it back before then. Refuses with exit 69 if conflux is not
-installed, because there would be nothing for a reboot to bring back and the word
-would be a lie.
+identity stay on disk. On Linux, macOS and Windows the anchor stays stopped: `down` records so
+in the root (`down`) and restarts the service, whose supervisor comes back serving the
+[control channel](control.md) and starts no anchor, through a restart and a reboot alike, until
+`conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. On the
+BSDs, which serve no channel, the service is stopped, so the next reboot brings the machine back
+exactly as it was, and `conflux start` brings it back before then. Refuses with exit 69 if
+conflux is not installed, because there would be nothing to bring back and the word would be a
+lie.
 
 ## `conflux install`
 
@@ -748,7 +754,7 @@ No token is needed or sent: the repository is public.
 | `--dev --yes` | nothing asked, at a terminal or off one |
 | `--yes` without `--dev` | a usage mistake, said with the usage beneath it, exit 2, nothing read or changed |
 | the anchor is running | the new conflux's `start` restarts it on the new version, and its exit code is `update`'s |
-| installed, not running | left stopped, as `down` left it; the boot service's copy is refreshed, so it starts on the new version next time |
+| installed, not running | left stopped, as `down` left it; the boot service's copy is refreshed, so it starts on the new version next time, and on Linux, macOS and Windows the service, which runs serving the control channel, is restarted onto it |
 | no boot service | the installed conflux is replaced, and that is all |
 | the release has no build for this platform, lists no digest, or is still uploading | refused, nothing changed |
 

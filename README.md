@@ -120,8 +120,9 @@ the daemon's token.
 
 **That's the whole setup.** A reboot needs nothing typed: the service is registered
 and enabled, the credential renews itself, and the machine comes back at the same
-overlay address. `conflux down` stops the anchor now and leaves the service and
-configuration in place, `conflux start` brings it back before the next reboot, and
+overlay address. `conflux down` stops the anchor now and keeps it stopped (through a reboot,
+but on the BSDs), leaving the service and configuration in place, `conflux start` brings it
+back, and
 `conflux reset` removes them and the identity, keeping conflux as the installer left it, and
 `conflux uninstall` removes every trace of conflux.
 
@@ -314,7 +315,7 @@ read by OpenSSL 3.5, and it reads OpenSSL's. See [cert.md](docs/cert.md).
 | `conflux seed [--port N \| --uplink DEV] [--taint T] [--peers [ANCHORID@]HOST:PORT] [--lan-discovery yes\|no\|auto]` | enrol if needed, start in userspace serving nothing: a bootstrap entry and relay for the realm |
 | `conflux observe [--loopback] [--hide-names] [--export HOST:PORT] [--yes]` | run the observer and no anchor, from every boot; `--observe` on `up`, `proxy` or `seed` runs it beside one |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | install a credential this machine was given, instead of drawing one |
-| `conflux down` | stop the anchor now; the boot service and the configuration stay |
+| `conflux down` | stop the anchor now, and keep it stopped until `conflux start`; the boot service and the configuration stay |
 | `conflux start` | start it again now, from the configuration already on disk |
 | `conflux renew` | fetch a fresh credential and install it on the running anchor and observer, hot |
 | `conflux status` | conflux's state, and `anchorctl status` beneath it |

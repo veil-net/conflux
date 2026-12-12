@@ -103,3 +103,124 @@ func TestAnUnconfiguredSupervisorServesTheChannel(t *testing.T) {
 		t.Error("the channel outlived the supervisor")
 	}
 }
+
+// runServing runs s until the test ends, and fails the test if it ends before then.
+func runServing(t *testing.T, s *Supervisor) {
+	t.Helper()
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	t.Cleanup(func() {
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-s.Ready:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service manager was never told the supervisor had started")
+	}
+}
+
+// configured gives s's machine a configuration and the credential it starts under.
+func configured(t *testing.T, s *Supervisor) {
+	t.Helper()
+
+	if err := config.Save(s.Dirs, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+}
+
+// TestDownStopsTheAnchorAndKeepsTheChannel: down, asked of a supervisor that serves the channel,
+// stops the anchor and has returned once it has, records that the machine is kept down, and
+// leaves the supervisor running and serving; a start then brings the anchor back, in the same
+// supervisor, once whoever asks for it has cleared the record.
+func TestDownStopsTheAnchorAndKeepsTheChannel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatalf("Down: %v", err)
+	}
+
+	if IsReady(s.Dirs) {
+		t.Error("down returned with the anchor still up")
+	}
+
+	if !IsDown(s.Dirs) {
+		t.Error("down did not record that the machine is kept down")
+	}
+
+	time.Sleep(300 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !served.Load() {
+		t.Fatalf("after down: the anchor up %v, the channel served %v; want down, served", IsReady(s.Dirs), served.Load())
+	}
+
+	if err := ClearDown(s.Dirs); err != nil {
+		t.Fatal(err)
+	}
+
+	s.Start()
+
+	eventually(t, "the anchor back up in the same supervisor", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestADownSurvivesARestart: a machine kept down stays down when its supervisor starts again --
+// restarted, or at a boot -- whatever it is configured for: it serves the channel, tells the
+// service manager it has started, and starts no anchor until the record is cleared and it is
+// asked to.
+func TestADownSurvivesARestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+
+	if err := MarkDown(s.Dirs); err != nil {
+		t.Fatal(err)
+	}
+
+	runServing(t, s)
+
+	time.Sleep(500 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !served.Load() {
+		t.Fatalf("a supervisor kept down: the anchor up %v, the channel served %v; want down, served",
+			IsReady(s.Dirs), served.Load())
+	}
+
+	if err := ClearDown(s.Dirs); err != nil {
+		t.Fatal(err)
+	}
+
+	s.Start()
+
+	eventually(t, "the anchor up once started", func() bool { return IsReady(s.Dirs) })
+}

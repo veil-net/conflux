@@ -89,10 +89,13 @@ type Supervisor struct {
 	extract func(paths.Dirs) (*libexec.Tools, error)
 
 	// wake is Start's, which the waiting supervisor takes; stopRun ends the anchor's run of the
-	// moment, where there is one.
-	mu      sync.Mutex
-	wake    chan struct{}
-	stopRun context.CancelFunc
+	// moment, where there is one, and runEnded is closed once that run has ended. Whether a run
+	// starts is decided under mu, against the down record, so Down either finds the run to stop
+	// or keeps it from starting.
+	mu       sync.Mutex
+	wake     chan struct{}
+	stopRun  context.CancelFunc
+	runEnded chan struct{}
 
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
@@ -287,9 +290,10 @@ func (s *Supervisor) run(ctx context.Context) error {
 }
 
 // serve is run for a supervisor that serves the control channel: the anchor is run while there is
-// a configuration to start it from, and otherwise -- none, one refused, an anchor given up on --
-// the supervisor waits, serving, for Start, which reads the configuration again and starts it
-// afresh, an anchor running included. It ends only when ctx does.
+// a configuration to start it from and the machine is not kept down (IsDown), and otherwise --
+// none, one refused, an anchor given up on, a down -- the supervisor waits, serving, for Start,
+// which reads the configuration again and starts it afresh, an anchor running included. It ends
+// only when ctx does.
 func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 	s.mu.Lock()
 	if s.wake == nil {
@@ -313,19 +317,7 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		}
 
 		if err == nil {
-			run, stop := context.WithCancel(ctx)
-
-			s.mu.Lock()
-			s.stopRun = stop
-			s.mu.Unlock()
-
-			err = s.loop(run)
-
-			s.mu.Lock()
-			s.stopRun = nil
-			s.mu.Unlock()
-
-			stop()
+			err = s.runUnlessDown(ctx)
 		}
 
 		if ctx.Err() != nil {
@@ -346,12 +338,46 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		case <-s.wake:
 		}
 
+		// A start of its own, for what waits for it to say: a refusal it records is this one's.
+		s.started = time.Now()
 		cfgErr = s.canonical()
 	}
 }
 
+// runUnlessDown runs the anchor until it ends or is stopped (Start, Down), unless the machine is
+// kept down, which is decided under mu so that a Down either sees this run to stop or keeps it
+// from starting. Kept down, it starts nothing and returns nil.
+func (s *Supervisor) runUnlessDown(ctx context.Context) error {
+	run, stop := context.WithCancel(ctx)
+	defer stop()
+
+	ended := make(chan struct{})
+	defer close(ended)
+
+	s.mu.Lock()
+
+	if IsDown(s.Dirs) {
+		s.mu.Unlock()
+		s.report().Step("kept down (conflux down): starting nothing until conflux start")
+
+		return nil
+	}
+
+	s.stopRun, s.runEnded = stop, ended
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		s.stopRun, s.runEnded = nil, nil
+		s.mu.Unlock()
+	}()
+
+	return s.loop(run)
+}
+
 // Start reads the configuration again and starts the anchor it describes, ending the one
-// running first: what the control channel's start asks of a supervisor that serves it.
+// running first: what the control channel's start asks of a supervisor that serves it. A machine
+// kept down stays down: whoever asks for the start clears the record first (ClearDown).
 func (s *Supervisor) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -367,6 +393,35 @@ func (s *Supervisor) Start() {
 
 	if s.stopRun != nil {
 		s.stopRun()
+	}
+}
+
+// Down keeps the machine down: it records so (MarkDown), so that no start of this supervisor or of
+// the next starts an anchor, and stops the anchor's run of the moment, returning once that run has
+// ended -- the anchor and its daemon stopped -- or ctx has. The supervisor goes on serving.
+func (s *Supervisor) Down(ctx context.Context) error {
+	s.mu.Lock()
+
+	if err := MarkDown(s.Dirs); err != nil {
+		s.mu.Unlock()
+
+		return err
+	}
+
+	stop, ended := s.stopRun, s.runEnded
+	s.mu.Unlock()
+
+	if stop == nil {
+		return nil
+	}
+
+	stop()
+
+	select {
+	case <-ended:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

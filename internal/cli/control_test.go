@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
 
@@ -149,4 +151,96 @@ func fieldsOf(t *testing.T, st *control.Status) map[string]any {
 	}
 
 	return fields
+}
+
+// lifecycleService is a registered boot service that records what it is asked, and whether the
+// machine was kept down when it was asked to restart.
+type lifecycleService struct {
+	noService
+
+	d             paths.Dirs
+	steps         *[]string
+	downAtRestart *bool
+}
+
+func (s lifecycleService) Installed() (bool, error)        { return true, nil }
+func (s lifecycleService) Install(string, ...string) error { return nil }
+func (s lifecycleService) Stop() error                     { *s.steps = append(*s.steps, "stop"); return nil }
+
+func (s lifecycleService) Restart() error {
+	*s.steps = append(*s.steps, "restart")
+	*s.downAtRestart = daemon.IsDown(s.d)
+
+	return nil
+}
+
+// TestRootsDownKeepsTheServiceServing: where the control channel is served, root's down keeps the
+// machine down -- the record a supervisor that serves the channel starts no anchor while it is
+// there -- and restarts the service, which comes back serving the channel with nothing started,
+// rather than stopping it; the BSDs, which serve no channel, stop the service as before, and a
+// reboot brings it back. Whatever starts the anchor again -- start, install, and up, proxy, seed
+// and observe -- withdraws the record first.
+func TestRootsDownKeepsTheServiceServing(t *testing.T) {
+	d := pathstest.Root(t)
+	asRoot(t, true)
+
+	var (
+		steps []string
+		down  bool
+	)
+
+	withServices(t, lifecycleService{d: d, steps: &steps, downAtRestart: &down})
+
+	out, errOut, code := capture(t, "down")
+	if code != ExitOK {
+		t.Fatalf("down exited %d:\n%s%s", code, out, errOut)
+	}
+
+	if control.Path() == "" {
+		if !slices.Equal(steps, []string{"stop"}) || daemon.IsDown(d) {
+			t.Fatalf("down, serving no channel, took %q and kept down %v; want the service stopped", steps, daemon.IsDown(d))
+		}
+
+		return
+	}
+
+	if !slices.Equal(steps, []string{"restart"}) || !down {
+		t.Fatalf("down took %q, the machine kept down at the restart: %v; want a restart, kept down", steps, down)
+	}
+
+	if strings.Contains(out, "reboot brings") {
+		t.Errorf("down says a reboot brings the anchor back:\n%s", out)
+	}
+
+	// A start, through the one path every start takes, restarts with the record withdrawn.
+	if _, err := restartWith(d, services()); err != nil {
+		t.Fatal(err)
+	}
+
+	if down || daemon.IsDown(d) {
+		t.Error("a start left the machine kept down")
+	}
+}
+
+// TestTheChannelsStartAndDown: over the channel, down keeps the machine down and answers once the
+// supervisor has stopped the anchor, and start, with nothing configured, is refused as root's is,
+// leaving the machine as it was.
+func TestTheChannelsStartAndDown(t *testing.T) {
+	d := pathstest.Root(t)
+	withServices(t, installedService{})
+
+	h := controlHandler{sup: &daemon.Supervisor{Dirs: d}, d: d}
+
+	if a := h.Down(t.Context()); !a.OK || a.Status == nil || !daemon.IsDown(d) {
+		t.Fatalf("down answered %+v, kept down %v", a, daemon.IsDown(d))
+	}
+
+	a := h.Start(t.Context(), false)
+	if a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "no configuration") {
+		t.Errorf("start with nothing configured answered %+v", a)
+	}
+
+	if !daemon.IsDown(d) {
+		t.Error("a start refused withdrew the down")
+	}
 }

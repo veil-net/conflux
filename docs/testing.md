@@ -230,8 +230,8 @@ itself, which is why only a CI runner that is thrown away afterwards runs it: `i
 registers and starts nothing — on Windows with the three restarts and recovery that
 covers a service stopping with an error, a SID of its own and the DACL conflux sets —
 `status` exits 78 and says the service is
-installed and not running, `down` succeeds on it, a userspace configuration started
-through the service manager runs `anchord` as `_conflux` or `LOCAL SERVICE` and gets as far
+running, `down` succeeds on it and leaves it running, a userspace configuration started
+by `start` runs `anchord` as `_conflux` or `LOCAL SERVICE` and gets as far
 as enrolling, which it does only once `anchord` has answered on the socket it made as that
 account — read in the system's log, the unified log or the Application event log — observing
 alone comes up under one anonymous alpha credential enrolled at `$VEILNET_API` in a random

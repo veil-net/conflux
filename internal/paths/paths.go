@@ -201,6 +201,12 @@ func (d Dirs) ReadyFile() string { return filepath.Join(d.RunDir(), "ready") }
 // first, reads it.
 func (d Dirs) RefusedFile() string { return filepath.Join(d.RunDir(), "refused") }
 
+// DownFile is written by `conflux down`, and removed by whatever starts the anchor again: while
+// it is there, a supervisor that serves the control channel starts no anchor, through a restart
+// of the service and a reboot alike. Beside the state rather than in RunDir, which the
+// supervisor empties as it starts, because it has to outlive one.
+func (d Dirs) DownFile() string { return filepath.Join(d.Root, "down") }
+
 // EnsureAll creates the root, and RunDir inside it, at the modes they need.
 //
 // 0700: it sits beside nothing that another user has any business reading, and a 0600

@@ -35,6 +35,7 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 	files := map[string]bool{ // path: kept
 		d.ConfigFile(): true, d.StateFile(): true, d.ManifestFile(): true, d.DaemonConfigFile(): true,
 		d.PrivilegeFile(): true, d.LockFile(): true, d.ServeLockFile(): true, d.ServiceExecutable(): true,
+		d.DownFile():                                              true,
 		d.ServiceExecutable() + ".old":                            true,
 		filepath.Join(d.Root, "stray"):                            false,
 		filepath.Join(d.Root, ".tmp-123"):                         true,
@@ -97,7 +98,7 @@ func TestTidyPutsTheRootsFilesBack(t *testing.T) {
 
 	want := map[string]os.FileMode{
 		d.ConfigFile(): 0o600, d.StateFile(): 0o600, d.ManifestFile(): 0o600, d.PrivilegeFile(): 0o600,
-		d.LockFile(): 0o600, d.ServeLockFile(): 0o600, d.ServiceExecutable(): 0o700,
+		d.LockFile(): 0o600, d.ServeLockFile(): 0o600, d.DownFile(): 0o600, d.ServiceExecutable(): 0o700,
 	}
 
 	var listed []string

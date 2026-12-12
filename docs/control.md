@@ -70,8 +70,8 @@ on.
 | operation | fields | what it does |
 |---|---|---|
 | `status` | `report` | what the machine's anchor is doing |
-| `start` | `report` | starts the configured anchor, and keeps it started across restarts |
-| `down` | | stops the anchor and keeps it stopped; the supervisor goes on serving |
+| `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, or why it is not, with `status` |
+| `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer

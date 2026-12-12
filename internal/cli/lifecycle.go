@@ -257,14 +257,27 @@ func runStart(ctx context.Context, args []string) int {
 // runDown stops the anchor now and leaves everything else alone.
 //
 // The whole distinction from uninstall is in what it does not touch: the boot
-// registration stays, the configuration stays, the identity stays. The next reboot
-// brings the machine back exactly as it was, with nothing typed.
+// registration stays, the configuration stays, the identity stays. Where the control channel
+// is served, the service stays running too, serving it, and the anchor stays stopped through
+// restarts and reboots until something starts it (keptDown); on the BSDs the service is
+// stopped, and the next reboot brings the machine back exactly as it was.
 func runDown(_ context.Context, args []string) int {
-	fs := verbFlags("down", "conflux down — stop the anchor now; a reboot brings it back\n\n"+
-		"  conflux down\n\n"+
-		"Leaves the boot service registered and the configuration in place. To remove\n"+
-		"those and the identity as well, that is conflux reset, and conflux uninstall\n"+
-		"removes conflux too.\n")
+	head := "conflux down — stop the anchor now; a reboot brings it back\n\n" +
+		"  conflux down\n\n" +
+		"Leaves the boot service registered and the configuration in place. To remove\n" +
+		"those and the identity as well, that is conflux reset, and conflux uninstall\n" +
+		"removes conflux too.\n"
+
+	if control.Path() != "" {
+		head = "conflux down — stop the anchor now, and keep it stopped until conflux start\n\n" +
+			"  conflux down\n\n" +
+			"Leaves the boot service registered and running, serving the control channel, and the\n" +
+			"configuration in place; no anchor starts, through a restart or a reboot, until conflux\n" +
+			"start. To remove those and the identity as well, that is conflux reset, and conflux\n" +
+			"uninstall removes conflux too.\n"
+	}
+
+	fs := verbFlags("down", head)
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -292,12 +305,39 @@ func runDown(_ context.Context, args []string) int {
 		return ExitUnavailable
 	}
 
+	if control.Path() != "" {
+		return keptDown(paths.Default(), mgr)
+	}
+
 	if err := mgr.Stop(); err != nil {
 		return fail(err)
 	}
 
 	ui.Printf("Stopped. The boot service is still registered and the configuration is intact,\n" +
 		"so the next reboot brings this machine back exactly as it was.\n\n" +
+		"  conflux start      start it again now\n" +
+		"  conflux reset      remove it and its identity, and keep conflux\n" +
+		"  conflux uninstall  remove it and conflux itself\n")
+
+	return ExitOK
+}
+
+// keptDown is root's down where the control channel is served: the machine is kept down
+// (daemon.MarkDown), and the service restarted, so that the supervisor it starts serves the
+// channel and starts no anchor. A restart rather than a word over the channel, so that it works
+// whatever the running supervisor is doing, and the same through a reboot.
+func keptDown(d paths.Dirs, mgr service.Manager) int {
+	if err := daemon.MarkDown(d); err != nil {
+		return fail(err)
+	}
+
+	if err := mgr.Restart(); err != nil {
+		return fail(err)
+	}
+
+	ui.Printf("Stopped, and kept stopped: no anchor starts, through a restart or a reboot, until\n" +
+		"conflux start. The boot service runs on, serving the control channel, and the\n" +
+		"configuration is intact.\n\n" +
 		"  conflux start      start it again now\n" +
 		"  conflux reset      remove it and its identity, and keep conflux\n" +
 		"  conflux uninstall  remove it and conflux itself\n")

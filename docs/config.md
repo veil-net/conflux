@@ -323,8 +323,8 @@ into it. See [windows.md](windows.md#file-permissions).
 
 | | `conflux down` | `conflux start` | `conflux install` | `conflux reset` | `conflux uninstall` |
 |---|---|---|---|---|---|
-| running anchor | stopped | (re)started | (re)started | stopped | stopped |
-| boot service | kept | kept | registered | removed | removed |
+| running anchor | stopped, and kept stopped through reboots but on the BSDs | (re)started | (re)started | stopped | stopped |
+| boot service | kept, and running but on the BSDs | kept | registered | removed | removed |
 | `conflux.json` | kept | kept | kept | deleted | deleted |
 | `manifest.b64` | kept | kept | kept | **deleted, permanently** | **deleted, permanently** |
 | `state.json` | kept | kept | kept | deleted | deleted |

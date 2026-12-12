@@ -202,7 +202,7 @@ func (f *observeFlags) anchorctls(args []string) string {
 			"  conflux anchorctl observe -start anchorctl's own, uninterpreted"
 	case "stop":
 		return "-stop is anchorctl's observe, which stops the observer until the daemon next starts.\n\n" +
-			"  conflux down                     stop everything now; a reboot brings it back\n" +
+			"  conflux down                     stop everything now; conflux start brings it back\n" +
 			"  conflux up --no-observe          keep the anchor, and stop observing for good\n" +
 			"  conflux anchorctl observe -stop  anchorctl's own, uninterpreted"
 	}

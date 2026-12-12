@@ -108,3 +108,20 @@ func Refused(d paths.Dirs) (started time.Time, why string, ok bool) {
 func ClearForRestart(d paths.Dirs) error {
 	return errors.Join(ClearReady(d), config.RemoveIfThere(d.RefusedFile()))
 }
+
+// MarkDown records that the machine is kept down: a supervisor that serves the control channel
+// starts no anchor while the record is there (Supervisor.Down), however it was started.
+func MarkDown(d paths.Dirs) error {
+	return config.WriteFileAtomic(d.DownFile(), []byte("down\n"), 0o600)
+}
+
+// ClearDown withdraws the record, before the anchor is started again. One that is already gone
+// is success.
+func ClearDown(d paths.Dirs) error { return config.RemoveIfThere(d.DownFile()) }
+
+// IsDown reports whether the machine is kept down.
+func IsDown(d paths.Dirs) bool {
+	_, err := os.Stat(d.DownFile())
+
+	return err == nil
+}

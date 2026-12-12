@@ -146,12 +146,47 @@ func machineStatus(d paths.Dirs) *control.Status {
 	return st
 }
 
+// Start starts the configured anchor, keeping it started across restarts, and answers once it
+// is up -- with the status, and the report where it was asked for -- or why not: as root's start
+// does, without restarting the service that serves the channel.
 func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
+	cfg, err := config.Load(h.d)
+
+	switch {
+	case os.IsNotExist(err):
+		return failed("there is no configuration on this machine, so there is nothing to start")
+	case err != nil:
+		return failed(err.Error())
+	}
+
+	if err := daemon.ClearDown(h.d); err != nil {
+		return failed(err.Error())
+	}
+
+	// As restartWith: what is waited for afterwards is this start's.
+	_ = daemon.ClearForRestart(h.d)
+	since := time.Now()
+
 	h.sup.Start()
+
+	if _, err := waitFor(ctx, h.d, cfg, since); err != nil {
+		return failed(err.Error())
+	}
 
 	return h.Status(ctx, report)
 }
 
-func (h controlHandler) Down(context.Context) control.Answer {
-	return control.Answer{Reason: control.ReasonFailed, Detail: "down is not served yet"}
+// Down stops the anchor and keeps it stopped, through restarts and reboots, and answers with the
+// status once it has stopped: the supervisor goes on serving the channel.
+func (h controlHandler) Down(ctx context.Context) control.Answer {
+	if err := h.sup.Down(ctx); err != nil {
+		return failed(err.Error())
+	}
+
+	return control.Answer{OK: true, Status: machineStatus(h.d)}
+}
+
+// failed is the answer for a request the channel took that did not succeed, for detail.
+func failed(detail string) control.Answer {
+	return control.Answer{Reason: control.ReasonFailed, Detail: detail}
 }

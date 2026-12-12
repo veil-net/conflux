@@ -93,7 +93,8 @@ func restartService(d paths.Dirs) (time.Time, error) {
 	return restartWith(d, services())
 }
 
-// restartWith withdraws the readiness marker and the last supervisor's refusal, and then
+// restartWith withdraws the down a machine is kept in (daemon.MarkDown), since every caller
+// starts the anchor, then the readiness marker and the last supervisor's refusal, and then
 // restarts, in that order, and answers when it asked for the restart.
 //
 // The order is the whole of what makes the marker worth reading. A marker left by the
@@ -111,6 +112,11 @@ func restartService(d paths.Dirs) (time.Time, error) {
 // One function so the two callers cannot drift: every path that restarts the service and
 // then waits for an anchor goes through here.
 func restartWith(d paths.Dirs, mgr service.Manager) (time.Time, error) {
+	// Fatal, unlike what follows: a down left in place starts nothing.
+	if err := daemon.ClearDown(d); err != nil {
+		return time.Time{}, err
+	}
+
 	if err := daemon.ClearForRestart(d); err != nil {
 		// Not fatal. A marker that will not go costs waitFor one status call it was going
 		// to make anyway, which is exactly what the fallback is for; a refusal that will not

@@ -51,9 +51,30 @@ with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a pipe of that name somebody made first
 supervisor rather than being shared, and one instance always waits while it serves. Read and
 write is what a client's ordinary open asks for (`GENERIC_READ | GENERIC_WRITE`, as Node's
 `net.connect` and Go make it), and it also lets a member make an instance of the pipe of
-their own beside the supervisor's, which a client should not talk to: one that checks that
-the process at the other end runs as SYSTEM (`GetNamedPipeServerProcessId`) is never
-answered by anybody else, and conflux's own CLI checks.
+their own beside the supervisor's, which a client should not talk to. A client that checks the
+process at the other end (`GetNamedPipeServerProcessId`) runs conflux from the root —
+`%ProgramData%\.conflux`, which only SYSTEM and the Administrators can write or run from, so
+its image there is the service's copy, or the one an update moved aside while it ran — is
+never answered by anybody else, and conflux's own CLI checks. It also opens the pipe for
+identification alone (`SECURITY_IDENTIFICATION`), so the server can read who it is and act as
+it in nothing.
+
+## conflux's own CLI
+
+Run by an account that is not root (on Windows, not elevated), where the channel is served,
+`conflux status`, `start` and `down` ask the supervisor over it:
+
+- `status` asks for the report, and prints what root's `conflux status` prints, exiting as it
+  does. Where the channel does not answer — nothing serves it, or the account is not in the
+  group — it reads the machine as it always did, which another account may not: refused, exit
+  13, with the command to run again.
+- `start` waits for the anchor, as root's does, and prints the report once it is up; a start the
+  supervisor refuses is said, exit 1.
+- `down` says what root's says.
+
+Where nothing serves the channel, `start` and `down` say that conflux is not installed, exit
+69, or, where its service is registered and not running, that root is needed to start it,
+exit 13; an account the channel is not for is refused, exit 13, naming the control group.
 
 ## A request and its answer
 

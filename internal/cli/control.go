@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/paths"
+	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
 	"github.com/veil-net/conflux/internal/wintun"
 )
@@ -53,6 +55,10 @@ func channel(d paths.Dirs) func(*daemon.Supervisor) (func(), error) {
 	}
 }
 
+// controlPath is where the CLI reaches the control channel: a variable, so a test serves one of
+// its own.
+var controlPath = control.Path
+
 // reportTimeout bounds the run of root's conflux status for a member's report: it asks the
 // daemon twice, each a fork, and on a machine that answers it takes a second.
 const reportTimeout = 30 * time.Second
@@ -84,6 +90,73 @@ var statusReport = func(ctx context.Context) (string, int) {
 	default:
 		return out.String() + "conflux status: " + err.Error() + "\n", ExitError
 	}
+}
+
+// asMember is whether this conflux asks the supervisor over the control channel for what root
+// would do itself: it is not root (SYSTEM, an elevated Administrator), and the platform serves
+// a channel.
+func asMember() bool { return !privcheck.Elevated() && controlPath() != "" }
+
+// memberStatus is a member's status: what root's prints, and its exit, asked of the supervisor;
+// false where the channel does not answer it -- nothing serves it, or this account is not in
+// the group -- and the machine is read as root's status reads it.
+func memberStatus(ctx context.Context) (int, bool) {
+	a, err := control.Ask(ctx, controlPath(), control.Request{Op: control.OpStatus, Report: true})
+	if err != nil || !a.OK {
+		return 0, false
+	}
+
+	ui.Printf("%s", a.Report)
+
+	return a.ReportExit, true
+}
+
+// memberVerb is start or down asked of the supervisor over the control channel, said as root's
+// is said: where nothing serves the channel, that conflux is not installed, or, where it is,
+// that root is needed to start its service; where this account may not use it, that it is the
+// control group's, or root's.
+func memberVerb(ctx context.Context, verb string, args []string) int {
+	what := map[string]string{"start": "starting the service", "down": "stopping the service"}[verb]
+	op := map[string]string{"start": control.OpStart, "down": control.OpDown}[verb]
+
+	if verb == "start" {
+		ui.Printf("Starting from the configuration in %s.\n", paths.Default().ConfigFile())
+	}
+
+	a, err := control.Ask(ctx, controlPath(), control.Request{Op: op, Report: verb == "start"})
+
+	switch {
+	case errors.Is(err, control.ErrNotServing):
+		if installed, _ := services().Installed(); !installed {
+			return notInstalled(verb)
+		}
+
+		return fail(needsRoot(what, verb, args))
+	case errors.Is(err, control.ErrDenied), err == nil && a.Reason == control.ReasonNotMember:
+		return fail(denied{fmt.Errorf("%w\n  or, as a member of %s, without root",
+			needsRoot(what, verb, args), account.ControlGroup())})
+	case err != nil:
+		return fail(err)
+	case !a.OK:
+		detail := a.Detail
+		if detail == "" {
+			detail = a.Reason
+		}
+
+		ui.Errf("%s", detail)
+
+		return ExitError
+	}
+
+	if verb == "down" {
+		sayKeptDown()
+
+		return ExitOK
+	}
+
+	ui.Printf("\n%s", a.Report)
+
+	return ExitOK
 }
 
 // controlHandler answers the control channel for the supervisor serving it.

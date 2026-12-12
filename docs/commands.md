@@ -375,7 +375,9 @@ retyping eight specs correctly from memory.
 | installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
-Needs root.
+Needs root, or on Linux, macOS and Windows a member of the control group, whose start the
+supervisor makes over the [control channel](control.md#confluxs-own-cli), without restarting
+the service, and which prints `conflux status`'s report once the anchor is up.
 
 ## `conflux down`
 
@@ -388,6 +390,10 @@ BSDs, which serve no channel, the service is stopped, so the next reboot brings 
 exactly as it was, and `conflux start` brings it back before then. Refuses with exit 69 if
 conflux is not installed, because there would be nothing to bring back and the word would be a
 lie.
+
+Needs root, or on Linux, macOS and Windows a member of the control group, whose down the
+supervisor makes over the [control channel](control.md#confluxs-own-cli), stopping the anchor
+without restarting the service.
 
 ## `conflux install`
 
@@ -603,7 +609,9 @@ uplink reopen tally if there is one, and while it runs, who `anchord` runs as an
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
 configuration and no ephemeral run is live; with one live, it reports the run and exits 0. The
 configuration is root's to read, so another account is refused, exit 13, with the command to run
-again (`sudo conflux status`).
+again (`sudo conflux status`) — but a member of the control group, on Linux, macOS and Windows,
+whose status prints what root's prints, asked of the supervisor over the
+[control channel](control.md#confluxs-own-cli), as its `start` and `down` are.
 
 The `anchord` line says what it keeps and why: `conflux, with no privilege` in userspace,
 `conflux, with CAP_NET_ADMIN for its interface` for a TUN on Linux, `conflux, with CAP_NET_RAW

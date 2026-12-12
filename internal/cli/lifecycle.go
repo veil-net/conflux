@@ -198,6 +198,10 @@ func runStart(ctx context.Context, args []string) int {
 		return exit
 	}
 
+	if asMember() {
+		return memberVerb(ctx, "start", args)
+	}
+
 	if err := needsRoot("starting the service", "start", args); err != nil {
 		return fail(err)
 	}
@@ -215,11 +219,7 @@ func runStart(ctx context.Context, args []string) int {
 	// would be install's job done quietly, and a machine that gained a boot service
 	// because somebody typed "start" is a surprise at the next reboot rather than now.
 	if !installed {
-		ui.Errf("conflux is not installed here, so there is no service to start.\n\n" +
-			"  conflux install                     register the boot service, and start it if configured\n" +
-			configureHint)
-
-		return ExitUnavailable
+		return notInstalled("start")
 	}
 
 	// The same 78 the supervisor exits with, and for the same reason: there is a
@@ -261,7 +261,7 @@ func runStart(ctx context.Context, args []string) int {
 // is served, the service stays running too, serving it, and the anchor stays stopped through
 // restarts and reboots until something starts it (keptDown); on the BSDs the service is
 // stopped, and the next reboot brings the machine back exactly as it was.
-func runDown(_ context.Context, args []string) int {
+func runDown(ctx context.Context, args []string) int {
 	head := "conflux down — stop the anchor now; a reboot brings it back\n\n" +
 		"  conflux down\n\n" +
 		"Leaves the boot service registered and the configuration in place. To remove\n" +
@@ -283,6 +283,10 @@ func runDown(_ context.Context, args []string) int {
 		return exit
 	}
 
+	if asMember() {
+		return memberVerb(ctx, "down", args)
+	}
+
 	if err := needsRoot("stopping the service", "down", args); err != nil {
 		return fail(err)
 	}
@@ -297,12 +301,7 @@ func runDown(_ context.Context, args []string) int {
 	// down is defined against an installed service. Without one there is nothing
 	// for a reboot to bring back, so the word would be a lie.
 	if !installed {
-		ui.Errf("conflux is not installed here, so there is nothing to bring back afterwards.\n\n" +
-			"  conflux status     what this machine thinks it is doing\n" +
-			"  conflux install    register the boot service\n" +
-			"  conflux up         join, and register it")
-
-		return ExitUnavailable
+		return notInstalled("down")
 	}
 
 	if control.Path() != "" {
@@ -335,14 +334,36 @@ func keptDown(d paths.Dirs, mgr service.Manager) int {
 		return fail(err)
 	}
 
+	sayKeptDown()
+
+	return ExitOK
+}
+
+// sayKeptDown is what down says where the control channel is served, whoever asked for it.
+func sayKeptDown() {
 	ui.Printf("Stopped, and kept stopped: no anchor starts, through a restart or a reboot, until\n" +
 		"conflux start. The boot service runs on, serving the control channel, and the\n" +
 		"configuration is intact.\n\n" +
 		"  conflux start      start it again now\n" +
 		"  conflux reset      remove it and its identity, and keep conflux\n" +
 		"  conflux uninstall  remove it and conflux itself\n")
+}
 
-	return ExitOK
+// notInstalled is start's and down's answer where conflux is not installed: there is no service
+// to start, and nothing to bring back afterwards.
+func notInstalled(verb string) int {
+	if verb == "start" {
+		ui.Errf("conflux is not installed here, so there is no service to start.\n\n" +
+			"  conflux install                     register the boot service, and start it if configured\n" +
+			configureHint)
+	} else {
+		ui.Errf("conflux is not installed here, so there is nothing to bring back afterwards.\n\n" +
+			"  conflux status     what this machine thinks it is doing\n" +
+			"  conflux install    register the boot service\n" +
+			"  conflux up         join, and register it")
+	}
+
+	return ExitUnavailable
 }
 
 // runUninstall is the reverse of install, and it destroys the identity: everything reset

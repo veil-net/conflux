@@ -171,9 +171,12 @@ answers() { # WHO VERB CODE TEXT
     exit 1
   fi
 }
-answers member status 78 'service *running'
+answers member status 78 'service *active'
 answers member start 78 'nothing to start'
-answers outsider status 13 'conflux-control'
+# An outsider's status reads the machine as it always did, which root's alone may; its start is
+# refused naming the group it is not in.
+answers outsider status 13 'sudo conflux status'
+answers outsider start 13 'conflux-control'
 docker exec -u member "$NAME" conflux down \
   || { echo "a member's down failed" >&2; journal; exit 1; }
 [ "$(docker exec "$NAME" systemctl is-active conflux.service)" = active ] \
@@ -287,7 +290,6 @@ expect() { # WHAT WANT ROW
     *) echo "$1: status says \"$row\"; want it to say \"$3\"" >&2; journal; exit 1 ;;
   esac
 }
-
 
 caps() { printf '%016x' "$(( $1 ))"; }
 

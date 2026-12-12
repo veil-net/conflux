@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -157,5 +158,48 @@ func TestAMemberAsksOnlyTheServicesPipe(t *testing.T) {
 
 	if n := asked.Load(); n != 3 {
 		t.Fatalf("the service's pipe was asked %d times, want 3", n)
+	}
+}
+
+// TestAPipeTheAdministratorsDoNotOwnIsNotAsked: a pipe of the channel's name that somebody made
+// while the name was free, owned by whoever made it, is not asked, even served from the process
+// id the service manager names: a process id can be the service's by the time a client asks.
+func TestAPipeTheAdministratorsDoNotOwnIsNotAsked(t *testing.T) {
+	path := testPipe(t)
+
+	token := windows.GetCurrentProcessToken()
+
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sd, err := windows.SecurityDescriptorFromString("O:" + user.User.Sid.String() + "D:P(A;;GA;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+
+	h, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT, 1, 4096, 4096, 0, sa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+
+	was := serviceProcess
+	defer func() { serviceProcess = was }()
+
+	serviceProcess = func() (uint32, error) { return uint32(os.Getpid()), nil }
+
+	_, err = Ask(t.Context(), path, Request{Op: OpStatus})
+	if err == nil || !strings.Contains(err.Error(), "not by the Administrators") {
+		t.Fatalf("a pipe its creator owns was asked: %v", err)
 	}
 }

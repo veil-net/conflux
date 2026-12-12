@@ -28,8 +28,9 @@ func localGroup(group string) (*windows.SID, error) {
 }
 
 // allowed reports whether the client of c is SYSTEM, an elevated Administrator, or in the control
-// group -- by the SID Listen resolved, so the group deleted and a domain's of the same name lets
-// nobody in -- as its own token says: the pipe's client impersonated on a thread of its own for as
+// group -- by the SID Listen resolved, so a domain's group of the same name lets nobody in, nor
+// the group deleted lets in anybody whose session began after it went (a token keeps the groups
+// it was signed in with) -- as its own token says: the pipe's client impersonated on a thread of its own for as
 // long as it takes to ask the token, which only a client that has written something can be.
 func allowed(c Conn, _ string) (bool, error) {
 	pc, ok := c.(*pipeConn)

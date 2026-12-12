@@ -298,7 +298,8 @@ func notRegistered(err error) error {
 }
 
 // ProcessID is the process the conflux service runs as, as the SCM says, or 0 where it runs none.
-// Any account may ask it: the service's DACL gives the interactive and service users its status.
+// The service's DACL gives its status to the interactive and service users and the administrators
+// alone: an account signed in otherwise (a network or batch logon) is refused.
 func ProcessID() (uint32, error) {
 	var pid uint32
 

@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,7 +14,7 @@ import (
 // pipeAccess is the pipe's DACL: SYSTEM and Administrators, and the control group, which may
 // read and write -- a client's GENERIC_READ|GENERIC_WRITE open, as Node's and Go's make it, asks
 // for no less -- and nobody else anything.
-const pipeAccess = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;%s)"
+const pipeAccess = "O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;%s)"
 
 // Listen serves the channel at path, a named pipe whose DACL grants SYSTEM, Administrators and
 // group, local clients alone. Its first instance is made with FILE_FLAG_FIRST_PIPE_INSTANCE, so
@@ -107,10 +108,15 @@ func (l *pipeListener) Accept() (Conn, error) {
 		return nil, net.ErrClosed
 	}
 
-	// None of its own left, the name may have been free: made first, so a pipe somebody made in
-	// the meantime is refused rather than joined.
+	// None of its own waiting, the name may have been free: made first, so a pipe somebody made in
+	// the meantime is refused rather than joined, and joined as one more instance only where the
+	// name is taken (access denied) while a connected instance of its own may still hold it.
 	if l.next == 0 {
-		next, err := l.instance(l.live == 0)
+		next, err := l.instance(true)
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) && l.live > 0 {
+			next, err = l.instance(false)
+		}
+
 		if err != nil {
 			l.mu.Unlock()
 

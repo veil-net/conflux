@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
 )
 
@@ -52,22 +53,40 @@ func dial(ctx context.Context, path string) (Conn, error) {
 	}
 }
 
-// servedByTheService is nil where the process serving the pipe h is connected to is the conflux
-// service's, as the SCM says -- which any account may ask -- and never a member's own instance of
-// the pipe, which the group's write access lets a member make.
+// servedByTheService is nil where the pipe h is connected to is the conflux service's: owned by
+// the Administrators, as Listen makes it and nobody but an administrator can, and served by the
+// process the SCM says the service runs as. Never a member's own instance of the pipe, which the
+// group's write access lets a member make, nor a pipe somebody made while the name was free, whose
+// creator's process id the service may have been given since. The SCM answers the interactive and
+// service users and the administrators (service.ProcessID), so a member signed in otherwise -- over
+// SSH, in a batch job -- is not answered.
 func servedByTheService(h windows.Handle) error {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read who owns the control pipe: %w", err)
+	}
+
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return fmt.Errorf("read who owns the control pipe: %w", err)
+	}
+
+	if !owner.Equals(paths.AdministratorsSID()) && !owner.Equals(paths.SystemSID()) {
+		return fmt.Errorf("the control pipe is owned by %s, not by the Administrators; it is not asked", owner)
+	}
+
 	var pid uint32
 	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
 		return err
 	}
 
-	service, err := serviceProcess()
+	running, err := serviceProcess()
 	if err != nil {
-		return fmt.Errorf("the conflux service's process: %w", err)
+		return fmt.Errorf("ask the service manager for the conflux service's process: %w", err)
 	}
 
-	if service == 0 || pid != service {
-		return fmt.Errorf("the control pipe is served by process %d, not by the conflux service (%d); it is not asked", pid, service)
+	if running == 0 || pid != running {
+		return fmt.Errorf("the control pipe is served by process %d, not by the conflux service (%d); it is not asked", pid, running)
 	}
 
 	return nil

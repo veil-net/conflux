@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/veil-net/conflux/internal/control"
 )
 
 // TestNameFollowsThePlatform: the platform's own convention for a daemon's account.
@@ -177,5 +179,18 @@ func TestControlGroupCommands(t *testing.T) {
 
 	if got := controlGroupFor("windows"); got != "Conflux Control" {
 		t.Errorf("the Windows group is %q, want %q", got, "Conflux Control")
+	}
+}
+
+// TestThereIsAGroupWhereverTheChannelIsServed: a platform that serves the channel has the group
+// it is served for, and one that serves none has no group, on every platform Go builds for.
+func TestThereIsAGroupWhereverTheChannelIsServed(t *testing.T) {
+	for _, goos := range []string{
+		"aix", "android", "darwin", "dragonfly", "freebsd", "illumos", "ios", "js", "linux",
+		"netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows",
+	} {
+		if served, group := control.PathFor(goos) != "", controlGroupFor(goos) != ""; served != group {
+			t.Errorf("%s: the channel served %v, a control group %v", goos, served, group)
+		}
 	}
 }

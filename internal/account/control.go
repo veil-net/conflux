@@ -3,6 +3,8 @@ package account
 import (
 	"runtime"
 	"strconv"
+
+	"github.com/veil-net/conflux/internal/control"
 )
 
 // ControlComment is the control group's comment, where the platform keeps one (RealName on
@@ -19,15 +21,17 @@ const ControlComment = "conflux control"
 // pipe's DACL name, and nothing else on the system means it.
 func ControlGroup() string { return controlGroupFor(runtime.GOOS) }
 
+// controlGroupFor is ControlGroup on goos: wherever control.PathFor serves the channel, and
+// nowhere else.
 func controlGroupFor(goos string) string {
-	switch goos {
-	case "linux", "darwin":
-		return "conflux-control"
-	case "windows":
+	switch {
+	case control.PathFor(goos) == "":
+		return ""
+	case goos == "windows":
 		return "Conflux Control"
 	}
 
-	return ""
+	return "conflux-control"
 }
 
 // controlCreateCommands is what makes the control group on goos: a system group with shadow's

@@ -322,9 +322,8 @@ func (s *Supervisor) serveChannel(ctx context.Context) (stop func()) {
 			case <-time.After(delay):
 			}
 
+			// Channel says it serves, as at the first try.
 			if stopChannel, err = s.Channel(s); err == nil {
-				s.report().Step("serving the control channel")
-
 				return
 			}
 		}

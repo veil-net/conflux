@@ -149,7 +149,7 @@ func TestOnlyThreeOperationsAreServed(t *testing.T) {
 // Listen refuses there (listen_none.go). A control.
 func TestTheBSDsServeNoChannel(t *testing.T) {
 	for _, goos := range []string{"freebsd", "openbsd"} {
-		if p := pathFor(goos); p != "" {
+		if p := PathFor(goos); p != "" {
 			t.Errorf("%s serves the channel at %q", goos, p)
 		}
 	}

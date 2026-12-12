@@ -83,7 +83,7 @@ func TestTheDefaultEndpointIsOutsideTheRoot(t *testing.T) {
 	want := map[string]string{"linux": "/run/conflux/control.sock", "darwin": "/var/run/conflux/control.sock"}
 
 	for goos, p := range want {
-		if got := pathFor(goos); got != p {
+		if got := PathFor(goos); got != p {
 			t.Errorf("%s: %q, want %q", goos, got, p)
 		}
 	}

@@ -8,9 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"syscall"
 )
 
@@ -21,14 +19,9 @@ import (
 // their own at path. Whatever is at path is replaced: the caller holds serve.lock, so it is one a
 // supervisor left that is no longer running. Close removes the socket.
 func Listen(path, group string) (Listener, error) {
-	g, err := user.LookupGroup(group)
+	gid, err := groupID(group)
 	if err != nil {
 		return nil, fmt.Errorf("the control group %s: %w", group, err)
-	}
-
-	gid, err := strconv.Atoi(g.Gid)
-	if err != nil {
-		return nil, fmt.Errorf("the control group %s has gid %q", group, g.Gid)
 	}
 
 	dir := filepath.Dir(path)
@@ -49,7 +42,7 @@ func Listen(path, group string) (Listener, error) {
 
 	ln.SetUnlinkOnClose(true)
 
-	err = os.Lchown(path, -1, gid)
+	err = os.Lchown(path, -1, int(gid))
 	if err == nil {
 		err = os.Chmod(path, 0o660)
 	}

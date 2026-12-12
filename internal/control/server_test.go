@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// pipeListener hands Serve the server's end of in-memory connections.
-type pipeListener struct {
+// memListener hands Serve the server's end of in-memory connections.
+type memListener struct {
 	conns  chan net.Conn
 	closed chan struct{}
 }
 
-func (l *pipeListener) Accept() (Conn, error) {
+func (l *memListener) Accept() (Conn, error) {
 	select {
 	case c := <-l.conns:
 		return c, nil
@@ -23,7 +23,7 @@ func (l *pipeListener) Accept() (Conn, error) {
 	}
 }
 
-func (l *pipeListener) Close() error {
+func (l *memListener) Close() error {
 	select {
 	case <-l.closed:
 	default:
@@ -33,16 +33,23 @@ func (l *pipeListener) Close() error {
 	return nil
 }
 
+// answers is a Handler that answers everything OK.
+type answers struct{}
+
+func (answers) Status(context.Context, bool) Answer { return Answer{OK: true} }
+func (answers) Start(context.Context, bool) Answer  { return Answer{OK: true} }
+func (answers) Down(context.Context) Answer         { return Answer{OK: true} }
+
 // TestAClientStillSendingHoldsUpNoStop: the supervisor stopping ends the read of a client that has
 // not finished its request, so a member holding a connection open delays no stop, restart or
 // update of the service by the read's ten seconds.
 func TestAClientStillSendingHoldsUpNoStop(t *testing.T) {
-	ln := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	ln := &memListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 
-	go func() { Serve(ctx, ln, "conflux-control", served{asked: make(chan string, 8)}); close(done) }()
+	go func() { Serve(ctx, ln, "conflux-control", answers{}); close(done) }()
 
 	client, server := net.Pipe()
 	defer client.Close()

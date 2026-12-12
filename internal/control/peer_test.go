@@ -112,6 +112,26 @@ func clients(t *testing.T, path string) (member, outsider func(string) []byte) {
 		func(req string) []byte { return ask(t, root, req) }
 }
 
+// TestASocketRootDoesNotServeIsNotAsked: a member's conflux talks only to a socket root serves --
+// the supervisor's -- and never sends a request to, or prints the answer of, one another account
+// serves at the path. Run as an account other than root.
+func TestASocketRootDoesNotServeIsNotAsked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test serves the socket as itself, and root's is the one that is asked")
+	}
+
+	asked := make(chan string, 8)
+	path := openSocket(t, served{asked: asked}, groupOf(t, os.Getegid()))
+
+	if a, err := Ask(t.Context(), path, Request{Op: OpStatus}); err == nil {
+		t.Fatalf("a socket served by uid %d was asked, and answered %+v", os.Geteuid(), a)
+	}
+
+	if got := drain(asked); len(got) != 0 {
+		t.Errorf("the socket was asked %q", got)
+	}
+}
+
 // panicking is a Handler whose every answer panics.
 type panicking struct{}
 

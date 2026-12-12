@@ -2,17 +2,15 @@ package control
 
 import (
 	"errors"
-	"slices"
-	"strconv"
 	"unsafe"
-
-	"os/user"
 
 	"golang.org/x/sys/unix"
 )
 
 // allowed reports whether the client of c is root, or in group by its primary or a supplementary
-// group, as the kernel recorded them when it connected: SO_PEERCRED and SO_PEERGROUPS.
+// group, as the kernel recorded them when it connected: SO_PEERCRED and SO_PEERGROUPS. Root is
+// answered on SO_PEERCRED alone; on a kernel without SO_PEERGROUPS (before 4.13) a member is one
+// by its primary group alone.
 func allowed(c Conn, group string) (bool, error) {
 	uc, ok := c.(unixConn)
 	if !ok {
@@ -31,19 +29,20 @@ func allowed(c Conn, group string) (bool, error) {
 	)
 
 	if err := raw.Control(func(fd uintptr) {
-		if cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); credErr == nil {
+		if cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); credErr == nil && cred.Uid != 0 {
 			groups, credErr = peerGroups(int(fd))
 		}
 	}); err != nil {
 		return false, err
 	}
 
-	if credErr != nil {
+	switch {
+	case credErr != nil && cred == nil:
 		return false, credErr
-	}
-
-	if cred.Uid == 0 {
+	case cred.Uid == 0:
 		return true, nil
+	case credErr != nil && !errors.Is(credErr, unix.ENOPROTOOPT):
+		return false, credErr
 	}
 
 	gid, err := groupID(group)
@@ -51,7 +50,7 @@ func allowed(c Conn, group string) (bool, error) {
 		return false, err
 	}
 
-	return cred.Gid == gid || slices.Contains(groups, gid), nil
+	return admits(cred.Uid, cred.Gid, groups, gid), nil
 }
 
 // peerGroups is SO_PEERGROUPS: the supplementary groups of the process that connected, as they
@@ -76,14 +75,27 @@ func peerGroups(fd int) ([]uint32, error) {
 	}
 }
 
-// groupID is group's gid, looked up for each client, so a group made again is the new one.
-func groupID(group string) (uint32, error) {
-	g, err := user.LookupGroup(group)
+// peerUID is the uid of the process at the other end of c, as the kernel recorded it.
+func peerUID(c unixConn) (uint32, error) {
+	raw, err := c.SyscallConn()
 	if err != nil {
 		return 0, err
 	}
 
-	gid, err := strconv.ParseUint(g.Gid, 10, 32)
+	var (
+		cred    *unix.Ucred
+		credErr error
+	)
 
-	return uint32(gid), err
+	if err := raw.Control(func(fd uintptr) {
+		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return 0, err
+	}
+
+	if credErr != nil {
+		return 0, credErr
+	}
+
+	return cred.Uid, nil
 }

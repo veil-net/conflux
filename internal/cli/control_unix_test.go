@@ -14,6 +14,10 @@ import (
 	"github.com/veil-net/conflux/internal/control"
 )
 
+// The test serves the channel itself, as whatever account runs it: its member's conflux asks a
+// socket its own uid serves, where the machine's is root's.
+func init() { control.ServingUID = uint32(os.Geteuid()) }
+
 // answering is a control channel's handler that answers each operation as root's supervisor
 // would for a machine with nothing configured: the report root's status prints, and its exit.
 type answering struct{}

@@ -152,6 +152,40 @@ docker exec "$NAME" getent group conflux-control >/dev/null \
 [ "$(docker exec "$NAME" stat -c '%a %U' /run/conflux)" = "755 root" ] \
   || { echo "the control socket's directory is not root's, 0755" >&2; exit 1; }
 
+# A member of the control group is answered through the channel as root is by itself, and an
+# account outside it is refused, naming the group: conflux adds no members, so the test does.
+say "a member of the control group is answered through the channel, and nobody else is"
+docker exec "$NAME" useradd --no-create-home --groups conflux-control member
+docker exec "$NAME" useradd --no-create-home outsider
+# journal is what the service said, for a failure to be read by.
+journal() { docker exec "$NAME" journalctl -u conflux.service -n 40 --no-pager >&2 || true; }
+
+# answers runs conflux VERB as WHO and holds it to exit CODE and output that says TEXT.
+answers() { # WHO VERB CODE TEXT
+  local code=0 out
+  out=$(docker exec -u "$1" "$NAME" conflux "$2" 2>&1) || code=$?
+  if [ "$code" != "$3" ] || ! grep -q "$4" <<<"$out"; then
+    printf '%s\n' "$out" >&2
+    echo "conflux $2 as $1 exited $code; want $3, saying \"$4\"" >&2
+    journal
+    exit 1
+  fi
+}
+answers member status 78 'service *running'
+answers member start 78 'nothing to start'
+answers outsider status 13 'conflux-control'
+docker exec -u member "$NAME" conflux down \
+  || { echo "a member's down failed" >&2; journal; exit 1; }
+[ "$(docker exec "$NAME" systemctl is-active conflux.service)" = active ] \
+  || { echo "a member's down stopped the service, which goes on serving the channel" >&2; exit 1; }
+docker exec "$NAME" test -e /var/lib/.conflux/down \
+  || { echo "a member's down did not keep the machine down" >&2; exit 1; }
+# A start with nothing configured leaves the mark, a member's as root's, and the legs below
+# start the unit itself: the mark goes as a configuration's start would take it.
+docker exec "$NAME" rm -f /var/lib/.conflux/down
+docker exec "$NAME" userdel member
+docker exec "$NAME" userdel outsider
+
 # The unit runs the copy in the state directory, which only root can change, and never
 # the file conflux was run from -- here /usr/local/bin, elsewhere a download anybody
 # might be able to swap.
@@ -254,8 +288,6 @@ expect() { # WHAT WANT ROW
   esac
 }
 
-# journal is what the service said, for a failure to be read by.
-journal() { docker exec "$NAME" journalctl -u conflux.service -n 40 --no-pager >&2 || true; }
 
 caps() { printf '%016x' "$(( $1 ))"; }
 

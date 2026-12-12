@@ -151,6 +151,19 @@ func (r Request) String() string {
 // GoString is String, as %#v prints it.
 func (r Request) GoString() string { return "control.Request" + r.String() }
 
+// Format prints the request as String does whatever the verb -- GoString for %#v -- so that no
+// verb, one meant for another type included, prints its fields, and the credential among them,
+// one by one.
+func (r Request) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('#') {
+		_, _ = io.WriteString(f, r.GoString())
+
+		return
+	}
+
+	_, _ = io.WriteString(f, r.String())
+}
+
 // Decode reads one request from r, no more than MaxRequest bytes of it, and returns it, or the
 // reason it is refused (ReasonUnknown, ReasonMalformed) and no request. What follows the object
 // is not read: the answer comes next, and the connection ends with it.

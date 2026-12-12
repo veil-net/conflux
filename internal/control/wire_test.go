@@ -129,6 +129,12 @@ func FuzzControlRequest(f *testing.F) {
 			t.Fatal(err)
 		}
 
+		// Escaped for HTML, as encoding/json writes them, characters in a string can grow it past
+		// what the channel reads: no client sends one so, and Decode refuses it as too long.
+		if len(again) > MaxRequest {
+			return
+		}
+
 		if back, reason := Decode(bytes.NewReader(again)); reason != "" || back != req {
 			t.Fatalf("%s decodes to %+v, %q; want %+v", again, back, reason, req)
 		}
@@ -139,13 +145,13 @@ func FuzzControlRequest(f *testing.F) {
 // exit, and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
-// supervisor from a member. A control: it passes on the tree before it as after.
+// supervisor from a member.
 func TestOnlyFiveOperationsAreServed(t *testing.T) {
 	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
-	// What Decode serves is what Ops says: each is decoded, so a fourth served would be asked
+	// What Decode serves is what Ops says: each is decoded, so a sixth served would be asked
 	// after here.
 	for _, op := range Ops() {
 		in := `{"op":"` + op + `"}`
@@ -189,14 +195,14 @@ func TestTheBSDsServeNoChannel(t *testing.T) {
 }
 
 // TestRequestsRedactTheirCredential: a request carries a credential -- the manifest, with the
-// identity's seed in it -- which is never printed: not by %v, %+v, %s or %#v, as a log line or a
-// test's failure would print it.
+// identity's seed in it -- which a request never prints, whatever the verb: %v, %+v, %s and %#v,
+// as a log line or a test's failure would print it, and a verb meant for another type.
 func TestRequestsRedactTheirCredential(t *testing.T) {
 	const secret = "c2VlZCBvZiB0aGUgaWRlbnRpdHk="
 
 	req := Request{Op: OpInstallCredential, Manifest: secret, UseExit: true, IPv4: "10.0.0.9"}
 
-	for _, format := range []string{"%v", "%+v", "%s", "%#v"} {
+	for _, format := range []string{"%v", "%+v", "%s", "%#v", "%d", "%t", "%q", "%x"} {
 		out := fmt.Sprintf(format, req)
 		if strings.Contains(out, secret) || !strings.Contains(out, "redacted") || !strings.Contains(out, OpInstallCredential) {
 			t.Errorf("%s prints %s", format, out)
@@ -204,6 +210,31 @@ func TestRequestsRedactTheirCredential(t *testing.T) {
 
 		if out := fmt.Sprintf(format, &req); strings.Contains(out, secret) {
 			t.Errorf("%s of a pointer prints %s", format, out)
+		}
+	}
+}
+
+// TestARequestIsWrittenWithItsOperationsFieldsAlone: a request is written with the fields its
+// operation takes and no others -- what Decode would refuse -- and exit's "on" always, false
+// included, which it requires.
+func TestARequestIsWrittenWithItsOperationsFieldsAlone(t *testing.T) {
+	for req, want := range map[Request]string{
+		{Op: OpStatus, Report: true, Manifest: "bQ==", On: true}: `{"op":"status","report":true}`,
+		{Op: OpStart, Manifest: "bQ==", UseExit: true}:           `{"op":"start"}`,
+		{Op: OpExit, IPv4: "10.0.0.9"}:                           `{"on":false,"op":"exit"}`,
+		{Op: OpInstallCredential, Manifest: "bQ==", On: true}:    `{"manifest":"bQ==","op":"install-credential"}`,
+	} {
+		got, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(got) != want {
+			t.Errorf("%s written as %s, want %s", req.Op, got, want)
+		}
+
+		if _, reason := Decode(bytes.NewReader(got)); reason != "" {
+			t.Errorf("%s written as %s, which is refused %q", req.Op, got, reason)
 		}
 	}
 }

@@ -146,7 +146,8 @@ by something conflux never holds, as a Kyber Veil credential is by the account's
 recorded in `conflux.json`, `"renewedBy": "app"`. conflux never calls its renewal URL — not
 before a start, on its timer, or for `conflux renew`, which says so — and `status` answers
 `renewal` `app-pushed`; one that has expired is not started, and waits for a renewal the app
-pushes. Without it, conflux renews the credential itself, as it renews any other.
+pushes. Until the channel serves a pushed renewal, the app renews by installing the credential
+renewed with `install-credential` again. Without it, conflux renews the credential itself, as it renews any other.
 
 Then the supervisor stops the anchor running, and the new identity is written under the
 root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
@@ -161,9 +162,13 @@ anchor started; the answer is `status` once it is up, or `failed` with why it is
 Only a configuration `install-credential` wrote is changed. It is marked so in
 `conflux.json`, `"installedBy": "app"`, which nothing else writes, and which root's own
 configuring takes away: `up`, `proxy`, `seed`, `observe` and `enrol` write an administrator's.
-On a machine with an administrator's configuration, or a credential and no configuration,
-`install-credential` and `exit` are refused `refused-admin-owned`, before anything is stopped,
-and asked again under the lock the write holds. `start` and `down` are served on either.
+On a machine with an administrator's configuration, `install-credential` and `exit` are refused
+`refused-admin-owned`, and on one with a credential and no configuration `install-credential`
+is (an `exit` there is `not-configured`), before anything is stopped. `install-credential` is
+asked again under the lock the write holds: refused there, by root's configuring that came
+meanwhile, nothing is written, and the anchor it stopped is started again. A write that fails
+partway puts back the configuration and the state it found. `start` and `down` are served on
+either.
 
 Root's `conflux enrol` is unchanged: it still refuses to replace a credential.
 
@@ -196,6 +201,6 @@ person at a terminal, which an app never shows:
 | `not-configured` | a `start` or an `exit` on a machine with no configuration; nothing was started or written |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
 | `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`) |
-| `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was stopped or written |
+| `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was written, and an anchor stopped for it is started again |
 | `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

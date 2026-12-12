@@ -441,8 +441,8 @@ func runReset(_ context.Context, args []string) int {
 		"  conflux reset [--yes]\n\n"+
 		"Leaves this machine as the install script left it, as if conflux had never been\n"+
 		"started: the boot service, the configuration, the credential and the identity in it,\n"+
-		"the anchor's record of its realm and the accounts conflux made all go, and conflux\n"+
-		"stays where the installer put it. This deletes the credential, and there is no other\n"+
+		"the anchor's record of its realm, the accounts conflux made and the control group,\n"+
+		"members and all, go, and conflux stays where the installer put it. This deletes the credential, and there is no other\n"+
 		"copy of it anywhere; its issuer still honours it until it expires, which nothing here\n"+
 		"can change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
 		"conflux enrol --manifest FILE installs one an issuer gave. A step that fails can be\n"+
@@ -480,7 +480,8 @@ func runReset(_ context.Context, args []string) int {
 	}
 
 	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
-		"configuration, the identity and the accounts conflux made are gone, and conflux stays.\n")
+		"configuration, the identity, the accounts conflux made and the control group are gone,\n" +
+		"and conflux stays.\n")
 
 	if note := held.note(time.Now()); note != "" {
 		ui.Printf("\n%s", note)

@@ -74,6 +74,8 @@ func refusing(t *testing.T) string {
 				return
 			}
 
+			// As the channel does, the request read before it is refused.
+			_, _ = control.Decode(c)
 			_, _ = io.WriteString(c, `{"ok":false,"reason":"refused-not-member"}`+"\n")
 			_ = c.Close()
 		}

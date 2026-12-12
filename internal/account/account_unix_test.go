@@ -59,3 +59,26 @@ func TestGroupUsersFrom(t *testing.T) {
 		})
 	}
 }
+
+// TestAControlGroupSomeoneLivesInIsLeft: reset and uninstall leave the control group where it is
+// some account's primary group, which groupdel refuses to remove and every later reset would
+// fail over; listed members do not keep it.
+func TestAControlGroupSomeoneLivesInIsLeft(t *testing.T) {
+	const name = "conflux-control"
+
+	for _, tc := range []struct {
+		goos, gid, users string
+		left             bool
+	}{
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n", false},
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\napp:x:1001:990::/home/app:/bin/sh\n", true},
+		{"darwin", "450", "_spotlight       89\nalice            20\n", false},
+		{"darwin", "450", "_spotlight       89\napp              450\n", true},
+	} {
+		got := planControlRemoval(tc.goos, name, tc.gid, tc.users, true)
+
+		if left := len(got) == 0; left != tc.left {
+			t.Errorf("%s, users %q: planControlRemoval = %q, want the group left %v", tc.goos, tc.users, got, tc.left)
+		}
+	}
+}

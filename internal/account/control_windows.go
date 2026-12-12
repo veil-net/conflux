@@ -21,6 +21,10 @@ const (
 	nerrGroupNotFound = 2220
 	errorAliasExists  = 1379
 	errorNoSuchAlias  = 1376
+
+	// The network-management errors are NERR_BASE to MAX_NERR (lmerr.h).
+	nerrBase = 2100
+	nerrMax  = 2999 + 1
 )
 
 // localGroupInfo1 is LOCALGROUP_INFO_1.
@@ -52,8 +56,9 @@ func EnsureControlGroup() error {
 	}
 
 	return fmt.Errorf("could not create the local group %q, whose members may use conflux's control channel: %w\n"+
-		"  create it, and run this again:\n  net localgroup \"%s\" /add /comment:\"%s\"",
-		ControlGroup(), syscall.Errno(r), ControlGroup(), ControlComment)
+		"  this creates it, and then conflux install, run again, goes on, and a running service\n"+
+		"  serves the channel at its next try:\n  net localgroup \"%s\" /add /comment:\"%s\"",
+		ControlGroup(), netError("NetLocalGroupAdd", r), ControlGroup(), ControlComment)
 }
 
 // RemoveControlGroup removes the control group, members and all, where there is one.
@@ -70,5 +75,16 @@ func RemoveControlGroup() error {
 		return nil
 	}
 
-	return fmt.Errorf("remove the local group %q: %w", ControlGroup(), syscall.Errno(r))
+	return fmt.Errorf("remove the local group %q: %w", ControlGroup(), netError("NetLocalGroupDel", r))
+}
+
+// netError is what a NetLocalGroup call's status says: a Windows error has its system message,
+// and a network-management one (NERR_BASE, 2100, and up), which the system's messages do not
+// hold, its call and number, as net helpmsg reads it.
+func netError(call string, r uintptr) error {
+	if r >= nerrBase && r < nerrMax {
+		return fmt.Errorf("%s: network error %d (net helpmsg %d)", call, r, r)
+	}
+
+	return fmt.Errorf("%s: %w", call, syscall.Errno(r))
 }

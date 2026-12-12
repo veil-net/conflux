@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -23,15 +24,23 @@ import (
 // written under the root's lock, as enrol writes them -- TUN mode, the credential's taints and
 // the request's two settings, the state forgetting the identity before -- and the new anchor is
 // started, a down withdrawn. The answer is the status once it is up, or why it is not.
+//
+// Only over a configuration install-credential wrote, or none: one an administrator installed
+// -- the machine is a conflux node already -- is refused-admin-owned, asked before the anchor is
+// stopped and again under the lock the write holds.
 func (h controlHandler) InstallCredential(ctx context.Context, req control.Request) control.Answer {
 	plan, refused := planInstall(req, time.Now())
 	if refused != nil {
 		return *refused
 	}
 
+	if err := appsToChange(h.d); err != nil {
+		return refusedFor(err)
+	}
+
 	since, err := h.sup.ReplaceIdentity(ctx, func() error { return plan.write(h.d) })
 	if err != nil {
-		return control.Failed(err.Error())
+		return refusedFor(err)
 	}
 
 	if _, err := startedWait(ctx, h.d, plan.cfg, since); err != nil {
@@ -97,7 +106,10 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		return nil, new(control.Failed("ipv4: " + err.Error()))
 	}
 
-	cfg := &config.Config{Mode: config.ModeTUN, Taints: compartments, UseExit: req.UseExit, APIBaseURL: base}
+	cfg := &config.Config{
+		Mode: config.ModeTUN, Taints: compartments, UseExit: req.UseExit, APIBaseURL: base,
+		InstalledBy: config.InstalledByApp,
+	}
 	if address != "" {
 		cfg.IPv4 = &address
 	}
@@ -131,5 +143,39 @@ func (p *installPlan) write(d paths.Dirs) error {
 	}
 	defer unlock()
 
+	if err := appsToChange(d); err != nil {
+		return err
+	}
+
 	return saveImported(d, p.cfg, p.env)
+}
+
+// errAdminOwned is a configuration the channel will not change: an administrator's.
+var errAdminOwned = errors.New("this machine's conflux configuration was installed by an administrator, " +
+	"and the control channel changes only one an app installed; an administrator changes it with conflux up")
+
+// appsToChange is nil where the channel may change d's machine -- its configuration is one
+// install-credential wrote, or there is none and no credential either -- and errAdminOwned where
+// an administrator's is there: a configuration without the mark, one that cannot be read as
+// the app's, or a credential with no configuration beside it.
+func appsToChange(d paths.Dirs) error {
+	cfg, err := config.Load(d)
+
+	switch {
+	case err == nil && cfg.AppInstalled():
+		return nil
+	case errors.Is(err, fs.ErrNotExist) && !config.HasManifest(d):
+		return nil
+	}
+
+	return errAdminOwned
+}
+
+// refusedFor is the answer for err: refused-admin-owned for errAdminOwned, failed otherwise.
+func refusedFor(err error) control.Answer {
+	if errors.Is(err, errAdminOwned) {
+		return control.Answer{Reason: control.ReasonAdminOwned, Detail: err.Error()}
+	}
+
+	return control.Failed(err.Error())
 }

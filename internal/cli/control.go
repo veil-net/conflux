@@ -211,6 +211,9 @@ func machineStatus(d paths.Dirs) *control.Status {
 
 	st.Mode, st.Exit, st.Taint = string(cfg.Mode), cfg.UseExit, strings.Join(cfg.Taints, ",")
 	st.InstalledBy = control.InstalledByAdmin
+	if cfg.AppInstalled() {
+		st.InstalledBy = control.InstalledByApp
+	}
 
 	if runtime.GOOS == "windows" {
 		st.Wintun = map[bool]string{true: control.WintunReady, false: control.WintunMissing}[wintun.Ready(d)]

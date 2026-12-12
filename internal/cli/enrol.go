@@ -228,6 +228,9 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	// fails, and the machine now holds an identity it refuses to replace alongside
 	// an apiBaseUrl pointing at the public API -- so the first renewal is refused
 	// by SameHost, months later, naming two hosts the operator never chose between.
+	// Root's own install: an administrator's configuration from here, whatever was there.
+	cfg.Administrators()
+
 	if err := saveImported(d, cfg, env); err != nil {
 		return err
 	}

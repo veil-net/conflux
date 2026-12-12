@@ -81,6 +81,10 @@ const (
 	ReasonManifest = "refused-manifest"
 	ReasonTaints   = "refused-taints"
 	ReasonTree     = "refused-tree"
+
+	// ReasonAdminOwned refuses to change a configuration an administrator installed -- the
+	// machine is a conflux node already -- or a credential with no configuration beside it.
+	ReasonAdminOwned = "refused-admin-owned"
 )
 
 // Request is one request, as Decode reads it.

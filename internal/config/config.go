@@ -321,11 +321,26 @@ type Config struct {
 	// which is FreeBSD and OpenBSD.
 	Observer *Observer `json:"observer,omitempty"`
 
+	// InstalledBy is "app" where the control channel's install-credential wrote the
+	// configuration, for an app: the one writer of it. Absent, an administrator's, which the
+	// channel will not change; root's own configuring takes it back (see Administrators).
+	InstalledBy string `json:"installedBy,omitempty"`
+
 	// When conflux first saved the file and when it last did. Absent in one written by hand,
 	// and left absent by the canonical form until a command saves it.
 	CreatedAt time.Time `json:"createdAt,omitzero"`
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
+
+// InstalledByApp is InstalledBy's one value: install-credential's.
+const InstalledByApp = "app"
+
+// AppInstalled is whether install-credential wrote c, for an app.
+func (c *Config) AppInstalled() bool { return c.InstalledBy == InstalledByApp }
+
+// Administrators makes c an administrator's: what root's own configuring writes, whoever
+// installed what it rewrites.
+func (c *Config) Administrators() { c.InstalledBy = "" }
 
 // ObserverSupported says whether anchor can observe on goos: it captures on Linux, macOS
 // and Windows, and the BSDs give it nothing to capture with.

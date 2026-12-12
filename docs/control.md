@@ -150,6 +150,13 @@ with it. One identity never runs while another is on disk. A down is withdrawn, 
 anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
 `ipv4` of the request's that is not an address is `failed`, before anything is stopped.
 
+Only a configuration `install-credential` wrote is changed. It is marked so in
+`conflux.json`, `"installedBy": "app"`, which nothing else writes, and which root's own
+configuring takes away: `up`, `proxy`, `seed`, `observe` and `enrol` write an administrator's.
+On a machine with an administrator's configuration, or a credential and no configuration,
+`install-credential` is refused `refused-admin-owned`, before anything is stopped, and asked
+again under the lock the write holds. `start` and `down` are served on either.
+
 Root's `conflux enrol` is unchanged: it still refuses to replace a credential.
 
 ## What status answers
@@ -168,7 +175,7 @@ left out where there is none.
 | `taint` | the configuration's taints, comma-joined |
 | `credentialExpiry` | when the credential held expires, RFC 3339 |
 | `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; or `fixed-term`, a credential nothing renews |
-| `installedBy` | who installed the configuration: `admin` |
+| `installedBy` | who installed the configuration: `app`, `install-credential`, or `admin`, anybody else |
 | `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
 
 Every answer carries `ok`, `true` or `false`. One that is `false` carries `reason`, a fixed
@@ -181,5 +188,6 @@ person at a terminal, which an app never shows:
 | `not-configured` | a `start` on a machine with no configuration; nothing was started |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
 | `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB |
+| `refused-admin-owned` | an `install-credential` on a machine an administrator configured: the machine is a conflux node already; nothing was stopped or written |
 | `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

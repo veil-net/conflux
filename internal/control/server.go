@@ -82,7 +82,8 @@ type Status struct {
 	Renewal             string    `json:"renewal,omitempty"`
 	RenewalFailingSince time.Time `json:"renewalFailingSince,omitzero"`
 
-	// InstalledBy is who installed the configuration: admin.
+	// InstalledBy is who installed the configuration: app, install-credential, or admin,
+	// anybody else.
 	InstalledBy string `json:"installedBy,omitempty"`
 
 	// Wintun is, on Windows alone, whether the Wintun driver a TUN anchor needs is in place:
@@ -96,6 +97,7 @@ const (
 	RenewalFailing   = "failing"
 	RenewalFixedTerm = "fixed-term"
 
+	InstalledByApp   = "app"
 	InstalledByAdmin = "admin"
 
 	WintunReady   = "ready"

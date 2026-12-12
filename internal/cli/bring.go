@@ -72,13 +72,17 @@ func bring(ctx context.Context, d paths.Dirs, cfg *config.Config, verb string, s
 
 // saveConfig writes cfg under the machine's lock, which the supervisor holds as it rewrites
 // conflux.json in its own form at a start (config.Canonical): without it, a start that read
-// the file before this write would put the old one back.
+// the file before this write would put the old one back. It is root's own configuring, so the
+// configuration is an administrator's from here, whoever installed it: the control channel
+// changes it no more.
 func saveConfig(d paths.Dirs, cfg *config.Config) error {
 	unlock, err := flock.Acquire(d.LockFile())
 	if err != nil {
 		return err
 	}
 	defer unlock()
+
+	cfg.Administrators()
 
 	return config.Save(d, cfg)
 }

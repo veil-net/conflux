@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -230,4 +231,90 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 			t.Errorf("a refused manifest left %s: %v", f, err)
 		}
 	}
+}
+
+// TestAnAdminsConfigurationIsRefused: install-credential marks the configuration it writes as
+// the app's, installedBy "app", and nothing else writes the mark: status reports the
+// configuration as the app's or, any other, as an administrator's; install-credential on an
+// administrator's -- one conflux enrol or up wrote, a credential with no configuration, or an
+// app's that root's up has since rewritten -- is refused-admin-owned, before the supervisor is
+// asked anything, the machine as it was.
+func TestAnAdminsConfigurationIsRefused(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+	captureUI(t)
+
+	install := func() control.Answer {
+		return h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: b64(ghostNodeDoc)})
+	}
+
+	refused := func(when string) {
+		t.Helper()
+
+		before, _ := os.ReadFile(d.ConfigFile())
+		env, _ := config.LoadManifest(d)
+		n := len(*asked)
+
+		if a := install(); a.OK || a.Reason != control.ReasonAdminOwned || a.Detail == "" {
+			t.Errorf("%s: install-credential answered %+v, want %s", when, a, control.ReasonAdminOwned)
+		}
+
+		after, _ := os.ReadFile(d.ConfigFile())
+		envAfter, _ := config.LoadManifest(d)
+
+		if len(*asked) != n || string(before) != string(after) || string(env) != string(envAfter) {
+			t.Errorf("%s: the refusal asked the supervisor %q, or changed the machine", when, (*asked)[n:])
+		}
+	}
+
+	// An administrator's, as conflux enrol leaves one.
+	path := filepath.Join(t.TempDir(), "manifest.b64")
+	if err := os.WriteFile(path, []byte(b64(alphaDoc)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := machineStatus(d); st.InstalledBy != control.InstalledByAdmin {
+		t.Errorf("an enrolled machine's configuration is installed by %q", st.InstalledBy)
+	}
+
+	refused("an enrolled machine")
+
+	// A credential with no configuration beside it is an administrator's too.
+	if err := os.Remove(d.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	refused("a credential and no configuration")
+
+	// The app's, once nothing of an administrator's is there.
+	if err := os.Remove(d.ManifestFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := install(); !a.OK || a.Status.InstalledBy != control.InstalledByApp {
+		t.Fatalf("install-credential on a machine with nothing installed answered %+v", a)
+	}
+
+	if a := install(); !a.OK {
+		t.Fatalf("install-credential over the app's own answered %+v", a)
+	}
+
+	// Root's own configuring takes the configuration from the app.
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveConfig(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := machineStatus(d); st.InstalledBy != control.InstalledByAdmin {
+		t.Errorf("a configuration root's up rewrote is installed by %q", st.InstalledBy)
+	}
+
+	refused("a configuration root's up rewrote")
 }

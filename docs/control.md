@@ -21,8 +21,8 @@ or `net localgroup "Conflux Control" alice /add`. `conflux reset` and `conflux u
 remove the group, with whoever was in it.
 
 On Linux conflux reads groups from `/etc/group` alone, since it is built without cgo, so a
-`conflux-control` that only a directory (LDAP, SSSD) knows is not seen: `install` would try to
-make one beside it, and the socket could not be given it. Keep the group a local one.
+`conflux-control` that only a directory (LDAP, SSSD) knows is not seen: `install` does not find
+it, fails making one of that name, and the socket could not be given it anyway. Keep the group a local one.
 `reset` and `uninstall` leave a `conflux-control` that is some account's primary group, which
 the system will not remove.
 
@@ -38,7 +38,8 @@ impersonating it once it has written its request. Root, and on Windows SYSTEM an
 Administrator, are always served; a member is served by its primary or a supplementary group;
 anybody else is answered `refused-not-member`, and nothing it asked is done. A process carries
 the groups it was started with, so a user added to the group is a member in a session started
-afterwards.
+afterwards (on macOS, past a full list of sixteen, the directory service's answer of the moment
+counts instead, but the socket's own mode is still the session's groups').
 
 ## Where it is
 
@@ -63,9 +64,12 @@ anchor runs. One instance always waits while it serves. Read and
 write is what a client's ordinary open asks for (`GENERIC_READ | GENERIC_WRITE`, as Node's
 `net.connect` and Go make it), and it also lets a member make an instance of the pipe of
 their own beside the supervisor's, which a client must not talk to. So a client checks that
-the process at the other end (`GetNamedPipeServerProcessId`) is the `conflux` service's own,
-the process id the service manager gives for it (`QueryServiceStatusEx`), which only the
-service is; conflux's own CLI does, and asks no other pipe. It also opens the pipe for
+the pipe is owned by the Administrators (`GetSecurityInfo`), as the supervisor makes it and only
+an administrator can, and that the process at the other end (`GetNamedPipeServerProcessId`) is
+the `conflux` service's own, the process id the service manager gives for it
+(`QueryServiceStatusEx`); conflux's own CLI does, and asks no other pipe. The service manager
+answers that to an interactive or service session, and to the administrators, so a member signed
+in otherwise — over SSH, in a scheduled batch job — is not answered. It also opens the pipe for
 identification alone (`SECURITY_IDENTIFICATION`), so the server can read who it is and act as
 it in nothing.
 
@@ -92,6 +96,11 @@ exit 13; an account the channel is not for is refused, exit 13, naming the contr
 One request per connection: one JSON object, at most 64 KiB, naming an operation in `op` and
 nothing that operation does not take. The answer is one JSON object, after which the
 supervisor closes the connection. What follows the request's object is not read.
+
+The supervisor holds at most sixteen connections at once and acts on four requests at a time —
+a `start`, a `down`, a status with its report — the rest waiting their turn; a plain `status`
+waits behind none of them. Each request is read within ten seconds; once the supervisor is
+stopping, a request still being read is dropped and one waiting its turn is answered `failed`.
 
 The request is read strictly. An operation the channel does not serve, or a field the
 operation does not take, however it is spelled, is refused as `refused-unknown`; anything

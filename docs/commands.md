@@ -389,8 +389,9 @@ in the root (`down`) and restarts the service, whose supervisor comes back servi
 [control channel](control.md) and starts no anchor, through a restart and a reboot alike, until
 `conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. It puts
 the service's copy of conflux and its registration in place first, as `start` does, and a
-restart that fails takes the record back and exits 1 with both errors, so that a `down` that
-failed leaves nothing behind it to keep the machine down. On the
+restart that fails exits 1 with the restart's error and takes back the record this `down` wrote
+(saying so where it will not go), so that a `down` that failed leaves nothing behind it to keep
+the machine down; a record an earlier `down` wrote stays. On the
 BSDs, which serve no channel, the service is stopped, so the next reboot brings the machine back
 exactly as it was, and `conflux start` brings it back before then. Refuses with exit 69 if
 conflux is not installed, because there would be nothing to bring back and the word would be a
@@ -555,7 +556,9 @@ Removes everything conflux put on the machine, and leaves no trace of it:
   account's next run clears, or a reboot;
 - the accounts `anchord` ran as, once nothing runs as them, when conflux made them; an account
   of that name that conflux did not make is left alone;
-- the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it;
+- the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it,
+  but where it is some account's primary group, which the system will not remove: that is said,
+  naming the account;
 - on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;
@@ -580,8 +583,8 @@ conflux reset [--yes]
 Leaves the machine as the install script left it, as if conflux had never been started:
 everything `uninstall` removes but the installed executable — the boot service, the whole
 root with the configuration and the credential, the root a killed ephemeral run of the
-account running it left, the accounts conflux made, the control group, the BPF grant and the
-Wintun driver —
+account running it left, the accounts conflux made, the control group (but one some account
+lives in), the BPF grant and the Wintun driver —
 while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
 `%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
 verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log

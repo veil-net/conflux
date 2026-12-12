@@ -389,7 +389,8 @@ What conflux does differently:
   also make it the identity `enrol` refuses to replace. Past its expiry on a
   machine already running, the next start is refused for good — anchor will not build an
   anchor on it — and no anchor runs until it is replaced: the service waits, serving the
-  control channel, on Linux, macOS and Windows, and shows as failed on the BSDs.
+  control channel, on Linux, macOS and Windows, and on the BSDs the supervisor exits 70 and
+  the service stays stopped until `conflux start` or the next boot.
 - **Nothing asks to renew it.** A start does not call the API, the timer stops instead
   of retrying every minute, and `conflux renew` exits 69 naming the reason. None of this
   is recorded as a failing renewal, because nothing failed.

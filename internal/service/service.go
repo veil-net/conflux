@@ -32,10 +32,10 @@ type Manager interface {
 
 	Stop() error
 
-	// Restart is an operator's start -- `up`, `proxy`, `seed`, `observe`, `start`, and on a
-	// platform that serves the control channel `down` and `update`, whose service goes on
-	// running -- and nothing else calls it, so it starts a service the manager had given up on
-	// as well.
+	// Restart is an operator's start -- `install`, `up`, `proxy`, `seed`, `observe`, `start`, and
+	// on a platform that serves the control channel `down` and `update`, whose service goes on
+	// running -- and nothing else calls it, so it starts a service the manager had given up on as
+	// well.
 	Restart() error
 
 	// Reconcile is Install as the running service does it at every start: the registration

@@ -264,8 +264,9 @@ refusal is visible directly. The supervisor retries a failed start with a backof
 to thirty seconds — a `--subnet` whose interface is not up yet does come right — and
 gives up after three attempts on what no retry changes rather than looping. Giving up, it
 starts nothing more: on Linux, macOS and Windows the service stays up, with no anchor,
-serving the control channel, until `conflux start`; on the BSDs it exits 70 and the
-service shows as failed, and `serve --foreground` exits 70 everywhere. What no retry changes is
+serving the control channel, until `conflux start`; on the BSDs it exits 70 and the service
+stays stopped until `conflux start` or the next boot, and `serve --foreground` exits 70
+everywhere. What no retry changes is
 a configuration or a manifest conflux refuses — taints the
 credential does not grant among them — a credential that has expired with nowhere to
 renew it, a credential for a realm tree other than the one

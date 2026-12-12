@@ -8,25 +8,26 @@ name: branch-flow
 # -- and ci.yml, which cancels a run in progress for a newer one, would then rerun the whole
 # suite every time a title or a description changed. Here an edit costs a checkout.
 #
-# On pull_request_target, so what holds a pull request to the branches is the base branch's own
-# workflow and script. On pull_request it would be the pull request's: its copy of this file
-# and of branch-flow.sh, which it could rewrite to pass. Nothing of the pull request is checked
-# out, built or run here: the checkout is the base branch, and the pull request is read from the
-# event alone, its base and where its head is from. Nothing here needs
-# a secret or writes, so the token reads contents and nothing more, and is not kept.
+# On pull_request, not pull_request_target. pull_request_target would run the base branch's copy
+# of this file and of branch-flow.sh whatever the pull request holds, which is why GitHub blocks
+# it by default on a public repository and why it is the riskier trigger to keep allowed (the
+# owner's choice, 2026-12-12). On pull_request, a pull request runs its own copy, so one could
+# rewrite the check to pass it: what holds main to the branch is CI green and the owner's merge
+# (CLAUDE.md), with this as the check that says so. The pull request is read from the event
+# alone, its base and where its head is from; nothing of it is built or run. Nothing here needs a
+# secret or writes, so the token reads contents and nothing more, and is not kept.
 #
 # Required on main, beside ci.yml's checks. It always runs and fails rather
 # than skips, since a skipped required check counts as passing. On a hosted runner, fork or
 # not: it runs nothing of the pull request's and holds no secret.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
-# One run per pull request. github.ref is the base branch on pull_request_target, which every
-# pull request into it shares.
+# One run per pull request.
 concurrency:
   group: branch-flow-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -37,8 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The base branch, which is what pull_request_target checks out. The script that runs is
-      # the base's.
+      # The pull request's merge commit, for the script; nothing of it is built or run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

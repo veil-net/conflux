@@ -5,9 +5,9 @@
 #   BASE=main HEAD_REF=feature/x HEAD_REPO=veil-net/conflux REPO=veil-net/conflux \
 #     RELEASE=main ./scripts/branch-flow.sh
 #
-# Run by branch-flow.yml on pull_request_target, in a checkout of the base branch: this is the
-# base's own copy, and nothing of the pull request is checked out, built or run. The branch
-# (docs/testing.md, "Branches"):
+# Run by branch-flow.yml on pull_request, from the pull request's own copy; it reads the event's
+# names alone, and nothing of the pull request is built or run. The branch (docs/testing.md,
+# "Branches"):
 #
 #   - RELEASE is the one long-lived branch: a feature or maintenance branch is cut from it and
 #     its pull request is opened against it, from this repository, never from a fork.

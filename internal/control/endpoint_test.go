@@ -25,7 +25,7 @@ func TestTheControlSocketIsTheGroupsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dir := filepath.Join(t.TempDir(), "conflux")
+	dir := filepath.Join(reachable(t), "conflux")
 	path := filepath.Join(dir, "control.sock")
 
 	// A directory others could write, and a socket left behind.
@@ -102,7 +102,7 @@ func TestASocketTheGroupCannotBeGivenIsRefused(t *testing.T) {
 		t.Skipf("this account (gid %d, groups %v) is in group 0", os.Getegid(), gids)
 	}
 
-	path := filepath.Join(t.TempDir(), "c", "control.sock")
+	path := filepath.Join(reachable(t), "c", "control.sock")
 
 	ln, err := Listen(path, groupOf(t, 0))
 	if err == nil {

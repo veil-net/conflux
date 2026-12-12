@@ -336,16 +336,21 @@ func shareable(t *testing.T) string {
 	return exe
 }
 
-// reachable is a directory of the test's own that every account can pass through.
+// reachable is a directory of the test's own that every account can pass through. It is made
+// in /tmp, not the test's temporary directory: on macOS that is under /var/folders, which is
+// neither the test's to open to others nor short enough for a socket's path (104 bytes there).
 func reachable(t *testing.T) string {
 	t.Helper()
 
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("/tmp", "cfx-")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	for d := dir; d != filepath.Dir(d) && d != os.TempDir(); d = filepath.Dir(d) {
-		if err := os.Chmod(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
 	}
 
 	return dir

@@ -79,10 +79,11 @@ type Supervisor struct {
 
 	// Channel, where set, serves the control channel for this supervisor: called once serve.lock
 	// is held, it starts serving and returns how to stop, or why it cannot serve, which is said
-	// and tried again (channelRetry, doubling to a minute) while the anchor runs: a channel that
-	// cannot be served never costs the anchor, so nobody who can make the name it serves at can
-	// keep the machine down. A supervisor that has one never ends of its own accord: with nothing
-	// to start, a configuration it refuses, or an anchor it gave up on, it waits for Start. The
+	// and tried again (channelRetry, doubling to a minute) until the supervisor ends, an anchor
+	// running or not: a channel that cannot be served never costs the anchor, so nobody who can
+	// make the name it serves at can keep the machine down. A supervisor that has one, once it
+	// serves, never ends of its own accord: with nothing to start, a configuration it refuses, or
+	// an anchor it gave up on, it waits for Start. The
 	// service sets it where the platform serves a channel; a test and an ephemeral run leave it
 	// nil.
 	Channel func(*Supervisor) (stop func(), err error)
@@ -307,7 +308,7 @@ func (s *Supervisor) serveChannel(ctx context.Context) (stop func()) {
 		return stopChannel
 	}
 
-	s.report().Warn("the control channel is not served, and is tried again while the anchor runs: %v", err)
+	s.report().Warn("the control channel is not served, and is tried again until it is: %v", err)
 
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -394,6 +395,15 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 			return nil
 		}
 
+		// A Start that came while this start was being prepared is a start of its own, which
+		// reads the configuration again and dates what it waits for from itself.
+		if errors.Is(err, errStartedAgain) {
+			s.started = time.Now()
+			cfgErr = s.canonical()
+
+			continue
+		}
+
 		// Having nothing to start is no refusal: nothing waits for it.
 		if err != nil && !errors.Is(err, ErrNotConfigured) {
 			s.report().Warn("%v", s.ended(err))
@@ -426,6 +436,9 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 	}
 }
 
+// errStartedAgain is runUnlessDown giving way to a Start that came while its start was prepared.
+var errStartedAgain = errors.New("started again")
+
 // runUnlessDown runs the anchor until it ends or is stopped (Start, Down), unless the machine is
 // kept down, which is decided under mu so that a Down either sees this run to stop or keeps it
 // from starting. Kept down, it starts nothing and returns nil.
@@ -438,10 +451,14 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 
 	s.mu.Lock()
 
-	// A Start that came while this one was being prepared is this run: left waiting, it would
-	// start the anchor again once this run ended, a run given up on included.
+	// A Start that came while this one was being prepared: left waiting, it would start the
+	// anchor again once this run ended, a run given up on included; taken as this run, the run
+	// would be dated, and would read the configuration, before it. So this start gives way to it.
 	select {
 	case <-s.wake:
+		s.mu.Unlock()
+
+		return errStartedAgain
 	default:
 	}
 
@@ -469,8 +486,9 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 // the run of the moment first: what the control channel's start asks of a supervisor that serves
 // it. It returns once that run has ended -- so that what is waited for afterwards is the new
 // anchor, never the old one still answering -- or ctx has, with the time from which a readiness
-// or a refusal recorded is this start's. All of it is done under mu, so that a Down comes wholly
-// before it, and is withdrawn, or wholly after, and keeps the machine down.
+// or a refusal recorded is this start's. What it withdraws, and which run it ends, are decided
+// under mu, so that a Down comes wholly before it, and is withdrawn, or wholly after, and keeps
+// the machine down; the wait for that run to end is outside it, since the run's own end takes it.
 func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
 	s.mu.Lock()
 

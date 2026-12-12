@@ -269,7 +269,7 @@ func TestStartEndsTheRunningAnchorBeforeItReturns(t *testing.T) {
 }
 
 // TestAChannelThatCannotBeServedCostsNoAnchor: a supervisor that cannot serve the control channel
-// -- the group not made, the socket's directory not its own, the pipe's name taken by somebody
+// -- the group not made, the socket's directory replaced by a link, the pipe's name taken by somebody
 // else -- runs the anchor anyway, and tries the channel again until it serves it.
 func TestAChannelThatCannotBeServedCostsNoAnchor(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -330,4 +330,71 @@ func TestAStartThatFailsShortOfTheAnchorIsTriedAgain(t *testing.T) {
 	runServing(t, s)
 
 	eventually(t, "the anchor up after the extraction failed once", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestAStartWhileAStartIsPreparedIsAStartOfItsOwn: a Start that comes while the supervisor is
+// still preparing a start -- extracting the pair -- is not folded into it: the supervisor prepares
+// again, reading the configuration afresh, so what the Start waits for is dated from it.
+func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	preparing, release := make(chan struct{}), make(chan struct{})
+
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			close(preparing)
+			<-release
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	t.Cleanup(func() {
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-preparing:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor never prepared a start")
+	}
+
+	started := make(chan error, 1)
+
+	go func() { _, err := s.Start(t.Context()); started <- err }()
+
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if n := tries.Load(); n < 2 {
+		t.Errorf("the start that came while one was prepared was folded into it: prepared %d times, want 2", n)
+	}
 }

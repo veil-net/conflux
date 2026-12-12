@@ -165,11 +165,16 @@ func (l *pipeListener) Accept() (Conn, error) {
 	return &pipeConn{File: os.NewFile(uintptr(h), l.path), h: h, group: l.group, closed: l.closedOne}, nil
 }
 
-// closedOne is a connected instance closed.
-func (l *pipeListener) closedOne() {
+// closedOne closes a connected instance with closeFile, and counts it gone, under one lock: an
+// Accept between the two would take the name for free while live still counted the instance, and
+// join a pipe somebody made in the moment between.
+func (l *pipeListener) closedOne(closeFile func() error) error {
 	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	l.live--
-	l.mu.Unlock()
+
+	return closeFile()
 }
 
 // connect waits for a client on h, or for Close.
@@ -229,21 +234,23 @@ func (l *pipeListener) Close() error {
 
 // pipeConn is a connected instance. Its handle stays open as long as the file does, for the
 // impersonation that reads who the client is; group is the control group's SID, where the
-// listener handed it over, and closed what Close tells the listener.
+// listener handed it over, and closed how the listener closes it.
 type pipeConn struct {
 	*os.File
 	h      windows.Handle
 	group  *windows.SID
-	closed func()
+	closed func(closeFile func() error) error
 	once   sync.Once
 }
 
 func (c *pipeConn) Close() error {
-	err := c.File.Close()
-
-	if c.closed != nil {
-		c.once.Do(c.closed)
+	if c.closed == nil {
+		return c.File.Close()
 	}
+
+	var err error
+
+	c.once.Do(func() { err = c.closed(c.File.Close) })
 
 	return err
 }

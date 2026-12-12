@@ -55,9 +55,11 @@ func dial(ctx context.Context, path string) (Conn, error) {
 
 // servedByTheService is nil where the pipe h is connected to is the conflux service's: owned by
 // the Administrators, as Listen makes it and nobody but an administrator can, and served by the
-// process the SCM says the service runs as. Never a member's own instance of the pipe, which the
-// group's write access lets a member make, nor a pipe somebody made while the name was free, whose
-// creator's process id the service may have been given since. The SCM answers the interactive and
+// process the SCM says the service runs as: never a pipe somebody else made while the name was
+// free, whatever process id it was served from, nor a member's own instance of the service's pipe
+// (which the group's write access lets a member make) while the service runs. An instance a member
+// made and held across a restart of the service carries the pipe's owner, and is told apart by
+// the process id alone, should the new service be given its maker's. The SCM answers the interactive and
 // service users and the administrators (service.ProcessID), so a member signed in otherwise -- over
 // SSH, in a batch job -- is not answered.
 func servedByTheService(h windows.Handle) error {

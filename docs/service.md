@@ -122,8 +122,9 @@ from the moment it holds `serve.lock`, and so stays up whatever runs under it. W
 starts no anchor and waits, serving; a configuration it refuses, a start refused, and an anchor
 the watcher gives up on are written to the log as on the BSDs, and it waits the same way, with no
 exit 78 or 70 for the service manager to see, and a start that fails short of the anchor tried
-again rather than ended on (below). It exits 1 only before it serves: its root not made, another
-supervisor holding it. A `start` over the channel reads `conflux.json`
+again rather than ended on (below). It exits only before it serves: 1 where its root, `serve.lock`
+or the run directory cannot be had, or another supervisor holds it; 70 where the root's socket
+path is too long for the kernel (a clean stop to launchd and the SCM). A `start` over the channel reads `conflux.json`
 again and starts the anchor it describes, without restarting the service; root's `conflux start`
 restarts the service, whose new supervisor does the same. So `install` with nothing configured
 starts the service there, and its `conflux status` says it is running with nothing to start.
@@ -177,8 +178,9 @@ one. Nothing to start at all is exit 78. All of that is the BSDs' alone: on Linu
 Windows the service's supervisor serves the control channel, and never ends of its own accord
 (below); one run with `--foreground` ends on its answer as here. Anything else such a supervisor
 stops on — an extraction onto a full disk, say — exits 1. The service's supervisor tries that
-start again itself (above), and exits 1 only before it serves (its root not made, another
-supervisor holding it), which systemd, launchd and the Windows SCM restart. On the BSDs nothing
+start again itself (above), and exits 1 only before it serves (its root, `serve.lock` or the run
+directory not had, another supervisor holding it), which systemd, launchd and the Windows SCM
+restart. On the BSDs nothing
 restarts an exit 1: FreeBSD's `daemon(8)` runs without `-r`, which would
 restart 78 and 70 as well, and OpenBSD's `rc.subr` does not supervise, so there a supervisor
 that exits 1 waits for `conflux start` or the next boot. What each does with 78 and 70 is below.

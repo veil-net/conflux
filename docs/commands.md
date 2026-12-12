@@ -557,8 +557,8 @@ Removes everything conflux put on the machine, and leaves no trace of it:
 - the accounts `anchord` ran as, once nothing runs as them, when conflux made them; an account
   of that name that conflux did not make is left alone;
 - the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it,
-  but where it is some account's primary group, which the system will not remove: that is said,
-  naming the account;
+  but where it is some account's primary group, which would leave the account without its group
+  (on Linux `groupdel` refuses it too): once the rest is removed, that is said, naming the account;
 - on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;

@@ -9,7 +9,7 @@ the root's `serve.lock`, and it stays up serving it whatever runs under it: with
 configured, with a configuration it refuses, or once the watcher has given an anchor up, it starts
 nothing and waits for a `start` ([service.md](service.md#where-it-serves-the-control-channel)).
 A channel it cannot serve costs no anchor: the supervisor says why in the log and tries it
-again while the anchor runs. A supervisor run with `--foreground`, and the BSDs', serve none.
+again until it is served, an anchor running or not. A supervisor run with `--foreground`, and the BSDs', serve none.
 
 ## Who may use it
 
@@ -24,7 +24,7 @@ On Linux conflux reads groups from `/etc/group` alone, since it is built without
 `conflux-control` that only a directory (LDAP, SSSD) knows is not seen: `install` does not find
 it, fails making one of that name, and the socket could not be given it anyway. Keep the group a local one.
 `reset` and `uninstall` leave a `conflux-control` that is some account's primary group, which
-the system will not remove.
+would leave the account without its group (on Linux `groupdel` refuses it too), and say so.
 
 The BSDs serve no channel, and have no group.
 
@@ -39,7 +39,7 @@ Administrator, are always served; a member is served by its primary or a supplem
 anybody else is answered `refused-not-member`, and nothing it asked is done. A process carries
 the groups it was started with, so a user added to the group is a member in a session started
 afterwards (on macOS, past a full list of sixteen, the directory service's answer of the moment
-counts instead, but the socket's own mode is still the session's groups').
+counts instead, as it does for the kernel's own check of the socket's mode).
 
 ## Where it is
 
@@ -64,10 +64,14 @@ anchor runs. One instance always waits while it serves. Read and
 write is what a client's ordinary open asks for (`GENERIC_READ | GENERIC_WRITE`, as Node's
 `net.connect` and Go make it), and it also lets a member make an instance of the pipe of
 their own beside the supervisor's, which a client must not talk to. So a client checks that
-the pipe is owned by the Administrators (`GetSecurityInfo`), as the supervisor makes it and only
-an administrator can, and that the process at the other end (`GetNamedPipeServerProcessId`) is
+the pipe is owned by the Administrators or SYSTEM (`GetSecurityInfo`), as the supervisor makes it
+and only they can, and that the process at the other end (`GetNamedPipeServerProcessId`) is
 the `conflux` service's own, the process id the service manager gives for it
-(`QueryServiceStatusEx`); conflux's own CLI does, and asks no other pipe. The service manager
+(`QueryServiceStatusEx`); conflux's own CLI does, and asks no other pipe. Every instance of a
+pipe carries its first instance's owner, so an instance a member made of the service's pipe, and
+held across a restart of the service, is told apart by the process id alone: the one way left
+for a member to answer another member, should the restarted service be given the process id of
+the instance's maker. The service manager
 answers that to an interactive or service session, and to the administrators, so a member signed
 in otherwise — over SSH, in a scheduled batch job — is not answered. It also opens the pipe for
 identification alone (`SECURITY_IDENTIFICATION`), so the server can read who it is and act as
@@ -100,7 +104,8 @@ supervisor closes the connection. What follows the request's object is not read.
 The supervisor holds at most sixteen connections at once and acts on four requests at a time —
 a `start`, a `down`, a status with its report — the rest waiting their turn; a plain `status`
 waits behind none of them. Each request is read within ten seconds; once the supervisor is
-stopping, a request still being read is dropped and one waiting its turn is answered `failed`.
+stopping, a request still being read is answered `refused-malformed` and one waiting its turn
+`failed`, each within a second.
 
 The request is read strictly. An operation the channel does not serve, or a field the
 operation does not take, however it is spelled, is refused as `refused-unknown`; anything

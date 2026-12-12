@@ -72,14 +72,3 @@ func RemoveControlGroup() error {
 
 	return fmt.Errorf("remove the local group %q: %w", ControlGroup(), syscall.Errno(r))
 }
-
-// ControlGroupSID is the control group's SID, which the pipe's DACL grants and the channel holds
-// a client's token to.
-func ControlGroupSID() (*windows.SID, error) {
-	sid, _, _, err := windows.LookupSID("", ControlGroup())
-	if err != nil {
-		return nil, fmt.Errorf("look up the local group %q: %w", ControlGroup(), err)
-	}
-
-	return sid, nil
-}

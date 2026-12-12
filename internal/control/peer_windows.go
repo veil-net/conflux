@@ -2,40 +2,42 @@ package control
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 var procImpersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 
-var (
-	sidSystem = mustSID(windows.WinLocalSystemSid)
-	sidAdmins = mustSID(windows.WinBuiltinAdministratorsSid)
-)
-
-func mustSID(t windows.WELL_KNOWN_SID_TYPE) *windows.SID {
-	sid, err := windows.CreateWellKnownSid(t)
+// localGroup is the SID of the local group named group: a local group (an alias) alone, never an
+// account of the same name a domain has.
+func localGroup(group string) (*windows.SID, error) {
+	sid, _, kind, err := windows.LookupSID("", group)
 	if err != nil {
-		panic("control: " + err.Error())
+		return nil, err
 	}
 
-	return sid
+	if kind != windows.SidTypeAlias {
+		return nil, fmt.Errorf("%s is not a local group (SID type %d)", group, kind)
+	}
+
+	return sid, nil
 }
 
-// allowed reports whether the client of c is SYSTEM, an elevated Administrator, or in group, as
-// its own token says: the pipe's client impersonated on a thread of its own for as long as it
-// takes to ask the token, which only a client that has written something can be.
-func allowed(c Conn, group string) (bool, error) {
+// allowed reports whether the client of c is SYSTEM, an elevated Administrator, or in the control
+// group -- by the SID Listen resolved, so the group deleted and a domain's of the same name lets
+// nobody in -- as its own token says: the pipe's client impersonated on a thread of its own for as
+// long as it takes to ask the token, which only a client that has written something can be.
+func allowed(c Conn, _ string) (bool, error) {
 	pc, ok := c.(*pipeConn)
-	if !ok {
-		return false, errors.New("not a pipe")
+	if !ok || pc.group == nil {
+		return false, errors.New("not a pipe the channel serves")
 	}
 
-	sid, _, _, err := windows.LookupSID("", group)
-	if err != nil {
-		return false, err
-	}
+	sid := pc.group
 
 	runtime.LockOSThread()
 
@@ -47,7 +49,7 @@ func allowed(c Conn, group string) (bool, error) {
 
 	var tok windows.Token
 
-	err = windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok)
+	err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok)
 
 	// A thread that cannot stop impersonating is never handed back to the scheduler: it ends
 	// with this goroutine, still locked to it.
@@ -66,7 +68,7 @@ func allowed(c Conn, group string) (bool, error) {
 	}
 	defer tok.Close()
 
-	for _, s := range []*windows.SID{sidSystem, sidAdmins, sid} {
+	for _, s := range []*windows.SID{paths.SystemSID(), paths.AdministratorsSID(), sid} {
 		if member, err := tok.IsMember(s); err != nil {
 			return false, err
 		} else if member {

@@ -22,6 +22,11 @@ var (
 	sidAdmins = wellKnown(windows.WinBuiltinAdministratorsSid)
 )
 
+// SystemSID and AdministratorsSID are LocalSystem's and the Administrators group's SIDs, for
+// what else conflux grants or checks them by.
+func SystemSID() *windows.SID         { return sidSystem }
+func AdministratorsSID() *windows.SID { return sidAdmins }
+
 func wellKnown(t windows.WELL_KNOWN_SID_TYPE) *windows.SID {
 	sid, err := windows.CreateWellKnownSid(t)
 	if err != nil {

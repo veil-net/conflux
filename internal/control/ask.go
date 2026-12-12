@@ -25,10 +25,9 @@ var (
 	ErrDenied     = errors.New("the control channel is the control group's")
 )
 
-// Ask sends req to the channel at path and returns its answer. On Windows the pipe is only
-// talked to where the process serving it runs conflux from the root, which only SYSTEM and the
-// Administrators can write or run: a member may make an instance of the pipe of its own, which
-// is never answered.
+// Ask sends req to the channel at path and returns its answer. Only the supervisor is asked: on
+// Linux and macOS a socket root serves, and on Windows a pipe the conflux service's own process
+// serves, since a member may make an instance of the pipe of its own.
 func Ask(ctx context.Context, path string, req Request) (Answer, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc

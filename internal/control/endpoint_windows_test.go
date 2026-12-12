@@ -1,9 +1,13 @@
 package control
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"os"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -62,6 +66,12 @@ func TestTheControlPipeGrantsTheGroupAlone(t *testing.T) {
 			t.Errorf("the pipe grants %s (type %d, mask %#x), which it should not", sid, ace.Header.AceType, ace.Mask)
 		}
 
+		// The group reads and writes, and may not change who else may.
+		const owns = windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE | windows.GENERIC_ALL
+		if sid == users.String() && ace.Mask&owns != 0 {
+			t.Errorf("the pipe grants the group %#x, more than reading and writing", ace.Mask)
+		}
+
 		want[sid] = true
 	}
 
@@ -87,4 +97,65 @@ func testPipe(t *testing.T) string {
 	}
 
 	return `\\.\pipe\conflux-test-` + hex.EncodeToString(b)
+}
+
+// counted is a Handler that answers everything OK, and counts what it was asked.
+type counted struct{ asked *atomic.Int32 }
+
+func (c counted) Status(context.Context, bool) Answer { c.asked.Add(1); return Answer{OK: true} }
+func (c counted) Start(context.Context, bool) Answer  { c.asked.Add(1); return Answer{OK: true} }
+func (c counted) Down(context.Context) Answer         { c.asked.Add(1); return Answer{OK: true} }
+
+// TestAMemberAsksOnlyTheServicesPipe: a request reaches the supervisor over the pipe and is
+// answered -- the test, an Administrator, served as one -- where the process serving the pipe is
+// the conflux service's, as the SCM says; served by any other process, a member's own instance of
+// the pipe, nothing is sent. Close then ends Serve's wait for a client.
+func TestAMemberAsksOnlyTheServicesPipe(t *testing.T) {
+	path := testPipe(t)
+
+	ln, err := Listen(path, "Users")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	asked := new(atomic.Int32)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() { Serve(ctx, ln, "Users", counted{asked: asked}); close(done) }()
+
+	defer func() {
+		cancel()
+
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Serve did not end once stopped")
+		}
+	}()
+
+	was := serviceProcess
+	defer func() { serviceProcess = was }()
+
+	serviceProcess = func() (uint32, error) { return uint32(os.Getpid()) + 4, nil }
+
+	if a, err := Ask(t.Context(), path, Request{Op: OpStatus}); err == nil {
+		t.Fatalf("a pipe another process serves was asked, and answered %+v", a)
+	}
+
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("a pipe another process serves was sent %d requests", n)
+	}
+
+	serviceProcess = func() (uint32, error) { return uint32(os.Getpid()), nil }
+
+	for range 3 {
+		if a, err := Ask(t.Context(), path, Request{Op: OpStatus}); err != nil || !a.OK {
+			t.Fatalf("the service's pipe answered %+v, %v", a, err)
+		}
+	}
+
+	if n := asked.Load(); n != 3 {
+		t.Fatalf("the service's pipe was asked %d times, want 3", n)
+	}
 }

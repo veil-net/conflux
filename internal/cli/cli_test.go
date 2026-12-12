@@ -314,6 +314,13 @@ func TestTwoDashesEndTheFlags(t *testing.T) {
 	asRoot(t, false)
 	stubAnchorctl(t)
 
+	// No channel, as on the BSDs, so start reaches the privilege refusal whose retry line is the
+	// one compared, rather than asking a channel nothing serves.
+	was := controlPath
+	controlPath = func() string { return "" }
+
+	t.Cleanup(func() { controlPath = was })
+
 	for _, verb := range []string{"start", "renew", "observe", "proxy"} {
 		_, bare, bareCode := capture(t, verb)
 		want := strings.Replace(bare, privcheck.Retry("conflux "+verb), privcheck.Retry("conflux "+verb+" --"), 1)

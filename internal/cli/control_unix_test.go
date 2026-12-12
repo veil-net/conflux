@@ -4,6 +4,8 @@ package cli
 
 import (
 	"context"
+	"io"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -11,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/control"
+	"github.com/veil-net/conflux/internal/privcheck"
 )
 
 // The test serves the channel itself, as whatever account runs it: its member's conflux asks a
@@ -34,7 +38,50 @@ func (answering) Status(_ context.Context, report bool) control.Answer {
 }
 
 func (answering) Start(context.Context, bool) control.Answer {
-	return control.Answer{Reason: control.ReasonFailed, Detail: "there is no configuration on this machine, so there is nothing to start"}
+	return control.Answer{Reason: control.ReasonNotConfigured, Detail: noConfiguration}
+}
+
+// starting is answering's, but for a machine configured: its start succeeds, with the report.
+type starting struct{ answering }
+
+func (starting) Start(context.Context, bool) control.Answer {
+	return control.Answer{OK: true, Status: &control.Status{Installed: true, Running: true}, Report: rootsReport, ReportExit: ExitOK}
+}
+
+// refusing serves a socket at path that answers every request as the supervisor answers an account
+// not in the control group, as the kernel lets it connect: refused-not-member.
+func refusing(t *testing.T) string {
+	t.Helper()
+
+	dir, err := os.MkdirTemp("", "cfx")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	path := filepath.Join(dir, "control.sock")
+
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			_, _ = io.WriteString(c, `{"ok":false,"reason":"refused-not-member"}`+"\n")
+			_ = c.Close()
+		}
+	}()
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	return path
 }
 
 func (answering) Down(context.Context) control.Answer {
@@ -101,17 +148,58 @@ func TestAMembersStatusGoesThroughTheChannel(t *testing.T) {
 		t.Errorf("a member's down exited %d:\n%s%s", code, out, errOut)
 	}
 
-	if _, errOut, code := capture(t, "start"); code != ExitError || !strings.Contains(errOut, "nothing to start") {
-		t.Errorf("a member's start, refused, exited %d:\n%s", code, errOut)
+	// With nothing configured, start refuses as root's does: the same words, the same hint, 78.
+	if out, errOut, code := capture(t, "start"); code != ExitNoConfig || !strings.Contains(errOut, noConfiguration) ||
+		!strings.Contains(errOut, configureHint) || out != "" {
+		t.Errorf("a member's start with nothing configured exited %d:\n%s%s", code, out, errOut)
 	}
 
-	controlPath = func() string { return filepath.Join(t.TempDir(), "control.sock") }
+	servedAt(t, starting{})
+
+	if out, errOut, code := capture(t, "start"); code != ExitOK || !strings.HasPrefix(out, "Starting from the configuration in ") ||
+		!strings.HasSuffix(out, rootsReport) {
+		t.Errorf("a member's start exited %d, printing\n%s%s\nwant the configuration it started from, then the report", code, out, errOut)
+	}
+
+	// An account the supervisor finds is not in the group: root's refusal, and the group named.
+	refused := refusing(t)
+	controlPath = func() string { return refused }
+
+	for _, verb := range []string{"start", "down"} {
+		if _, errOut, code := capture(t, verb); code != ExitDenied || !strings.Contains(errOut, "as a member of "+account.ControlGroup()) {
+			t.Errorf("a member's %s, not in the group, exited %d:\n%s", verb, code, errOut)
+		}
+	}
+
+	if out, _, code := capture(t, "status"); code == ExitNoConfig && out == rootsReport {
+		t.Error("a status the channel refused printed a report")
+	}
+
+	// Nothing serving the channel: conflux not installed, or, installed, root needed to start it.
+	dir, err := os.MkdirTemp("", "cfx")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	controlPath = func() string { return filepath.Join(dir, "gone.sock") }
 
 	for _, verb := range []string{"start", "down"} {
 		if _, errOut, code := capture(t, verb); code != ExitUnavailable || !strings.Contains(errOut, "not installed") {
 			t.Errorf("a member's %s with no channel exited %d:\n%s", verb, code, errOut)
 		}
 	}
+
+	withServices(t, installedService{})
+
+	for _, verb := range []string{"start", "down"} {
+		if _, errOut, code := capture(t, verb); code != ExitDenied || !strings.Contains(errOut, privcheck.Retry("conflux "+verb)) {
+			t.Errorf("a member's %s, installed and not serving, exited %d:\n%s", verb, code, errOut)
+		}
+	}
+
+	withServices(t, noService{})
 
 	if out, _, code := capture(t, "status"); code == ExitNoConfig && out == rootsReport {
 		t.Error("a member's status with no channel printed a report nobody answered")

@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/veil-net/conflux/internal/control"
@@ -26,9 +28,16 @@ func TestMain(m *testing.M) {
 	uninstallAccounts = func() error { return nil }
 	uninstallInstallation = func() error { return nil }
 
-	// A channel nothing serves, where the platform serves one, never the machine's.
-	if control.Path() != "" {
-		controlPath = func() string { return filepath.Join(os.TempDir(), "conflux-test-no-channel", "control.sock") }
+	// A channel nothing serves, where the platform serves one, never the machine's: a pipe of this
+	// run's own name on Windows, and a socket in a directory nobody made elsewhere.
+	switch {
+	case control.Path() == "":
+	case runtime.GOOS == "windows":
+		none := fmt.Sprintf(`\\.\pipe\conflux-test-no-channel-%d`, os.Getpid())
+		controlPath = func() string { return none }
+	default:
+		none := filepath.Join(os.TempDir(), fmt.Sprintf("conflux-test-no-channel-%d", os.Getpid()), "control.sock")
+		controlPath = func() string { return none }
 	}
 
 	pathstest.Main(m)

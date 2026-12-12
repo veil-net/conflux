@@ -13,8 +13,8 @@ import (
 const MaxAnswer = 1 << 20
 
 // askTimeout bounds a request whose context sets no deadline: a start waits for the anchor for
-// up to ninety seconds.
-const askTimeout = 2 * time.Minute
+// up to ninety seconds, and a report for half a minute more. conflux's own CLI sets its own.
+const askTimeout = 3 * time.Minute
 
 // ErrNotServing is Ask where nothing serves the channel: conflux is not installed, or its service
 // is not running. ErrDenied is Ask refused by the system before the supervisor saw it: the

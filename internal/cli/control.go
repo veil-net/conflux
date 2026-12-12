@@ -119,9 +119,10 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 	what := map[string]string{"start": "starting the service", "down": "stopping the service"}[verb]
 	op := map[string]string{"start": control.OpStart, "down": control.OpDown}[verb]
 
-	if verb == "start" {
-		ui.Printf("Starting from the configuration in %s.\n", paths.Default().ConfigFile())
-	}
+	// As long as the supervisor may take to answer: a start's wait for the anchor, and the
+	// report, and a margin.
+	ctx, cancel := context.WithTimeout(ctx, startWait+reportTimeout+30*time.Second)
+	defer cancel()
 
 	a, err := control.Ask(ctx, controlPath(), control.Request{Op: op, Report: verb == "start"})
 
@@ -137,6 +138,10 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 			needsRoot(what, verb, args), account.ControlGroup())})
 	case err != nil:
 		return fail(err)
+	case a.Reason == control.ReasonNotConfigured:
+		ui.Errf("%s\n\n%s", noConfiguration, configureHint)
+
+		return ExitNoConfig
 	case !a.OK:
 		detail := a.Detail
 		if detail == "" {
@@ -154,7 +159,7 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 		return ExitOK
 	}
 
-	ui.Printf("\n%s", a.Report)
+	ui.Printf("Starting from the configuration in %s.\n\n%s", paths.Default().ConfigFile(), a.Report)
 
 	return ExitOK
 }
@@ -227,7 +232,7 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 
 	switch {
 	case os.IsNotExist(err):
-		return control.Failed(noConfiguration)
+		return control.Answer{Reason: control.ReasonNotConfigured, Detail: noConfiguration}
 	case err != nil:
 		return control.Failed(err.Error())
 	}

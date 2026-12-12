@@ -250,8 +250,8 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 }
 
 // TestTheChannelsStartAndDown: over the channel, down keeps the machine down and answers once the
-// supervisor has stopped the anchor, and start, with nothing configured, is refused as root's is,
-// leaving the machine as it was.
+// supervisor has stopped the anchor, and start, with nothing configured, is refused not-configured,
+// with root's words, leaving the machine as it was.
 func TestTheChannelsStartAndDown(t *testing.T) {
 	d := pathstest.Root(t)
 	withServices(t, installedService{})
@@ -263,7 +263,7 @@ func TestTheChannelsStartAndDown(t *testing.T) {
 	}
 
 	a := h.Start(t.Context(), false)
-	if a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "no configuration") {
+	if a.OK || a.Reason != control.ReasonNotConfigured || a.Detail != noConfiguration {
 		t.Errorf("start with nothing configured answered %+v", a)
 	}
 
@@ -302,9 +302,11 @@ func TestUpdateMovesAServingSupervisorOntoTheNewConflux(t *testing.T) {
 		t.Fatalf("moveService exited %d", code)
 	}
 
-	want := []string{"restart"}
+	// The new conflux registered, as every update registers it, and, serving the channel, the
+	// service restarted into it.
+	want := []string{"install", "restart"}
 	if control.Path() == "" {
-		want = nil
+		want = []string{"install"}
 	}
 
 	if !slices.Equal(steps, want) || !daemon.IsDown(d) {

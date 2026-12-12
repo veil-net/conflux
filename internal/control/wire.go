@@ -63,6 +63,10 @@ const (
 	ReasonUnknown   = "refused-unknown"    // an operation the channel does not serve, or a field it does not take
 	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes
 	ReasonFailed    = "failed"             // a request the channel took that did not succeed; Detail says why
+
+	// ReasonNotConfigured is a start refused because the machine has no configuration to start:
+	// conflux is installed, and nothing has configured it yet.
+	ReasonNotConfigured = "not-configured"
 )
 
 // Request is one request, as Decode reads it.

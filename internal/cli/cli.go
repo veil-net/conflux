@@ -51,7 +51,7 @@ func verbs() map[string]verb {
 		"seed":      {run: runSeed, summary: "be a bootstrap entry and relay for the realm, serving nothing, without an interface"},
 		"observe":   {run: runObserve, summary: "inventory the cryptography of this host's traffic, with no anchor"},
 		"start":     {run: runStart, summary: "start the anchor now, from the saved configuration"},
-		"down":      {run: runDown, summary: "stop the anchor now; conflux start brings it back"},
+		"down":      {run: runDown, summary: "stop the anchor now, and through reboots but on the BSDs, until conflux start"},
 		"renew":     {run: runRenew, summary: "install a fresh credential on the running anchor and observer, now"},
 		"install":   {run: runInstall, summary: "register the boot service"},
 		"reset":     {run: runReset, summary: "remove the boot service, the configuration and the identity, and keep conflux"},

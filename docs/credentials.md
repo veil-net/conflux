@@ -388,7 +388,8 @@ What conflux does differently:
   reports, and anchor will not start one on an expired chain. Installing either would
   also make it the identity `enrol` refuses to replace. Past its expiry on a
   machine already running, the next start is refused for good — anchor will not build an
-  anchor on it — and the unit shows as failed until it is replaced.
+  anchor on it — and no anchor runs until it is replaced: the service waits, serving the
+  control channel, on Linux, macOS and Windows, and shows as failed on the BSDs.
 - **Nothing asks to renew it.** A start does not call the API, the timer stops instead
   of retrying every minute, and `conflux renew` exits 69 naming the reason. None of this
   is recorded as a failing renewal, because nothing failed.

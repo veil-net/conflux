@@ -22,11 +22,12 @@ person sets moves it:
 |---|---|
 | `conflux.json`, `manifest.b64`, `state.json`, `anchord.json` | the files below |
 | `anchord.priv` | who the last `anchord` ran as, with what, and which anchor directory it was given |
+| `down` | the record `conflux down` writes, keeping the machine down through restarts and reboots until a start removes it; see [service.md](service.md) |
 | `conflux.lock`, `serve.lock` | the lock every rewrite of `conflux.json`, the manifest or the state takes, and the one the serving supervisor holds |
 | `conflux` (`conflux.exe` on Windows) | the copy of conflux the boot service runs; see [service.md](service.md) |
 | `bin/<setID>/` | the extracted anchor pair |
 | `anchor/`, `anchor.root/` | `anchord`'s `-dir`: the first for an `anchord` running as its own account, the second for one running as root |
-| `run/` | `token`, `ready`, `refused`, `anchord.pid`, and `anchord/sock`, the control socket — what lasts as long as one supervisor, which empties it as it starts |
+| `run/` | `token`, `ready`, `refused`, `anchord.pid`, and `anchord/sock`, anchord's own control socket (not the [control channel](control.md)'s, which is outside the root) — what lasts as long as one supervisor, which empties it as it starts |
 | `rc.pid` | on FreeBSD, the supervisor's pid as `daemon(8)` records it for `rc.subr` |
 
 The service's log is not here: it is the system's (journald, syslog, the unified log, the
@@ -331,7 +332,7 @@ into it. See [windows.md](windows.md#file-permissions).
 | `anchord.json` | kept | rewritten | rewritten | deleted | deleted |
 | extracted binaries | kept | kept | kept | deleted | deleted |
 | the installed `conflux` | kept | kept | kept | kept | deleted |
-| the control group | kept | kept | made, or adopted | removed | removed |
+| the control group | kept | kept | made, or adopted | removed, but where it is some account's primary group | removed, but where it is some account's primary group |
 
 An ephemeral run is outside this table: it reads and writes none of these files, and keeps
 its socket in a root of its own that goes when the run does, with its binaries in memory on

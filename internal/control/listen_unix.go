@@ -33,8 +33,8 @@ func Listen(path, group string) (Listener, error) {
 		return nil, fmt.Errorf("remove the socket a supervisor left at %s: %w", path, err)
 	}
 
-	// Bound under the process's umask, so no wider than its account's own until the two calls
-	// below: the service's is 0077.
+	// Bound under the process's umask until the two calls below: systemd's unit sets 0077, and
+	// launchd leaves 022. Neither lets anybody but root connect, which takes write.
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err

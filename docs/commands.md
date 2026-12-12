@@ -361,8 +361,9 @@ configuration.
 The counterpart to `down`, and the reason it exists. `down` deliberately leaves the
 boot registration and the configuration in place, so there has to be a word for
 "bring that back now": on Linux, macOS and Windows the only one, since a machine `down` stopped
-stays stopped through a reboot, and on the BSDs one that is not a reboot. It withdraws the down,
-as `install`, `up`, `proxy`, `seed` and `observe` do.
+stays stopped through a reboot, and on the BSDs one that is not a reboot. Where there is a
+configuration to start, it withdraws the down, as `install`, `up`, `proxy`, `seed` and `observe`
+do.
 
 It is mode-agnostic on purpose. `up` would do for a TUN machine, but `up` is not a
 resume: it re-decides the configuration, and on a userspace machine it changes the
@@ -372,12 +373,13 @@ retyping eight specs correctly from memory.
 | Situation | |
 |---|---|
 | not installed | exit 69, naming `install`, `up`, `proxy`, `seed` and `observe` — there is no service to start |
-| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start |
+| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start; a member's start says the same |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
 Needs root, or on Linux, macOS and Windows a member of the control group, whose start the
 supervisor makes over the [control channel](control.md#confluxs-own-cli), without restarting
-the service, and which prints `conflux status`'s report once the anchor is up.
+the service, and which says, as root's does, the configuration it starts from and prints
+`conflux status`'s report once the anchor is up.
 
 ## `conflux down`
 
@@ -385,7 +387,10 @@ Stops the anchor now. The boot service stays registered and the configuration an
 identity stay on disk. On Linux, macOS and Windows the anchor stays stopped: `down` records so
 in the root (`down`) and restarts the service, whose supervisor comes back serving the
 [control channel](control.md) and starts no anchor, through a restart and a reboot alike, until
-`conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. On the
+`conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. It puts
+the service's copy of conflux and its registration in place first, as `start` does, and a
+restart that fails takes the record back and exits 1 with both errors, so that a `down` that
+failed leaves nothing behind it to keep the machine down. On the
 BSDs, which serve no channel, the service is stopped, so the next reboot brings the machine back
 exactly as it was, and `conflux start` brings it back before then. Refuses with exit 69 if
 conflux is not installed, because there would be nothing to bring back and the word would be a

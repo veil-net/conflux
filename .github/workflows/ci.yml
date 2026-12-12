@@ -110,7 +110,8 @@ jobs:
 
       # The control channel's request parser runs as root on what a group member sends, so it is
       # fuzzed on every run as well as tested: a minute of new input on top of its seeds, which the
-      # suite above has already run. A crasher fails the job, and go test prints the input.
+      # suite above has already run. A crasher fails the job, and go test names the file under
+      # testdata/fuzz it wrote the input to, on the runner, and the command that runs it again.
       - name: the control channel's request parser, fuzzed
         run: go test -exec 'env GODEBUG=fips140=only' -run='^$' -fuzz=FuzzControlRequest -fuzztime=60s ./internal/control/
 

@@ -131,9 +131,13 @@ supervisor starts no anchor, however it was started, and waits, serving. A `down
 channel stops the anchor the supervisor is running and answers once it has stopped; root's
 `conflux down` writes the record and restarts the service. A `start`, over the channel or from
 root, and `install`, `up`, `proxy`, `seed` and `observe` remove it before they start the anchor.
-`conflux serve --foreground` does not read it: run by hand, it runs what is configured. A channel it cannot serve — the
-control group gone and not made again, the socket's directory not its own — ends it with exit 1,
-which the service manager restarts.
+`conflux serve --foreground` does not read it: run by hand, it runs what is configured, and
+serves no channel. A channel it cannot serve — the control group gone and not made again, the
+socket's directory not root's, another process holding the pipe's name — costs no anchor: the
+supervisor says why in the log, runs what is configured, and tries the channel again while it
+runs, after five seconds and then twice as long each time, to a minute. A start that fails short
+of the anchor and not for good — the configuration not read, the binaries not extracted onto a
+full disk — is tried again the same way, without the service manager.
 
 ### When the supervisor itself dies
 
@@ -170,8 +174,8 @@ since it runs under the credential too, and stop the supervisor beside an observ
 one. Nothing to start at all is exit 78. All of that is the BSDs' alone: on Linux, macOS and
 Windows the service's supervisor serves the control channel, and never ends of its own accord
 (below); one run with `--foreground` ends on its answer as here. Anything else the supervisor stops on — an
-extraction onto a full disk, say — exits 1, which systemd, launchd and the Windows SCM
-restart. On the BSDs nothing does: FreeBSD's `daemon(8)` runs without `-r`, which would
+extraction onto a full disk, say — exits 1 there, which systemd, launchd and the Windows SCM
+restart, where the service's supervisor tries it again itself (above). On the BSDs nothing does: FreeBSD's `daemon(8)` runs without `-r`, which would
 restart 78 and 70 as well, and OpenBSD's `rc.subr` does not supervise, so there a supervisor
 that exits 1 waits for `conflux start` or the next boot. What each does with 78 and 70 is below.
 
@@ -272,8 +276,9 @@ return when the anchor is genuinely up rather than when `fork` succeeded. Anythi
 ordered `After=conflux.service` gets the same guarantee for free. Beside an anchor that
 does not come up, the supervisor sends `READY=1` once the observer is running and writes
 no marker: a unit still waiting at `TimeoutStartSec` would be failed and stopped, observer and
-inventory with it, which an anchor that cannot come up must never cause. The Windows SCM is
-told the same.
+inventory with it, which an anchor that cannot come up must never cause. With nothing to
+start, kept down, or once it has given up, the service's supervisor says it is ready as it
+begins to wait, serving the control channel. The Windows SCM is told the same.
 
 `RestartPreventExitStatus=78 70` is the two answers a restart would only repeat.
 A `conflux serve` that serves no control channel — `--foreground`, or on the BSDs — exits 78
@@ -408,11 +413,14 @@ daemon that is holding nothing rather than waiting out a grace for a signal nobo
 sent. The graceful alternatives — a named event `anchord` waits on, or a
 daemon-shutdown RPC — are `anchord`'s to offer and it offers neither.
 
-A supervisor that stops on what the next start may not meet — exit 1 — reports a
-service-specific error, which the recovery actions restart. One that stops on nothing to
-start, or on a configuration no restart changes — 78 or 70 — reports a clean stop, so they
-do not restart it into the same answer, and writes why to the log. A service that cannot make
-its root at all stops as exit 1 does, and writes why to the log too. The SCM is told once,
+The service's supervisor serves the control channel, so nothing to start and a
+configuration no restart changes do not stop it: it writes why to the log and waits, serving,
+for `conflux start` (above). A supervisor that stops on what the next start may not meet —
+exit 1, its root not made, another supervisor holding it — reports a service-specific error,
+which the recovery actions restart; a 78 or a 70, which only a supervisor that serves no
+channel exits with, would report a clean stop, so that they do not restart it into the same
+answer. A service that cannot make its root at all stops as exit 1 does, and writes why to
+the log too. The SCM is told once,
 with that exit, when the handler returns. The service accepts Stop from the moment it
 starts, so `conflux down`, a restart, `reset` and `uninstall` need not wait out a bring-up
 that is slow or keeps failing.

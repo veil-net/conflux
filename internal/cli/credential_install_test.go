@@ -1,0 +1,233 @@
+package cli
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/veil-net/conflux/internal/anchorctl"
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/control"
+	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/paths"
+	"github.com/veil-net/conflux/internal/paths/pathstest"
+)
+
+// swapping stands in for the supervisor serving the channel: a replace writes, then starts what
+// a start reads -- the credential on disk -- recording the AnchorID its identity runs as, as the
+// supervisor does once anchorctl reports it.
+type swapping struct {
+	t     *testing.T
+	d     paths.Dirs
+	asked *[]string
+}
+
+func (s swapping) Start(context.Context) (time.Time, error) {
+	*s.asked = append(*s.asked, "start")
+
+	return time.Now(), nil
+}
+
+func (s swapping) Down(context.Context) error {
+	*s.asked = append(*s.asked, "down")
+
+	return nil
+}
+
+func (s swapping) ReplaceIdentity(_ context.Context, write func() error) (time.Time, error) {
+	*s.asked = append(*s.asked, "replace")
+
+	if err := write(); err != nil {
+		return time.Time{}, err
+	}
+
+	st, err := config.LoadState(s.d)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+
+	// The state forgot the identity before: a renewal by its AnchorID would splice the old
+	// anchor's chain into the new one's manifest.
+	if st.AnchorID != "" {
+		s.t.Errorf("the state still names the anchor before, %s", st.AnchorID)
+	}
+
+	st.AnchorID = anchorOf(s.t, s.d)
+	if err := config.SaveState(s.d, st); err != nil {
+		s.t.Fatal(err)
+	}
+
+	return time.Now(), daemon.MarkReady(s.d, st.AnchorID)
+}
+
+// anchorOf is the AnchorID the stand-in starts the credential on disk as: its identity's.
+func anchorOf(t *testing.T, d paths.Dirs) string {
+	t.Helper()
+
+	env, err := config.LoadManifest(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := base64.StdEncoding.DecodeString(string(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc struct{ Identity string }
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	return "anchor" + doc.Identity
+}
+
+// channelSwaps is a handler over the stand-in, on a machine of the test's own with its service
+// installed, whose starts are taken as up at once, and what the stand-in was asked.
+func channelSwaps(t *testing.T) (controlHandler, paths.Dirs, *[]string) {
+	t.Helper()
+
+	d := pathstest.Root(t)
+	withServices(t, installedService{})
+
+	wait := startedWait
+	t.Cleanup(func() { startedWait = wait })
+
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		return anchorctl.Status{Running: true}, nil
+	}
+
+	asked := new([]string)
+
+	return controlHandler{sup: swapping{t: t, d: d, asked: asked}, d: d}, d, asked
+}
+
+func b64(doc string) string { return base64.StdEncoding.EncodeToString([]byte(doc)) }
+
+// TestInstallCredentialSwapsTheIdentity: install-credential replaces the identity the machine
+// runs in one step -- an alpha credential, then a ghost realm's, then the alpha one again, as an
+// app switching between them does -- each written with a configuration of its own in TUN mode,
+// the credential's taints and the request's settings, and nothing of the one before; the state
+// forgets the identity before; and each starts, and answers with the status, as the AnchorID of
+// the identity it was handed.
+func TestInstallCredentialSwapsTheIdentity(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+
+	for i, c := range []struct {
+		doc, ipv4 string
+		exit      bool
+		taints    []string
+		api       string
+	}{
+		{alphaDoc, "", false, []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"}, "https://api.veilnet.com.au"},
+		{ghostNodeDoc, "10.0.0.9", true, []string{"au"}, ""},
+		{alphaDoc, "", false, []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"}, "https://api.veilnet.com.au"},
+	} {
+		a := h.InstallCredential(t.Context(), control.Request{
+			Op: control.OpInstallCredential, Manifest: b64(c.doc), UseExit: c.exit, IPv4: c.ipv4,
+		})
+
+		want := anchorOf(t, d)
+		if !a.OK || a.Status == nil || a.Status.AnchorID != want {
+			t.Fatalf("install %d answered %+v, want ok with the AnchorID %s", i, a, want)
+		}
+
+		if env, _ := config.LoadManifest(d); string(env) != b64(c.doc) {
+			t.Errorf("install %d left another credential on disk", i)
+		}
+
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if cfg.Mode != config.ModeTUN || !slices.Equal(cfg.Taints, c.taints) || cfg.UseExit != c.exit ||
+			cfg.APIBaseURL != c.api || (c.ipv4 == "") != (cfg.IPv4 == nil) || (cfg.IPv4 != nil && *cfg.IPv4 != c.ipv4) {
+			t.Errorf("install %d configured %+v", i, cfg)
+		}
+
+		if a.Status.Mode != string(config.ModeTUN) || a.Status.Exit != c.exit {
+			t.Errorf("install %d answered the status %+v", i, a.Status)
+		}
+	}
+
+	if !slices.Equal(*asked, []string{"replace", "replace", "replace"}) {
+		t.Errorf("the supervisor was asked %q", *asked)
+	}
+}
+
+// TestInstallCredentialRefusesWithTypedReasons: a manifest install-credential refuses is answered
+// with a typed reason -- refused-manifest for one that is not an anchor manifest this conflux
+// starts, or has expired; refused-taints for taints conflux will not put the machine in;
+// refused-tree for one that renews somewhere, or by a scheme, conflux cannot renew it -- and
+// conflux's own sentence beside it, before anything is stopped or written.
+func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+
+	edit := func(doc string, set map[string]any, drop ...string) string {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(doc), &m); err != nil {
+			t.Fatal(err)
+		}
+
+		for k, v := range set {
+			m[k] = v
+		}
+
+		for _, k := range drop {
+			delete(m, k)
+		}
+
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return b64(string(b))
+	}
+
+	for _, c := range []struct {
+		name, manifest, reason string
+	}{
+		{"none", "", control.ReasonManifest},
+		{"not base64", "not a manifest!", control.ReasonManifest},
+		{"not JSON", b64("anchor"), control.ReasonManifest},
+		{"a realm manifest", edit(alphaDoc, map[string]any{"kind": "realm"}), control.ReasonManifest},
+		{"no chain", edit(alphaDoc, nil, "chain"), control.ReasonManifest},
+		{"a later format", edit(alphaDoc, map[string]any{"formatVersion": 2}), control.ReasonManifest},
+		{"expired", edit(alphaDoc, map[string]any{"notAfter": "2020-01-01T00:00:00.000Z"}), control.ReasonManifest},
+		{"a bad issuer IPv4", edit(guardianDoc, map[string]any{"ipv4": "300.1.1.1"}), control.ReasonManifest},
+		{"alpha in the commons", edit(alphaDoc, map[string]any{"taints": []string{}}), control.ReasonTaints},
+		{"a taint conflux cannot hold", edit(alphaDoc, map[string]any{"taints": []string{"no spaces"}}), control.ReasonTaints},
+		{"a scheme conflux cannot renew by", edit(alphaDoc, map[string]any{"renewalAuth": "firebase-id-token"}), control.ReasonTree},
+		{"an auth and nowhere to renew", edit(alphaDoc, nil, "renewalUrl"), control.ReasonTree},
+		{"a plain http renewal", edit(alphaDoc, map[string]any{"renewalUrl": "http://api.example/renew"}), control.ReasonTree},
+	} {
+		a := h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: c.manifest})
+		if a.OK || a.Reason != c.reason || a.Detail == "" || a.Status != nil {
+			t.Errorf("%s: answered %+v, want %s with a detail", c.name, a, c.reason)
+		}
+	}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: "not an address",
+	}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") {
+		t.Errorf("a bad IPv4 of the request's answered %+v, want failed, naming it", a)
+	}
+
+	if len(*asked) != 0 {
+		t.Errorf("a refused manifest asked the supervisor %q", *asked)
+	}
+
+	for _, f := range []string{d.ConfigFile(), d.ManifestFile(), d.StateFile()} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a refused manifest left %s: %v", f, err)
+		}
+	}
+}

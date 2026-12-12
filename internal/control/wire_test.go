@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,6 +30,13 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"report":true}`, ReasonMalformed},
 		{`{"op":7}`, ReasonMalformed},
 		{`{"op":"status","report":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","manifest":7}`, ReasonMalformed},
+		{`{"op":"install-credential","manifest":null}`, ReasonMalformed},
+		{`{"op":"install-credential","ipv4":false}`, ReasonMalformed},
+		{`{"op":"install-credential","useExit":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","report":true}`, ReasonUnknown},
+		{`{"op":"install-credential","appRenewed":true}`, ReasonUnknown},
+		{`{"op":"status","manifest":"bQ=="}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
 		{`{"op":"status"`, ReasonMalformed},
@@ -63,6 +71,9 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{` {"report":true, "op":"status"} `, Request{Op: OpStatus, Report: true}},
 		{`{"op":"start","report":false}`, Request{Op: OpStart}},
 		{`{"op":"down"}`, Request{Op: OpDown}},
+		{`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9"}`,
+			Request{Op: OpInstallCredential, Manifest: "bQ==", UseExit: true, IPv4: "10.0.0.9"}},
+		{`{"op":"install-credential"}`, Request{Op: OpInstallCredential}},
 	} {
 		if req, reason := Decode(strings.NewReader(c.in)); reason != "" || req != c.want {
 			t.Errorf("%q: %+v, %q; want %+v", c.in, req, reason, c.want)
@@ -78,6 +89,7 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"status"}`, `{"op":"status","report":true}`, `{"op":"start"}`, `{"op":"down"}`,
 		`{"op":"reset"}`, `{"op":"status","x":1}`, `{"op":"status","op":"status"}`, `[]`, `{`, `null`,
 		`{"op":"status"}`, `{"op":"status","report":null}`,
+		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9"}`,
 	} {
 		f.Add([]byte(seed))
 	}
@@ -114,12 +126,13 @@ func FuzzControlRequest(f *testing.F) {
 	})
 }
 
-// TestOnlyThreeOperationsAreServed: the channel serves status, start and down, and nothing else:
+// TestOnlyFourOperationsAreServed: the channel serves status, start, down and install-credential,
+// and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
 // supervisor from a member. A control: it passes on the tree before it as after.
-func TestOnlyThreeOperationsAreServed(t *testing.T) {
-	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown}) {
+func TestOnlyFourOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
@@ -134,7 +147,7 @@ func TestOnlyThreeOperationsAreServed(t *testing.T) {
 	for _, op := range []string{
 		// conflux's own verbs
 		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
-		"cert", "serve", "inventory", "version", "help", "exit", "install-credential", "push-renewal",
+		"cert", "serve", "inventory", "version", "help", "exit", "push-renewal",
 		// anchorctl's, which conflux passes through
 		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
 		"restart", "anchorctl",
@@ -157,6 +170,26 @@ func TestTheBSDsServeNoChannel(t *testing.T) {
 	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
 		if _, err := Listen("/var/run/conflux/control.sock", "wheel"); !errors.Is(err, ErrNotServed) {
 			t.Errorf("Listen = %v, want ErrNotServed", err)
+		}
+	}
+}
+
+// TestRequestsRedactTheirCredential: a request carries a credential -- the manifest, with the
+// identity's seed in it -- which is never printed: not by %v, %+v, %s or %#v, as a log line or a
+// test's failure would print it.
+func TestRequestsRedactTheirCredential(t *testing.T) {
+	const secret = "c2VlZCBvZiB0aGUgaWRlbnRpdHk="
+
+	req := Request{Op: OpInstallCredential, Manifest: secret, UseExit: true, IPv4: "10.0.0.9"}
+
+	for _, format := range []string{"%v", "%+v", "%s", "%#v"} {
+		out := fmt.Sprintf(format, req)
+		if strings.Contains(out, secret) || !strings.Contains(out, "redacted") || !strings.Contains(out, OpInstallCredential) {
+			t.Errorf("%s prints %s", format, out)
+		}
+
+		if out := fmt.Sprintf(format, &req); strings.Contains(out, secret) {
+			t.Errorf("%s of a pointer prints %s", format, out)
 		}
 	}
 }

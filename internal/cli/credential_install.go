@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/control"
+	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/flock"
+	"github.com/veil-net/conflux/internal/paths"
+)
+
+// InstallCredential is the control channel's install-credential: the identity the machine runs
+// replaced, in one step, by the one in the request's manifest, which an app was issued.
+//
+// The manifest is checked as `conflux enrol --manifest` checks one, all before anything is
+// stopped or written: one that is refused answers its typed reason, and the machine is as it
+// was. Then the supervisor stops the anchor running, the configuration and the credential are
+// written under the root's lock, as enrol writes them -- TUN mode, the credential's taints and
+// the request's two settings, the state forgetting the identity before -- and the new anchor is
+// started, a down withdrawn. The answer is the status once it is up, or why it is not.
+func (h controlHandler) InstallCredential(ctx context.Context, req control.Request) control.Answer {
+	plan, refused := planInstall(req, time.Now())
+	if refused != nil {
+		return *refused
+	}
+
+	since, err := h.sup.ReplaceIdentity(ctx, func() error { return plan.write(h.d) })
+	if err != nil {
+		return control.Failed(err.Error())
+	}
+
+	if _, err := startedWait(ctx, h.d, plan.cfg, since); err != nil {
+		return control.Failed(err.Error())
+	}
+
+	return h.Status(ctx, false)
+}
+
+// installPlan is an install-credential request checked: the credential, and the configuration
+// it is written with.
+type installPlan struct {
+	env config.Envelope
+	cfg *config.Config
+}
+
+// planInstall checks req's manifest as `conflux enrol --manifest` checks one, at now, and the two
+// settings beside it, and returns what to write, or the answer that refuses it.
+func planInstall(req control.Request, now time.Time) (*installPlan, *control.Answer) {
+	refuse := func(reason string, err error) (*installPlan, *control.Answer) {
+		return nil, &control.Answer{Reason: reason, Detail: err.Error()}
+	}
+
+	env := config.Envelope(strings.TrimSpace(req.Manifest))
+	if len(env) == 0 {
+		return refuse(control.ReasonManifest, errors.New("the request carries no manifest"))
+	}
+
+	m, err := enrol.Decode(env)
+	if err != nil {
+		return refuse(control.ReasonManifest, err)
+	}
+
+	if !m.NotAfter().After(now) {
+		return refuse(control.ReasonManifest, fmt.Errorf(
+			"the credential expired %s, and anchor will not start on an expired one", describeExpiry(m.NotAfter())))
+	}
+
+	// Where and how it renews, as enrol resolves both: conflux renews it, so a scheme this build
+	// does not implement, or a renewal URL no renewal could reach, is refused now.
+	if _, err := m.Auth(); err != nil {
+		return refuse(control.ReasonTree, err)
+	}
+
+	base, err := chooseAPIBase(m, "")
+	if err != nil {
+		return refuse(control.ReasonTree, err)
+	}
+
+	compartments, err := importedTaints(m)
+	if err != nil {
+		return refuse(control.ReasonTaints, err)
+	}
+
+	// The request's IPv4 is the app's, and the manifest's the issuer's: a bad one of the app's is
+	// no refusal of the manifest.
+	address := req.IPv4
+	if address == "" {
+		if address, err = chooseImportedIPv4(m, ""); err != nil {
+			return refuse(control.ReasonManifest, err)
+		}
+	} else if _, err := config.ParseOverlayIPv4(address); err != nil {
+		return nil, new(control.Failed("ipv4: " + err.Error()))
+	}
+
+	cfg := &config.Config{Mode: config.ModeTUN, Taints: compartments, UseExit: req.UseExit, APIBaseURL: base}
+	if address != "" {
+		cfg.IPv4 = &address
+	}
+
+	if err := seedExport(cfg, m); err != nil {
+		return refuse(control.ReasonManifest, err)
+	}
+
+	if err := seedFallback(cfg, m); err != nil {
+		return refuse(control.ReasonManifest, err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return nil, new(control.Failed(err.Error()))
+	}
+
+	return &installPlan{env: env, cfg: cfg}, nil
+}
+
+// write puts p in place under the root's lock, as enrol does: the configuration, then the state
+// forgetting the identity before, then the credential. The configuration is p's alone: nothing of
+// the one it replaces is kept.
+func (p *installPlan) write(d paths.Dirs) error {
+	if err := d.EnsureAll(); err != nil {
+		return err
+	}
+
+	unlock, err := flock.Acquire(d.LockFile())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return saveImported(d, p.cfg, p.env)
+}

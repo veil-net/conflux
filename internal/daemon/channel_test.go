@@ -2,14 +2,17 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
 )
@@ -396,5 +399,121 @@ func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
 
 	if n := tries.Load(); n < 2 {
 		t.Errorf("the start that came while one was prepared was folded into it: prepared %d times, want 2", n)
+	}
+}
+
+// TestAReplacedIdentityIsStartedWithNoOtherBesideIt: ReplaceIdentity, what install-credential
+// asks of the supervisor, ends the anchor running before the new identity is written -- so no
+// identity runs while another is on disk -- removes what the old anchor kept, withdraws a down,
+// and starts the identity written, in the same supervisor, as the AnchorID it was handed. One whose
+// write fails leaves the identity there, and starts it again.
+func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlByIDEnv, "1")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	runs := func(id string) func() bool {
+		return func() bool {
+			st, err := config.LoadState(s.Dirs)
+
+			return IsReady(s.Dirs) && err == nil && st.AnchorID == id
+		}
+	}
+
+	eventually(t, "the first identity up", runs("anchoraa"))
+
+	// What the old anchor kept, and a down the replace withdraws.
+	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "knowledge"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of the identity before"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the first identity up again", runs("anchoraa"))
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		s.mu.Lock()
+		running := s.runEnded != nil
+		s.mu.Unlock()
+
+		if running || IsReady(s.Dirs) {
+			t.Error("the new identity was written while the old anchor ran")
+		}
+
+		replaced(t, s.Dirs, "cc")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	if IsDown(s.Dirs) {
+		t.Error("the replace left the machine kept down")
+	}
+
+	eventually(t, "the new identity up", runs("anchorcc"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the old anchor kept, %s, is left: %v", f, err)
+		}
+	}
+
+	// A write that fails changes nothing: what ran runs again.
+	failed := errors.New("the write failed")
+	if _, err := s.ReplaceIdentity(t.Context(), func() error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("a failed write answered %v", err)
+	}
+
+	eventually(t, "the identity there up again", runs("anchorcc"))
+}
+
+// replaced writes, as install-credential does, a credential for identity in place of the one
+// there, its state forgetting the identity before.
+func replaced(t *testing.T, d paths.Dirs, identity string) {
+	t.Helper()
+
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": identity, "genesis": "bb",
+		"chain":    base64.StdEncoding.EncodeToString([]byte("the chain")),
+		"issuedAt": time.Now().Add(-time.Hour).UTC().Format(enrol.ManifestTime),
+		"notAfter": time.Now().Add(29 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),
+		"taints":   []string{"t"},
+	})
+
+	st, err := config.LoadState(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st.NewIdentity()
+
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
 	}
 }

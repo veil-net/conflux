@@ -104,6 +104,11 @@ type Supervisor struct {
 	stopRun  context.CancelFunc
 	runEnded chan struct{}
 
+	// held keeps any run from starting while ReplaceIdentity puts another identity in place,
+	// and replacing has one ReplaceIdentity at a time.
+	held      bool
+	replacing sync.Mutex
+
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
 	tail  *ring
@@ -462,6 +467,13 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 	default:
 	}
 
+	if s.held {
+		s.mu.Unlock()
+		s.report().Step("a new credential is being installed: starting it once it is")
+
+		return nil
+	}
+
 	if IsDown(s.Dirs) {
 		s.mu.Unlock()
 		s.report().Step("kept down (conflux down): starting nothing until conflux start")
@@ -527,6 +539,94 @@ func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
 		return since, nil
 	case <-ctx.Done():
 		return since, ctx.Err()
+	}
+}
+
+// ReplaceIdentity has the supervisor run another identity: what the control channel's
+// install-credential asks of it. It ends the anchor's run of the moment and starts no other
+// while write puts the new identity in place -- so one identity never runs while another is on
+// disk -- then removes what the old anchor kept in its directories, which describes the realm
+// and the peers of an identity no longer held, as the reset a swap stands in for would; and then
+// withdraws a down and starts what write left, as Start does, returning at once with the time
+// from which a readiness or a refusal recorded is this start's.
+//
+// A write that fails, or a ctx that ends before the old run has, changes nothing: the run it
+// ended is started again. One ReplaceIdentity at a time; a Start or a Down asked meanwhile is
+// taken as asked before it, as one that came wholly before a Start is.
+func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error) {
+	s.replacing.Lock()
+	defer s.replacing.Unlock()
+
+	s.mu.Lock()
+
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+
+	s.held = true
+	stop, ended := s.stopRun, s.runEnded
+	s.mu.Unlock()
+
+	if stop != nil {
+		stop()
+
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			s.release(true)
+
+			return time.Time{}, ctx.Err()
+		}
+	}
+
+	if err := write(); err != nil {
+		s.release(stop != nil)
+
+		return time.Time{}, err
+	}
+
+	if err := errors.Join(os.RemoveAll(s.Dirs.AnchorDir()), os.RemoveAll(s.Dirs.RootAnchorDir())); err != nil {
+		s.report().Warn("could not remove what the last anchor kept: %v", err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.held = false
+
+	if err := ClearDown(s.Dirs); err != nil {
+		s.wakeUp()
+
+		return time.Time{}, err
+	}
+
+	if err := ClearForRestart(s.Dirs); err != nil {
+		s.report().Warn("could not clear the last start's record (%v); waiting for this start anyway", err)
+	}
+
+	since = time.Now()
+	s.wakeUp()
+
+	return since, nil
+}
+
+// release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one.
+func (s *Supervisor) release(restart bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.held = false
+
+	if restart {
+		s.wakeUp()
+	}
+}
+
+// wakeUp has the waiting supervisor start, as Start does. The caller holds mu.
+func (s *Supervisor) wakeUp() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }
 

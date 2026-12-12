@@ -118,10 +118,39 @@ on.
 | `status` | `report` | what the machine's anchor is doing |
 | `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, with `status`, or why it is not, as `not-configured` or `failed` |
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
+| `install-credential` | `manifest`, `useExit`, `ipv4` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
 carries it in `report`, and the status that `conflux status` exits with in `reportExit`.
+
+## install-credential
+
+`manifest` is an anchor manifest, base64, as its issuer answered it: an alpha credential, a
+guardian's, or one of VeilNet's own ghost realms'. It is checked as `conflux enrol --manifest`
+checks one, before anything is stopped or written, and a manifest refused is answered with its
+reason, the machine left as it was:
+
+- `refused-manifest`: none, or not an anchor manifest this conflux starts (not base64, not
+  JSON, a realm manifest, another format version, no identity, genesis or chain), one that has
+  expired, or one whose own `ipv4`, `export` or stream-fallback fields conflux refuses;
+- `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
+  none, the realm's shared compartment, among them;
+- `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
+  `renewalAuth` this build does not implement, a `renewalAuth` with no `renewalUrl`, or a
+  `renewalUrl` that is not `https`.
+
+Then the supervisor stops the anchor running, and the new identity is written under the
+root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
+grants, the API its `renewalUrl` names, and the request's `useExit` (`--use-exit`, `false`
+where it is left out) and `ipv4` (`--ipv4`, the manifest's where it is left out) — nothing of
+the configuration before is kept; the state forgetting the identity before; and the manifest,
+in place of the one there, which is not kept. What the old anchor kept in its directories goes
+with it. One identity never runs while another is on disk. A down is withdrawn, and the new
+anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
+`ipv4` of the request's that is not an address is `failed`, before anything is stopped.
+
+Root's `conflux enrol` is unchanged: it still refuses to replace a credential.
 
 ## What status answers
 
@@ -152,4 +181,5 @@ person at a terminal, which an app never shows:
 | `not-configured` | a `start` on a machine with no configuration; nothing was started |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
 | `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB |
+| `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

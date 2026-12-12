@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 )
@@ -22,6 +23,10 @@ const (
 	OpStatus = "status" // what the machine's anchor is doing (Status)
 	OpStart  = "start"  // start the configured anchor, and keep it started across restarts
 	OpDown   = "down"   // stop the anchor, keep the supervisor serving, and keep it stopped
+
+	// OpInstallCredential replaces the identity the machine runs with one the app was issued,
+	// and starts it.
+	OpInstallCredential = "install-credential"
 )
 
 // operations are the operations the channel serves, each with the fields it takes, op aside: the
@@ -33,6 +38,7 @@ var operations = []struct {
 	{OpStatus, []string{"report"}},
 	{OpStart, []string{"report"}},
 	{OpDown, nil},
+	{OpInstallCredential, []string{"manifest", "useExit", "ipv4"}},
 }
 
 // Ops are the operations the channel serves.
@@ -67,6 +73,14 @@ const (
 	// ReasonNotConfigured is a start refused because the machine has no configuration to start:
 	// conflux is installed, and nothing has configured it yet.
 	ReasonNotConfigured = "not-configured"
+
+	// The reasons install-credential refuses a manifest, each before anything is stopped or
+	// written: ReasonManifest, one that is not an anchor manifest this conflux starts, or has
+	// expired; ReasonTaints, taints conflux will not put the machine in; ReasonTree, one that
+	// renews somewhere, or by a scheme, conflux cannot renew it.
+	ReasonManifest = "refused-manifest"
+	ReasonTaints   = "refused-taints"
+	ReasonTree     = "refused-tree"
 )
 
 // Request is one request, as Decode reads it.
@@ -76,7 +90,28 @@ type Request struct {
 	// Report asks status and start for the report root's `conflux status` prints, besides the
 	// fields: what a member's conflux status prints. An app has no use for it.
 	Report bool `json:"report,omitempty"`
+
+	// Manifest is install-credential's credential: the anchor manifest, base64, as its issuer
+	// answered it. It is the request's secret -- the identity's seed is in it -- so String and
+	// GoString never print it. UseExit (--use-exit) and IPv4 (--ipv4) are the two settings
+	// install-credential takes beside it.
+	Manifest string `json:"manifest,omitempty"`
+	UseExit  bool   `json:"useExit,omitempty"`
+	IPv4     string `json:"ipv4,omitempty"`
 }
+
+// String is the request with its credential redacted, as %v and %+v print it.
+func (r Request) String() string {
+	manifest := ""
+	if r.Manifest != "" {
+		manifest = "<redacted>"
+	}
+
+	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s}", r.Op, r.Report, manifest, r.UseExit, r.IPv4)
+}
+
+// GoString is String, as %#v prints it.
+func (r Request) GoString() string { return "control.Request" + r.String() }
 
 // Decode reads one request from r, no more than MaxRequest bytes of it, and returns it, or the
 // reason it is refused (ReasonUnknown, ReasonMalformed) and no request. What follows the object
@@ -109,13 +144,25 @@ func Decode(r io.Reader) (Request, string) {
 
 	req := Request{Op: op}
 
-	if v, ok := raw["report"]; ok {
-		b, ok := boolean(v)
+	for name, v := range raw {
+		var ok bool
+
+		switch name {
+		case "report":
+			req.Report, ok = boolean(v)
+		case "useExit":
+			req.UseExit, ok = boolean(v)
+		case "manifest":
+			req.Manifest, ok = str(v)
+		case "ipv4":
+			req.IPv4, ok = str(v)
+		default:
+			ok = name == "op"
+		}
+
 		if !ok {
 			return Request{}, ReasonMalformed
 		}
-
-		req.Report = b
 	}
 
 	return req, ""
@@ -158,6 +205,16 @@ func object(dec *json.Decoder) (map[string]json.RawMessage, error) {
 	}
 
 	return raw, nil
+}
+
+// str is v as a JSON string, and whether it is one: null is not.
+func str(v json.RawMessage) (string, bool) {
+	var s string
+	if len(v) == 0 || v[0] != '"' || json.Unmarshal(v, &s) != nil {
+		return "", false
+	}
+
+	return s, true
 }
 
 // boolean is v as a JSON true or false, and whether it is one: null is neither.

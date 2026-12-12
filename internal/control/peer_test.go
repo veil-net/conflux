@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"sync"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -162,7 +162,8 @@ type slow struct {
 	now, most *atomic.Int32
 }
 
-func (s slow) Status(context.Context, bool) Answer {
+// Start is the slow one, counted while it runs; a plain status answers at once.
+func (s slow) Start(context.Context, bool) Answer {
 	n := s.now.Add(1)
 	defer s.now.Add(-1)
 
@@ -174,29 +175,72 @@ func (s slow) Status(context.Context, bool) Answer {
 	return Answer{OK: true}
 }
 
-func (slow) Start(context.Context, bool) Answer { return Answer{OK: true} }
-func (slow) Down(context.Context) Answer        { return Answer{OK: true} }
+func (slow) Status(context.Context, bool) Answer { return Answer{OK: true} }
+func (slow) Down(context.Context) Answer         { return Answer{OK: true} }
 
 // TestTheChannelActsOnAFewRequestsAtOnce: however many requests a member sends at once, the
-// supervisor acts on at most four at a time -- each a conflux status run as root, or a start that
-// waits for the anchor -- and answers the rest in their turn.
+// supervisor acts on four at a time -- each a conflux status run as root, or a start that waits
+// for the anchor -- and answers the rest in their turn, every one; a plain status, which reads a
+// few files, is answered at once beside them.
 func TestTheChannelActsOnAFewRequestsAtOnce(t *testing.T) {
 	h := slow{release: make(chan struct{}), now: new(atomic.Int32), most: new(atomic.Int32)}
 	path := openSocket(t, h, groupOf(t, os.Getegid()))
 
-	var wg sync.WaitGroup
+	const asked = 12
 
-	for range 12 {
-		wg.Go(func() { ask(t, path, `{"op":"status"}`) })
+	answers := make(chan string, asked)
+
+	for range asked {
+		go func() { answers <- tryAsk(path, `{"op":"start"}`) }()
 	}
 
-	time.Sleep(500 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); h.now.Load() < maxBusy && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	time.Sleep(200 * time.Millisecond)
+
+	if now := h.now.Load(); now != maxBusy {
+		t.Errorf("%d starts were being acted on at once, want %d", now, maxBusy)
+	}
+
+	if got := string(ask(t, path, `{"op":"status"}`)); !strings.Contains(got, `"ok":true`) {
+		t.Errorf("a plain status beside four starts answered %q, want ok", got)
+	}
+
 	close(h.release)
-	wg.Wait()
 
-	if most := h.most.Load(); most > maxBusy || most == 0 {
-		t.Fatalf("%d requests were acted on at once, want at most %d", most, maxBusy)
+	for range asked {
+		if got := <-answers; !strings.Contains(got, `"ok":true`) {
+			t.Errorf("a start that waited its turn answered %q, want ok", got)
+		}
 	}
+
+	if most := h.most.Load(); most != maxBusy {
+		t.Errorf("at most %d starts were acted on at once, want %d", most, maxBusy)
+	}
+}
+
+// tryAsk is ask for another goroutine than the test's: what it answered, or what went wrong.
+func tryAsk(path, req string) string {
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		return err.Error()
+	}
+	defer c.Close()
+
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+
+	if _, err := io.WriteString(c, req); err != nil {
+		return err.Error()
+	}
+
+	out, err := io.ReadAll(c)
+	if err != nil {
+		return err.Error()
+	}
+
+	return string(out)
 }
 
 // openSocket serves h at a socket of the test's own, for group, opened to everybody, and returns

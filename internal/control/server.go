@@ -11,11 +11,13 @@ import (
 )
 
 // readTimeout bounds how long a client has to send its request, and writeTimeout how long it has
-// to take the answer; what the request asks for takes as long as it takes. A variable, so a test
-// need not wait it out.
-var readTimeout = 10 * time.Second
-
-const writeTimeout = 10 * time.Second
+// to take the answer; what the request asks for takes as long as it takes. Once the supervisor is
+// stopping, a read ends at once and an answer has stopGrace to be taken.
+const (
+	readTimeout  = 10 * time.Second
+	writeTimeout = 10 * time.Second
+	stopGrace    = time.Second
+)
 
 // maxClients bounds the connections the channel holds at once, and maxBusy the requests it acts
 // on at once -- a report is a conflux status run as root, a start waits for the anchor: a member
@@ -150,15 +152,19 @@ func Serve(ctx context.Context, ln Listener, group string, h Handler) {
 }
 
 // answer reads one request from c, and answers it, acting on it once one of busy's places is free.
+// A plain status, which reads a few files, takes no place: it is not kept waiting behind starts.
 func answer(ctx context.Context, c Conn, group string, h Handler, busy chan struct{}) {
 	defer c.Close()
 
-	_ = c.SetDeadline(time.Now().Add(readTimeout))
+	k := &deadlines{c: c}
 
-	// A client still sending when the supervisor stops holds up nothing: its read ends then.
-	reading := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Now()) })
+	// A client still sending, or slow to take its answer, holds up no stop.
+	stop := context.AfterFunc(ctx, k.stop)
+	defer stop()
+
+	k.set(time.Now().Add(readTimeout), true)
+
 	req, reason := Decode(c)
-	reading()
 
 	// Read first, since a pipe's client can be impersonated only once it has written; nothing it
 	// sent is acted on until this says it may be.
@@ -166,11 +172,15 @@ func answer(ctx context.Context, c Conn, group string, h Handler, busy chan stru
 		reason = ReasonNotMember
 	}
 
-	_ = c.SetDeadline(time.Time{})
+	k.set(time.Time{}, false)
 
 	a := refused(reason)
 
-	if reason == "" {
+	switch {
+	case reason != "":
+	case req.Op == OpStatus && !req.Report:
+		a = act(ctx, h, req)
+	default:
 		select {
 		case busy <- struct{}{}:
 			a = act(ctx, h, req)
@@ -180,8 +190,50 @@ func answer(ctx context.Context, c Conn, group string, h Handler, busy chan stru
 		}
 	}
 
-	_ = c.SetDeadline(time.Now().Add(writeTimeout))
+	k.set(time.Now().Add(writeTimeout), false)
 	_ = json.NewEncoder(c).Encode(a)
+}
+
+// deadlines sets a connection's deadline, and once the supervisor is stopping (stop) cuts it short:
+// a read at once, a write to stopGrace. Under one lock, so a deadline set as the stop comes never
+// outlives it.
+type deadlines struct {
+	mu      sync.Mutex
+	c       Conn
+	stopped bool
+	reading bool
+}
+
+func (k *deadlines) set(t time.Time, reading bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	k.reading = reading
+	_ = k.c.SetDeadline(k.cut(t))
+}
+
+func (k *deadlines) stop() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	k.stopped = true
+	_ = k.c.SetDeadline(k.cut(time.Time{}))
+}
+
+// cut is t, or what the stop leaves of it.
+func (k *deadlines) cut(t time.Time) time.Time {
+	switch {
+	case !k.stopped:
+		return t
+	case k.reading:
+		return time.Now()
+	}
+
+	if limit := time.Now().Add(stopGrace); t.IsZero() || t.After(limit) {
+		return limit
+	}
+
+	return t
 }
 
 // act does what req asks of h. A handler that panics answers failed rather than ending the

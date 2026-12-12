@@ -3,6 +3,8 @@ package control
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -101,4 +103,43 @@ func FuzzControlRequest(f *testing.F) {
 			t.Fatalf("%s decodes to %+v, %q; want %+v", again, back, reason, req)
 		}
 	})
+}
+
+// TestOnlyThreeOperationsAreServed: the channel serves status, start and down, and nothing else:
+// every other conflux verb, and every anchorctl command conflux passes through, the realm's
+// control commands among them, is refused as unknown, so nothing of either reaches the
+// supervisor from a member. A control: it passes on the tree before it as after.
+func TestOnlyThreeOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown}) {
+		t.Fatalf("the channel serves %q", got)
+	}
+
+	for _, op := range []string{
+		// conflux's own verbs
+		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
+		"cert", "serve", "inventory", "version", "help", "exit", "install-credential", "push-renewal",
+		// anchorctl's, which conflux passes through
+		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
+		"restart", "anchorctl",
+	} {
+		if _, reason := Decode(strings.NewReader(`{"op":"` + op + `"}`)); reason != ReasonUnknown {
+			t.Errorf("%q was answered %q, want %q", op, reason, ReasonUnknown)
+		}
+	}
+}
+
+// TestTheBSDsServeNoChannel: FreeBSD and OpenBSD have no channel to serve or to ask: no path, and
+// Listen refuses there (listen_none.go). A control.
+func TestTheBSDsServeNoChannel(t *testing.T) {
+	for _, goos := range []string{"freebsd", "openbsd"} {
+		if p := pathFor(goos); p != "" {
+			t.Errorf("%s serves the channel at %q", goos, p)
+		}
+	}
+
+	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
+		if _, err := Listen("/var/run/conflux/control.sock", "wheel"); !errors.Is(err, ErrNotServed) {
+			t.Errorf("Listen = %v, want ErrNotServed", err)
+		}
+	}
 }

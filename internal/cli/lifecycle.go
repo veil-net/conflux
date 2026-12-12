@@ -163,6 +163,9 @@ func startFromConfig(ctx context.Context, d paths.Dirs, mgr service.Manager, cfg
 	return ExitOK
 }
 
+// noConfiguration is start's answer on a machine with a service and nothing for it to run.
+const noConfiguration = "There is no configuration on this machine, so there is nothing to start."
+
 // runStart starts the anchor now, from the configuration already on disk.
 //
 // The counterpart to down, and the reason it exists: down leaves the boot
@@ -230,7 +233,7 @@ func runStart(ctx context.Context, args []string) int {
 			return fail(err)
 		}
 
-		ui.Errf("There is no configuration on this machine, so there is nothing to start.\n\n" + configureHint)
+		ui.Errf("%s\n\n%s", noConfiguration, configureHint)
 
 		return ExitNoConfig
 	}

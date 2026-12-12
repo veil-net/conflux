@@ -214,6 +214,24 @@ func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 	}
 }
 
+// TestWaitForEndsOnADownThatCameAfter: a down that comes while a start waits keeps the machine
+// down, so no anchor is coming: waitFor says so at once rather than waiting out its ninety seconds.
+func TestWaitForEndsOnADownThatCameAfter(t *testing.T) {
+	d := testDirs(t)
+
+	if err := daemon.MarkDown(d); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, time.Now())
+	if !errors.Is(err, errKeptDown) {
+		t.Errorf("waitFor = %v, want %v", err, errKeptDown)
+	}
+}
+
 // A start anchor refused because its host has no IPv6 and the machine no IPv4 says what to run:
 // conflux's own command, with an IPv4, which is all the host lacks -- `conflux up --ipv4` where up,
 // start or install waited, and for an ephemeral run, which prints the refusal itself, the run

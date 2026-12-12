@@ -175,6 +175,9 @@ func refusal(why, again string) error {
 // thing that still works if a marker never arrives at all. systemd's Type=notify makes
 // `systemctl restart` return only once the anchor is up, so on Linux the first call
 // already succeeds; launchd, rc and the Windows SCM give no such signal.
+// errKeptDown is a start that a down came after: the machine is kept down, and no anchor comes.
+var errKeptDown = errors.New("a conflux down came after this start, and keeps the machine down; conflux start brings it back")
+
 func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 	since time.Time) (anchorctl.Status, error) {
 	ctl, err := runCtl(d)
@@ -216,6 +219,11 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 			// the status call's pace: a second late costs nothing beside ninety.
 			if why, ok := refusedSince(d, since); ok {
 				return anchorctl.Status{}, refusal(why, againUp)
+			}
+
+			// A down that came after this start keeps the machine down: no anchor is coming.
+			if daemon.IsDown(d) {
+				return anchorctl.Status{}, errKeptDown
 			}
 
 			// The token is rewritten by the supervisor on every start, so re-read it

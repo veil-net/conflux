@@ -227,20 +227,15 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 
 	switch {
 	case os.IsNotExist(err):
-		return failed("there is no configuration on this machine, so there is nothing to start")
+		return failed(noConfiguration)
 	case err != nil:
 		return failed(err.Error())
 	}
 
-	if err := daemon.ClearDown(h.d); err != nil {
+	since, err := h.sup.Start(ctx)
+	if err != nil {
 		return failed(err.Error())
 	}
-
-	// As restartWith: what is waited for afterwards is this start's.
-	_ = daemon.ClearForRestart(h.d)
-	since := time.Now()
-
-	h.sup.Start()
 
 	if _, err := waitFor(ctx, h.d, cfg, since); err != nil {
 		return failed(err.Error())

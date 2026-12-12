@@ -84,7 +84,10 @@ func TestAnUnconfiguredSupervisorServesTheChannel(t *testing.T) {
 	}
 
 	credentialed(t, s.Dirs)
-	s.Start()
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	eventually(t, "the anchor started in the same supervisor", func() bool { return IsReady(s.Dirs) })
 
@@ -179,11 +182,13 @@ func TestDownStopsTheAnchorAndKeepsTheChannel(t *testing.T) {
 		t.Fatalf("after down: the anchor up %v, the channel served %v; want down, served", IsReady(s.Dirs), served.Load())
 	}
 
-	if err := ClearDown(s.Dirs); err != nil {
+	if _, err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	s.Start()
+	if IsDown(s.Dirs) {
+		t.Error("start left the machine kept down")
+	}
 
 	eventually(t, "the anchor back up in the same supervisor", func() bool { return IsReady(s.Dirs) })
 }
@@ -216,11 +221,113 @@ func TestADownSurvivesARestart(t *testing.T) {
 			IsReady(s.Dirs), served.Load())
 	}
 
-	if err := ClearDown(s.Dirs); err != nil {
+	if _, err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	s.Start()
-
 	eventually(t, "the anchor up once started", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestStartEndsTheRunningAnchorBeforeItReturns: a start asked of a supervisor whose anchor is up
+// returns only once that anchor's run has ended, so that what the caller waits for next is the
+// new anchor and never the old one still answering; then the new one comes up.
+func TestStartEndsTheRunningAnchorBeforeItReturns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	s.mu.Lock()
+	old := s.runEnded
+	s.mu.Unlock()
+
+	if old == nil {
+		t.Fatal("no run with the anchor up")
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-old:
+	default:
+		t.Fatal("start returned with the run it ended still going")
+	}
+
+	// The old run's marker went with the start (ClearForRestart), and that run has ended: one
+	// now is the new run's.
+	eventually(t, "the anchor up again, from this start", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestAChannelThatCannotBeServedCostsNoAnchor: a supervisor that cannot serve the control channel
+// -- the group not made, the socket's directory not its own, the pipe's name taken by somebody
+// else -- runs the anchor anyway, and tries the channel again until it serves it.
+func TestAChannelThatCannotBeServedCostsNoAnchor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	s.channelRetry = 10 * time.Millisecond
+	s.Channel = func(*Supervisor) (func(), error) {
+		if tries.Add(1) < 3 {
+			return nil, errors.New("the pipe's name is taken")
+		}
+
+		served.Store(true)
+
+		return func() { served.Store(false) }, nil
+	}
+
+	runServing(t, s)
+
+	eventually(t, "the anchor up without the channel", func() bool { return IsReady(s.Dirs) })
+	eventually(t, "the channel served once it could be", served.Load)
+}
+
+// TestAStartThatFailsShortOfTheAnchorIsTriedAgain: a start that fails before the anchor is run,
+// and not for good -- the pair not extracted, say, on a disk full for a moment -- is tried again,
+// as the service manager restarts a supervisor that ended on it, rather than left waiting for a
+// conflux start.
+func TestAStartThatFailsShortOfTheAnchorIsTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	s.retry = 10 * time.Millisecond
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			return nil, errors.New("no space left on device")
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	runServing(t, s)
+
+	eventually(t, "the anchor up after the extraction failed once", func() bool { return IsReady(s.Dirs) })
 }

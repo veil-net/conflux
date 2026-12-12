@@ -78,15 +78,21 @@ type Supervisor struct {
 	Reconcile func()
 
 	// Channel, where set, serves the control channel for this supervisor: called once serve.lock
-	// is held, it starts serving and returns how to stop, or why it cannot serve, which ends Run
-	// as a failure for now. A supervisor that serves one never ends of its own accord: with
-	// nothing to start, a configuration it refuses, or an anchor it gave up on, it waits, serving,
-	// for Start. The service sets it where the platform serves a channel; a test and an ephemeral
-	// run leave it nil.
+	// is held, it starts serving and returns how to stop, or why it cannot serve, which is said
+	// and tried again (channelRetry, doubling to a minute) while the anchor runs: a channel that
+	// cannot be served never costs the anchor, so nobody who can make the name it serves at can
+	// keep the machine down. A supervisor that has one never ends of its own accord: with nothing
+	// to start, a configuration it refuses, or an anchor it gave up on, it waits for Start. The
+	// service sets it where the platform serves a channel; a test and an ephemeral run leave it
+	// nil.
 	Channel func(*Supervisor) (stop func(), err error)
 
 	// extract is how the pair is had: libexec.Intact, but in a test.
 	extract func(paths.Dirs) (*libexec.Tools, error)
+
+	// channelRetry and retry are the first waits before the channel, and a start that failed
+	// short of the anchor, are tried again: channelRetryDelay and retryDelay, but in a test.
+	channelRetry, retry time.Duration
 
 	// wake is Start's, which the waiting supervisor takes; stopRun ends the anchor's run of the
 	// moment, where there is one, and runEnded is closed once that run has ended. Whether a run
@@ -264,11 +270,7 @@ func (s *Supervisor) run(ctx context.Context) error {
 	}
 
 	if s.Channel != nil {
-		stop, err := s.Channel(s)
-		if err != nil {
-			return fmt.Errorf("serve the control channel: %w", err)
-		}
-		defer stop()
+		defer s.serveChannel(ctx)()
 
 		return s.serve(ctx, cfgErr)
 	}
@@ -289,11 +291,71 @@ func (s *Supervisor) run(ctx context.Context) error {
 	return s.loop(ctx)
 }
 
+// channelRetryDelay is the first wait before a channel that could not be served is tried again,
+// and retryDelay before a start that failed short of the anchor is: each doubles to a minute.
+const (
+	channelRetryDelay = 5 * time.Second
+	retryDelay        = 5 * time.Second
+	maxRetryDelay     = time.Minute
+)
+
+// serveChannel serves the control channel (Channel), or says why it cannot and tries again in the
+// background until it can or ctx ends, and returns how to stop serving it.
+func (s *Supervisor) serveChannel(ctx context.Context) (stop func()) {
+	stopChannel, err := s.Channel(s)
+	if err == nil {
+		return stopChannel
+	}
+
+	s.report().Warn("the control channel is not served, and is tried again while the anchor runs: %v", err)
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for delay := orDefault(s.channelRetry, channelRetryDelay); ; delay = min(2*delay, maxRetryDelay) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+
+			if stopChannel, err = s.Channel(s); err == nil {
+				s.report().Step("serving the control channel")
+
+				return
+			}
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+
+		if stopChannel != nil {
+			stopChannel()
+		}
+	}
+}
+
+// orDefault is d, or def where d is unset.
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+
+	return def
+}
+
 // serve is run for a supervisor that serves the control channel: the anchor is run while there is
 // a configuration to start it from and the machine is not kept down (IsDown), and otherwise --
 // none, one refused, an anchor given up on, a down -- the supervisor waits, serving, for Start,
-// which reads the configuration again and starts it afresh, an anchor running included. It ends
-// only when ctx does.
+// which reads the configuration again and starts it afresh, an anchor running included. A start
+// that fails short of the anchor and not for good -- the configuration not read, the pair not
+// extracted, a token not written -- is tried again (retryDelay, doubling to a minute), as the
+// service manager would restart a supervisor that ended on it. It ends only when ctx does.
 func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 	s.mu.Lock()
 	if s.wake == nil {
@@ -309,10 +371,19 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		}
 	}()
 
+	backoff := orDefault(s.retry, retryDelay)
+
 	for {
 		err := cfgErr
 
-		if err == nil && sweep == nil {
+		// Each start has the pair held to this build's digests again, as a supervisor that ended
+		// and was started again would: a binary changed on disk since is extracted again rather
+		// than run.
+		if err == nil {
+			if sweep != nil {
+				sweep()
+			}
+
 			sweep, err = s.prepareRun()
 		}
 
@@ -332,10 +403,22 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		// The service is running, serving the channel, whatever runs under it.
 		s.signalStarted()
 
+		var again <-chan time.Time
+
+		if err != nil && !Permanent(err) {
+			s.report().Step("trying again in %s", backoff)
+			again = time.After(backoff)
+			backoff = min(2*backoff, maxRetryDelay)
+		} else {
+			backoff = orDefault(s.retry, retryDelay)
+		}
+
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-s.wake:
+			backoff = orDefault(s.retry, retryDelay)
+		case <-again:
 		}
 
 		// A start of its own, for what waits for it to say: a refusal it records is this one's.
@@ -356,6 +439,13 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 
 	s.mu.Lock()
 
+	// A Start that came while this one was being prepared is this run: left waiting, it would
+	// start the anchor again once this run ended, a run given up on included.
+	select {
+	case <-s.wake:
+	default:
+	}
+
 	if IsDown(s.Dirs) {
 		s.mu.Unlock()
 		s.report().Step("kept down (conflux down): starting nothing until conflux start")
@@ -375,12 +465,27 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 	return s.loop(run)
 }
 
-// Start reads the configuration again and starts the anchor it describes, ending the one
-// running first: what the control channel's start asks of a supervisor that serves it. A machine
-// kept down stays down: whoever asks for the start clears the record first (ClearDown).
-func (s *Supervisor) Start() {
+// Start withdraws a down (ClearDown) and the last start's readiness and refusal (ClearForRestart),
+// then has the supervisor read the configuration again and start the anchor it describes, ending
+// the run of the moment first: what the control channel's start asks of a supervisor that serves
+// it. It returns once that run has ended -- so that what is waited for afterwards is the new
+// anchor, never the old one still answering -- or ctx has, with the time from which a readiness
+// or a refusal recorded is this start's. All of it is done under mu, so that a Down comes wholly
+// before it, and is withdrawn, or wholly after, and keeps the machine down.
+func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+
+	if err := ClearDown(s.Dirs); err != nil {
+		s.mu.Unlock()
+
+		return time.Time{}, err
+	}
+
+	if err := ClearForRestart(s.Dirs); err != nil {
+		s.report().Warn("could not clear the last start's record (%v); waiting for this start anyway", err)
+	}
+
+	since = time.Now()
 
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -391,8 +496,20 @@ func (s *Supervisor) Start() {
 	default:
 	}
 
-	if s.stopRun != nil {
-		s.stopRun()
+	stop, ended := s.stopRun, s.runEnded
+	s.mu.Unlock()
+
+	if stop == nil {
+		return since, nil
+	}
+
+	stop()
+
+	select {
+	case <-ended:
+		return since, nil
+	case <-ctx.Done():
+		return since, ctx.Err()
 	}
 }
 

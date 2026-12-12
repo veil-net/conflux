@@ -27,6 +27,10 @@ const (
 	// OpInstallCredential replaces the identity the machine runs with one the app was issued,
 	// and starts it.
 	OpInstallCredential = "install-credential"
+
+	// OpExit sets whether the machine sends its internet traffic over the overlay (--use-exit),
+	// and restarts the anchor on it.
+	OpExit = "exit"
 )
 
 // operations are the operations the channel serves, each with the fields it takes, op aside: the
@@ -39,7 +43,11 @@ var operations = []struct {
 	{OpStart, []string{"report"}},
 	{OpDown, nil},
 	{OpInstallCredential, []string{"manifest", "useExit", "ipv4", "appRenewed"}},
+	{OpExit, []string{"on"}},
 }
+
+// required are the fields an operation is refused without, as refused-malformed.
+var required = map[string][]string{OpExit: {"on"}}
 
 // Ops are the operations the channel serves.
 func Ops() []string {
@@ -67,7 +75,7 @@ func takes(op string) ([]string, bool) {
 const (
 	ReasonNotMember = "refused-not-member" // the caller is not root, SYSTEM or in the control group
 	ReasonUnknown   = "refused-unknown"    // an operation the channel does not serve, or a field it does not take
-	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes
+	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes, with the fields it needs
 	ReasonFailed    = "failed"             // a request the channel took that did not succeed; Detail says why
 
 	// ReasonNotConfigured is a start refused because the machine has no configuration to start:
@@ -104,6 +112,29 @@ type Request struct {
 	UseExit    bool   `json:"useExit,omitempty"`
 	IPv4       string `json:"ipv4,omitempty"`
 	AppRenewed bool   `json:"appRenewed,omitempty"`
+
+	// On is exit's: whether the machine is to use an exit.
+	On bool `json:"on,omitempty"`
+}
+
+// MarshalJSON writes r as a request of its operation: op, and the fields it takes, exit's on
+// always, since exit is refused without it, and any other where it is set.
+func (r Request) MarshalJSON() ([]byte, error) {
+	fields, _ := takes(r.Op)
+
+	m := map[string]any{"op": r.Op}
+
+	for _, f := range fields {
+		switch v := map[string]any{
+			"report": r.Report, "manifest": r.Manifest, "useExit": r.UseExit, "ipv4": r.IPv4,
+			"appRenewed": r.AppRenewed, "on": r.On,
+		}[f]; {
+		case slices.Contains(required[r.Op], f), v != false && v != "":
+			m[f] = v
+		}
+	}
+
+	return json.Marshal(m)
 }
 
 // String is the request with its credential redacted, as %v and %+v print it.
@@ -113,8 +144,8 @@ func (r Request) String() string {
 		manifest = "<redacted>"
 	}
 
-	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t}",
-		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed)
+	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t On:%t}",
+		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed, r.On)
 }
 
 // GoString is String, as %#v prints it.
@@ -165,11 +196,19 @@ func Decode(r io.Reader) (Request, string) {
 			req.IPv4, ok = str(v)
 		case "appRenewed":
 			req.AppRenewed, ok = boolean(v)
+		case "on":
+			req.On, ok = boolean(v)
 		default:
 			ok = name == "op"
 		}
 
 		if !ok {
+			return Request{}, ReasonMalformed
+		}
+	}
+
+	for _, f := range required[op] {
+		if _, ok := raw[f]; !ok {
 			return Request{}, ReasonMalformed
 		}
 	}

@@ -38,6 +38,11 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"install-credential","appRenewed":"yes"}`, ReasonMalformed},
 		{`{"op":"install-credential","renewedBy":"app"}`, ReasonUnknown},
 		{`{"op":"status","manifest":"bQ=="}`, ReasonUnknown},
+		{`{"op":"exit"}`, ReasonMalformed},
+		{`{"op":"exit","on":null}`, ReasonMalformed},
+		{`{"op":"exit","on":"true"}`, ReasonMalformed},
+		{`{"op":"exit","on":true,"useExit":true}`, ReasonUnknown},
+		{`{"op":"status","on":true}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
 		{`{"op":"status"`, ReasonMalformed},
@@ -75,6 +80,8 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
 			Request{Op: OpInstallCredential, Manifest: "bQ==", UseExit: true, IPv4: "10.0.0.9", AppRenewed: true}},
 		{`{"op":"install-credential"}`, Request{Op: OpInstallCredential}},
+		{`{"op":"exit","on":true}`, Request{Op: OpExit, On: true}},
+		{`{"op":"exit","on":false}`, Request{Op: OpExit}},
 	} {
 		if req, reason := Decode(strings.NewReader(c.in)); reason != "" || req != c.want {
 			t.Errorf("%q: %+v, %q; want %+v", c.in, req, reason, c.want)
@@ -91,6 +98,7 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"reset"}`, `{"op":"status","x":1}`, `{"op":"status","op":"status"}`, `[]`, `{`, `null`,
 		`{"op":"status"}`, `{"op":"status","report":null}`,
 		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
+		`{"op":"exit","on":false}`,
 	} {
 		f.Add([]byte(seed))
 	}
@@ -127,20 +135,25 @@ func FuzzControlRequest(f *testing.F) {
 	})
 }
 
-// TestOnlyFourOperationsAreServed: the channel serves status, start, down and install-credential,
-// and nothing else:
+// TestOnlyFiveOperationsAreServed: the channel serves status, start, down, install-credential and
+// exit, and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
 // supervisor from a member. A control: it passes on the tree before it as after.
-func TestOnlyFourOperationsAreServed(t *testing.T) {
-	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential}) {
+func TestOnlyFiveOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
 	// What Decode serves is what Ops says: each is decoded, so a fourth served would be asked
 	// after here.
 	for _, op := range Ops() {
-		if req, reason := Decode(strings.NewReader(`{"op":"` + op + `"}`)); reason != "" || req.Op != op {
+		in := `{"op":"` + op + `"}`
+		if op == OpExit {
+			in = `{"op":"exit","on":true}`
+		}
+
+		if req, reason := Decode(strings.NewReader(in)); reason != "" || req.Op != op {
 			t.Errorf("%q is not served: %+v, %q", op, req, reason)
 		}
 	}
@@ -148,7 +161,7 @@ func TestOnlyFourOperationsAreServed(t *testing.T) {
 	for _, op := range []string{
 		// conflux's own verbs
 		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
-		"cert", "serve", "inventory", "version", "help", "exit", "push-renewal",
+		"cert", "serve", "inventory", "version", "help", "push-renewal",
 		// anchorctl's, which conflux passes through
 		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
 		"restart", "anchorctl",

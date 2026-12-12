@@ -387,3 +387,108 @@ func TestAnAppRenewedCredentialIsInstalledAsTheApps(t *testing.T) {
 		t.Error("the app's mark outlived the credential it was for")
 	}
 }
+
+func (s swapping) RestartUnlessDown(context.Context) (time.Time, bool, error) {
+	*s.asked = append(*s.asked, "restart")
+
+	return time.Now(), !daemon.IsDown(s.d), nil
+}
+
+// TestExitSetsUseExitAndKeepsTheRest: exit, on or off, sets useExit in the app's configuration
+// and restarts the anchor on it, keeping everything else conflux.json says, and answers with the
+// status; on a machine kept down it sets it and starts nothing. With nothing configured it is
+// not-configured, and on an administrator's configuration refused-admin-owned, each asking the
+// supervisor nothing and leaving conflux.json as it was.
+func TestExitSetsUseExitAndKeepsTheRest(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+	captureUI(t)
+
+	if a := h.Exit(t.Context(), true); a.Reason != control.ReasonNotConfigured {
+		t.Errorf("exit with nothing configured answered %+v", a)
+	}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(ghostNodeDoc), IPv4: "10.0.0.9", AppRenewed: true,
+	}); !a.OK {
+		t.Fatal(a)
+	}
+
+	*asked = nil
+
+	for _, on := range []bool{true, false, true} {
+		before, err := config.Load(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		a := h.Exit(t.Context(), on)
+		if !a.OK || a.Status == nil || a.Status.Exit != on {
+			t.Fatalf("exit %v answered %+v", on, a)
+		}
+
+		after, err := config.Load(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if after.UseExit != on {
+			t.Errorf("exit %v left useExit %v", on, after.UseExit)
+		}
+
+		after.UseExit, after.UpdatedAt = before.UseExit, before.UpdatedAt
+
+		if b, a := fieldsOfConfig(t, before), fieldsOfConfig(t, after); b != a {
+			t.Errorf("exit %v changed more than useExit:\n%s\n%s", on, b, a)
+		}
+	}
+
+	if !slices.Equal(*asked, []string{"restart", "restart", "restart"}) {
+		t.Errorf("the supervisor was asked %q, want a restart each time", *asked)
+	}
+
+	// Kept down, it is set, and nothing starts.
+	if err := daemon.MarkDown(d); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := h.Exit(t.Context(), false); !a.OK || !daemon.IsDown(d) {
+		t.Errorf("exit on a machine kept down answered %+v, kept down %v", a, daemon.IsDown(d))
+	}
+
+	if cfg, _ := config.Load(d); cfg.UseExit {
+		t.Error("exit on a machine kept down did not set useExit")
+	}
+
+	// An administrator's configuration.
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveConfig(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	*asked = nil
+	before, _ := os.ReadFile(d.ConfigFile())
+
+	if a := h.Exit(t.Context(), true); a.Reason != control.ReasonAdminOwned {
+		t.Errorf("exit on an administrator's configuration answered %+v", a)
+	}
+
+	if after, _ := os.ReadFile(d.ConfigFile()); string(after) != string(before) || len(*asked) != 0 {
+		t.Errorf("a refused exit changed conflux.json or asked the supervisor %q", *asked)
+	}
+}
+
+// fieldsOfConfig is cfg as conflux writes it.
+func fieldsOfConfig(t *testing.T, cfg *config.Config) string {
+	t.Helper()
+
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(b)
+}

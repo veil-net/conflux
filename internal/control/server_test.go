@@ -40,6 +40,7 @@ func (answers) Status(context.Context, bool) Answer               { return Answe
 func (answers) Start(context.Context, bool) Answer                { return Answer{OK: true} }
 func (answers) Down(context.Context) Answer                       { return Answer{OK: true} }
 func (answers) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
+func (answers) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
 
 // TestAClientStillSendingHoldsUpNoStop: the supervisor stopping ends the read of a client that has
 // not finished its request, so a member holding a connection open delays no stop, restart or

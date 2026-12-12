@@ -188,3 +188,59 @@ func refusedFor(err error) control.Answer {
 
 	return control.Failed(err.Error())
 }
+
+// Exit is the control channel's exit: whether the machine sends its internet traffic over the
+// overlay (--use-exit), set in the app's configuration, everything else in it kept, under the
+// root's lock, and the anchor started again on it; the answer is the status once it is up. A
+// machine kept down is left down, the setting written for its next start. Only the app's
+// configuration is changed: an administrator's is refused-admin-owned, and none not-configured.
+func (h controlHandler) Exit(ctx context.Context, on bool) control.Answer {
+	cfg, err := setExit(h.d, on)
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return control.Answer{Reason: control.ReasonNotConfigured, Detail: noConfiguration}
+	case err != nil:
+		return refusedFor(err)
+	}
+
+	since, started, err := h.sup.RestartUnlessDown(ctx)
+	if err != nil {
+		return control.Failed(err.Error())
+	}
+
+	if started {
+		if _, err := startedWait(ctx, h.d, cfg, since); err != nil {
+			return control.Failed(err.Error())
+		}
+	}
+
+	return h.Status(ctx, false)
+}
+
+// setExit sets useExit in d's configuration, under the root's lock, where it is the app's, and
+// returns it; fs.ErrNotExist where there is none.
+func setExit(d paths.Dirs, on bool) (*config.Config, error) {
+	unlock, err := flock.Acquire(d.LockFile())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	cfg, err := config.Load(d)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+
+	if err := appsToChange(d); err != nil {
+		return nil, err
+	}
+
+	cfg.UseExit = on
+
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
+	return cfg, config.Save(d, cfg)
+}

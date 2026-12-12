@@ -94,6 +94,10 @@ func (answering) InstallCredential(context.Context, control.Request) control.Ans
 	return control.Failed("not asked of this stand-in")
 }
 
+func (answering) Exit(context.Context, bool) control.Answer {
+	return control.Failed("not asked of this stand-in")
+}
+
 // servedAt serves the control channel with h, for this test's own group, at a socket of the test's
 // own, which conflux's CLI then reaches as the machine's for the rest of the test.
 func servedAt(t *testing.T, h control.Handler) string {

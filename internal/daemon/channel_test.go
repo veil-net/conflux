@@ -517,3 +517,42 @@ func replaced(t *testing.T, d paths.Dirs, identity string) {
 		t.Fatal(err)
 	}
 }
+
+// TestARestartLeavesAMachineKeptDown: RestartUnlessDown, what exit asks once it has changed the
+// configuration, starts the anchor again on a machine that is not kept down, the run before
+// ended first, and on one kept down starts nothing and leaves the down.
+func TestARestartLeavesAMachineKeptDown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if _, started, err := s.RestartUnlessDown(t.Context()); err != nil || !started || IsReady(s.Dirs) {
+		t.Fatalf("a restart answered started %v, %v, and returned with the anchor before still up: %v",
+			started, err, IsReady(s.Dirs))
+	}
+
+	eventually(t, "the anchor up again", func() bool { return IsReady(s.Dirs) })
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, started, err := s.RestartUnlessDown(t.Context()); err != nil || started {
+		t.Fatalf("a restart of a machine kept down answered started %v, %v", started, err)
+	}
+
+	time.Sleep(300 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !IsDown(s.Dirs) {
+		t.Errorf("a restart of a machine kept down: the anchor up %v, kept down %v", IsReady(s.Dirs), IsDown(s.Dirs))
+	}
+}

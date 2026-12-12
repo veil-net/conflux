@@ -34,8 +34,11 @@ type Handler interface {
 	Start(ctx context.Context, report bool) Answer
 	Down(ctx context.Context) Answer
 
-	// InstallCredential is install-credential: req's Manifest, UseExit and IPv4.
+	// InstallCredential is install-credential: req's Manifest, UseExit, IPv4 and AppRenewed.
 	InstallCredential(ctx context.Context, req Request) Answer
+
+	// Exit is exit: whether the machine is to use an exit.
+	Exit(ctx context.Context, on bool) Answer
 }
 
 // Answer is what the channel answers: OK, or the Reason it did not do what it was asked, and
@@ -261,6 +264,8 @@ func act(ctx context.Context, h Handler, req Request) (a Answer) {
 		return h.Down(ctx)
 	case OpInstallCredential:
 		return h.InstallCredential(ctx, req)
+	case OpExit:
+		return h.Exit(ctx, req.On)
 	}
 
 	return refused(ReasonUnknown)

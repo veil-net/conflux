@@ -53,6 +53,8 @@ func (s served) Status(_ context.Context, report bool) Answer {
 func (s served) Start(context.Context, bool) Answer { s.asked <- OpStart; return Answer{OK: true} }
 func (s served) Down(context.Context) Answer        { s.asked <- OpDown; return Answer{OK: true} }
 
+func (s served) Exit(context.Context, bool) Answer { s.asked <- OpExit; return Answer{OK: true} }
+
 func (s served) InstallCredential(context.Context, Request) Answer {
 	s.asked <- OpInstallCredential
 
@@ -145,6 +147,7 @@ func (panicking) Status(context.Context, bool) Answer               { panic("sta
 func (panicking) Start(context.Context, bool) Answer                { panic("start") }
 func (panicking) Down(context.Context) Answer                       { panic("down") }
 func (panicking) InstallCredential(context.Context, Request) Answer { panic("install-credential") }
+func (panicking) Exit(context.Context, bool) Answer                 { panic("exit") }
 
 // TestAHandlerThatPanicsAnswersFailed: a request whose handling panics is answered failed, and
 // the supervisor -- and the anchor under it -- goes on: the next request is answered too.
@@ -185,6 +188,7 @@ func (s slow) Start(context.Context, bool) Answer {
 func (slow) Status(context.Context, bool) Answer               { return Answer{OK: true} }
 func (slow) Down(context.Context) Answer                       { return Answer{OK: true} }
 func (slow) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
+func (slow) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
 
 // TestTheChannelActsOnAFewRequestsAtOnce: however many requests a member sends at once, the
 // supervisor acts on four at a time -- each a conflux status run as root, or a start that waits

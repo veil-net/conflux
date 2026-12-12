@@ -502,12 +502,34 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 // under mu, so that a Down comes wholly before it, and is withdrawn, or wholly after, and keeps
 // the machine down; the wait for that run to end is outside it, since the run's own end takes it.
 func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
+	since, _, err = s.start(ctx, true)
+
+	return since, err
+}
+
+// RestartUnlessDown is Start for a machine that is not kept down: the anchor started again on
+// the configuration as it now is, which exit asks for once it has changed it, and whether it was.
+// One kept down is left down, nothing started; that is decided under mu, as Start's withdrawal
+// is, so a Down comes wholly before it, and is kept, or wholly after.
+func (s *Supervisor) RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error) {
+	return s.start(ctx, false)
+}
+
+// start is Start, withdrawing a down where withdraw is set, and otherwise starting nothing on a
+// machine kept down; and whether it started.
+func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time, started bool, err error) {
 	s.mu.Lock()
+
+	if !withdraw && IsDown(s.Dirs) {
+		s.mu.Unlock()
+
+		return time.Time{}, false, nil
+	}
 
 	if err := ClearDown(s.Dirs); err != nil {
 		s.mu.Unlock()
 
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 
 	if err := ClearForRestart(s.Dirs); err != nil {
@@ -529,16 +551,16 @@ func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
 	s.mu.Unlock()
 
 	if stop == nil {
-		return since, nil
+		return since, true, nil
 	}
 
 	stop()
 
 	select {
 	case <-ended:
-		return since, nil
+		return since, true, nil
 	case <-ctx.Done():
-		return since, ctx.Err()
+		return since, true, ctx.Err()
 	}
 }
 

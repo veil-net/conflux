@@ -118,6 +118,7 @@ on.
 | `status` | `report` | what the machine's anchor is doing |
 | `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, with `status`, or why it is not, as `not-configured` or `failed` |
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
+| `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
 | `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
@@ -161,8 +162,8 @@ Only a configuration `install-credential` wrote is changed. It is marked so in
 `conflux.json`, `"installedBy": "app"`, which nothing else writes, and which root's own
 configuring takes away: `up`, `proxy`, `seed`, `observe` and `enrol` write an administrator's.
 On a machine with an administrator's configuration, or a credential and no configuration,
-`install-credential` is refused `refused-admin-owned`, before anything is stopped, and asked
-again under the lock the write holds. `start` and `down` are served on either.
+`install-credential` and `exit` are refused `refused-admin-owned`, before anything is stopped,
+and asked again under the lock the write holds. `start` and `down` are served on either.
 
 Root's `conflux enrol` is unchanged: it still refuses to replace a credential.
 
@@ -192,9 +193,9 @@ person at a terminal, which an app never shows:
 | reason | meaning |
 |---|---|
 | `refused-not-member` | the caller is not root (on Windows SYSTEM or an elevated Administrator) and not in the control group |
-| `not-configured` | a `start` on a machine with no configuration; nothing was started |
+| `not-configured` | a `start` or an `exit` on a machine with no configuration; nothing was started or written |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
-| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB |
-| `refused-admin-owned` | an `install-credential` on a machine an administrator configured: the machine is a conflux node already; nothing was stopped or written |
+| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`) |
+| `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was stopped or written |
 | `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

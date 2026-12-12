@@ -180,6 +180,7 @@ type supervisor interface {
 	Start(ctx context.Context) (since time.Time, err error)
 	Down(ctx context.Context) error
 	ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error)
+	RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error)
 }
 
 // startedWait is how the channel waits for a start it asked for: waitFor, but in a test, which

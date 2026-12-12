@@ -14,3 +14,6 @@ func Ensure(context.Context, paths.Dirs) error { return nil }
 
 // DeleteDriver is nothing here: only Windows has the driver.
 func DeleteDriver(paths.Dirs) error { return nil }
+
+// Ready is true here: there is no driver to place.
+func Ready(paths.Dirs) bool { return true }

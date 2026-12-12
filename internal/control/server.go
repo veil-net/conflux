@@ -42,10 +42,51 @@ type Answer struct {
 	ReportExit int    `json:"reportExit,omitempty"`
 }
 
-// Status is what the machine's anchor is doing.
+// Status is what the machine's anchor is doing: the fields an app reads, docs/control.md's
+// contract. Those that describe a configuration, a credential or a platform are left out where
+// there is none.
 type Status struct {
+	// Installed is whether the boot service is registered, and Running whether what the
+	// configuration runs is up: the anchor, or observing alone the observer.
 	Installed bool `json:"installed"`
+	Running   bool `json:"running"`
+
+	// Mode is the configuration's: tun, proxy, seed or observe.
+	Mode string `json:"mode,omitempty"`
+
+	// Exit is whether this machine sends its internet traffic over the overlay (--use-exit).
+	Exit bool `json:"exit"`
+
+	// AnchorID is the anchor's, once one has started under the credential held, and Taint the
+	// configuration's taints, comma-joined.
+	AnchorID string `json:"anchorId,omitempty"`
+	Taint    string `json:"taint,omitempty"`
+
+	// CredentialExpiry is when the credential held expires. Renewal is how it is kept: ok,
+	// failing (since RenewalFailingSince, the last try) or fixed-term.
+	CredentialExpiry    time.Time `json:"credentialExpiry,omitzero"`
+	Renewal             string    `json:"renewal,omitempty"`
+	RenewalFailingSince time.Time `json:"renewalFailingSince,omitzero"`
+
+	// InstalledBy is who installed the configuration: admin.
+	InstalledBy string `json:"installedBy,omitempty"`
+
+	// Wintun is, on Windows alone, whether the Wintun driver a TUN anchor needs is in place:
+	// ready or missing.
+	Wintun string `json:"wintun,omitempty"`
 }
+
+// The values Status's fields take.
+const (
+	RenewalOK        = "ok"
+	RenewalFailing   = "failing"
+	RenewalFixedTerm = "fixed-term"
+
+	InstalledByAdmin = "admin"
+
+	WintunReady   = "ready"
+	WintunMissing = "missing"
+)
 
 // refused is the answer for a request refused for reason.
 func refused(reason string) Answer { return Answer{Reason: reason} }

@@ -74,7 +74,26 @@ on.
 | `down` | | stops the anchor and keeps it stopped; the supervisor goes on serving |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
-fields: it is what a member's `conflux status` prints, and an app has no use for it.
+fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
+carries it in `report`, and the status that `conflux status` exits with in `reportExit`.
+
+## What status answers
+
+`status` answers, in `status`, what the machine's anchor is doing. A field that describes a
+configuration, a credential or a platform is left out where there is none.
+
+| field | value |
+|---|---|
+| `installed` | `true` where the boot service is registered |
+| `running` | `true` while what the configuration runs is up: the anchor, or observing alone the observer |
+| `mode` | the configuration's: `tun`, `proxy`, `seed` or `observe` |
+| `exit` | `true` where this machine sends its internet traffic over the overlay (`--use-exit`) |
+| `anchorId` | the anchor's, once one has started under the credential held |
+| `taint` | the configuration's taints, comma-joined |
+| `credentialExpiry` | when the credential held expires, RFC 3339 |
+| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; or `fixed-term`, a credential nothing renews |
+| `installedBy` | who installed the configuration: `admin` |
+| `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
 
 Every answer carries `ok`, `true` or `false`. One that is `false` carries `reason`, a fixed
 code an app turns into its own words, and may carry `detail`, conflux's own sentence for a

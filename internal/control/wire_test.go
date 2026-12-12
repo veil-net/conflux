@@ -34,7 +34,8 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"status"`, ReasonMalformed},
 		{``, ReasonMalformed},
 		{`{"op":"status","report":true}` + strings.Repeat(" ", 1), ""},
-		{`{"op":"status","pad":"` + strings.Repeat("a", MaxRequest) + `"}`, ReasonMalformed},
+		{`{"op":"status","pad":"` + strings.Repeat("a", 64<<10) + `"}`, ReasonMalformed},
+		{`{"op":"status","pad":"` + strings.Repeat("a", 64<<10-24) + `"}`, ReasonUnknown},
 	} {
 		req, reason := Decode(strings.NewReader(c.in))
 		if reason != c.reason {
@@ -43,6 +44,14 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 
 		if reason != "" && req != (Request{}) {
 			t.Errorf("%.60q is refused and still decoded to %+v", c.in, req)
+		}
+	}
+
+	// A field the operation does not take beside one of the wrong type: refused-unknown, every
+	// time, not as the map happens to give the two.
+	for range 64 {
+		if _, reason := Decode(strings.NewReader(`{"op":"status","x":1,"report":"yes","y":2}`)); reason != ReasonUnknown {
+			t.Fatalf("an unknown field beside a malformed one was answered %q, want %q", reason, ReasonUnknown)
 		}
 	}
 
@@ -78,7 +87,7 @@ func FuzzControlRequest(f *testing.F) {
 
 		req, reason := Decode(r)
 
-		if read := len(in) - r.Len(); read > MaxRequest+1 {
+		if read := len(in) - r.Len(); read > MaxRequest {
 			t.Fatalf("read %d bytes, past the %d the channel reads", read, MaxRequest)
 		}
 
@@ -112,6 +121,14 @@ func FuzzControlRequest(f *testing.F) {
 func TestOnlyThreeOperationsAreServed(t *testing.T) {
 	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown}) {
 		t.Fatalf("the channel serves %q", got)
+	}
+
+	// What Decode serves is what Ops says: each is decoded, so a fourth served would be asked
+	// after here.
+	for _, op := range Ops() {
+		if req, reason := Decode(strings.NewReader(`{"op":"` + op + `"}`)); reason != "" || req.Op != op {
+			t.Errorf("%q is not served: %+v, %q", op, req, reason)
+		}
 	}
 
 	for _, op := range []string{

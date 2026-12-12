@@ -24,15 +24,37 @@ const (
 	OpDown   = "down"   // stop the anchor, keep the supervisor serving, and keep it stopped
 )
 
-// fields are the fields each operation takes, op aside.
-var fields = map[string][]string{
-	OpStatus: {"report"},
-	OpStart:  {"report"},
-	OpDown:   nil,
+// operations are the operations the channel serves, each with the fields it takes, op aside: the
+// one list Decode serves from and Ops reports.
+var operations = []struct {
+	op     string
+	fields []string
+}{
+	{OpStatus, []string{"report"}},
+	{OpStart, []string{"report"}},
+	{OpDown, nil},
 }
 
 // Ops are the operations the channel serves.
-func Ops() []string { return []string{OpStatus, OpStart, OpDown} }
+func Ops() []string {
+	ops := make([]string, len(operations))
+	for i, o := range operations {
+		ops[i] = o.op
+	}
+
+	return ops
+}
+
+// takes is the fields op takes, and whether the channel serves op.
+func takes(op string) ([]string, bool) {
+	for _, o := range operations {
+		if o.op == op {
+			return o.fields, true
+		}
+	}
+
+	return nil, false
+}
 
 // The reasons a request is refused or fails: fixed codes, never sentences. An app turns them into
 // its own words; Detail is for a person at a terminal.
@@ -68,26 +90,28 @@ func Decode(r io.Reader) (Request, string) {
 		return Request{}, ReasonMalformed
 	}
 
-	takes, ok := fields[op]
+	fields, ok := takes(op)
 	if !ok {
 		return Request{}, ReasonUnknown
 	}
 
+	// Every name before any value, so a request with both a field the operation does not take and
+	// a value of the wrong type is refused for the same reason whichever the map gives first.
+	for name := range raw {
+		if name != "op" && !slices.Contains(fields, name) {
+			return Request{}, ReasonUnknown
+		}
+	}
+
 	req := Request{Op: op}
 
-	for name, value := range raw {
-		switch {
-		case name == "op":
-		case !slices.Contains(takes, name):
-			return Request{}, ReasonUnknown
-		case name == "report":
-			b, ok := boolean(value)
-			if !ok {
-				return Request{}, ReasonMalformed
-			}
-
-			req.Report = b
+	if v, ok := raw["report"]; ok {
+		b, ok := boolean(v)
+		if !ok {
+			return Request{}, ReasonMalformed
 		}
+
+		req.Report = b
 	}
 
 	return req, ""

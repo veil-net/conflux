@@ -419,10 +419,12 @@ One long-lived branch, `main`, and every change reaches it the same way:
 
 **`branch-flow.yml` holds the branch to that** (`scripts/branch-flow.sh`), on every pull
 request and every edit of one — moving a pull request's base fires only `edited`: one into any
-base but `main` fails, and so does one from a fork. It runs on `pull_request_target`, so the
-workflow and the script are the base branch's own, which a pull request cannot rewrite to pass;
-it checks out the base branch and reads nothing of the pull request but the event. On a hosted
-runner, with a token that reads contents and nothing more, and no secret.
+base but `main` fails, and so does one from a fork. It runs on `pull_request`, so the workflow
+and the script are the pull request's own copy, which it could rewrite to pass: CI green and the
+owner's merge are what hold `main`. It moved off `pull_request_target` on 2026-12-12, which
+GitHub blocks by default on public repositories and which runs the base's copy whatever the pull
+request holds. It reads nothing of the pull request but the event. On a hosted runner, with a
+token that reads contents and nothing more, and no secret.
 
 **Branch protection on `main`:** require a pull request, require CI's checks and
 `branch-flow`, and require the branch to be up to date before merging.

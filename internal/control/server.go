@@ -77,7 +77,8 @@ type Status struct {
 	Taint    string `json:"taint,omitempty"`
 
 	// CredentialExpiry is when the credential held expires. Renewal is how it is kept: ok,
-	// failing (since RenewalFailingSince, the last try) or fixed-term.
+	// failing (since RenewalFailingSince, the last try), fixed-term, or app-pushed, renewed by
+	// the app that installed it and never by conflux.
 	CredentialExpiry    time.Time `json:"credentialExpiry,omitzero"`
 	Renewal             string    `json:"renewal,omitempty"`
 	RenewalFailingSince time.Time `json:"renewalFailingSince,omitzero"`
@@ -96,6 +97,7 @@ const (
 	RenewalOK        = "ok"
 	RenewalFailing   = "failing"
 	RenewalFixedTerm = "fixed-term"
+	RenewalAppPushed = "app-pushed"
 
 	InstalledByApp   = "app"
 	InstalledByAdmin = "admin"

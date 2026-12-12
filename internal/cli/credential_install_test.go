@@ -318,3 +318,72 @@ func TestAnAdminsConfigurationIsRefused(t *testing.T) {
 
 	refused("a configuration root's up rewrote")
 }
+
+// betaDoc is a Kyber Veil credential, as /ghosts/me/beta/credentials answers one: renewed by the
+// account's sign-in, which conflux never holds.
+const betaDoc = `{
+  "formatVersion": 1,
+  "kind": "anchor",
+  "realm": "7be1a0c4d2e5f6a8",
+  "genesis": "0011223344556677",
+  "identity": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc",
+  "chain": "YmV0YS1jaGFpbg==",
+  "notAfter": "2126-10-03T11:25:49.000Z",
+  "taints": ["zz", "au", "t-alice"],
+  "useExit": true,
+  "bootstrap": ["genesis.veilnet.com.au:4700"],
+  "renewalUrl": "https://api.veilnet.com.au/ghosts/me/beta/renew",
+  "renewalAuth": "firebase-id-token",
+  "issuedAt": "2026-10-02T11:25:57.587Z"
+}`
+
+// TestAnAppRenewedCredentialIsInstalledAsTheApps: install-credential with appRenewed takes a
+// credential renewed by something conflux never holds -- a Kyber Veil one, renewed by the
+// account's sign-in -- which it refuses without it (refused-tree), and records it as the app's to
+// renew, renewedBy "app", with no API of conflux's: status answers renewal app-pushed. A
+// credential installed without it is conflux's to renew.
+func TestAnAppRenewedCredentialIsInstalledAsTheApps(t *testing.T) {
+	h, d, _ := channelSwaps(t)
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(betaDoc), UseExit: true,
+	}); a.Reason != control.ReasonTree {
+		t.Errorf("a Kyber Veil credential conflux would renew answered %+v, want %s", a, control.ReasonTree)
+	}
+
+	a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(betaDoc), UseExit: true, AppRenewed: true,
+	})
+	if !a.OK || a.Status.Renewal != control.RenewalAppPushed {
+		t.Fatalf("an app-renewed credential answered %+v", a)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !cfg.AppRenewed() || cfg.APIBaseURL != "" || !slices.Equal(cfg.Taints, []string{"zz", "au", "t-alice"}) {
+		t.Errorf("an app-renewed credential configured %+v", cfg)
+	}
+
+	// Root's status says so too.
+	out, _ := captureUI(t)
+	st, _ := config.LoadState(d)
+	held, err := heldCredential(d)
+	reportCredentialWith(cfg, st, held, err)
+
+	if !strings.Contains(out.String(), "pushed by the app") {
+		t.Errorf("root's status says of the credential:\n%s", out)
+	}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(alphaDoc),
+	}); !a.OK || a.Status.Renewal != control.RenewalOK {
+		t.Errorf("an alpha credential after it answered %+v, want conflux's to renew", a)
+	}
+
+	if cfg, _ := config.Load(d); cfg.AppRenewed() {
+		t.Error("the app's mark outlived the credential it was for")
+	}
+}

@@ -299,6 +299,10 @@ func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Mani
 		ui.Field("refused", err.Error())
 	}
 
+	if cfg.AppRenewed() {
+		ui.Field("renewal", "pushed by the app that installed it; conflux never renews it")
+	}
+
 	if st == nil || st.NotAfter.IsZero() {
 		ui.Field("credential", "held, expiry unknown")
 

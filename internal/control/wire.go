@@ -38,7 +38,7 @@ var operations = []struct {
 	{OpStatus, []string{"report"}},
 	{OpStart, []string{"report"}},
 	{OpDown, nil},
-	{OpInstallCredential, []string{"manifest", "useExit", "ipv4"}},
+	{OpInstallCredential, []string{"manifest", "useExit", "ipv4", "appRenewed"}},
 }
 
 // Ops are the operations the channel serves.
@@ -98,10 +98,12 @@ type Request struct {
 	// Manifest is install-credential's credential: the anchor manifest, base64, as its issuer
 	// answered it. It is the request's secret -- the identity's seed is in it -- so String and
 	// GoString never print it. UseExit (--use-exit) and IPv4 (--ipv4) are the two settings
-	// install-credential takes beside it.
-	Manifest string `json:"manifest,omitempty"`
-	UseExit  bool   `json:"useExit,omitempty"`
-	IPv4     string `json:"ipv4,omitempty"`
+	// install-credential takes beside it, and AppRenewed says the credential is the app's to
+	// renew, never conflux's.
+	Manifest   string `json:"manifest,omitempty"`
+	UseExit    bool   `json:"useExit,omitempty"`
+	IPv4       string `json:"ipv4,omitempty"`
+	AppRenewed bool   `json:"appRenewed,omitempty"`
 }
 
 // String is the request with its credential redacted, as %v and %+v print it.
@@ -111,7 +113,8 @@ func (r Request) String() string {
 		manifest = "<redacted>"
 	}
 
-	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s}", r.Op, r.Report, manifest, r.UseExit, r.IPv4)
+	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t}",
+		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed)
 }
 
 // GoString is String, as %#v prints it.
@@ -160,6 +163,8 @@ func Decode(r io.Reader) (Request, string) {
 			req.Manifest, ok = str(v)
 		case "ipv4":
 			req.IPv4, ok = str(v)
+		case "appRenewed":
+			req.AppRenewed, ok = boolean(v)
 		default:
 			ok = name == "op"
 		}

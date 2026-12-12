@@ -14,6 +14,11 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
+// ErrRenewedByApp is a credential the app that installed it renews (config.Config.RenewedBy):
+// conflux never asks its issuer for one, and waits for the app to push it.
+var ErrRenewedByApp = errors.New("this credential is renewed by the app that installed it, " +
+	"not by conflux: it waits for a renewal the app pushes")
+
 // renewal is one successful exchange with the issuer, already on disk.
 type renewal struct {
 	m     *enrol.Manifest
@@ -142,6 +147,11 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	cfg, err := config.Load(dirs)
 	if err != nil {
 		return err
+	}
+
+	// Refused before anything, and recorded as no failure: nothing failed.
+	if cfg.AppRenewed() {
+		return ErrRenewedByApp
 	}
 
 	st, err := config.LoadState(dirs)

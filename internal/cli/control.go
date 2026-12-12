@@ -232,6 +232,8 @@ func machineStatus(d paths.Dirs) *control.Status {
 	st.CredentialExpiry = held.NotAfter()
 
 	switch {
+	case cfg.AppRenewed():
+		st.Renewal = control.RenewalAppPushed
 	case !held.Renews():
 		st.Renewal = control.RenewalFixedTerm
 	case state != nil && state.LastRenewalError != "":

@@ -125,7 +125,7 @@ func renewNow(ctx context.Context, d paths.Dirs) int {
 
 	// Unavailable rather than an error, like a machine that never enrolled: nothing went
 	// wrong, there is just nothing here this verb can do.
-	if err := daemon.RenewNow(ctx, d, ctl, reporter{}); errors.Is(err, enrol.ErrDoesNotRenew) {
+	if err := daemon.RenewNow(ctx, d, ctl, reporter{}); errors.Is(err, enrol.ErrDoesNotRenew) || errors.Is(err, daemon.ErrRenewedByApp) {
 		ui.Errf("%v", err)
 
 		return ExitUnavailable

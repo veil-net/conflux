@@ -102,6 +102,7 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 | `tunName` | the interface name `--interface` asked for. `tun` only. Absent is the usual case: the anchor then names the interface after itself, `anchor` and the start of its AnchorID, on Linux and Windows, and macOS and the BSDs number their own. `conflux status` names the one it holds. |
 | `apiBaseUrl` | where enrolment and renewal are asked, as `--api` gave it: an absolute `https` URL. Absent means the default, `https://api.veilnet.com.au`. One that is not absolute, has no host name (a port alone is none), or is not `https` is refused at every start, and by `conflux enrol` before it installs one. |
 | `installedBy` | `"app"` where the [control channel](control.md#install-credential)'s `install-credential` wrote the file, for an app, which may then change it over the channel; nothing else writes it. Absent is an administrator's, which the channel will not change; `up`, `proxy`, `seed`, `observe` and `enrol` write an administrator's, so root's own configuring takes a machine from the app. |
+| `renewedBy` | `"app"` where `install-credential` was told the credential is the app's to renew (`appRenewed`): conflux never calls its renewal URL, and one that has expired is not started and waits for a renewal the app pushes. Absent, conflux renews it. See [control.md](control.md#install-credential). |
 
 This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed` and `observe`
 rewrites it, so it is always the current desired state.

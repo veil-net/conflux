@@ -35,7 +35,8 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"install-credential","ipv4":false}`, ReasonMalformed},
 		{`{"op":"install-credential","useExit":"yes"}`, ReasonMalformed},
 		{`{"op":"install-credential","report":true}`, ReasonUnknown},
-		{`{"op":"install-credential","appRenewed":true}`, ReasonUnknown},
+		{`{"op":"install-credential","appRenewed":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","renewedBy":"app"}`, ReasonUnknown},
 		{`{"op":"status","manifest":"bQ=="}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
@@ -71,8 +72,8 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{` {"report":true, "op":"status"} `, Request{Op: OpStatus, Report: true}},
 		{`{"op":"start","report":false}`, Request{Op: OpStart}},
 		{`{"op":"down"}`, Request{Op: OpDown}},
-		{`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9"}`,
-			Request{Op: OpInstallCredential, Manifest: "bQ==", UseExit: true, IPv4: "10.0.0.9"}},
+		{`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
+			Request{Op: OpInstallCredential, Manifest: "bQ==", UseExit: true, IPv4: "10.0.0.9", AppRenewed: true}},
 		{`{"op":"install-credential"}`, Request{Op: OpInstallCredential}},
 	} {
 		if req, reason := Decode(strings.NewReader(c.in)); reason != "" || req != c.want {
@@ -89,7 +90,7 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"status"}`, `{"op":"status","report":true}`, `{"op":"start"}`, `{"op":"down"}`,
 		`{"op":"reset"}`, `{"op":"status","x":1}`, `{"op":"status","op":"status"}`, `[]`, `{`, `null`,
 		`{"op":"status"}`, `{"op":"status","report":null}`,
-		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9"}`,
+		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
 	} {
 		f.Add([]byte(seed))
 	}

@@ -79,15 +79,20 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 			"the credential expired %s, and anchor will not start on an expired one", describeExpiry(m.NotAfter())))
 	}
 
-	// Where and how it renews, as enrol resolves both: conflux renews it, so a scheme this build
-	// does not implement, or a renewal URL no renewal could reach, is refused now.
-	if _, err := m.Auth(); err != nil {
-		return refuse(control.ReasonTree, err)
-	}
+	// Where and how it renews, as enrol resolves both, where conflux renews it: a scheme this
+	// build does not implement, or a renewal URL no renewal could reach, is refused now. The
+	// app's to renew, it is neither conflux's to reach nor to authenticate, and nothing of the
+	// API is configured for it.
+	var base string
 
-	base, err := chooseAPIBase(m, "")
-	if err != nil {
-		return refuse(control.ReasonTree, err)
+	if !req.AppRenewed {
+		if _, err := m.Auth(); err != nil {
+			return refuse(control.ReasonTree, err)
+		}
+
+		if base, err = chooseAPIBase(m, ""); err != nil {
+			return refuse(control.ReasonTree, err)
+		}
 	}
 
 	compartments, err := importedTaints(m)
@@ -109,6 +114,10 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	cfg := &config.Config{
 		Mode: config.ModeTUN, Taints: compartments, UseExit: req.UseExit, APIBaseURL: base,
 		InstalledBy: config.InstalledByApp,
+	}
+
+	if req.AppRenewed {
+		cfg.RenewedBy = config.RenewedByApp
 	}
 	if address != "" {
 		cfg.IPv4 = &address

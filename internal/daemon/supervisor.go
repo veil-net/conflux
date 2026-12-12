@@ -1342,7 +1342,10 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 		case err != nil:
 			s.report().Warn("%v", err)
 		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
-			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, enrol.ErrDoesNotRenew) {
+			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
+				// Nothing to keep current: the app pushes each renewal.
+				return
+			} else if errors.Is(err, enrol.ErrDoesNotRenew) {
 				s.report().Warn("%v", err)
 
 				return

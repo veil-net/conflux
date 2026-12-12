@@ -537,7 +537,8 @@ that only observes is renewed as one running an anchor is: the observer runs und
 credential. It also exits 69 when nothing is running, because a credential is installed
 *into* a running anchor or observer, and a machine that is meant to be down renews on its next start anyway. And it
 exits 69 on a [fixed-term credential](credentials.md#a-credential-that-does-not-renew),
-which names nowhere to renew it.
+which names nowhere to renew it, and on one the app that installed it renews
+([control.md](control.md#install-credential)), which conflux never asks its issuer for.
 
 Needs root.
 

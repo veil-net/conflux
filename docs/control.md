@@ -118,7 +118,7 @@ on.
 | `status` | `report` | what the machine's anchor is doing |
 | `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, with `status`, or why it is not, as `not-configured` or `failed` |
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
-| `install-credential` | `manifest`, `useExit`, `ipv4` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
+| `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
@@ -138,7 +138,14 @@ reason, the machine left as it was:
   none, the realm's shared compartment, among them;
 - `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
   `renewalAuth` this build does not implement, a `renewalAuth` with no `renewalUrl`, or a
-  `renewalUrl` that is not `https`.
+  `renewalUrl` that is not `https`. Not asked of one `appRenewed`.
+
+`appRenewed`, `true`, says the credential is the app's to renew, never conflux's: one renewed
+by something conflux never holds, as a Kyber Veil credential is by the account's sign-in. It is
+recorded in `conflux.json`, `"renewedBy": "app"`. conflux never calls its renewal URL — not
+before a start, on its timer, or for `conflux renew`, which says so — and `status` answers
+`renewal` `app-pushed`; one that has expired is not started, and waits for a renewal the app
+pushes. Without it, conflux renews the credential itself, as it renews any other.
 
 Then the supervisor stops the anchor running, and the new identity is written under the
 root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
@@ -174,7 +181,7 @@ left out where there is none.
 | `anchorId` | the anchor's, once one has started under the credential held |
 | `taint` | the configuration's taints, comma-joined |
 | `credentialExpiry` | when the credential held expires, RFC 3339 |
-| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; or `fixed-term`, a credential nothing renews |
+| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; `fixed-term`, a credential nothing renews; or `app-pushed`, one the app that installed it renews |
 | `installedBy` | who installed the configuration: `app`, `install-credential`, or `admin`, anybody else |
 | `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
 

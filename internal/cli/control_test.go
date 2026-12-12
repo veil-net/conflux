@@ -163,6 +163,7 @@ type lifecycleService struct {
 	d             paths.Dirs
 	steps         *[]string
 	downAtRestart *bool
+	downAtInstall *bool
 	restartFails  bool
 }
 
@@ -171,6 +172,10 @@ func (s lifecycleService) Stop() error              { *s.steps = append(*s.steps
 
 func (s lifecycleService) Install(string, ...string) error {
 	*s.steps = append(*s.steps, "install")
+
+	if s.downAtInstall != nil {
+		*s.downAtInstall = daemon.IsDown(s.d)
+	}
 
 	return nil
 }
@@ -197,11 +202,11 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 	asRoot(t, true)
 
 	var (
-		steps []string
-		down  bool
+		steps               []string
+		down, downAtInstall bool
 	)
 
-	withServices(t, lifecycleService{d: d, steps: &steps, downAtRestart: &down})
+	withServices(t, lifecycleService{d: d, steps: &steps, downAtRestart: &down, downAtInstall: &downAtInstall})
 
 	out, errOut, code := capture(t, "down")
 	if code != ExitOK {
@@ -217,9 +222,9 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 	}
 
 	// The service given this conflux, one that keeps a down, before it is restarted into it.
-	if !slices.Equal(steps, []string{"install", "restart"}) || !down {
-		t.Fatalf("down took %q, the machine kept down at the restart: %v; want the service registered, "+
-			"then a restart, kept down", steps, down)
+	if !slices.Equal(steps, []string{"install", "restart"}) || !down || downAtInstall {
+		t.Fatalf("down took %q, the machine kept down at the registration: %v, at the restart: %v; want the "+
+			"service registered, then the record, then a restart, kept down", steps, downAtInstall, down)
 	}
 
 	if strings.Contains(out, "reboot brings") {
@@ -246,6 +251,19 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 
 	if daemon.IsDown(d) {
 		t.Error("a down whose restart failed left the machine kept down")
+	}
+
+	// One that fails on a machine an earlier down keeps down leaves that down as it was.
+	if err := daemon.MarkDown(d); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, code := capture(t, "down"); code == ExitOK {
+		t.Error("down succeeded with its restart refused")
+	}
+
+	if !daemon.IsDown(d) {
+		t.Error("a down whose restart failed took back the down an earlier one made")
 	}
 }
 

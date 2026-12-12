@@ -171,7 +171,7 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 		return nil, err
 	}
 
-	users, err := os.ReadFile("/etc/passwd")
+	users, err := userDatabase()
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 		}
 	}
 
-	return groupUsersFrom(runtime.GOOS, group, string(users), gid), nil
+	return groupUsersFrom(runtime.GOOS, group, users, gid), nil
 }
 
 // groupUsersFrom reads groupUsers' two answers: getent's group line and passwd database, or

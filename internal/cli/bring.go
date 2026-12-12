@@ -163,10 +163,16 @@ func refusal(why, again string) error {
 	return errors.New(why)
 }
 
+// startWait is how long a start waits for the anchor to come up.
+const startWait = 90 * time.Second
+
+// errKeptDown is a start that a down came after: the machine is kept down, and no anchor comes.
+var errKeptDown = errors.New("a conflux down came after this start, and keeps the machine down; conflux start brings it back")
+
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
 // observing alone the observer -- or says why not: as soon as a supervisor started since the
-// restart records that it gave the anchor up (daemon.MarkRefused), and otherwise after
-// ninety seconds. Beside an anchor the observer is not waited for: the anchor is what the
+// restart records that it gave the anchor up (daemon.MarkRefused), as soon as a down that came
+// after it keeps the machine down (errKeptDown), and otherwise after startWait. Beside an anchor the observer is not waited for: the anchor is what the
 // machine is for, and report says what the observer is doing, refused or not.
 //
 // Two signals, and having both is the point. The supervisor writes a readiness marker the
@@ -175,12 +181,6 @@ func refusal(why, again string) error {
 // thing that still works if a marker never arrives at all. systemd's Type=notify makes
 // `systemctl restart` return only once the anchor is up, so on Linux the first call
 // already succeeds; launchd, rc and the Windows SCM give no such signal.
-// startWait is how long a start waits for the anchor to come up.
-const startWait = 90 * time.Second
-
-// errKeptDown is a start that a down came after: the machine is kept down, and no anchor comes.
-var errKeptDown = errors.New("a conflux down came after this start, and keeps the machine down; conflux start brings it back")
-
 func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 	since time.Time) (anchorctl.Status, error) {
 	ctl, err := runCtl(d)
@@ -253,8 +253,8 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 			}
 
 			return anchorctl.Status{}, fmt.Errorf(
-				"the service started but %s within 90s.\n"+
-					"  see what it said:  %s", what, journalHint())
+				"the service started but %s within %s.\n"+
+					"  see what it said:  %s", what, startWait, journalHint())
 		}
 
 		select {

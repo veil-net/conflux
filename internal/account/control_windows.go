@@ -61,21 +61,22 @@ func EnsureControlGroup() error {
 		ControlGroup(), netError("NetLocalGroupAdd", r), ControlGroup(), ControlComment)
 }
 
-// RemoveControlGroup removes the control group, members and all, where there is one.
-func RemoveControlGroup() error {
+// RemoveControlGroup removes the control group, members and all, where there is one. A local
+// group is nobody's primary group, so none is ever left.
+func RemoveControlGroup() (livedIn []string, err error) {
 	name, err := windows.UTF16PtrFromString(ControlGroup())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	r, _, _ := procNetLocalGroupDel.Call(0, uintptr(unsafe.Pointer(name)))
 
 	switch r {
 	case 0, nerrGroupNotFound, errorNoSuchAlias:
-		return nil
+		return nil, nil
 	}
 
-	return fmt.Errorf("remove the local group %q: %w", ControlGroup(), netError("NetLocalGroupDel", r))
+	return nil, fmt.Errorf("remove the local group %q: %w", ControlGroup(), netError("NetLocalGroupDel", r))
 }
 
 // netError is what a NetLocalGroup call's status says: a Windows error has its system message,

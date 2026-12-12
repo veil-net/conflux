@@ -62,23 +62,19 @@ func TestGroupUsersFrom(t *testing.T) {
 
 // TestAControlGroupSomeoneLivesInIsLeft: reset and uninstall leave the control group where it is
 // some account's primary group, which groupdel refuses to remove and every later reset would
-// fail over; listed members do not keep it.
+// fail over, and name the accounts; listed members do not keep it.
 func TestAControlGroupSomeoneLivesInIsLeft(t *testing.T) {
-	const name = "conflux-control"
-
 	for _, tc := range []struct {
 		goos, gid, users string
-		left             bool
+		livedIn          []string
 	}{
-		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n", false},
-		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\napp:x:1001:990::/home/app:/bin/sh\n", true},
-		{"darwin", "450", "_spotlight       89\nalice            20\n", false},
-		{"darwin", "450", "_spotlight       89\napp              450\n", true},
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n", nil},
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\napp:x:1001:990::/home/app:/bin/sh\n", []string{"app"}},
+		{"darwin", "450", "_spotlight       89\nalice            20\n", nil},
+		{"darwin", "450", "_spotlight       89\napp              450\n", []string{"app"}},
 	} {
-		got := planControlRemoval(tc.goos, name, tc.gid, tc.users, true)
-
-		if left := len(got) == 0; left != tc.left {
-			t.Errorf("%s, users %q: planControlRemoval = %q, want the group left %v", tc.goos, tc.users, got, tc.left)
+		if got := primaryUsersFrom(tc.goos, tc.users, tc.gid); !slices.Equal(got, tc.livedIn) {
+			t.Errorf("%s, users %q: the group is the primary group of %q, want %q", tc.goos, tc.users, got, tc.livedIn)
 		}
 	}
 }

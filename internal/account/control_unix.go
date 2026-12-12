@@ -54,49 +54,44 @@ func EnsureControlGroup() error {
 }
 
 // RemoveControlGroup removes the control group, members and all, where there is one, and leaves
-// it where it is some account's primary group (planControlRemoval).
-func RemoveControlGroup() error {
+// it where it is some account's primary group: groupdel refuses to remove that one, and an account
+// left with no group is worse than a group left behind. It returns those accounts, so that what
+// was left is said.
+func RemoveControlGroup() (livedIn []string, err error) {
 	name := ControlGroup()
 	if name == "" {
-		return nil
+		return nil, nil
 	}
 
 	g, err := user.LookupGroup(name)
 
 	var unknown user.UnknownGroupError
 	if errors.As(err, &unknown) {
-		return nil
+		return nil, nil
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 
 	users, err := userDatabase()
 	if err != nil {
-		return err
+		return nil, err
+	}
+
+	if livedIn = primaryUsersFrom(runtime.GOOS, users, g.Gid); len(livedIn) > 0 {
+		return livedIn, nil
 	}
 
 	_, shadowErr := exec.LookPath("groupdel")
 
 	var errs []error
 
-	for _, c := range planControlRemoval(runtime.GOOS, name, g.Gid, users, shadowErr == nil) {
+	for _, c := range controlRemoveCommands(runtime.GOOS, name, shadowErr == nil) {
 		if err := run(c); err != nil {
 			errs = append(errs, err)
 		}
 	}
 
-	return errors.Join(errs...)
-}
-
-// planControlRemoval is controlRemoveCommands, or nothing where the group is some account's
-// primary group: groupdel refuses to remove that one, and an account left with no group is
-// worse than a group left behind. Its listed members go with it.
-func planControlRemoval(goos, name, gid, users string, shadow bool) [][]string {
-	if len(primaryUsersFrom(goos, users, gid)) > 0 {
-		return nil
-	}
-
-	return controlRemoveCommands(goos, name, shadow)
+	return nil, errors.Join(errs...)
 }
 
 // controlGroupExists reports whether the system knows a group of that name.

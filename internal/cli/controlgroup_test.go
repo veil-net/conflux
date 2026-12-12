@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/veil-net/conflux/internal/control"
@@ -60,7 +61,7 @@ func TestUninstallRemovesTheControlGroup(t *testing.T) {
 			removed := false
 
 			was := uninstallControlGroup
-			uninstallControlGroup = func() error { removed = true; return nil }
+			uninstallControlGroup = func() ([]string, error) { removed = true; return nil, nil }
 
 			t.Cleanup(func() { uninstallControlGroup = was })
 
@@ -108,5 +109,32 @@ func TestInstallStartsTheServiceToServeTheChannel(t *testing.T) {
 
 	if want := map[bool]int{true: 1, false: 0}[control.Path() != ""]; restarts != want {
 		t.Errorf("install with nothing configured restarted the service %d times, want %d:\n%s", restarts, want, out)
+	}
+}
+
+// TestAControlGroupSomeoneLivesInIsSaidToBeLeft: where the control group is some account's
+// primary group, which the system will not remove, reset and uninstall say so and name it.
+func TestAControlGroupSomeoneLivesInIsSaidToBeLeft(t *testing.T) {
+	for _, verb := range []string{"uninstall", "reset"} {
+		t.Run(verb, func(t *testing.T) {
+			was := uninstallControlGroup
+			uninstallControlGroup = func() ([]string, error) { return []string{"app"}, nil }
+
+			t.Cleanup(func() { uninstallControlGroup = was })
+
+			withServices(t, noService{})
+			asRoot(t, true)
+
+			t.Cleanup(paths.UseRoot(t.TempDir()))
+
+			out, errOut, code := capture(t, verb, "--yes")
+			if code != ExitOK {
+				t.Fatalf("%s --yes exited %d:\n%s", verb, code, errOut)
+			}
+
+			if !strings.Contains(out, "is the primary group of app") {
+				t.Errorf("%s does not say the group it left, and whose it is:\n%s", verb, out)
+			}
+		})
 	}
 }

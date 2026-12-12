@@ -173,8 +173,17 @@ func TestAMembersStatusGoesThroughTheChannel(t *testing.T) {
 		}
 	}
 
-	if out, _, code := capture(t, "status"); code == ExitNoConfig && out == rootsReport {
-		t.Error("a status the channel refused printed a report")
+	// A status the channel refused reads the machine as it always did, and prints what that
+	// read does: what status prints with no channel to ask.
+	refusedOut, refusedErr, refusedCode := capture(t, "status")
+
+	controlPath = func() string { return "" }
+	plainOut, plainErr, plainCode := capture(t, "status")
+	controlPath = func() string { return refused }
+
+	if refusedOut != plainOut || refusedErr != plainErr || refusedCode != plainCode || refusedOut == rootsReport {
+		t.Errorf("a status the channel refused exited %d, printing\n%s%s\nwant what status prints with no channel, exit %d:\n%s%s",
+			refusedCode, refusedOut, refusedErr, plainCode, plainOut, plainErr)
 	}
 
 	// Nothing serving the channel: conflux not installed, or, installed, root needed to start it.

@@ -329,8 +329,8 @@ func runDown(ctx context.Context, args []string) int {
 // channel and starts no anchor. A restart rather than a word over the channel, so that it works
 // whatever the running supervisor is doing, and the same through a reboot. The service is given
 // this conflux first, as start gives it, so that what it restarts into is one that keeps a down;
-// and a restart that fails takes the record back, so that a down that did not happen now does not
-// happen at the next reboot either.
+// and a restart that fails takes back the record this down wrote, so that a down that did not
+// happen now does not happen at the next reboot either. A record an earlier down wrote stays.
 func keptDown(d paths.Dirs, mgr service.Manager) int {
 	exe, err := service.Place(d)
 	if err != nil {
@@ -341,11 +341,17 @@ func keptDown(d paths.Dirs, mgr service.Manager) int {
 		return fail(err)
 	}
 
+	wasDown := daemon.IsDown(d)
+
 	if err := daemon.MarkDown(d); err != nil {
 		return fail(err)
 	}
 
 	if err := mgr.Restart(); err != nil {
+		if wasDown {
+			return fail(err)
+		}
+
 		if clearErr := daemon.ClearDown(d); clearErr != nil {
 			err = errors.Join(err, fmt.Errorf("and the record that keeps it down is still there: %w", clearErr))
 		}
@@ -416,7 +422,8 @@ func runUninstall(_ context.Context, args []string) int {
 
 	// conflux itself is what finishes a removal that failed part way, so it stays until
 	// everything before it is gone.
-	if err := removeAllButConflux(d); err != nil {
+	keptGroup, err := removeAllButConflux(d)
+	if err != nil {
 		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
 			err, paths.InstalledExecutable()))
 	}
@@ -430,6 +437,10 @@ func runUninstall(_ context.Context, args []string) int {
 		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
 		"running conflux up draws a new identity and a new overlay address.\n")
 
+	if keptGroup != "" {
+		ui.Printf("\n%s", keptGroup)
+	}
+
 	return ExitOK
 }
 
@@ -442,9 +453,10 @@ func runReset(_ context.Context, args []string) int {
 		"Leaves this machine as the install script left it, as if conflux had never been\n"+
 		"started: the boot service, the configuration, the credential and the identity in it,\n"+
 		"the anchor's record of its realm, the accounts conflux made and the control group,\n"+
-		"members and all, go, and conflux stays where the installer put it. This deletes the credential, and there is no other\n"+
-		"copy of it anywhere; its issuer still honours it until it expires, which nothing here\n"+
-		"can change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
+		"members and all (but one some account lives in), go, and conflux stays where the\n"+
+		"installer put it. This deletes the credential, and there is no other copy of it\n"+
+		"anywhere; its issuer still honours it until it expires, which nothing here can\n"+
+		"change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
 		"conflux enrol --manifest FILE installs one an issuer gave. A step that fails can be\n"+
 		"finished by running it again.\n\n")
 
@@ -470,7 +482,8 @@ func runReset(_ context.Context, args []string) int {
 		return ExitUsage
 	}
 
-	if err := removeAllButConflux(d); err != nil {
+	keptGroup, err := removeAllButConflux(d)
+	if err != nil {
 		// The credential is gone whatever failed, and a second run has nothing to say it of.
 		if !config.HasManifest(d) {
 			ui.Printf("%s", held.note(time.Now()))
@@ -482,6 +495,10 @@ func runReset(_ context.Context, args []string) int {
 	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
 		"configuration, the identity, the accounts conflux made and the control group are gone,\n" +
 		"and conflux stays.\n")
+
+	if keptGroup != "" {
+		ui.Printf("\n%s", keptGroup)
+	}
 
 	if note := held.note(time.Now()); note != "" {
 		ui.Printf("\n%s", note)
@@ -585,7 +602,7 @@ func mayRemove(h heldOnMachine, verb string, yes bool, gone string) bool {
 // Each step tolerates its own failure: a half-removed installation must always be finishable,
 // so nothing stops at the first complaint. Remove stops the service on every platform before
 // it deregisters it.
-func removeAllButConflux(d paths.Dirs) error {
+func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 	errs := []error{services().Remove()}
 
 	// Whatever anchord a supervisor that died left running out of the root,
@@ -607,10 +624,17 @@ func removeAllButConflux(d paths.Dirs) error {
 	errs = append(errs, os.RemoveAll(d.Root))
 
 	// The account anchord ran as, once nothing runs as it, if conflux made it, and the control
-	// group, members and all.
-	errs = append(errs, uninstallAccounts(), uninstallControlGroup())
+	// group, members and all, but where it is some account's primary group.
+	livedIn, groupErr := uninstallControlGroup()
+	errs = append(errs, uninstallAccounts(), groupErr)
 
-	return errors.Join(errs...)
+	if len(livedIn) > 0 {
+		keptGroup = fmt.Sprintf("The group %s is left: it is the primary group of %s, and the system removes\n"+
+			"no group an account lives in. Remove it once that account has another.\n",
+			account.ControlGroup(), strings.Join(livedIn, ", "))
+	}
+
+	return keptGroup, errors.Join(errs...)
 }
 
 // removeEphemeralRoot stops whatever anchord a killed ephemeral run left in its root, and

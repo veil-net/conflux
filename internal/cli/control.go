@@ -59,6 +59,10 @@ func channel(d paths.Dirs) func(*daemon.Supervisor) (func(), error) {
 // its own.
 var controlPath = control.Path
 
+// stopWait is the longest the supervisor takes to end the anchor running before a start: its
+// close over the socket, then SIGTERM and SIGKILL past it (the daemon's stop and kill timeouts).
+const stopWait = 40 * time.Second
+
 // reportTimeout bounds the run of root's conflux status for a member's report: it asks the
 // daemon twice, each a fork, and on a machine that answers it takes a second.
 const reportTimeout = 30 * time.Second
@@ -119,9 +123,9 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 	what := map[string]string{"start": "starting the service", "down": "stopping the service"}[verb]
 	op := map[string]string{"start": control.OpStart, "down": control.OpDown}[verb]
 
-	// As long as the supervisor may take to answer: a start's wait for the anchor, and the
-	// report, and a margin.
-	ctx, cancel := context.WithTimeout(ctx, startWait+reportTimeout+30*time.Second)
+	// As long as the supervisor may take to answer: a start's stop of the anchor running, its
+	// wait for the new one, and the report, and a margin for requests acted on before it.
+	ctx, cancel := context.WithTimeout(ctx, stopWait+startWait+reportTimeout+60*time.Second)
 	defer cancel()
 
 	a, err := control.Ask(ctx, controlPath(), control.Request{Op: op, Report: verb == "start"})

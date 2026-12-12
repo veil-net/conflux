@@ -24,7 +24,7 @@ import (
 func TestMain(m *testing.M) {
 	services = func() service.Manager { return noService{} }
 	installControlGroup = func() error { return nil }
-	uninstallControlGroup = func() error { return nil }
+	uninstallControlGroup = func() ([]string, error) { return nil, nil }
 	uninstallAccounts = func() error { return nil }
 	uninstallInstallation = func() error { return nil }
 

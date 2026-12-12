@@ -327,13 +327,29 @@ func runDown(ctx context.Context, args []string) int {
 // keptDown is root's down where the control channel is served: the machine is kept down
 // (daemon.MarkDown), and the service restarted, so that the supervisor it starts serves the
 // channel and starts no anchor. A restart rather than a word over the channel, so that it works
-// whatever the running supervisor is doing, and the same through a reboot.
+// whatever the running supervisor is doing, and the same through a reboot. The service is given
+// this conflux first, as start gives it, so that what it restarts into is one that keeps a down;
+// and a restart that fails takes the record back, so that a down that did not happen now does not
+// happen at the next reboot either.
 func keptDown(d paths.Dirs, mgr service.Manager) int {
+	exe, err := service.Place(d)
+	if err != nil {
+		return fail(err)
+	}
+
+	if err := register(mgr, exe); err != nil {
+		return fail(err)
+	}
+
 	if err := daemon.MarkDown(d); err != nil {
 		return fail(err)
 	}
 
 	if err := mgr.Restart(); err != nil {
+		if clearErr := daemon.ClearDown(d); clearErr != nil {
+			err = errors.Join(err, fmt.Errorf("and the record that keeps it down is still there: %w", clearErr))
+		}
+
 		return fail(err)
 	}
 

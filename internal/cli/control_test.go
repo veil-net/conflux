@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"runtime"
@@ -162,15 +163,25 @@ type lifecycleService struct {
 	d             paths.Dirs
 	steps         *[]string
 	downAtRestart *bool
+	restartFails  bool
 }
 
-func (s lifecycleService) Installed() (bool, error)        { return true, nil }
-func (s lifecycleService) Install(string, ...string) error { return nil }
-func (s lifecycleService) Stop() error                     { *s.steps = append(*s.steps, "stop"); return nil }
+func (s lifecycleService) Installed() (bool, error) { return true, nil }
+func (s lifecycleService) Stop() error              { *s.steps = append(*s.steps, "stop"); return nil }
+
+func (s lifecycleService) Install(string, ...string) error {
+	*s.steps = append(*s.steps, "install")
+
+	return nil
+}
 
 func (s lifecycleService) Restart() error {
 	*s.steps = append(*s.steps, "restart")
 	*s.downAtRestart = daemon.IsDown(s.d)
+
+	if s.restartFails {
+		return errors.New("the service manager refused the restart")
+	}
 
 	return nil
 }
@@ -205,8 +216,10 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 		return
 	}
 
-	if !slices.Equal(steps, []string{"restart"}) || !down {
-		t.Fatalf("down took %q, the machine kept down at the restart: %v; want a restart, kept down", steps, down)
+	// The service given this conflux, one that keeps a down, before it is restarted into it.
+	if !slices.Equal(steps, []string{"install", "restart"}) || !down {
+		t.Fatalf("down took %q, the machine kept down at the restart: %v; want the service registered, "+
+			"then a restart, kept down", steps, down)
 	}
 
 	if strings.Contains(out, "reboot brings") {
@@ -220,6 +233,19 @@ func TestRootsDownKeepsTheServiceServing(t *testing.T) {
 
 	if down || daemon.IsDown(d) {
 		t.Error("a start left the machine kept down")
+	}
+
+	// A down whose restart fails did not happen, and is not kept: no reboot keeps the machine down
+	// for it.
+	steps = nil
+	withServices(t, lifecycleService{d: d, steps: &steps, downAtRestart: &down, restartFails: true})
+
+	if _, _, code := capture(t, "down"); code == ExitOK {
+		t.Error("down succeeded with its restart refused")
+	}
+
+	if daemon.IsDown(d) {
+		t.Error("a down whose restart failed left the machine kept down")
 	}
 }
 

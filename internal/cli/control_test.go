@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -242,5 +243,49 @@ func TestTheChannelsStartAndDown(t *testing.T) {
 
 	if !daemon.IsDown(d) {
 		t.Error("a start refused withdrew the down")
+	}
+}
+
+// TestUpdateMovesAServingSupervisorOntoTheNewConflux: where the control channel is served, the
+// service runs while no anchor does -- nothing configured, or kept down -- so an update that finds
+// no anchor running restarts it onto the new conflux rather than leave the old one serving the
+// channel until a reboot; the machine kept down stays down. The BSDs, which serve no channel,
+// leave a stopped service stopped.
+func TestUpdateMovesAServingSupervisorOntoTheNewConflux(t *testing.T) {
+	d := pathstest.Root(t)
+	asRoot(t, true)
+
+	var (
+		steps []string
+		down  bool
+	)
+
+	withServices(t, lifecycleService{d: d, steps: &steps, downAtRestart: &down})
+	captureUI(t)
+
+	if err := daemon.MarkDown(d); err != nil {
+		t.Fatal(err)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code := moveService(t.Context(), exe); code != ExitOK {
+		t.Fatalf("moveService exited %d", code)
+	}
+
+	want := []string{"restart"}
+	if control.Path() == "" {
+		want = nil
+	}
+
+	if !slices.Equal(steps, want) || !daemon.IsDown(d) {
+		t.Errorf("an update with no anchor running took %q, kept down %v; want %q, kept down", steps, daemon.IsDown(d), want)
+	}
+
+	if control.Path() != "" && !down {
+		t.Error("the update's restart withdrew the down")
 	}
 }

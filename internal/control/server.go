@@ -4,16 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
 )
 
 // readTimeout bounds how long a client has to send its request, and writeTimeout how long it has
-// to take the answer; what the request asks for takes as long as it takes.
+// to take the answer; what the request asks for takes as long as it takes. A variable, so a test
+// need not wait it out.
+var readTimeout = 10 * time.Second
+
+const writeTimeout = 10 * time.Second
+
+// maxClients bounds the connections the channel holds at once, and maxBusy the requests it acts
+// on at once -- a report is a conflux status run as root, a start waits for the anchor: a member
+// can ask for many, and the supervisor does a few at a time, the rest waiting their turn.
 const (
-	readTimeout  = 10 * time.Second
-	writeTimeout = 10 * time.Second
+	maxClients = 16
+	maxBusy    = 4
 )
 
 // Handler does what the channel is asked, for a caller already found to be root, SYSTEM or a
@@ -100,9 +109,22 @@ func Serve(ctx context.Context, ln Listener, group string, h Handler) {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 
+	clients, busy := make(chan struct{}, maxClients), make(chan struct{}, maxBusy)
+
 	for {
+		select {
+		case clients <- struct{}{}:
+		case <-ctx.Done():
+		}
+
+		if ctx.Err() != nil {
+			break
+		}
+
 		c, err := ln.Accept()
 		if err != nil {
+			<-clients
+
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				break
 			}
@@ -117,19 +139,26 @@ func Serve(ctx context.Context, ln Listener, group string, h Handler) {
 			continue
 		}
 
-		wg.Go(func() { answer(ctx, c, group, h) })
+		wg.Go(func() {
+			defer func() { <-clients }()
+
+			answer(ctx, c, group, h, busy)
+		})
 	}
 
 	wg.Wait()
 }
 
-// answer reads one request from c, and answers it.
-func answer(ctx context.Context, c Conn, group string, h Handler) {
+// answer reads one request from c, and answers it, acting on it once one of busy's places is free.
+func answer(ctx context.Context, c Conn, group string, h Handler, busy chan struct{}) {
 	defer c.Close()
 
 	_ = c.SetDeadline(time.Now().Add(readTimeout))
 
+	// A client still sending when the supervisor stops holds up nothing: its read ends then.
+	reading := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Now()) })
 	req, reason := Decode(c)
+	reading()
 
 	// Read first, since a pipe's client can be impersonated only once it has written; nothing it
 	// sent is acted on until this says it may be.
@@ -137,21 +166,44 @@ func answer(ctx context.Context, c Conn, group string, h Handler) {
 		reason = ReasonNotMember
 	}
 
-	var a Answer
-
 	_ = c.SetDeadline(time.Time{})
 
-	switch {
-	case reason != "":
-		a = refused(reason)
-	case req.Op == OpStatus:
-		a = h.Status(ctx, req.Report)
-	case req.Op == OpStart:
-		a = h.Start(ctx, req.Report)
-	case req.Op == OpDown:
-		a = h.Down(ctx)
+	a := refused(reason)
+
+	if reason == "" {
+		select {
+		case busy <- struct{}{}:
+			a = act(ctx, h, req)
+			<-busy
+		case <-ctx.Done():
+			a = Failed("the supervisor is stopping")
+		}
 	}
 
 	_ = c.SetDeadline(time.Now().Add(writeTimeout))
 	_ = json.NewEncoder(c).Encode(a)
 }
+
+// act does what req asks of h. A handler that panics answers failed rather than ending the
+// supervisor, and the anchor with it.
+func act(ctx context.Context, h Handler, req Request) (a Answer) {
+	defer func() {
+		if r := recover(); r != nil {
+			a = Failed(fmt.Sprintf("the supervisor failed answering %s: %v", req.Op, r))
+		}
+	}()
+
+	switch req.Op {
+	case OpStatus:
+		return h.Status(ctx, req.Report)
+	case OpStart:
+		return h.Start(ctx, req.Report)
+	case OpDown:
+		return h.Down(ctx)
+	}
+
+	return refused(ReasonUnknown)
+}
+
+// Failed is the answer for a request the channel took that did not succeed, for detail.
+func Failed(detail string) Answer { return Answer{Reason: ReasonFailed, Detail: detail} }

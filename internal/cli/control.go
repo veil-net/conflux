@@ -227,18 +227,18 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 
 	switch {
 	case os.IsNotExist(err):
-		return failed(noConfiguration)
+		return control.Failed(noConfiguration)
 	case err != nil:
-		return failed(err.Error())
+		return control.Failed(err.Error())
 	}
 
 	since, err := h.sup.Start(ctx)
 	if err != nil {
-		return failed(err.Error())
+		return control.Failed(err.Error())
 	}
 
 	if _, err := waitFor(ctx, h.d, cfg, since); err != nil {
-		return failed(err.Error())
+		return control.Failed(err.Error())
 	}
 
 	return h.Status(ctx, report)
@@ -248,13 +248,8 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 // status once it has stopped: the supervisor goes on serving the channel.
 func (h controlHandler) Down(ctx context.Context) control.Answer {
 	if err := h.sup.Down(ctx); err != nil {
-		return failed(err.Error())
+		return control.Failed(err.Error())
 	}
 
 	return control.Answer{OK: true, Status: machineStatus(h.d)}
-}
-
-// failed is the answer for a request the channel took that did not succeed, for detail.
-func failed(detail string) control.Answer {
-	return control.Answer{Reason: control.ReasonFailed, Detail: detail}
 }

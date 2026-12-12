@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -108,6 +110,73 @@ func clients(t *testing.T, path string) (member, outsider func(string) []byte) {
 
 	return func(req string) []byte { return ask(t, path, req) },
 		func(req string) []byte { return ask(t, root, req) }
+}
+
+// panicking is a Handler whose every answer panics.
+type panicking struct{}
+
+func (panicking) Status(context.Context, bool) Answer { panic("status") }
+func (panicking) Start(context.Context, bool) Answer  { panic("start") }
+func (panicking) Down(context.Context) Answer         { panic("down") }
+
+// TestAHandlerThatPanicsAnswersFailed: a request whose handling panics is answered failed, and
+// the supervisor -- and the anchor under it -- goes on: the next request is answered too.
+func TestAHandlerThatPanicsAnswersFailed(t *testing.T) {
+	path := openSocket(t, panicking{}, groupOf(t, os.Getegid()))
+
+	for range 2 {
+		var a Answer
+		if err := json.Unmarshal(ask(t, path, `{"op":"status"}`), &a); err != nil {
+			t.Fatal(err)
+		}
+
+		if a.OK || a.Reason != ReasonFailed {
+			t.Fatalf("a handler that panicked answered %+v, want %q", a, ReasonFailed)
+		}
+	}
+}
+
+// slow is a Handler whose status takes until release is closed, and counts how many run at once.
+type slow struct {
+	release   chan struct{}
+	now, most *atomic.Int32
+}
+
+func (s slow) Status(context.Context, bool) Answer {
+	n := s.now.Add(1)
+	defer s.now.Add(-1)
+
+	for m := s.most.Load(); n > m && !s.most.CompareAndSwap(m, n); m = s.most.Load() {
+	}
+
+	<-s.release
+
+	return Answer{OK: true}
+}
+
+func (slow) Start(context.Context, bool) Answer { return Answer{OK: true} }
+func (slow) Down(context.Context) Answer        { return Answer{OK: true} }
+
+// TestTheChannelActsOnAFewRequestsAtOnce: however many requests a member sends at once, the
+// supervisor acts on at most four at a time -- each a conflux status run as root, or a start that
+// waits for the anchor -- and answers the rest in their turn.
+func TestTheChannelActsOnAFewRequestsAtOnce(t *testing.T) {
+	h := slow{release: make(chan struct{}), now: new(atomic.Int32), most: new(atomic.Int32)}
+	path := openSocket(t, h, groupOf(t, os.Getegid()))
+
+	var wg sync.WaitGroup
+
+	for range 12 {
+		wg.Go(func() { ask(t, path, `{"op":"status"}`) })
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	close(h.release)
+	wg.Wait()
+
+	if most := h.most.Load(); most > maxBusy || most == 0 {
+		t.Fatalf("%d requests were acted on at once, want at most %d", most, maxBusy)
+	}
 }
 
 // openSocket serves h at a socket of the test's own, for group, opened to everybody, and returns

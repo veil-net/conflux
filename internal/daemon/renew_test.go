@@ -796,6 +796,21 @@ func TestAnAppRenewedCredentialIsNeverRenewedByConflux(t *testing.T) {
 		t.Errorf("conflux renew answered %v, want %v", err, ErrRenewedByApp)
 	}
 
+	// The timer: due, it ends at once rather than looking again every minute.
+	timer := make(chan struct{})
+
+	go func() {
+		defer close(timer)
+
+		(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(t.Context())
+	}()
+
+	select {
+	case <-timer:
+	case <-time.After(5 * time.Second):
+		t.Error("the renewal timer goes on beside an app-renewed credential")
+	}
+
 	// Expired: a start refuses it for good, and waits for the app.
 	saveDoc(t, d, map[string]any{
 		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",

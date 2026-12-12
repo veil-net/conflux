@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -442,20 +443,7 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 		}
 	}
 
-	if err := s.Down(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := s.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	eventually(t, "the first identity up again", runs("anchoraa"))
-
-	if err := s.Down(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
+	// Over the anchor running: it has ended, and its daemon with it, before the write.
 	if _, err := s.ReplaceIdentity(t.Context(), func() error {
 		s.mu.Lock()
 		running := s.runEnded != nil
@@ -472,10 +460,6 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 		t.Fatalf("ReplaceIdentity: %v", err)
 	}
 
-	if IsDown(s.Dirs) {
-		t.Error("the replace left the machine kept down")
-	}
-
 	eventually(t, "the new identity up", runs("anchorcc"))
 
 	for _, f := range kept {
@@ -484,13 +468,118 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 		}
 	}
 
+	// Over a machine kept down: the down is withdrawn, and the identity written started.
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replaced(t, s.Dirs, "dd")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	if IsDown(s.Dirs) {
+		t.Error("the replace left the machine kept down")
+	}
+
+	eventually(t, "the identity written over a down up", runs("anchordd"))
+
 	// A write that fails changes nothing: what ran runs again.
 	failed := errors.New("the write failed")
 	if _, err := s.ReplaceIdentity(t.Context(), func() error { return failed }); !errors.Is(err, failed) {
 		t.Fatalf("a failed write answered %v", err)
 	}
 
-	eventually(t, "the identity there up again", runs("anchorcc"))
+	eventually(t, "the identity there up again", runs("anchordd"))
+
+	// A write that panics -- recovered, as the control channel recovers a handler's -- holds
+	// nothing off for good: what ran runs again, and a start after it starts.
+	func() {
+		defer func() { _ = recover() }()
+
+		_, _ = s.ReplaceIdentity(t.Context(), func() error { panic("the write panicked") })
+	}()
+
+	eventually(t, "the identity there up after a panicked write", runs("anchordd"))
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the identity there up after a start", runs("anchordd"))
+}
+
+// TestAReplaceThatFailsWhileAStartIsPreparedStartsIt: a replace that comes while the supervisor
+// is preparing a start, between runs, holds that start off; if its write then fails, the start
+// held off is made, though no run was ended: the machine is not kept down, and is not left with
+// no anchor until someone asks for one.
+func TestAReplaceThatFailsWhileAStartIsPreparedStartsIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	preparing, release := make(chan struct{}), make(chan struct{})
+
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			close(preparing)
+			<-release
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+
+	t.Cleanup(func() {
+		unblock()
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-preparing:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor never prepared a start")
+	}
+
+	failed := errors.New("the write failed")
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		// The start being prepared goes on, and meets the hold.
+		unblock()
+		time.Sleep(500 * time.Millisecond)
+
+		return failed
+	}); !errors.Is(err, failed) {
+		t.Fatalf("a failed write answered %v", err)
+	}
+
+	eventually(t, "the anchor up after the failed replace", func() bool { return IsReady(s.Dirs) })
 }
 
 // replaced writes, as install-credential does, a credential for identity in place of the one

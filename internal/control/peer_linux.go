@@ -36,8 +36,13 @@ func allowed(c Conn, group string) (bool, error) {
 		return false, err
 	}
 
-	// The credentials first, and alone: GetsockoptUcred hands back a zeroed Ucred beside its
-	// error, which would read as root's.
+	return decide(cred, credErr, groups, groupsErr, func() (uint32, error) { return groupID(group) })
+}
+
+// decide is allowed's answer from what the kernel said: the credentials first, and alone, since
+// GetsockoptUcred hands back a zeroed Ucred beside its error, which would read as root's; then root
+// on its uid; then the groups, the primary one alone where the kernel has no SO_PEERGROUPS.
+func decide(cred *unix.Ucred, credErr error, groups []uint32, groupsErr error, want func() (uint32, error)) (bool, error) {
 	switch {
 	case credErr != nil:
 		return false, credErr
@@ -47,7 +52,7 @@ func allowed(c Conn, group string) (bool, error) {
 		return false, groupsErr
 	}
 
-	gid, err := groupID(group)
+	gid, err := want()
 	if err != nil {
 		return false, err
 	}

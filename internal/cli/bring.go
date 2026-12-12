@@ -253,8 +253,8 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 			}
 
 			return anchorctl.Status{}, fmt.Errorf(
-				"the service started but %s within %s.\n"+
-					"  see what it said:  %s", what, startWait, journalHint())
+				"the service started but %s within %.0fs.\n"+
+					"  see what it said:  %s", what, startWait.Seconds(), journalHint())
 		}
 
 		select {

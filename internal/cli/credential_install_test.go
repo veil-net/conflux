@@ -368,13 +368,18 @@ func TestAnAppRenewedCredentialIsInstalledAsTheApps(t *testing.T) {
 	}
 
 	// Root's status says so too.
-	out, _ := captureUI(t)
+	out, said := captureUI(t)
 	st, _ := config.LoadState(d)
 	held, err := heldCredential(d)
 	reportCredentialWith(cfg, st, held, err)
 
 	if !strings.Contains(out.String(), "pushed by the app") {
 		t.Errorf("root's status says of the credential:\n%s", out)
+	}
+
+	// Root's conflux renew says whose it is to renew, whatever is running: nothing is, here.
+	if code := renewNow(t.Context(), d); code != ExitUnavailable || !strings.Contains(said.String(), "renewed by the app") {
+		t.Errorf("root's conflux renew exited %d, saying:\n%s", code, said)
 	}
 
 	if a := h.InstallCredential(t.Context(), control.Request{
@@ -479,6 +484,15 @@ func TestExitSetsUseExitAndKeepsTheRest(t *testing.T) {
 	if after, _ := os.ReadFile(d.ConfigFile()); string(after) != string(before) || len(*asked) != 0 {
 		t.Errorf("a refused exit changed conflux.json or asked the supervisor %q", *asked)
 	}
+
+	// A credential with no configuration beside it: nothing configured, as with neither.
+	if err := os.Remove(d.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := h.Exit(t.Context(), true); a.Reason != control.ReasonNotConfigured || len(*asked) != 0 {
+		t.Errorf("exit on a credential with no configuration answered %+v, asking the supervisor %q", a, *asked)
+	}
 }
 
 // fieldsOfConfig is cfg as conflux writes it.
@@ -491,4 +505,81 @@ func fieldsOfConfig(t *testing.T, cfg *config.Config) string {
 	}
 
 	return string(b)
+}
+
+// TestAnInstallThatFailsPartwayLeavesWhatItFound: an install whose write fails after it has
+// begun -- the configuration written, the credential not -- puts back the configuration and the
+// state it found, so the identity there is started again under its own, not the new one's.
+func TestAnInstallThatFailsPartwayLeavesWhatItFound(t *testing.T) {
+	h, d, _ := channelSwaps(t)
+	captureUI(t)
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(alphaDoc),
+	}); !a.OK {
+		t.Fatalf("the first install answered %+v", a)
+	}
+
+	wasConfig, err := os.ReadFile(d.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wasState, err := os.ReadFile(d.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The credential cannot be written: a directory, not empty, stands where it goes.
+	if err := os.Remove(d.ManifestFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(d.ManifestFile(), "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(betaDoc), AppRenewed: true,
+	}); a.OK || a.Reason != control.ReasonFailed {
+		t.Fatalf("an install whose credential could not be written answered %+v, want failed", a)
+	}
+
+	for path, was := range map[string][]byte{d.ConfigFile(): wasConfig, d.StateFile(): wasState} {
+		if now, err := os.ReadFile(path); err != nil || string(now) != string(was) {
+			t.Errorf("%s was left as\n%s\nwant as it was:\n%s (%v)", filepath.Base(path), now, was, err)
+		}
+	}
+}
+
+// takenOver is the supervisor with root's configuring landing between the outer check and the
+// write: an administrator's configuration is in place by the time the write takes the lock.
+type takenOver struct{ swapping }
+
+func (s takenOver) ReplaceIdentity(ctx context.Context, write func() error) (time.Time, error) {
+	if err := config.Save(s.d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}); err != nil {
+		s.t.Fatal(err)
+	}
+
+	return s.swapping.ReplaceIdentity(ctx, write)
+}
+
+// TestAnAdminsConfigurationWrittenMeanwhileIsNotReplaced: the owner check is made again under the
+// root's lock, where the credential is written: an administrator's configuration that landed after
+// the first check is refused-admin-owned, and left as it is.
+func TestAnAdminsConfigurationWrittenMeanwhileIsNotReplaced(t *testing.T) {
+	h, d, _ := channelSwaps(t)
+	captureUI(t)
+
+	h.sup = takenOver{h.sup.(swapping)}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(alphaDoc),
+	}); a.Reason != control.ReasonAdminOwned {
+		t.Errorf("an install over an administrator's configuration written meanwhile answered %+v", a)
+	}
+
+	if cfg, err := config.Load(d); err != nil || cfg.AppInstalled() || config.HasManifest(d) {
+		t.Errorf("the administrator's configuration was replaced: %+v, a credential %v (%v)", cfg, config.HasManifest(d), err)
+	}
 }

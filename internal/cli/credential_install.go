@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -140,7 +141,8 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 
 // write puts p in place under the root's lock, as enrol does: the configuration, then the state
 // forgetting the identity before, then the credential. The configuration is p's alone: nothing of
-// the one it replaces is kept.
+// the one it replaces is kept. A write that fails partway puts back the configuration and the
+// state it found, so that the identity there is never started under the new one's.
 func (p *installPlan) write(d paths.Dirs) error {
 	if err := d.EnsureAll(); err != nil {
 		return err
@@ -156,7 +158,60 @@ func (p *installPlan) write(d paths.Dirs) error {
 		return err
 	}
 
-	return saveImported(d, p.cfg, p.env)
+	found, err := keep(d.ConfigFile(), d.StateFile())
+	if err != nil {
+		return err
+	}
+
+	if err := saveImported(d, p.cfg, p.env); err != nil {
+		return errors.Join(err, found.restore())
+	}
+
+	return nil
+}
+
+// kept is files as they were, a nil one absent.
+type kept map[string][]byte
+
+// keep reads the files named, as they are now.
+func keep(names ...string) (kept, error) {
+	k := make(kept, len(names))
+
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			k[name] = nil
+		case err != nil:
+			return nil, err
+		default:
+			k[name] = b
+		}
+	}
+
+	return k, nil
+}
+
+// restore puts each file back as it was kept, removing one that was absent.
+func (k kept) restore() error {
+	var errs []error
+
+	for name, b := range k {
+		if b == nil {
+			if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+
+			continue
+		}
+
+		if err := config.WriteFileAtomic(name, b, 0o600); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // errAdminOwned is a configuration the channel will not change: an administrator's.
@@ -170,6 +225,11 @@ var errAdminOwned = errors.New("this machine's conflux configuration was install
 func appsToChange(d paths.Dirs) error {
 	cfg, err := config.Load(d)
 
+	return appsLoaded(d, cfg, err)
+}
+
+// appsLoaded is appsToChange on the configuration config.Load already gave, cfg or err.
+func appsLoaded(d paths.Dirs, cfg *config.Config, err error) error {
 	switch {
 	case err == nil && cfg.AppInstalled():
 		return nil
@@ -232,7 +292,7 @@ func setExit(d paths.Dirs, on bool) (*config.Config, error) {
 		return nil, err
 	}
 
-	if err := appsToChange(d); err != nil {
+	if err := appsLoaded(d, cfg, err); err != nil {
 		return nil, err
 	}
 

@@ -126,7 +126,10 @@ A credential is issued for thirty days. conflux renews at **two thirds of the wi
 day twenty — which is what the API's own documentation specifies, and which leaves ten
 days of retry budget for a machine that is having a bad week.
 
-Renewal happens in two places, and both go through the same arithmetic:
+Renewal happens in two places, and both go through the same arithmetic. Neither renews a
+credential an app installed as its own to renew (`"renewedBy": "app"` in `conflux.json`, by the
+control channel's [`install-credential`](control.md#install-credential)): the app renews it,
+and conflux never calls its renewal URL.
 
 - **On every start**, before the anchor is built, so that `start` always receives a
   current chain. This is why the boot path needs no separate renewal step.
@@ -211,7 +214,8 @@ been showing in `conflux status` and the only other lever was restarting the ser
 It refuses, with exit 69, on a machine that has never enrolled (there is nothing to
 renew, and drawing an identity would replace the one a reboot expects) and on one
 where nothing is running (a credential is installed into a running anchor, and the
-next start renews on its own). It takes no arguments; `anchorctl renew -cred FILE`,
+next start renews on its own), and on a credential the app renews, whatever runs. It takes
+no arguments; `anchorctl renew -cred FILE`,
 which installs a credential you already hold, is reached through the escape hatch.
 
 ## Clock skew

@@ -11,7 +11,8 @@ systemd / launchd / rc / SCM
         ├── anchord -socket … -config …   its own account wherever that costs it nothing
         ├── the renewal timer, under the credential: beside an anchor, or observing alone
         ├── the watcher: a lost anchor, on an uplink an ended link, and an observer whose capture ended
-        └── the restart loop
+        ├── the restart loop
+        └── the control channel: Linux, macOS and Windows
 ```
 
 Registering `anchord` directly was the obvious alternative and does not work: anchord
@@ -114,6 +115,33 @@ there: its capture is a kernel trace session, which would go on copying every pa
 host carries after the daemon that started it was killed. A daemon that has already died is asked
 nothing: there is no anchor left to close, and its pid may belong to something else.
 
+### Where it serves the control channel
+
+On Linux, macOS and Windows the service's supervisor serves the [control channel](control.md)
+from the moment it holds `serve.lock`, and so stays up whatever runs under it. With nothing configured it
+starts no anchor and waits, serving; a configuration it refuses, a start refused, and an anchor
+the watcher gives up on are written to the log as on the BSDs, and it waits the same way, with no
+exit 78 or 70 for the service manager to see, and a start that fails short of the anchor tried
+again rather than ended on (below). It exits only before it serves: 1 where its root, `serve.lock`
+or the run directory cannot be had, or another supervisor holds it; 70 where the root's socket
+path is too long for the kernel (a clean stop to launchd and the SCM). A `start` over the channel reads `conflux.json`
+again and starts the anchor it describes, without restarting the service; root's `conflux start`
+restarts the service, whose new supervisor does the same. So `install` with nothing configured
+starts the service there, and its `conflux status` says it is running with nothing to start.
+
+A machine `down` stopped is kept down by a record in the root, `down`: while it is there the
+supervisor starts no anchor, however it was started, and waits, serving. A `down` over the
+channel stops the anchor the supervisor is running and answers once it has stopped; root's
+`conflux down` writes the record and restarts the service. A `start`, over the channel or from
+root, and `install`, `up`, `proxy`, `seed` and `observe` remove it before they start the anchor.
+`conflux serve --foreground` does not read it: run by hand, it runs what is configured, and
+serves no channel. A channel it cannot serve — the control group gone and not made again, the
+socket's directory replaced by a link or a file, another process holding the pipe's name — costs no anchor: the
+supervisor says why in the log, runs what is configured, and tries the channel again while it
+runs, after five seconds and then twice as long each time, to a minute. A start that fails short
+of the anchor and not for good — the configuration not read, the binaries not extracted onto a
+full disk — is tried again the same way, without the service manager.
+
 ### When the supervisor itself dies
 
 A supervisor that is killed, rather than stopped, does not stop its `anchord`. systemd
@@ -146,9 +174,14 @@ the observer running, since an anchor that does not come up never takes it down:
 gives the anchor up instead (below). The rest — the configuration, the taints, a credential
 expired or from another tree — are refused before the observer runs, or refuse it as well,
 since it runs under the credential too, and stop the supervisor beside an observer as without
-one. Nothing to start at all is exit 78. Anything else the supervisor stops on — an
-extraction onto a full disk, say — exits 1, which systemd, launchd and the Windows SCM
-restart. On the BSDs nothing does: FreeBSD's `daemon(8)` runs without `-r`, which would
+one. Nothing to start at all is exit 78. All of that is the BSDs' alone: on Linux, macOS and
+Windows the service's supervisor serves the control channel, and never ends of its own accord
+(below); one run with `--foreground` ends on its answer as here. Anything else such a supervisor
+stops on — an extraction onto a full disk, say — exits 1. The service's supervisor tries that
+start again itself (above), and exits 1 only before it serves (its root, `serve.lock` or the run
+directory not had, another supervisor holding it), which systemd, launchd and the Windows SCM
+restart. On the BSDs nothing
+restarts an exit 1: FreeBSD's `daemon(8)` runs without `-r`, which would
 restart 78 and 70 as well, and OpenBSD's `rc.subr` does not supervise, so there a supervisor
 that exits 1 waits for `conflux start` or the next boot. What each does with 78 and 70 is below.
 
@@ -176,7 +209,7 @@ Two pairs that are easy to confuse, because both look like they turn something o
 
 | | Pair | What it touches |
 |---|---|---|
-| now | `conflux start` / `conflux down` | the running anchor. The registration and the configuration are untouched, so a reboot behaves the same either way. |
+| now | `conflux start` / `conflux down` | the running anchor. The registration and the configuration are untouched. On Linux, macOS and Windows `down` keeps the anchor stopped through a reboot, with the service running, serving the control channel, until `start`; on the BSDs it stops the service, and a reboot starts it. |
 | permanently | `conflux install` / `conflux uninstall` | the boot registration. `uninstall` also deletes the configuration, the identity and conflux itself, leaving nothing. `conflux reset` does all of that but the last, and keeps conflux. |
 
 `down` then `start` is the restart. `install` starts a configured machine as well, but
@@ -249,13 +282,17 @@ return when the anchor is genuinely up rather than when `fork` succeeded. Anythi
 ordered `After=conflux.service` gets the same guarantee for free. Beside an anchor that
 does not come up, the supervisor sends `READY=1` once the observer is running and writes
 no marker: a unit still waiting at `TimeoutStartSec` would be failed and stopped, observer and
-inventory with it, which an anchor that cannot come up must never cause. The Windows SCM is
-told the same.
+inventory with it, which an anchor that cannot come up must never cause. With nothing to
+start, kept down, or once it has given up, the service's supervisor says it is ready as it
+begins to wait, serving the control channel. The Windows SCM is told the same.
 
 `RestartPreventExitStatus=78 70` is the two answers a restart would only repeat.
-`conflux serve` exits 78 when there is nothing to start and 70 when it has given up on
-something no retry changes; without this the unit would restart into the same answer
-every five seconds forever, where it now shows as failed.
+A `conflux serve` that serves no control channel — `--foreground`, or on the BSDs — exits 78
+when there is nothing to start and 70 when it has given up on something no retry changes;
+without this the unit would restart into the same answer every five seconds forever. On Linux
+the service's own supervisor serves the channel and waits instead
+([above](#where-it-serves-the-control-channel)), so the unit sees neither but where the root's
+socket path is too long for the kernel, which exits 70 before anything is served.
 
 `Restart=on-failure`, not `always`, so a deliberate clean exit stays exited.
 
@@ -310,8 +347,9 @@ Job at `/Library/LaunchDaemons/org.veilnet.conflux.plist`, label `org.veilnet.co
 
 `KeepAlive` is `{SuccessfulExit: false}` rather than `true`, so a deliberate clean exit
 stays exited. launchd has no way to name the exit codes that should not restart, so a
-supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70
-writes why to the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
+supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70 —
+one that serves no control channel, since the one that serves it waits instead — writes why to
+the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
 SCM is told; `conflux up`, `proxy`, `seed`, `observe` or `start` starts it again. `ProcessType`
 is `Interactive` rather than the `Background` daemons default to, because `Background`
 brings a low-priority I/O class and App Nap eligibility, and a networking daemon the
@@ -344,11 +382,12 @@ that actually cause error 5. `enable` is run only for a label `launchctl print-d
 shows disabled, because an enable is itself an entry in that database, outliving the plist
 where `reset` and `uninstall` cannot reach it.
 
-`conflux down` uses `launchctl kill SIGTERM`, which stops the process and leaves the job
-loaded — stopped now, back at the next boot, which is exactly the semantics `down` needs —
-and waits for it to go, as `systemctl stop` does. A job that is not running, loaded or not,
-is already in the state `down` asks for, and says so rather than passing on launchd's
-"Could not find service" or its refusal to signal a job with no process.
+`conflux down` keeps the job running, serving the control channel, as on Linux and Windows: it
+records the down and restarts the job with `launchctl kickstart -k`. `reset` and `uninstall`
+stop it with `launchctl kill SIGTERM`, which leaves the job loaded, and wait for it to go, as
+`systemctl stop` does; a job that is not running, loaded or not, is already in the state they ask
+for, and says so rather than passing on launchd's "Could not find service" or its refusal to
+signal a job with no process.
 
 macOS needs no driver: `utun` is in the kernel and a root LaunchDaemon can open it.
 
@@ -381,11 +420,14 @@ daemon that is holding nothing rather than waiting out a grace for a signal nobo
 sent. The graceful alternatives — a named event `anchord` waits on, or a
 daemon-shutdown RPC — are `anchord`'s to offer and it offers neither.
 
-A supervisor that stops on what the next start may not meet — exit 1 — reports a
-service-specific error, which the recovery actions restart. One that stops on nothing to
-start, or on a configuration no restart changes — 78 or 70 — reports a clean stop, so they
-do not restart it into the same answer, and writes why to the log. A service that cannot make
-its root at all stops as exit 1 does, and writes why to the log too. The SCM is told once,
+The service's supervisor serves the control channel, so nothing to start and a
+configuration no restart changes do not stop it: it writes why to the log and waits, serving,
+for `conflux start` (above). A supervisor that stops on what the next start may not meet —
+exit 1, its root not made, another supervisor holding it — reports a service-specific error,
+which the recovery actions restart; a 78 or a 70, which only a supervisor that serves no
+channel exits with, would report a clean stop, so that they do not restart it into the same
+answer. A service that cannot make its root at all stops as exit 1 does, and writes why to
+the log too. The SCM is told once,
 with that exit, when the handler returns. The service accepts Stop from the moment it
 starts, so `conflux down`, a restart, `reset` and `uninstall` need not wait out a bring-up
 that is slow or keeps failing.
@@ -466,4 +508,6 @@ is the first thing to try when the service starts and the anchor does not — se
 [troubleshooting.md](troubleshooting.md). Stop the service first: a second supervisor for
 the same root is refused, since each stops the `anchord` the last one left. `anchord` is
 given what the service would give it; on Windows, a console has no `SeTcbPrivilege` to log
-`LOCAL SERVICE` on with, so there it runs as the console's account, and says so.
+`LOCAL SERVICE` on with, so there it runs as the console's account, and says so. It serves
+no control channel, and ends on what stops the anchor rather than waiting, so its exit is the
+answer.

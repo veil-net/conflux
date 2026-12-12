@@ -42,6 +42,13 @@ func runServe(ctx context.Context, args []string) int {
 		Reconcile: func() { reconcileService(d) },
 	}
 
+	// Never by hand: the channel is the installation's, at the one place it is served, and a
+	// supervisor run with --foreground is there to show why an anchor does not start, so it
+	// ends on the answer rather than waiting, serving, past it.
+	if !*foreground && privcheck.Elevated() {
+		sup.Channel = channel(d)
+	}
+
 	if !*foreground {
 		if handled, code := serveAsService(sup); handled {
 			return code

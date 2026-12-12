@@ -297,6 +297,22 @@ func notRegistered(err error) error {
 	return err
 }
 
+// ProcessID is the process the conflux service runs as, as the SCM says, or 0 where it runs none.
+// The service's DACL gives its status to the interactive and service users and the administrators
+// alone: an account signed in otherwise (a network or batch logon) is refused.
+func ProcessID() (uint32, error) {
+	var pid uint32
+
+	err := withService(windows.SC_MANAGER_CONNECT, windows.SERVICE_QUERY_STATUS, func(s *mgr.Service) error {
+		status, err := s.Query()
+		pid = status.ProcessId
+
+		return err
+	})
+
+	return pid, err
+}
+
 func (scm) Installed() (bool, error) {
 	err := withService(windows.SC_MANAGER_CONNECT, windows.SERVICE_QUERY_STATUS, func(*mgr.Service) error { return nil })
 

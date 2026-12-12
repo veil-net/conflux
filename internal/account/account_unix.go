@@ -115,19 +115,14 @@ func EnsureNamed(name string) (*Account, error) {
 // groupUsers are the accounts the group of that name lets in: the members it lists, and
 // every account it is the primary group of.
 func groupUsers(name, gid string) ([]string, error) {
-	var groupArgv, usersArgv []string
-
 	// A bare busybox has no getent, and only the files to ask.
 	if _, err := exec.LookPath("getent"); err != nil && runtime.GOOS != "darwin" {
 		return groupUsersFromFiles(name, gid)
 	}
 
+	groupArgv := []string{"getent", "group", name}
 	if runtime.GOOS == "darwin" {
 		groupArgv = []string{"dscl", ".", "-read", "/Groups/" + name}
-		usersArgv = []string{"dscl", ".", "-list", "/Users", "PrimaryGroupID"}
-	} else {
-		groupArgv = []string{"getent", "group", name}
-		usersArgv = []string{"getent", "passwd"}
 	}
 
 	group, err := exec.Command(groupArgv[0], groupArgv[1:]...).Output() //nolint:gosec // our own argv
@@ -135,12 +130,38 @@ func groupUsers(name, gid string) ([]string, error) {
 		return nil, fmt.Errorf("%s: %w", shell(groupArgv), err)
 	}
 
-	users, err := exec.Command(usersArgv[0], usersArgv[1:]...).Output() //nolint:gosec // our own argv
+	users, err := userDatabase()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", shell(usersArgv), err)
+		return nil, err
 	}
 
-	return groupUsersFrom(runtime.GOOS, string(group), string(users), gid), nil
+	return groupUsersFrom(runtime.GOOS, string(group), users, gid), nil
+}
+
+// userDatabase is every account and its primary group: getent's passwd database, dscl's list
+// of each account's PrimaryGroupID, or /etc/passwd where a bare busybox has no getent.
+func userDatabase() (string, error) {
+	var argv []string
+
+	switch {
+	case runtime.GOOS == "darwin":
+		argv = []string{"dscl", ".", "-list", "/Users", "PrimaryGroupID"}
+	default:
+		if _, err := exec.LookPath("getent"); err != nil {
+			b, err := os.ReadFile("/etc/passwd")
+
+			return string(b), err
+		}
+
+		argv = []string{"getent", "passwd"}
+	}
+
+	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // our own argv
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", shell(argv), err)
+	}
+
+	return string(out), nil
 }
 
 // groupUsersFromFiles is groupUsers read from /etc/group and /etc/passwd.
@@ -150,7 +171,7 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 		return nil, err
 	}
 
-	users, err := os.ReadFile("/etc/passwd")
+	users, err := userDatabase()
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +184,7 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 		}
 	}
 
-	return groupUsersFrom(runtime.GOOS, group, string(users), gid), nil
+	return groupUsersFrom(runtime.GOOS, group, users, gid), nil
 }
 
 // groupUsersFrom reads groupUsers' two answers: getent's group line and passwd database, or
@@ -187,27 +208,32 @@ func groupUsersFrom(goos, group, users, gid string) []string {
 
 			inMembership = false
 		}
-
-		for line := range strings.Lines(users) {
-			if f := strings.Fields(line); len(f) == 2 && f[1] == gid {
-				out = append(out, f[0])
-			}
-		}
-	} else {
-		if f := strings.Split(strings.TrimSpace(group), ":"); len(f) == 4 && f[3] != "" {
-			out = append(out, strings.Split(f[3], ",")...)
-		}
-
-		for line := range strings.Lines(users) {
-			if f := strings.Split(line, ":"); len(f) >= 4 && f[3] == gid {
-				out = append(out, f[0])
-			}
-		}
+	} else if f := strings.Split(strings.TrimSpace(group), ":"); len(f) == 4 && f[3] != "" {
+		out = append(out, strings.Split(f[3], ",")...)
 	}
+
+	out = append(out, primaryUsersFrom(goos, users, gid)...)
 
 	slices.Sort(out)
 
 	return slices.Compact(out)
+}
+
+// primaryUsersFrom are the accounts, in userDatabase's answer, whose primary group is gid.
+func primaryUsersFrom(goos, users, gid string) []string {
+	var out []string
+
+	for line := range strings.Lines(users) {
+		if goos == "darwin" {
+			if f := strings.Fields(line); len(f) == 2 && f[1] == gid {
+				out = append(out, f[0])
+			}
+		} else if f := strings.Split(line, ":"); len(f) >= 4 && f[3] == gid {
+			out = append(out, f[0])
+		}
+	}
+
+	return out
 }
 
 // planCreate is createCommands for this host.

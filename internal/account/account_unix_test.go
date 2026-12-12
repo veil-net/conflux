@@ -59,3 +59,22 @@ func TestGroupUsersFrom(t *testing.T) {
 		})
 	}
 }
+
+// TestAControlGroupSomeoneLivesInIsLeft: reset and uninstall leave the control group where it is
+// some account's primary group, which groupdel refuses to remove and every later reset would
+// fail over, and name the accounts; listed members do not keep it.
+func TestAControlGroupSomeoneLivesInIsLeft(t *testing.T) {
+	for _, tc := range []struct {
+		goos, gid, users string
+		livedIn          []string
+	}{
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n", nil},
+		{"linux", "990", "root:x:0:0:root:/root:/bin/bash\napp:x:1001:990::/home/app:/bin/sh\n", []string{"app"}},
+		{"darwin", "450", "_spotlight       89\nalice            20\n", nil},
+		{"darwin", "450", "_spotlight       89\napp              450\n", []string{"app"}},
+	} {
+		if got := primaryUsersFrom(tc.goos, tc.users, tc.gid); !slices.Equal(got, tc.livedIn) {
+			t.Errorf("%s, users %q: the group is the primary group of %q, want %q", tc.goos, tc.users, got, tc.livedIn)
+		}
+	}
+}

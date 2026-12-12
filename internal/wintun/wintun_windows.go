@@ -77,6 +77,14 @@ func Ensure(ctx context.Context, d paths.Dirs) error {
 	return nil
 }
 
+// Ready reports whether the DLL is in place beside this build's extracted anchord, which a TUN
+// anchor needs: what the control channel's status says of it. It extracts nothing.
+func Ready(d paths.Dirs) bool {
+	t, err := libexec.Extracted(d)
+
+	return err == nil && present(filepath.Join(t.Dir, DLLName))
+}
+
 // present reports whether the DLL conflux placed is there. Not re-hashed on the hot
 // path -- the archive digest is what was verified -- but it must be conflux's: a
 // library another account put here first would be loaded by anchord as SYSTEM.

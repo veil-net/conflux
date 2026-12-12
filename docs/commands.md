@@ -360,7 +360,10 @@ configuration.
 
 The counterpart to `down`, and the reason it exists. `down` deliberately leaves the
 boot registration and the configuration in place, so there has to be a word for
-"bring that back now" that is not a reboot.
+"bring that back now": on Linux, macOS and Windows the only one, since a machine `down` stopped
+stays stopped through a reboot, and on the BSDs one that is not a reboot. Where there is a
+configuration to start, it withdraws the down, as `install`, `up`, `proxy`, `seed` and `observe`
+do.
 
 It is mode-agnostic on purpose. `up` would do for a TUN machine, but `up` is not a
 resume: it re-decides the configuration, and on a userspace machine it changes the
@@ -370,24 +373,46 @@ retyping eight specs correctly from memory.
 | Situation | |
 |---|---|
 | not installed | exit 69, naming `install`, `up`, `proxy`, `seed` and `observe` — there is no service to start |
-| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start |
+| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start; a member's start says the same |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
-Needs root.
+Needs root, or on Linux, macOS and Windows a member of the control group, whose start the
+supervisor makes over the [control channel](control.md#confluxs-own-cli), without restarting
+the service, and which says, as root's does, the configuration it starts from and prints
+`conflux status`'s report once the anchor is up.
 
 ## `conflux down`
 
 Stops the anchor now. The boot service stays registered and the configuration and
-identity stay on disk, so the next reboot brings the machine back exactly as it was,
-and `conflux start` brings it back before then. Refuses with exit 69 if conflux is not
-installed, because there would be nothing for a reboot to bring back and the word
-would be a lie.
+identity stay on disk. On Linux, macOS and Windows the anchor stays stopped: `down` records so
+in the root (`down`) and restarts the service, whose supervisor comes back serving the
+[control channel](control.md) and starts no anchor, through a restart and a reboot alike, until
+`conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. It puts
+the service's copy of conflux and its registration in place first, as `start` does, and a
+restart that fails exits 1 with the restart's error and takes back the record this `down` wrote
+(saying so where it will not go), so that a `down` that failed leaves nothing behind it to keep
+the machine down; a record an earlier `down` wrote stays. On the
+BSDs, which serve no channel, the service is stopped, so the next reboot brings the machine back
+exactly as it was, and `conflux start` brings it back before then. Refuses with exit 69 if
+conflux is not installed, because there would be nothing to bring back and the word would be a
+lie.
+
+Needs root, or on Linux, macOS and Windows a member of the control group, whose down the
+supervisor makes over the [control channel](control.md#confluxs-own-cli), stopping the anchor
+without restarting the service.
 
 ## `conflux install`
 
 Registers the boot service. If a configuration exists it is also started; if not, it
 registers the service, says plainly that there is nothing to start, and exits 0. No
-configuration is invented.
+configuration is invented. On Linux, macOS and Windows it starts the service even then: its
+supervisor serves the [control channel](control.md) with nothing to start, and starts the anchor
+when a configuration is there and a `start` asks. On the BSDs it starts nothing.
+
+First it makes the control group, `conflux-control` (`Conflux Control` on Windows), whose
+members may use the supervisor's [control channel](control.md); a group of that name already
+there is taken as conflux's. conflux adds nobody to it: whoever installs the app that uses the
+channel adds its user. The BSDs serve no channel and get no group.
 
 `up`, `proxy`, `seed` and `observe` call it internally after writing their configuration, so
 there is one path for "register and run" and one for "configure, persist, then register and
@@ -531,6 +556,9 @@ Removes everything conflux put on the machine, and leaves no trace of it:
   account's next run clears, or a reboot;
 - the accounts `anchord` ran as, once nothing runs as them, when conflux made them; an account
   of that name that conflux did not make is left alone;
+- the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it,
+  but where it is some account's primary group, which would leave the account without its group
+  (on Linux `groupdel` refuses it too): once the rest is removed, that is said, naming the account;
 - on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;
@@ -555,7 +583,8 @@ conflux reset [--yes]
 Leaves the machine as the install script left it, as if conflux had never been started:
 everything `uninstall` removes but the installed executable — the boot service, the whole
 root with the configuration and the credential, the root a killed ephemeral run of the
-account running it left, the accounts conflux made, the BPF grant and the Wintun driver —
+account running it left, the accounts conflux made, the control group (but one some account
+lives in), the BPF grant and the Wintun driver —
 while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
 `%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
 verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log
@@ -588,7 +617,9 @@ uplink reopen tally if there is one, and while it runs, who `anchord` runs as an
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
 configuration and no ephemeral run is live; with one live, it reports the run and exits 0. The
 configuration is root's to read, so another account is refused, exit 13, with the command to run
-again (`sudo conflux status`).
+again (`sudo conflux status`) — but a member of the control group, on Linux, macOS and Windows,
+whose status prints what root's prints, asked of the supervisor over the
+[control channel](control.md#confluxs-own-cli), as its `start` and `down` are.
 
 The `anchord` line says what it keeps and why: `conflux, with no privilege` in userspace,
 `conflux, with CAP_NET_ADMIN for its interface` for a TUN on Linux, `conflux, with CAP_NET_RAW
@@ -739,7 +770,7 @@ No token is needed or sent: the repository is public.
 | `--dev --yes` | nothing asked, at a terminal or off one |
 | `--yes` without `--dev` | a usage mistake, said with the usage beneath it, exit 2, nothing read or changed |
 | the anchor is running | the new conflux's `start` restarts it on the new version, and its exit code is `update`'s |
-| installed, not running | left stopped, as `down` left it; the boot service's copy is refreshed, so it starts on the new version next time |
+| installed, not running | left stopped, as `down` left it; the boot service's copy is refreshed, so it starts on the new version next time, and on Linux, macOS and Windows the service, which runs serving the control channel, is restarted onto it |
 | no boot service | the installed conflux is replaced, and that is all |
 | the release has no build for this platform, lists no digest, or is still uploading | refused, nothing changed |
 

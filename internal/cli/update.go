@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/service"
 	"github.com/veil-net/conflux/internal/ui"
@@ -256,7 +257,10 @@ func runUpdate(ctx context.Context, args []string) int {
 // A running anchor is restarted by the new conflux's own `start`, which places the copy
 // the service runs and restarts it: the new code decides how it is started. A stopped one
 // is left stopped, as `down` left it, with its copy refreshed so that whatever starts it
-// next starts the new one.
+// next starts the new one. Where the control channel is served, the service runs with no
+// anchor -- nothing configured, or kept down -- and is restarted onto the copy, so that the
+// channel is the new conflux's; a machine kept down stays down (restartWith is not what
+// restarts it).
 func moveService(ctx context.Context, exe string) int {
 	installed, err := services().Installed()
 	if err != nil {
@@ -283,8 +287,21 @@ func moveService(ctx context.Context, exe string) int {
 		return fail(err)
 	}
 
-	if err := register(services(), placed); err != nil {
+	mgr := services()
+
+	if err := register(mgr, placed); err != nil {
 		return fail(err)
+	}
+
+	if control.Path() != "" {
+		if err := mgr.Restart(); err != nil {
+			return fail(err)
+		}
+
+		ui.Printf("The anchor is not running, and the boot service now runs this conflux: it starts\n" +
+			"the anchor on it once it is started.\n")
+
+		return ExitOK
 	}
 
 	ui.Printf("The anchor is not running; the boot service starts it on this conflux next time.\n")

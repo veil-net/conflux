@@ -2,24 +2,43 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/service"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// TestMain stands in for the boot manager, for reset's and uninstall's removal of the accounts
-// and for uninstall's of the installed conflux, and roots every conflux path in a directory of
-// the run's own before any test starts, so a test that does not root its own reaches nothing of
-// the machine's: neither its .conflux, nor the one service a machine has, nor its accounts or
-// its conflux.
+// TestMain stands in for the boot manager, for the control channel, for install's making of the
+// control group, for reset's and uninstall's removal of it and of the accounts, and for
+// uninstall's of the installed conflux, and roots every conflux path in a directory of the run's
+// own before any test starts, so a test that does not root its own reaches nothing of the
+// machine's: neither its .conflux, nor the one service a machine has, nor its channel, its
+// accounts or its conflux.
 func TestMain(m *testing.M) {
 	services = func() service.Manager { return noService{} }
+	installControlGroup = func() error { return nil }
+	uninstallControlGroup = func() ([]string, error) { return nil, nil }
 	uninstallAccounts = func() error { return nil }
 	uninstallInstallation = func() error { return nil }
+
+	// A channel nothing serves, where the platform serves one, never the machine's: a pipe of this
+	// run's own name on Windows, and a socket in a directory nobody made elsewhere.
+	switch {
+	case control.Path() == "":
+	case runtime.GOOS == "windows":
+		none := fmt.Sprintf(`\\.\pipe\conflux-test-no-channel-%d`, os.Getpid())
+		controlPath = func() string { return none }
+	default:
+		none := filepath.Join(os.TempDir(), fmt.Sprintf("conflux-test-no-channel-%d", os.Getpid()), "control.sock")
+		controlPath = func() string { return none }
+	}
 
 	pathstest.Main(m)
 }

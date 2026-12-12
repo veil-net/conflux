@@ -93,7 +93,8 @@ func restartService(d paths.Dirs) (time.Time, error) {
 	return restartWith(d, services())
 }
 
-// restartWith withdraws the readiness marker and the last supervisor's refusal, and then
+// restartWith withdraws the down a machine is kept in (daemon.MarkDown), since every caller
+// starts the anchor, then the readiness marker and the last supervisor's refusal, and then
 // restarts, in that order, and answers when it asked for the restart.
 //
 // The order is the whole of what makes the marker worth reading. A marker left by the
@@ -111,6 +112,11 @@ func restartService(d paths.Dirs) (time.Time, error) {
 // One function so the two callers cannot drift: every path that restarts the service and
 // then waits for an anchor goes through here.
 func restartWith(d paths.Dirs, mgr service.Manager) (time.Time, error) {
+	// Fatal, unlike what follows: a down left in place starts nothing.
+	if err := daemon.ClearDown(d); err != nil {
+		return time.Time{}, err
+	}
+
 	if err := daemon.ClearForRestart(d); err != nil {
 		// Not fatal. A marker that will not go costs waitFor one status call it was going
 		// to make anyway, which is exactly what the fallback is for; a refusal that will not
@@ -157,10 +163,16 @@ func refusal(why, again string) error {
 	return errors.New(why)
 }
 
+// startWait is how long a start waits for the anchor to come up.
+const startWait = 90 * time.Second
+
+// errKeptDown is a start that a down came after: the machine is kept down, and no anchor comes.
+var errKeptDown = errors.New("a conflux down came after this start, and keeps the machine down; conflux start brings it back")
+
 // waitFor waits until the supervisor has up what the configuration runs -- an anchor, or
 // observing alone the observer -- or says why not: as soon as a supervisor started since the
-// restart records that it gave the anchor up (daemon.MarkRefused), and otherwise after
-// ninety seconds. Beside an anchor the observer is not waited for: the anchor is what the
+// restart records that it gave the anchor up (daemon.MarkRefused), as soon as a down that came
+// after it keeps the machine down (errKeptDown), and otherwise after startWait. Beside an anchor the observer is not waited for: the anchor is what the
 // machine is for, and report says what the observer is doing, refused or not.
 //
 // Two signals, and having both is the point. The supervisor writes a readiness marker the
@@ -183,7 +195,7 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 		fallback = time.Second
 	)
 
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(startWait)
 
 	var (
 		marked   bool
@@ -212,6 +224,11 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 				return anchorctl.Status{}, refusal(why, againUp)
 			}
 
+			// A down that came after this start keeps the machine down: no anchor is coming.
+			if daemon.IsDown(d) {
+				return anchorctl.Status{}, errKeptDown
+			}
+
 			// The token is rewritten by the supervisor on every start, so re-read it
 			// rather than trusting the one runCtl picked up a moment ago.
 			ctl.Token, _ = readToken(d)
@@ -236,8 +253,8 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 			}
 
 			return anchorctl.Status{}, fmt.Errorf(
-				"the service started but %s within 90s.\n"+
-					"  see what it said:  %s", what, journalHint())
+				"the service started but %s within %.0fs.\n"+
+					"  see what it said:  %s", what, startWait.Seconds(), journalHint())
 		}
 
 		select {

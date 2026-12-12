@@ -66,7 +66,7 @@ type rootFile struct {
 func rootFiles(d paths.Dirs) []rootFile {
 	return []rootFile{
 		{d.ConfigFile(), 0o600}, {d.StateFile(), 0o600}, {d.ManifestFile(), 0o600}, {d.PrivilegeFile(), 0o600},
-		{d.LockFile(), 0o600}, {d.ServeLockFile(), 0o600}, {d.ServiceExecutable(), 0o700},
+		{d.LockFile(), 0o600}, {d.ServeLockFile(), 0o600}, {d.DownFile(), 0o600}, {d.ServiceExecutable(), 0o700},
 	}
 }
 

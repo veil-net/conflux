@@ -1,0 +1,400 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/libexec"
+	"github.com/veil-net/conflux/internal/paths"
+)
+
+// serving is a supervisor over the stand-in anchord and anchorctl, as supervised's, with a
+// control channel that records whether it is being served, on a machine with no configuration.
+func serving(t *testing.T) (s *Supervisor, served *atomic.Bool) {
+	t.Helper()
+
+	s, _ = supervised(t, "serve")
+
+	if err := os.Remove(s.Dirs.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	served = new(atomic.Bool)
+	s.Ready = make(chan struct{})
+	s.Channel = func(*Supervisor) (func(), error) {
+		served.Store(true)
+
+		return func() { served.Store(false) }, nil
+	}
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	return s, served
+}
+
+// TestAnUnconfiguredSupervisorServesTheChannel: a supervisor that serves the control channel and
+// has nothing to start does not end, as one without a channel does (ErrNotConfigured, exit 78,
+// which no service manager restarts): it tells the service manager it has started, and waits,
+// serving the channel. A configuration installed later is started by a Start, in the same
+// supervisor: the service is not restarted.
+func TestAnUnconfiguredSupervisorServesTheChannel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	eventually(t, "the channel served", served.Load)
+
+	select {
+	case <-s.Ready:
+	case err := <-ended:
+		t.Fatalf("with nothing to start, the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service manager was never told the supervisor had started")
+	}
+
+	select {
+	case err := <-ended:
+		t.Fatalf("with nothing to start, the supervisor ended: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	if IsReady(s.Dirs) {
+		t.Fatal("a supervisor with nothing to start says an anchor is up")
+	}
+
+	if err := config.Save(s.Dirs, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the anchor started in the same supervisor", func() bool { return IsReady(s.Dirs) })
+
+	cancel()
+
+	select {
+	case err := <-ended:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("the supervisor ended with %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the supervisor did not end once stopped")
+	}
+
+	if served.Load() {
+		t.Error("the channel outlived the supervisor")
+	}
+}
+
+// runServing runs s until the test ends, and fails the test if it ends before then.
+func runServing(t *testing.T, s *Supervisor) {
+	t.Helper()
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	t.Cleanup(func() {
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-s.Ready:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service manager was never told the supervisor had started")
+	}
+}
+
+// configured gives s's machine a configuration and the credential it starts under.
+func configured(t *testing.T, s *Supervisor) {
+	t.Helper()
+
+	if err := config.Save(s.Dirs, &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+}
+
+// TestDownStopsTheAnchorAndKeepsTheChannel: down, asked of a supervisor that serves the channel,
+// stops the anchor and has returned once it has, records that the machine is kept down, and
+// leaves the supervisor running and serving; a start then brings the anchor back, in the same
+// supervisor, once whoever asks for it has cleared the record.
+func TestDownStopsTheAnchorAndKeepsTheChannel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatalf("Down: %v", err)
+	}
+
+	if IsReady(s.Dirs) {
+		t.Error("down returned with the anchor still up")
+	}
+
+	if !IsDown(s.Dirs) {
+		t.Error("down did not record that the machine is kept down")
+	}
+
+	time.Sleep(300 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !served.Load() {
+		t.Fatalf("after down: the anchor up %v, the channel served %v; want down, served", IsReady(s.Dirs), served.Load())
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if IsDown(s.Dirs) {
+		t.Error("start left the machine kept down")
+	}
+
+	eventually(t, "the anchor back up in the same supervisor", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestADownSurvivesARestart: a machine kept down stays down when its supervisor starts again --
+// restarted, or at a boot -- whatever it is configured for: it serves the channel, tells the
+// service manager it has started, and starts no anchor until the record is cleared and it is
+// asked to.
+func TestADownSurvivesARestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+
+	if err := MarkDown(s.Dirs); err != nil {
+		t.Fatal(err)
+	}
+
+	runServing(t, s)
+
+	time.Sleep(500 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !served.Load() {
+		t.Fatalf("a supervisor kept down: the anchor up %v, the channel served %v; want down, served",
+			IsReady(s.Dirs), served.Load())
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the anchor up once started", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestStartEndsTheRunningAnchorBeforeItReturns: a start asked of a supervisor whose anchor is up
+// returns only once that anchor's run has ended, so that what the caller waits for next is the
+// new anchor and never the old one still answering; then the new one comes up.
+func TestStartEndsTheRunningAnchorBeforeItReturns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	s.mu.Lock()
+	old := s.runEnded
+	s.mu.Unlock()
+
+	if old == nil {
+		t.Fatal("no run with the anchor up")
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-old:
+	default:
+		t.Fatal("start returned with the run it ended still going")
+	}
+
+	// The old run's marker went with the start (ClearForRestart), and that run has ended: one
+	// now is the new run's.
+	eventually(t, "the anchor up again, from this start", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestAChannelThatCannotBeServedCostsNoAnchor: a supervisor that cannot serve the control channel
+// -- the group not made, the socket's directory replaced by a link, the pipe's name taken by somebody
+// else -- runs the anchor anyway, and tries the channel again until it serves it.
+func TestAChannelThatCannotBeServedCostsNoAnchor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, served := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	s.channelRetry = 10 * time.Millisecond
+	s.Channel = func(*Supervisor) (func(), error) {
+		if tries.Add(1) < 3 {
+			return nil, errors.New("the pipe's name is taken")
+		}
+
+		served.Store(true)
+
+		return func() { served.Store(false) }, nil
+	}
+
+	runServing(t, s)
+
+	eventually(t, "the anchor up without the channel", func() bool { return IsReady(s.Dirs) })
+	eventually(t, "the channel served once it could be", served.Load)
+}
+
+// TestAStartThatFailsShortOfTheAnchorIsTriedAgain: a start that fails before the anchor is run,
+// and not for good -- the pair not extracted, say, on a disk full for a moment -- is tried again,
+// as the service manager restarts a supervisor that ended on it, rather than left waiting for a
+// conflux start.
+func TestAStartThatFailsShortOfTheAnchorIsTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	s.retry = 10 * time.Millisecond
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			return nil, errors.New("no space left on device")
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	runServing(t, s)
+
+	eventually(t, "the anchor up after the extraction failed once", func() bool { return IsReady(s.Dirs) })
+}
+
+// TestAStartWhileAStartIsPreparedIsAStartOfItsOwn: a Start that comes while the supervisor is
+// still preparing a start -- extracting the pair -- is not folded into it: the supervisor prepares
+// again, reading the configuration afresh, so what the Start waits for is dated from it.
+func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	preparing, release := make(chan struct{}), make(chan struct{})
+
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			close(preparing)
+			<-release
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	t.Cleanup(func() {
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-preparing:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor never prepared a start")
+	}
+
+	started := make(chan error, 1)
+
+	go func() { _, err := s.Start(t.Context()); started <- err }()
+
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if n := tries.Load(); n < 2 {
+		t.Errorf("the start that came while one was prepared was folded into it: prepared %d times, want 2", n)
+	}
+}

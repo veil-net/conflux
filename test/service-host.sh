@@ -3,8 +3,9 @@
 #
 #   test/service-host.sh CONFLUX     (as root on macOS; as Administrator on Windows)
 #
-# What test/service.sh is for systemd: install registers and starts nothing, status and
-# down answer for a registered service with nothing to run, a userspace anchord runs as
+# What test/service.sh is for systemd: install starts the service serving the control channel
+# with nothing to run, status and down answer for it, down keeps the service serving and the
+# anchor stopped, a userspace anchord runs as
 # an account of its own -- _conflux on macOS, LOCAL SERVICE on Windows -- an observing one
 # captures as that account, given only what the capture needs, and uninstall leaves nothing
 # behind: launchd's disabled database, the SCM's entry, the account and the BPF devices'
@@ -49,6 +50,33 @@ logs() {
   fi
 }
 
+# What a failed check would leave running or behind: the start waiting in the background, and
+# the ephemeral run's log.
+starting=""
+elog=""
+cleanup() {
+  [ -z "$starting" ] || kill "$starting" 2>/dev/null || true
+  [ -z "$elog" ] || rm -f "$elog"
+}
+trap cleanup EXIT
+
+# running is whether the service is: install starts it, and down keeps it running, serving the
+# channel. The SCM answers START_PENDING until the supervisor says it runs, which is waited out.
+running() {
+  if [ "$os" = darwin ]; then
+    grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)"
+    return
+  fi
+
+  local state=""
+  for _ in $(seq 40); do
+    state=$(sc.exe query conflux 2>/dev/null || true)
+    grep -q START_PENDING <<<"$state" || break
+    sleep 0.5
+  done
+  grep -q RUNNING <<<"$state"
+}
+
 # A run cut short leaves its registration behind; a fresh runner has none to remove.
 "$CONFLUX" uninstall --yes >/dev/null 2>&1 || true
 
@@ -68,16 +96,32 @@ if [ "$os" = windows ]; then
   powershell.exe -NoProfile -Command '$d = Join-Path ([Environment]::GetFolderPath("ProgramFiles")) conflux; $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Control\Session Manager\Environment", $true); try { $p = $k.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind = $k.GetValueKind("Path"); if (($p -split ";") -notcontains $d) { $k.SetValue("Path", ($p.TrimEnd(";") + ";" + $d), $kind) } } finally { $k.Close() }'
 fi
 
-say "install registers and starts nothing"
+# With nothing configured, install starts the service all the same, and its supervisor stays up
+# serving the control channel: on macOS the socket, root's, the control group's, 0660; on Windows
+# the pipe.
+say "install registers, and the service serves the channel with nothing to start"
 "$CONFLUX" install
 
 if [ "$os" = darwin ]; then
   [ -f "/Library/LaunchDaemons/$LABEL.plist" ] || fail "install wrote no plist"
-  if launchctl print "system/$LABEL" >/dev/null 2>&1; then
-    fail "install loaded the job, which starts it"
-  fi
+  launchctl print "system/$LABEL" >/dev/null 2>&1 || fail "install did not start the job"
+  sock=""
+  for _ in $(seq 40); do
+    sock=$(stat -f '%HT %Lp %Su %Sg' /var/run/conflux/control.sock 2>/dev/null || true)
+    [ -n "$sock" ] && break
+    sleep 0.5
+  done
+  [ "$sock" = "Socket 660 root conflux-control" ] || { logs >&2; fail "the control socket is ${sock:-missing}, want Socket 660 root conflux-control"; }
+  dscl . -read /Groups/conflux-control >/dev/null 2>&1 || fail "install made no control group"
 else
-  sc.exe query conflux | grep STOPPED >/dev/null || { sc.exe query conflux >&2; fail "the service is not registered and stopped"; }
+  running || { sc.exe query conflux >&2; fail "the service is not registered and running"; }
+  piped=1
+  for _ in $(seq 40); do
+    powershell.exe -NoProfile -Command 'if (Test-Path "\\.\pipe\conflux-control") { exit 0 } else { exit 1 }' && { piped=0; break; }
+    sleep 0.5
+  done
+  [ "$piped" = 0 ] || { logs >&2; fail "the service serves no control pipe"; }
+  net localgroup "Conflux Control" >/dev/null || fail "install made no control group"
   # Restarted when it stops with an error as well as when it dies: the supervisor's exit 1.
   sc.exe qfailureflag conflux | grep 'NONCRASH_FAILURES *: *TRUE' >/dev/null \
     || { sc.exe qfailureflag conflux >&2; fail "recovery does not cover a service that stops with an error"; }
@@ -93,18 +137,20 @@ else
     || fail "the service's DACL is $dacl (of $sd)"
 fi
 
-say "status: registered, nothing to start"
+say "status: running, nothing to start"
 code=0
 out=$("$CONFLUX" status 2>&1) || code=$?
 printf '%s\n' "$out"
 [ "$code" = 78 ] || fail "status exited $code with no configuration, want 78"
 case "$out" in
-  *"installed, not running"*) ;;
-  *) fail "status does not say the service is installed and not running" ;;
+  *"service      running"*) ;;
+  *) fail "status does not say the service is running" ;;
 esac
 
-say "down on a service that is not running"
-"$CONFLUX" down || fail "down failed on a service that was not running"
+say "down on a service with nothing to start"
+"$CONFLUX" down || fail "down failed on a service with nothing to start"
+
+running || fail "down stopped the service, which serves the control channel with no anchor"
 
 if [ "$os" = darwin ]; then
   root="/Library/Application Support/.conflux"
@@ -115,15 +161,17 @@ fi
 
 # A configuration conflux could have written, with an API that answers nothing: the
 # supervisor starts anchord, records what it started it as, and retries the enrolment.
-# The record is read rather than the process, which lives only as long as a try.
+# The record is read rather than the process, which lives only as long as a try. start, which
+# withdraws the down, waits for an anchor that cannot come up here, so it is left to wait in
+# the background and stopped once the record is read.
 say "in userspace anchord runs as an account of its own"
 (umask 077; printf '%s\n' '{"version":1,"mode":"proxy","proxies":["8080=127.0.0.1:3000"],"taints":["cfx-service-host"],"apiBaseUrl":"https://192.0.2.1:9","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}' > "$root/conflux.json")
+"$CONFLUX" start >/dev/null 2>&1 &
+starting=$!
 if [ "$os" = darwin ]; then
-  launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist"
   account='"as":"_conflux"'
   who='starting anchord as _conflux, with no privilege'
 else
-  sc.exe start conflux >/dev/null
   account='LOCAL SERVICE'
   who='starting anchord as NT AUTHORITY\LOCAL SERVICE, with no privilege'
 fi
@@ -148,7 +196,12 @@ for _ in $(seq 120); do
 done
 grep -qF "$who" <<<"$(logs)" || { logs >&2; fail "the system log does not say anchord started as its own account"; }
 grep -q 'enrolling' <<<"$(logs)" || { logs >&2; fail "anchord never answered on its socket as its own account"; }
+kill "$starting" 2>/dev/null || true
+wait "$starting" 2>/dev/null || true
+starting=""
 "$CONFLUX" down || fail "down failed on a running service"
+running || fail "down stopped the service with the anchor"
+[ -e "$root/down" ] || fail "down did not keep the machine down"
 
 # Observing alone comes all the way up, under the credential the observer runs as: one
 # anonymous alpha enrolment in a random taint at the API the embedded anchord is pinned to,
@@ -207,7 +260,6 @@ alive() { # PID
   if [ "$os" = darwin ]; then kill -0 "$1" 2>/dev/null; else grep -qi anchord <<<"$(tasklist //FI "PID eq $1" 2>/dev/null)"; fi
 }
 elog=$(mktemp)
-trap 'rm -f "${elog:-}"' EXIT
 eph_start "$elog"
 first=$(eph_pid) || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
 if [ "$os" = darwin ]; then
@@ -222,7 +274,8 @@ if [ "$os" = darwin ]; then
   kill -INT $!
   wait $! 2>/dev/null || true
 else
-  taskkill //F //IM conflux.exe >/dev/null
+  # This run's conflux alone, by its Windows pid: the service's runs as conflux.exe too.
+  taskkill //F //PID "$(cat "/proc/$!/winpid")" >/dev/null
   for _ in $(seq 20); do alive "$first" || break; sleep 1; done
   alive "$first" && fail "anchord outlived the ephemeral run that was killed; its job should have ended it"
   wait 2>/dev/null || true
@@ -252,6 +305,10 @@ if [ "$os" = darwin ]; then
   if dscl . -read /Users/_conflux-ephemeral >/dev/null 2>&1; then
     fail "the _conflux-ephemeral account survived uninstall"
   fi
+  if dscl . -read /Groups/conflux-control >/dev/null 2>&1; then
+    fail "the control group survived uninstall"
+  fi
+  [ ! -e /var/run/conflux/control.sock ] || fail "the control socket survived uninstall"
   bpf=$(stat -f '%Sg %Sp' /dev/bpf0)
   [ "$bpf" = "wheel crw-------" ] || fail "/dev/bpf0 is $bpf after uninstall, want root's alone: wheel crw-------"
   for d in /dev/bpf*; do
@@ -263,6 +320,9 @@ else
   fi
   if reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\conflux' >/dev/null 2>&1; then
     fail "the service's event source survived uninstall"
+  fi
+  if net localgroup "Conflux Control" >/dev/null 2>&1; then
+    fail "the control group survived uninstall"
   fi
   [ ! -e "$root" ] || fail "$root survived uninstall"
   # A running executable cannot delete itself, so its directory goes a few seconds after

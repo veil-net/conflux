@@ -59,9 +59,10 @@ trap 'docker rm -f "$NAME" "$OTEL" "$BARE" >/dev/null 2>&1 || true; rm -f "$otel
 # registered and started here first, in a container where systemd has no CAP_SYS_ADMIN. That
 # container is given what Docker gives any container and, over that, CAP_NET_ADMIN and
 # /dev/net/tun, which a TUN takes; the cgroup tree, as the other container is; and /run, since
-# a systemd that may not mount makes none of its own. Nothing is configured, so a conflux that
-# was run says there is nothing to start and exits 78: that status is conflux's own, and the
-# proof systemd got as far as running it.
+# a systemd that may not mount makes none of its own. Nothing is configured, and install starts
+# the unit all the same, whose conflux stays up with nothing to start, serving the control
+# channel: a unit that is active, with the channel's socket in place, is the proof systemd got
+# as far as running conflux.
 #
 # The container has a terminal (-t), which is where systemd says what it does as it boots:
 # Docker keeps that, and it is what is read, below, of a systemd that ended before it came up.
@@ -112,11 +113,10 @@ if (( (0x$held >> 21) & 1 )); then
   exit 1
 fi
 
-docker exec "$BARE" conflux install >/dev/null
-docker exec "$BARE" systemctl start conflux.service >/dev/null 2>&1 || true
-ended=$(docker exec "$BARE" systemctl show -p ExecMainStatus --value conflux.service)
-if [ "$ended" != 78 ]; then
-  echo "without privilege the unit's start ended with status ${ended:-unknown}, not conflux's own 78:" >&2
+docker exec "$BARE" conflux install >/dev/null 2>&1 || true
+active=$(docker exec "$BARE" systemctl is-active conflux.service || true)
+if [ "$active" != active ] || ! docker exec "$BARE" test -S /run/conflux/control.sock; then
+  echo "without privilege the unit is ${active:-unknown}, $(docker exec "$BARE" systemctl show -p ExecMainStatus --value conflux.service 2>/dev/null || true), not conflux serving its channel:" >&2
   docker exec "$BARE" journalctl -u conflux.service -n 40 --no-pager >&2 || true
   exit 1
 fi
@@ -133,16 +133,61 @@ done
 [ "$(docker exec "$NAME" systemctl is-system-running 2>/dev/null)" = running ] \
   || { echo "systemd did not come up" >&2; exit 1; }
 
-say "install registers without inventing a configuration"
+say "install registers, invents no configuration, and serves the channel"
 docker exec "$NAME" conflux install
 [ "$(docker exec "$NAME" systemctl is-enabled conflux.service)" = enabled ] \
   || { echo "install did not enable the unit" >&2; exit 1; }
 
-# The half that is easy to regress: install must register and not start. A machine
-# with no configuration has nothing to start, and an install that started anyway
-# would spend the unit's ninety seconds failing before saying so.
-[ "$(docker exec "$NAME" systemctl is-active conflux.service)" = inactive ] \
-  || { echo "install started the service; it must only register" >&2; exit 1; }
+# With nothing configured install starts the unit all the same, and its supervisor stays up,
+# serving the control channel: the socket root's, the control group's, 0660, in a directory
+# root owns and nobody else can write.
+[ "$(docker exec "$NAME" systemctl is-active conflux.service)" = active ] \
+  || { echo "install left the service $(docker exec "$NAME" systemctl is-active conflux.service); with nothing configured it serves the channel" >&2
+       docker exec "$NAME" journalctl -u conflux.service -n 40 --no-pager >&2 || true; exit 1; }
+docker exec "$NAME" getent group conflux-control >/dev/null \
+  || { echo "install made no control group" >&2; exit 1; }
+[ "$(docker exec "$NAME" stat -c '%F %a %U %G' /run/conflux/control.sock 2>/dev/null)" = "socket 660 root conflux-control" ] \
+  || { echo "the control socket is not root's, the group's, 0660:" >&2
+       docker exec "$NAME" stat -c '%F %a %U %G' /run/conflux/control.sock >&2; exit 1; }
+[ "$(docker exec "$NAME" stat -c '%a %U' /run/conflux)" = "755 root" ] \
+  || { echo "the control socket's directory is not root's, 0755" >&2; exit 1; }
+
+# A member of the control group is answered through the channel as root is by itself, and an
+# account outside it is refused, naming the group: conflux adds no members, so the test does.
+say "a member of the control group is answered through the channel, and nobody else is"
+docker exec "$NAME" useradd --no-create-home --groups conflux-control member
+docker exec "$NAME" useradd --no-create-home outsider
+# journal is what the service said, for a failure to be read by.
+journal() { docker exec "$NAME" journalctl -u conflux.service -n 40 --no-pager >&2 || true; }
+
+# answers runs conflux VERB as WHO and holds it to exit CODE and output that says TEXT.
+answers() { # WHO VERB CODE TEXT
+  local code=0 out
+  out=$(docker exec -u "$1" "$NAME" conflux "$2" 2>&1) || code=$?
+  if [ "$code" != "$3" ] || ! grep -q "$4" <<<"$out"; then
+    printf '%s\n' "$out" >&2
+    echo "conflux $2 as $1 exited $code; want $3, saying \"$4\"" >&2
+    journal
+    exit 1
+  fi
+}
+answers member status 78 'service *active'
+answers member start 78 'nothing to start'
+# An outsider's status reads the machine as it always did, which root's alone may; its start is
+# refused naming the group it is not in.
+answers outsider status 13 'sudo conflux status'
+answers outsider start 13 'conflux-control'
+docker exec -u member "$NAME" conflux down \
+  || { echo "a member's down failed" >&2; journal; exit 1; }
+[ "$(docker exec "$NAME" systemctl is-active conflux.service)" = active ] \
+  || { echo "a member's down stopped the service, which goes on serving the channel" >&2; exit 1; }
+docker exec "$NAME" test -e /var/lib/.conflux/down \
+  || { echo "a member's down did not keep the machine down" >&2; exit 1; }
+# A start with nothing configured leaves the mark, a member's as root's, and the legs below
+# start the unit itself: the mark goes as a configuration's start would take it.
+docker exec "$NAME" rm -f /var/lib/.conflux/down
+docker exec "$NAME" userdel member
+docker exec "$NAME" userdel outsider
 
 # The unit runs the copy in the state directory, which only root can change, and never
 # the file conflux was run from -- here /usr/local/bin, elsewhere a download anybody
@@ -245,9 +290,6 @@ expect() { # WHAT WANT ROW
     *) echo "$1: status says \"$row\"; want it to say \"$3\"" >&2; journal; exit 1 ;;
   esac
 }
-
-# journal is what the service said, for a failure to be read by.
-journal() { docker exec "$NAME" journalctl -u conflux.service -n 40 --no-pager >&2 || true; }
 
 caps() { printf '%016x' "$(( $1 ))"; }
 
@@ -614,6 +656,12 @@ if docker exec "$NAME" id conflux >/dev/null 2>&1; then
   echo "the conflux account survived uninstall" >&2
   exit 1
 fi
+if docker exec "$NAME" getent group conflux-control >/dev/null 2>&1; then
+  echo "the control group survived uninstall" >&2
+  exit 1
+fi
+docker exec "$NAME" test ! -e /run/conflux/control.sock \
+  || { echo "the control socket survived uninstall" >&2; exit 1; }
 
 # An account of that name conflux did not make is somebody else's: anchord does not run
 # as it, and uninstall leaves it where it was.

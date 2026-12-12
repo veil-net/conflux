@@ -434,10 +434,14 @@ until docker exec cfx-a ping -c1 -W1 "$B6" >/dev/null 2>&1; do
 done
 echo "A reaches B again after ${SECONDS}s"
 
-say "down leaves the registration and the configuration"
+say "down leaves the registration, the configuration, and the service serving the channel"
 docker exec cfx-b conflux down
 [ "$(docker exec cfx-b systemctl is-enabled conflux.service)" = enabled ] \
   || { echo "down disabled the boot service" >&2; exit 1; }
+[ "$(docker exec cfx-b systemctl is-active conflux.service)" = active ] \
+  || { echo "down stopped the service, which serves the control channel with no anchor" >&2; exit 1; }
+docker exec cfx-b test -S /run/conflux/control.sock \
+  || { echo "down took the control channel with the anchor" >&2; exit 1; }
 docker exec cfx-b sh -c 'test -f /var/lib/.conflux/conflux.json' \
   || { echo "down removed the configuration" >&2; exit 1; }
 docker exec cfx-b sh -c 'test -f /var/lib/.conflux/manifest.b64' \
@@ -457,13 +461,38 @@ docker exec cfx-b ip link show "$B_IF" >/dev/null 2>&1 \
 [ "$(anchor_id cfx-b)" = "$B_BEFORE" ] \
   || { echo "B's identity changed across down and start" >&2; exit 1; }
 
-say "down again, and a reboot brings B back"
+# Kept down through a reboot: the service comes back serving the channel and starts no anchor,
+# until start.
+say "down again: a reboot keeps B down, and start brings it back"
 docker exec cfx-b conflux down
 B_ID=$(anchor_id cfx-b)
+# Whether the service's run since the reboot has said it is kept down: its own invocation's
+# lines, so that the down's own restart, before the reboot, does not answer for it.
+kept_down() {
+  grep -qF 'kept down (conflux down)' <<<"$(docker exec cfx-b sh -c \
+    'journalctl --no-pager _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value conflux)"')"
+}
 docker restart cfx-b >/dev/null
 wait_active cfx-b
+for _ in $(seq 20); do
+  docker exec cfx-b test -S /run/conflux/control.sock && break
+  sleep 1
+done
+docker exec cfx-b test -S /run/conflux/control.sock \
+  || { echo "B serves no control channel after a reboot kept down" >&2; exit 1; }
+# The supervisor says it keeps the machine down once it has read the mark, after which nothing
+# would start the anchor; until it has, the interface's absence would prove nothing.
+for _ in $(seq 20); do
+  kept_down && break
+  sleep 1
+done
+kept_down \
+  || { docker exec cfx-b journalctl -u conflux --no-pager -n 30 >&2; echo "B's supervisor never said it was kept down after a reboot" >&2; exit 1; }
+docker exec cfx-b sh -c "! ip link show $B_IF" >/dev/null 2>&1 \
+  || { echo "a reboot brought B's anchor back after down" >&2; exit 1; }
+docker exec cfx-b conflux start
 [ "$(anchor_id cfx-b)" = "$B_ID" ] \
-  || { echo "B's identity changed across down and a reboot" >&2; exit 1; }
+  || { echo "B's identity changed across down, a reboot and start" >&2; exit 1; }
 
 say "uninstall removes everything"
 docker exec cfx-b conflux uninstall --yes

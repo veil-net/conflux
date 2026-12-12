@@ -1,0 +1,155 @@
+# The control channel
+
+The supervisor, `conflux serve`, answers a short list of requests from the members of one
+group, so that an app run by a signed-in user — the KyberSpace desktop app — can run the
+machine's VPN without root. This page is the channel's contract.
+
+Only the service's supervisor serves it, on Linux, macOS and Windows, from the moment it holds
+the root's `serve.lock`, and it stays up serving it whatever runs under it: with nothing
+configured, with a configuration it refuses, or once the watcher has given an anchor up, it starts
+nothing and waits for a `start` ([service.md](service.md#where-it-serves-the-control-channel)).
+A channel it cannot serve costs no anchor: the supervisor says why in the log and tries it
+again until it is served, an anchor running or not. A supervisor run with `--foreground`, and the BSDs', serve none.
+
+## Who may use it
+
+The members of the control group: `conflux-control` on Linux and macOS, the local group
+`Conflux Control` on Windows. `conflux install` makes it (or takes one of that name that is
+there already) and adds nobody to it; whoever installs the app adds its user, for example
+`usermod -aG conflux-control alice`, `dseditgroup -o edit -a alice -t user conflux-control`
+or `net localgroup "Conflux Control" alice /add`. `conflux reset` and `conflux uninstall`
+remove the group, with whoever was in it.
+
+On Linux conflux reads groups from `/etc/group` alone, since it is built without cgo, so a
+`conflux-control` that only a directory (LDAP, SSSD) knows is not seen: `install` does not find
+it, fails making one of that name, and the socket could not be given it anyway. Keep the group a local one.
+`reset` and `uninstall` leave a `conflux-control` that is some account's primary group, which
+would leave the account without its group (on Linux `groupdel` refuses it too), and say so.
+
+The BSDs serve no channel, and have no group.
+
+Who is at the other end is read from the kernel, never from anything the client says: on
+Linux the uid, group and supplementary groups it connected with (`SO_PEERCRED`,
+`SO_PEERGROUPS`; on a kernel without `SO_PEERGROUPS`, the group alone); on macOS its uid and
+groups (`LOCAL_PEERCRED`, whose list holds the effective group and the first fifteen
+supplementary ones, and where that list is full and does not hold the control group, the
+directory service is asked whether the uid's account is in it); on Windows its token, read by
+impersonating it once it has written its request. Root, and on Windows SYSTEM and an elevated
+Administrator, are always served; a member is served by its primary or a supplementary group;
+anybody else is answered `refused-not-member`, and nothing it asked is done. A process carries
+the groups it was started with, so a user added to the group is a member in a session started
+afterwards (on macOS, past a full list of sixteen, the directory service's answer of the moment
+counts instead, as it does for the kernel's own check of the socket's mode).
+
+## Where it is
+
+| platform | channel |
+|---|---|
+| Linux | the socket `/run/conflux/control.sock` |
+| macOS | the socket `/var/run/conflux/control.sock` |
+| Windows | the named pipe `\\.\pipe\conflux-control` |
+
+Never in `.conflux`, which stays root's alone. The socket is root's, group `conflux-control`,
+mode `0660`, so the kernel lets only root and the group's members connect, in a directory
+root owns and nobody else can write, made `0755` and given back that owner and mode at every
+start. One a supervisor left is replaced when the next starts, and it goes when the
+supervisor stops. conflux's own CLI asks only a socket root serves, read from the kernel as
+the supervisor reads its client, and a client should do the same.
+
+The pipe's protected DACL grants SYSTEM and Administrators, and `Conflux Control` read and
+write, and nobody else anything; it takes local clients alone. Its first instance is made
+with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a pipe of that name somebody made first is never
+shared: the channel is not served, the log says why, and the supervisor tries again while the
+anchor runs. One instance always waits while it serves. Read and
+write is what a client's ordinary open asks for (`GENERIC_READ | GENERIC_WRITE`, as Node's
+`net.connect` and Go make it), and it also lets a member make an instance of the pipe of
+their own beside the supervisor's, which a client must not talk to. So a client checks that
+the pipe is owned by the Administrators or SYSTEM (`GetSecurityInfo`), as the supervisor makes it
+and only they can, and that the process at the other end (`GetNamedPipeServerProcessId`) is
+the `conflux` service's own, the process id the service manager gives for it
+(`QueryServiceStatusEx`); conflux's own CLI does, and asks no other pipe. Every instance of a
+pipe carries its first instance's owner, so an instance a member made of the service's pipe, and
+held across a restart of the service, is told apart by the process id alone: the one way left
+for a member to answer another member, should the restarted service be given the process id of
+the instance's maker. The service manager
+answers that to an interactive or service session, and to the administrators, so a member signed
+in otherwise — over SSH, in a scheduled batch job — is not answered. It also opens the pipe for
+identification alone (`SECURITY_IDENTIFICATION`), so the server can read who it is and act as
+it in nothing.
+
+## conflux's own CLI
+
+Run by an account that is not root (on Windows, not elevated), where the channel is served,
+`conflux status`, `start` and `down` ask the supervisor over it:
+
+- `status` asks for the report, and prints what root's `conflux status` prints, exiting as it
+  does. Where the channel does not answer — nothing serves it, or the account is not in the
+  group — it reads the machine as it always did, which another account may not: refused, exit
+  13, with the command to run again.
+- `start` says, as root's does, that it starts from the configuration in the root, waits for the
+  anchor, and prints the report once it is up. With nothing configured it says so, and how to
+  configure the machine, exit 78; a start the supervisor refuses is said, exit 1.
+- `down` says what root's says.
+
+Where nothing serves the channel, `start` and `down` say that conflux is not installed, exit
+69, or, where its service is registered and not running, that root is needed to start it,
+exit 13; an account the channel is not for is refused, exit 13, naming the control group.
+
+## A request and its answer
+
+One request per connection: one JSON object, at most 64 KiB, naming an operation in `op` and
+nothing that operation does not take. The answer is one JSON object, after which the
+supervisor closes the connection. What follows the request's object is not read.
+
+The supervisor holds at most sixteen connections at once and acts on four requests at a time —
+a `start`, a `down`, a status with its report — the rest waiting their turn; a plain `status`
+waits behind none of them. Each request is read within ten seconds; once the supervisor is
+stopping, a request still being read is answered `refused-malformed` and one waiting its turn
+`failed`, each within a second.
+
+The request is read strictly. An operation the channel does not serve, or a field the
+operation does not take, however it is spelled, is refused as `refused-unknown`; anything
+that is not one object with a string `op`, a key named twice, a value of the wrong type, or
+an object that has not ended within 64 KiB, as `refused-malformed`. Nothing refused is acted
+on.
+
+| operation | fields | what it does |
+|---|---|---|
+| `status` | `report` | what the machine's anchor is doing |
+| `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, with `status`, or why it is not, as `not-configured` or `failed` |
+| `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
+
+`report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
+fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
+carries it in `report`, and the status that `conflux status` exits with in `reportExit`.
+
+## What status answers
+
+`status` answers, in `status`, what the machine's anchor is doing. `installed`, `running` and
+`exit` are always there; a field that describes a configuration, a credential or a platform is
+left out where there is none.
+
+| field | value |
+|---|---|
+| `installed` | `true` where the boot service is registered |
+| `running` | `true` while what the configuration runs is up: the anchor, or observing alone the observer |
+| `mode` | the configuration's: `tun`, `proxy`, `seed` or `observe` |
+| `exit` | `true` where this machine sends its internet traffic over the overlay (`--use-exit`) |
+| `anchorId` | the anchor's, once one has started under the credential held |
+| `taint` | the configuration's taints, comma-joined |
+| `credentialExpiry` | when the credential held expires, RFC 3339 |
+| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; or `fixed-term`, a credential nothing renews |
+| `installedBy` | who installed the configuration: `admin` |
+| `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
+
+Every answer carries `ok`, `true` or `false`. One that is `false` carries `reason`, a fixed
+code an app turns into its own words, and may carry `detail`, conflux's own sentence for a
+person at a terminal, which an app never shows:
+
+| reason | meaning |
+|---|---|
+| `refused-not-member` | the caller is not root (on Windows SYSTEM or an elevated Administrator) and not in the control group |
+| `not-configured` | a `start` on a machine with no configuration; nothing was started |
+| `refused-unknown` | an operation the channel does not serve, or a field it does not take |
+| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB |
+| `failed` | a request the channel took that did not succeed; `detail` says why |

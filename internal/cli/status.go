@@ -38,6 +38,13 @@ func runStatus(ctx context.Context, args []string) int {
 		return passthrough(ctx, append([]string{"status"}, args...))
 	}
 
+	// What root's prints, asked of the supervisor, for an account that may not read the root.
+	if asMember() {
+		if code, ok := memberStatus(ctx); ok {
+			return code
+		}
+	}
+
 	d := paths.Default()
 
 	ui.Println(version.String())

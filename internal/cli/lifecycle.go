@@ -424,22 +424,30 @@ func runUninstall(_ context.Context, args []string) int {
 	// everything before it is gone.
 	keptGroup, err := removeAllButConflux(d)
 	if err != nil {
+		ui.Printf("%s", keptGroup)
+
 		return fail(fmt.Errorf("%w\n  conflux itself was kept, at %s, so that conflux uninstall can be run again to finish",
 			err, paths.InstalledExecutable()))
 	}
 
 	// Last, what the install script put in place: the conflux on PATH, which may be this one.
 	if err := uninstallInstallation(); err != nil {
+		ui.Printf("%s", keptGroup)
+
 		return fail(err)
+	}
+
+	if keptGroup != "" {
+		ui.Printf("Removed. The boot service, the configuration, the identity and the conflux on\n"+
+			"PATH are gone. Installing it again and running conflux up draws a new identity and a\n"+
+			"new overlay address.\n\n%s", keptGroup)
+
+		return ExitOK
 	}
 
 	ui.Printf("Removed. Nothing of conflux is left on this machine: the boot service, the\n" +
 		"configuration, the identity and the conflux on PATH are gone. Installing it again and\n" +
 		"running conflux up draws a new identity and a new overlay address.\n")
-
-	if keptGroup != "" {
-		ui.Printf("\n%s", keptGroup)
-	}
 
 	return ExitOK
 }
@@ -489,15 +497,18 @@ func runReset(_ context.Context, args []string) int {
 			ui.Printf("%s", held.note(time.Now()))
 		}
 
+		ui.Printf("%s", keptGroup)
+
 		return fail(fmt.Errorf("%w\n  conflux reset can be run again to finish", err))
 	}
 
-	ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
-		"configuration, the identity, the accounts conflux made and the control group are gone,\n" +
-		"and conflux stays.\n")
-
 	if keptGroup != "" {
-		ui.Printf("\n%s", keptGroup)
+		ui.Printf("Reset. The boot service, the configuration, the identity and the accounts conflux\n"+
+			"made are gone, and conflux stays.\n\n%s", keptGroup)
+	} else {
+		ui.Printf("Reset. This machine is as the install script left it: the boot service, the\n" +
+			"configuration, the identity, the accounts conflux made and the control group are gone,\n" +
+			"and conflux stays.\n")
 	}
 
 	if note := held.note(time.Now()); note != "" {
@@ -625,12 +636,14 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 
 	// The account anchord ran as, once nothing runs as it, if conflux made it, and the control
 	// group, members and all, but where it is some account's primary group.
+	errs = append(errs, uninstallAccounts())
+
 	livedIn, groupErr := uninstallControlGroup()
-	errs = append(errs, uninstallAccounts(), groupErr)
+	errs = append(errs, groupErr)
 
 	if len(livedIn) > 0 {
-		keptGroup = fmt.Sprintf("The group %s is left: it is the primary group of %s, and the system removes\n"+
-			"no group an account lives in. Remove it once that account has another.\n",
+		keptGroup = fmt.Sprintf("The group %s is left: it is the primary group of %s, which would be left\n"+
+			"with no group of its own. Remove it once that account has another.\n",
 			account.ControlGroup(), strings.Join(livedIn, ", "))
 	}
 

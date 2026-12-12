@@ -135,6 +135,10 @@ func TestAControlGroupSomeoneLivesInIsSaidToBeLeft(t *testing.T) {
 			if !strings.Contains(out, "is the primary group of app") {
 				t.Errorf("%s does not say the group it left, and whose it is:\n%s", verb, out)
 			}
+
+			if strings.Contains(out, "Nothing of conflux is left") || strings.Contains(out, "the control group are gone") {
+				t.Errorf("%s says the group it left is gone:\n%s", verb, out)
+			}
 		})
 	}
 }

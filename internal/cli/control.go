@@ -16,6 +16,7 @@ import (
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
@@ -187,6 +188,25 @@ type supervisor interface {
 // has no anchor to wait for.
 var startedWait = waitFor
 
+// startedUp waits for a start the channel asked for (startedWait), then for that start to have
+// written what it records under the root's lock -- anchor's reading of the credential's expiry
+// among it (bringUp) -- since the anchor is up before it has: the status answered after is the
+// one the start left.
+func startedUp(ctx context.Context, d paths.Dirs, cfg *config.Config, since time.Time) error {
+	if _, err := startedWait(ctx, d, cfg, since); err != nil {
+		return err
+	}
+
+	unlock, err := flock.Acquire(d.LockFile())
+	if err != nil {
+		return err
+	}
+
+	unlock()
+
+	return nil
+}
+
 func (h controlHandler) Status(ctx context.Context, report bool) control.Answer {
 	a := control.Answer{OK: true, Status: machineStatus(h.d)}
 
@@ -264,7 +284,7 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 		return control.Failed(err.Error())
 	}
 
-	if _, err := startedWait(ctx, h.d, cfg, since); err != nil {
+	if err := startedUp(ctx, h.d, cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}
 

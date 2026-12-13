@@ -343,8 +343,8 @@ func TestAnEarlierRenewalIsRefused(t *testing.T) {
 		t.Errorf("a renewal expiring before a chain anchor never took answered %+v", a)
 	}
 
-	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain expiring before it" {
-		t.Errorf("the stored chain is %q", chainOf(t, m))
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain expiring before it" || !m.NotAfter().Equal(later.Add(time.Hour)) {
+		t.Errorf("the stored chain is %q, expiring %s, want its own expiry, %s", chainOf(t, m), m.NotAfter(), later.Add(time.Hour))
 	}
 }
 
@@ -887,72 +887,176 @@ func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
 	})
 }
 
-// TestAColdPushAnswersAsTheStartLeftIt: the status a push answers with, once the start it asked
-// for is up, is read once that start has finished writing what it records -- the expiry anchor
-// reads in the chain among it -- not while it is still writing.
-func TestAColdPushAnswersAsTheStartLeftIt(t *testing.T) {
+// TestAnOlderChainIsRefusedWhereTheStateWasNotWritten: a chain the running anchor took whose
+// state's window could not be written leaves the manifest holding it, and the next push is held to
+// that too: the chain before it, pushed again, is refused, not installed on the anchor running a
+// later one.
+func TestAnOlderChainIsRefusedWhereTheStateWasNotWritten(t *testing.T) {
 	h, d, _ := appRenewedMachine(t)
 	hot := renewingHot(t)
-	hot.gone = true
 
-	reads := time.Now().Add(40 * 24 * time.Hour).Truncate(time.Second)
-	finished := make(chan struct{})
+	push := func(chain string, notAfter time.Time) control.Answer {
+		return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+	}
 
-	// The start is up, and bringUp, holding the root's lock, has yet to record anchor's reading.
-	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
-		unlock, err := flock.Acquire(d.LockFile())
-		if err != nil {
+	older := time.Now().Add(10 * 24 * time.Hour).Truncate(time.Second)
+	if a := push("the older chain", older); !a.OK {
+		t.Fatalf("a push answered %+v", a)
+	}
+
+	kept, err := os.ReadFile(d.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The later chain is taken hot, and the state's write fails.
+	hot.during = func() {
+		if err := os.Remove(d.StateFile()); err != nil {
 			t.Fatal(err)
 		}
 
-		go func() {
-			defer close(finished)
-			defer unlock()
-
-			time.Sleep(200 * time.Millisecond)
-
-			m, st := storedCredential(t, d)
-			next := m.WithNotAfter(reads)
-
-			env, err := next.Encode()
-			if err != nil {
-				t.Error(err)
-
-				return
-			}
-
-			st.NotAfter = next.NotAfter()
-			if err := errors.Join(config.SaveManifest(d, env), config.SaveState(d, st)); err != nil {
-				t.Error(err)
-			}
-		}()
-
-		return anchorctl.Status{Running: true}, nil
-	}
-
-	a := h.PushRenewal(t.Context(), control.Request{
-		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a cold chain", reads.Add(time.Hour)),
-	})
-	<-finished
-
-	if !a.OK || a.Status == nil || !a.Status.CredentialExpiry.Equal(reads) {
-		t.Errorf("a cold push answered %+v, want the expiry the start recorded, %s", a, reads)
-	}
-
-	// And the lock is the root's again once it is answered.
-	freed := make(chan struct{})
-	go func() {
-		if unlock, err := flock.Acquire(d.LockFile()); err == nil {
-			unlock()
+		if err := os.MkdirAll(filepath.Join(d.StateFile(), "in the way"), 0o700); err != nil {
+			t.Fatal(err)
 		}
+	}
 
-		close(freed)
-	}()
+	if a := push("the later chain", older.Add(10*24*time.Hour)); a.OK {
+		t.Fatalf("a push whose state was not written answered %+v", a)
+	}
 
-	select {
-	case <-freed:
-	case <-time.After(10 * time.Second):
-		t.Error("the root's lock is still held once the push is answered")
+	hot.during = nil
+
+	if err := os.RemoveAll(d.StateFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(d.StateFile(), kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	handed := len(hot.chains)
+
+	if a := push("the older chain", older); a.Reason != control.ReasonChain {
+		t.Errorf("the older chain, pushed again, answered %+v, want %s", a, control.ReasonChain)
+	}
+
+	if len(hot.chains) != handed {
+		t.Errorf("the older chain was handed to the anchor running a later one: %q", hot.chains[handed:])
+	}
+}
+
+// TestTheChannelAnswersAsTheStartLeftIt: the status an operation answers with, once the start it
+// asked for is up, is read once that start has finished writing what it records -- the expiry
+// anchor reads in the chain among it (bringUp) -- not while it is still writing: a cold push,
+// start, exit and install-credential alike.
+func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ask  func(h controlHandler, ctx context.Context, reads time.Time) control.Answer
+	}{
+		{name: "a cold push", ask: func(h controlHandler, ctx context.Context, reads time.Time) control.Answer {
+			return h.PushRenewal(ctx, control.Request{
+				Op: control.OpPushRenewal, Renewal: renewalOf(t, "a cold chain", reads.Add(time.Hour)),
+			})
+		}},
+		{name: "start", ask: func(h controlHandler, ctx context.Context, _ time.Time) control.Answer {
+			return h.Start(ctx, false)
+		}},
+		{name: "exit", ask: func(h controlHandler, ctx context.Context, _ time.Time) control.Answer {
+			return h.Exit(ctx, false)
+		}},
+		{name: "install-credential", ask: func(h controlHandler, ctx context.Context, _ time.Time) control.Answer {
+			return h.InstallCredential(ctx, control.Request{
+				Op: control.OpInstallCredential, Manifest: b64(betaDoc), UseExit: true, AppRenewed: true,
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d, _ := appRenewedMachine(t)
+			hot := renewingHot(t)
+			hot.gone = true
+
+			reads := time.Now().Add(40 * 24 * time.Hour).Truncate(time.Second)
+			finished := make(chan struct{})
+
+			// The start is up, and bringUp, holding the root's lock, has yet to record anchor's
+			// reading.
+			startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+				unlock, err := flock.Acquire(d.LockFile())
+				if err != nil {
+					t.Error(err)
+					close(finished)
+
+					return anchorctl.Status{}, err
+				}
+
+				go func() {
+					defer close(finished)
+					defer unlock()
+
+					time.Sleep(200 * time.Millisecond)
+
+					// Off the test's goroutine: t.Error, never t.Fatal.
+					held, err := heldCredential(d)
+					if err != nil || held == nil {
+						t.Errorf("the stored credential: %v", err)
+
+						return
+					}
+
+					st, err := config.LoadState(d)
+					if err != nil {
+						t.Error(err)
+
+						return
+					}
+
+					next := held.WithNotAfter(reads)
+
+					env, err := next.Encode()
+					if err != nil {
+						t.Error(err)
+
+						return
+					}
+
+					st.NotAfter = next.NotAfter()
+					if err := errors.Join(config.SaveManifest(d, env), config.SaveState(d, st)); err != nil {
+						t.Error(err)
+					}
+				}()
+
+				return anchorctl.Status{Running: true}, nil
+			}
+
+			a := tc.ask(h, t.Context(), reads)
+
+			select {
+			case <-finished:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s answered %+v without the start it asked for", tc.name, a)
+			}
+
+			if !a.OK || a.Status == nil || !a.Status.CredentialExpiry.Equal(reads) {
+				t.Errorf("%s answered %+v, want the expiry the start recorded, %s", tc.name, a, reads)
+			}
+
+			// And the lock is the root's again once it is answered.
+			freed := make(chan struct{})
+			go func() {
+				if unlock, err := flock.Acquire(d.LockFile()); err == nil {
+					unlock()
+				}
+
+				close(freed)
+			}()
+
+			select {
+			case <-freed:
+			case <-time.After(10 * time.Second):
+				t.Error("the root's lock is still held once it is answered")
+			}
+		})
 	}
 }
 

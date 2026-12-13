@@ -233,14 +233,16 @@ the machine as it was, with nothing asked of the anchor or the supervisor:
   its issuer: `refused-not-app-renewed`;
 - a `renewal` that is not the route's answer (no `chain`, a chain that is not base64, an expiry
   that has passed or is not RFC 3339): `refused-chain`, `detail` saying which;
-- a renewal expiring before the chain anchor last took (the state's window), replayed or
-  arriving after a later one: `refused-chain`, whether the anchor runs or not. It is judged by
-  the `notAfter` it states, since anchor reads a chain only once it takes it, so a route answers
-  its chain's own expiry there. The chain the stored manifest holds, pushed again, an app's
-  retry, is taken, never recording an expiry earlier than the one held, where that manifest is
-  no older than the chain anchor last took (not where the write of a later one anchor took
-  failed); and so is one expiring before a chain written for a start that has not come, as on a
-  machine kept down.
+- a renewal expiring before the chain anchor last took (the state's window, and with the anchor
+  running the stored manifest's expiry too, where it is later: a write of the window that failed
+  leaves it behind), replayed or arriving after a later one: `refused-chain`, whether the anchor
+  runs or not. It is judged by the `notAfter` it states, since anchor reads a chain only once it
+  takes it, so a route answers its chain's own expiry there. The chain the stored manifest
+  holds, pushed again, an app's retry, is taken, the expiry it states never moving the one held
+  back (anchor's reading of the chain, hot or at a start, is recorded as anchor reads it), where that manifest is no older than the chain anchor last took (not where the write of
+  a later one anchor took failed, nor where a start's write of anchor's reading into the
+  manifest failed, though anchor runs that chain: the app's next renewal is taken); and so is
+  one expiring before a chain written for a start that has not come, as on a machine kept down.
 
 A chain anchor will not run this anchor on is `refused-chain` too, `detail` in anchor's own
 words saying why. With the anchor running it refuses the chain hot, before anything is

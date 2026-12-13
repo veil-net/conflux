@@ -1039,3 +1039,39 @@ func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
 		})
 	}
 }
+
+// TestAStopDuringTheExpirysReadingSaysNothing: anchor's status failing as the start reads the
+// expiry is warned of, the app's word standing; failing because a stop came, it is no failure to
+// say.
+func TestAStopDuringTheExpirysReadingSaysNothing(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+	ctl := fakeCtl(t)
+	t.Setenv(fakeAnchorctlStatusEnv, "") // the stand-in's status fails
+
+	m, st := stored(t, d), &config.State{}
+
+	for _, tc := range []struct {
+		name    string
+		stopped bool
+		warned  int
+	}{
+		{name: "a status that fails", warned: 1},
+		{name: "a stop meanwhile", stopped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			if tc.stopped {
+				cancel()
+			}
+			defer cancel()
+
+			w := &warnings{}
+			readExpiry(ctx, d, ctl, w, m, st)
+
+			if len(w.said) != tc.warned {
+				t.Errorf("warned %q, want %d", w.said, tc.warned)
+			}
+		})
+	}
+}

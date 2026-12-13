@@ -139,7 +139,7 @@ reachable from that realm: the control group is for people trusted with that. Wi
 `push-renewal` a member replaces the chain, its expiry and the peers it dials (`bootstrap`,
 `fallbackPeers`) of a credential the app renews, stating an expiry no earlier than the
 chain anchor last took (by anchor's reading of that chain where it gives one, otherwise its
-stated `notAfter`; the same chain again is taken, its expiry never moved back): hot, a chain the running anchor takes; with none running, checked at the
+stated `notAfter`; the same chain again is taken, the expiry it states never moving the one held back): hot, a chain the running anchor takes; with none running, checked at the
 next start, for all but another place in the tree, and on a machine kept down unchecked until
 then. Never one conflux renews,
 never an administrator's. Root's own

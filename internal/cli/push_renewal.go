@@ -96,22 +96,13 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		}
 
 		if started {
-			if _, err := startedWait(ctx, h.d, p.cfg, since); err != nil {
+			if err := startedUp(ctx, h.d, p.cfg, since); err != nil {
 				if why, ok := refusedSince(h.d, since); ok && anchorctl.CredRefusal(why) {
 					return h.takeBack(ctx, p, why)
 				}
 
 				return control.Failed(err.Error())
 			}
-
-			// The anchor is up before the start has recorded anchor's reading of the chain's
-			// expiry (bringUp), under the root's lock: the answer waits for it.
-			unlock, err := flock.Acquire(h.d.LockFile())
-			if err != nil {
-				return control.Failed(err.Error())
-			}
-
-			unlock()
 		}
 	}
 
@@ -224,7 +215,14 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 	// holds, pushed again, an app's retry, where the manifest is no older than the chain anchor
 	// took -- not where the write of a later one anchor took failed -- its expiry never moved
 	// back from the one held.
-	took := st.NotAfter
+	took, hot := st.NotAfter, daemon.IsReady(d)
+
+	// With an anchor running, the stored manifest is a chain anchor took as well -- the state's
+	// window behind it only where its write failed -- and the next push is held to the later.
+	if hot && m.NotAfter().After(took) {
+		took = m.NotAfter()
+	}
+
 	again := m.Holds(r.Chain) && !m.NotAfter().Before(took)
 
 	if !took.IsZero() && r.NotAfter.Before(took) && !again {
@@ -241,7 +239,7 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env}
+	p := pushed{hot: hot, cfg: cfg, was: env}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.

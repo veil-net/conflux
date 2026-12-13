@@ -256,7 +256,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"not an address", "::1"} {
+	for _, bad := range []string{"not an address", "::1", "127.0.0.1"} {
 		if a := h.InstallCredential(t.Context(), control.Request{
 			Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: bad,
 		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || strings.Contains(a.Detail, "10.128.0.7/24") {

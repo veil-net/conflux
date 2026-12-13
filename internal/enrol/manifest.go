@@ -14,7 +14,9 @@
 package enrol
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -558,6 +560,29 @@ func (m *Manifest) Holds(chain []byte) bool {
 	s, err := m.string("chain")
 
 	return err == nil && s == base64.StdEncoding.EncodeToString(chain)
+}
+
+// ChainDigest is the digest a chain is recorded by (config.State's ChainTaken): SHA-256, in
+// hex.
+func ChainDigest(chain []byte) string {
+	sum := sha256.Sum256(chain)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// ChainDigest is the digest of the chain m carries, empty where it carries none that decodes.
+func (m *Manifest) ChainDigest() string {
+	s, err := m.string("chain")
+	if err != nil {
+		return ""
+	}
+
+	chain, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return ""
+	}
+
+	return ChainDigest(chain)
 }
 
 func (m *Manifest) string(key string) (string, error) {

@@ -188,24 +188,42 @@ type supervisor interface {
 // has no anchor to wait for.
 var startedWait = waitFor
 
-// startedUp waits for a start the channel asked for (startedWait), then for that start to have
-// written what it records under the root's lock -- anchor's reading of the credential's expiry
-// among it (bringUp) -- since the anchor is up before it has: the status answered after is the
-// one the start left.
+// startedUp waits for a start the channel asked for (startedWait), then, where the app renews the
+// credential, for that start to have written what it records under the root's lock -- anchor's
+// reading of the credential's expiry (bringUp) -- since the anchor is up before it has: the
+// status answered after is the one the start left. A start of one conflux renews writes nothing
+// after, and never waits out a renewal that holds the lock. The wait ends with the request.
 func startedUp(ctx context.Context, d paths.Dirs, cfg *config.Config, since time.Time) error {
 	if _, err := startedWait(ctx, d, cfg, since); err != nil {
 		return err
 	}
 
-	unlock, err := flock.Acquire(d.LockFile())
-	if err != nil {
-		return err
+	if !cfg.AppRenewed() {
+		return nil
 	}
 
-	unlock()
+	for {
+		unlock, ok, err := flock.TryAcquire(d.LockFile())
+		if err != nil {
+			return err
+		}
 
-	return nil
+		if ok {
+			unlock()
+
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockPoll):
+		}
+	}
 }
+
+// lockPoll is how often startedUp looks again for the root's lock.
+const lockPoll = 50 * time.Millisecond
 
 func (h controlHandler) Status(ctx context.Context, report bool) control.Answer {
 	a := control.Answer{OK: true, Status: machineStatus(h.d)}

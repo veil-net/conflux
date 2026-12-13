@@ -175,6 +175,10 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 		t.Errorf("the running anchor was handed %q", hot.chains)
 	}
 
+	if _, st := storedCredential(t, d); st.ChainTaken != enrol.ChainDigest([]byte("the renewed chain")) {
+		t.Errorf("the state records the chain anchor took as %q", st.ChainTaken)
+	}
+
 	if len(*asked) != 0 {
 		t.Errorf("a hot renewal asked the supervisor %q", *asked)
 	}
@@ -945,6 +949,131 @@ func TestAnOlderChainIsRefusedWhereTheStateWasNotWritten(t *testing.T) {
 	}
 }
 
+// TestTheChainAnchorTookIsToldFromTheManifestsWord: the state records which chain its window is
+// of, so where a start recorded anchor's reading of the chain it took but could not write it into
+// the manifest, the expiry the manifest states is the app's word, not one anchor read: the same
+// chain pushed again stating less is taken, held to anchor's reading, and so is an honest renewal
+// after it, rather than refused against the word.
+func TestTheChainAnchorTookIsToldFromTheManifestsWord(t *testing.T) {
+	// started is a machine whose anchor runs a chain written while it was kept down, stating far
+	// more than it holds, which the start took and read 31 days in, and could not write the
+	// reading into the manifest: the state alone records it, as bringUp does.
+	started := func(t *testing.T) (func(chain string, notAfter time.Time) control.Answer, paths.Dirs, time.Time) {
+		h, d, _ := appRenewedMachine(t)
+		renewingHot(t)
+
+		push := func(chain string, notAfter time.Time) control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+		}
+
+		if err := errors.Join(daemon.ClearReady(d), daemon.MarkDown(d)); err != nil {
+			t.Fatal(err)
+		}
+
+		if a := push("the chain", time.Now().Add(365*24*time.Hour)); !a.OK {
+			t.Fatalf("a push to a machine kept down answered %+v", a)
+		}
+
+		reading := time.Now().Add(31 * 24 * time.Hour).Truncate(time.Second)
+
+		st, err := config.LoadState(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		st.NotAfter, st.ChainTaken = reading, enrol.ChainDigest([]byte("the chain"))
+		if err := errors.Join(config.SaveState(d, st), daemon.ClearDown(d), daemon.MarkReady(d, "anchorrunning")); err != nil {
+			t.Fatal(err)
+		}
+
+		return push, d, reading
+	}
+
+	t.Run("an honest renewal", func(t *testing.T) {
+		push, _, reading := started(t)
+
+		if a := push("an honest renewal", reading.Add(14*24*time.Hour)); !a.OK {
+			t.Errorf("an honest renewal after a chain whose reading the manifest missed answered %+v", a)
+		}
+	})
+
+	t.Run("the same chain again", func(t *testing.T) {
+		push, d, reading := started(t)
+
+		if a := push("the chain", reading.Add(-time.Hour)); !a.OK {
+			t.Errorf("the chain anchor runs, pushed again stating less, answered %+v", a)
+		}
+
+		if _, st := storedCredential(t, d); !st.NotAfter.Equal(reading) {
+			t.Errorf("the retry left the window ending %s, want anchor's reading, %s", st.NotAfter, reading)
+		}
+	})
+}
+
+// TestTheWaitForAStartsWritesIsBounded: the wait for a start's writes is only where the start
+// writes after it is up -- a credential the app renews -- so a start of one conflux renews never
+// queues behind a renewal holding the root's lock; and it ends with the request.
+func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		doc        string
+		appRenewed bool
+		ok         bool
+	}{
+		{name: "a credential conflux renews", doc: ghostNodeDoc, ok: true},
+		{name: "a request that ends", doc: betaDoc, appRenewed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d, _ := channelSwaps(t)
+
+			if a := h.InstallCredential(t.Context(), control.Request{
+				Op: control.OpInstallCredential, Manifest: b64(tc.doc), UseExit: true, AppRenewed: tc.appRenewed,
+			}); !a.OK {
+				t.Fatalf("install-credential answered %+v", a)
+			}
+
+			// Something else holds the root's lock once the start is up, and goes on holding it.
+			release := make(chan struct{})
+			held := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+
+			startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+				go func() {
+					unlock, ok, err := flock.TryAcquire(d.LockFile())
+					if err != nil || !ok {
+						t.Errorf("the root's lock: %v, %v", ok, err)
+						close(held)
+
+						return
+					}
+					defer unlock()
+
+					close(held)
+					<-release
+				}()
+				<-held
+
+				return anchorctl.Status{Running: true}, nil
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancel()
+
+			answered := make(chan control.Answer, 1)
+			go func() { answered <- h.Start(ctx, false) }()
+
+			select {
+			case a := <-answered:
+				if a.OK != tc.ok {
+					t.Errorf("start answered %+v, want OK %v", a, tc.ok)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("start waited on the root's lock past its request")
+			}
+		})
+	}
+}
+
 // TestTheChannelAnswersAsTheStartLeftIt: the status an operation answers with, once the start it
 // asked for is up, is read once that start has finished writing what it records -- the expiry
 // anchor reads in the chain among it (bringUp) -- not while it is still writing: a cold push,
@@ -982,12 +1111,13 @@ func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
 			// The start is up, and bringUp, holding the root's lock, has yet to record anchor's
 			// reading.
 			startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
-				unlock, err := flock.Acquire(d.LockFile())
-				if err != nil {
-					t.Error(err)
+				// Never blocking: a lock held here is a lock leaked before.
+				unlock, ok, err := flock.TryAcquire(d.LockFile())
+				if err != nil || !ok {
+					t.Errorf("the root's lock is held as the start comes up: %v, %v", ok, err)
 					close(finished)
 
-					return anchorctl.Status{}, err
+					return anchorctl.Status{}, errors.New("the root's lock is held")
 				}
 
 				go func() {

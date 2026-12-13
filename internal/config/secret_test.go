@@ -95,7 +95,7 @@ func TestHasManifestOnAManifestItCannotRead(t *testing.T) {
 // the arrival of another -- the AnchorID least of all.
 func TestANewIdentityForgetsTheOldOne(t *testing.T) {
 	st := State{
-		AnchorID: "anchorold", IssuedAt: time.Now(), NotAfter: time.Now(), ClockSkew: time.Hour,
+		AnchorID: "anchorold", IssuedAt: time.Now(), NotAfter: time.Now(), ChainTaken: "ab", ClockSkew: time.Hour,
 		LastRenewalError: "x", LastRenewalTry: time.Now(), LinkReopens: 3, LastLinkReopen: time.Now(),
 		BinSetID: "keep",
 	}

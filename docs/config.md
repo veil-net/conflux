@@ -239,7 +239,10 @@ machine has left. See
 ```
 
 `issuedAt` and `notAfter` mirror the manifest's: `issuedAt` is when the chain now
-held was received, so the renewal timer divides the credential's own window.
+held was received, so the renewal timer divides the credential's own window. For a credential
+the app renews they are the window of the chain anchor last took, its expiry as anchor reads it,
+and `chainTaken` (not in the example) is that chain's SHA-256, in hex, so a `push-renewal` can tell
+it from a chain written for a start to come ([control.md](control.md#push-renewal)).
 `clockSkew` is how far the clock was from the API's at the last call, in nanoseconds.
 It, `linkReopens` and `lastLinkReopen` are here rather than in memory because the
 supervisor that measures them and the `conflux status` that reports them are different

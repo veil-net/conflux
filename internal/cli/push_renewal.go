@@ -210,28 +210,36 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 
 	// An older renewal than the one anchor last took -- one replayed, or arriving after a later
 	// one -- would move the expiry back: refused, running or not, judged by the expiry it states
-	// against anchor's reading of the one it took. One expiring before a chain written for a start
-	// anchor has not taken, as a machine kept down holds, is taken. So is the chain the manifest
-	// holds, pushed again, an app's retry, where the manifest is no older than the chain anchor
-	// took -- not where the write of a later one anchor took failed -- its expiry never moved
-	// back from the one held.
+	// against anchor's reading of the one it took (the state's window, and the chain it is of).
+	// One expiring before a chain written for a start anchor has not taken, as a machine kept
+	// down holds, is taken. So is the chain the manifest holds, pushed again, an app's retry --
+	// where it is the chain anchor took, or a manifest no older than it -- the expiry it states
+	// never moving the one held back.
 	took, hot := st.NotAfter, daemon.IsReady(d)
+	taken := st.ChainTaken != "" && st.ChainTaken == m.ChainDigest()
 
-	// With an anchor running, the stored manifest is a chain anchor took as well -- the state's
-	// window behind it only where its write failed -- and the next push is held to the later.
-	if hot && m.NotAfter().After(took) {
+	// With an anchor running, a manifest holding another chain than the window's is one anchor
+	// took as well, whose window could not be written: the next push is held to the later.
+	if hot && !taken && m.NotAfter().After(took) {
 		took = m.NotAfter()
 	}
 
-	again := m.Holds(r.Chain) && !m.NotAfter().Before(took)
+	// The expiry held: anchor's reading where the manifest is the chain it took -- a start that
+	// could not write it there leaves the manifest at the app's word -- else the manifest's.
+	held := m.NotAfter()
+	if taken {
+		held = st.NotAfter
+	}
+
+	again := m.Holds(r.Chain) && !held.Before(took)
 
 	if !took.IsZero() && r.NotAfter.Before(took) && !again {
 		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential anchor last took, "+
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
-	if again && r.NotAfter.Before(m.NotAfter()) {
-		r.NotAfter = m.NotAfter()
+	if again && r.NotAfter.Before(held) {
+		r.NotAfter = held
 	}
 
 	next, err := m.WithRenewal(r, time.Now())
@@ -272,6 +280,7 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 
 	if p.hot {
 		st.IssuedAt, st.NotAfter, st.LastRenewalError = next.IssuedAt(), next.NotAfter(), ""
+		st.ChainTaken = enrol.ChainDigest(r.Chain)
 
 		if err := config.SaveState(d, st); err != nil {
 			errs = append(errs, fmt.Errorf("the state could not record its window: %w", err))

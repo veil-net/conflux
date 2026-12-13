@@ -258,7 +258,9 @@ func bringUp(
 	st.AnchorID = started.ID
 	st.IssuedAt, st.NotAfter = m.IssuedAt(), m.NotAfter()
 
+	// Where the app renews it, which chain the window is of, and anchor's reading of its expiry.
 	if cfg.AppRenewed() {
+		st.ChainTaken = m.ChainDigest()
 		readExpiry(ctx, d, ctl, r, m, st)
 	}
 

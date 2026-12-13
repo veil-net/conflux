@@ -1036,6 +1036,16 @@ func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
 				t.Errorf("after a start the manifest's window is %s to %s, want %s to %s",
 					m.IssuedAt(), m.NotAfter(), issued, tc.want)
 			}
+
+			// And, where the app renews it, which chain the window is of.
+			want := ""
+			if tc.renewedBy == config.RenewedByApp {
+				want = enrol.ChainDigest([]byte("the first chain"))
+			}
+
+			if st, _ := config.LoadState(d); st.ChainTaken != want {
+				t.Errorf("after a start the state records the chain taken as %q, want %q", st.ChainTaken, want)
+			}
 		})
 	}
 }

@@ -340,6 +340,16 @@ func TestAnAdminsConfigurationIsRefused(t *testing.T) {
 
 	refused("an enrolled machine")
 
+	// Members keep start and down on it: only what replaces or renews the credential, or changes
+	// the configuration, is refused.
+	if a := h.Start(t.Context(), false); !a.OK {
+		t.Errorf("start on an administrator's configuration answered %+v", a)
+	}
+
+	if a := h.Down(t.Context()); !a.OK {
+		t.Errorf("down on an administrator's configuration answered %+v", a)
+	}
+
 	// A credential with no configuration beside it is an administrator's too.
 	if err := os.Remove(d.ConfigFile()); err != nil {
 		t.Fatal(err)

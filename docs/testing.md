@@ -242,7 +242,7 @@ macOS a socket that is root's, `conflux-control`'s and `0660`, on Windows the pi
 covers a service stopping with an error, a SID of its own and the DACL conflux sets;
 `status` exits 78 and says the service is
 running, `down` succeeds on it and leaves it running, restarted as another process that is still the
-one running six seconds later (past launchd's throttle), a userspace configuration started
+one running six seconds later (past launchd's throttle), and on macOS the first launchd spawned, a userspace configuration started
 by `start` runs `anchord` as `_conflux` or `LOCAL SERVICE` and gets as far
 as enrolling, which it does only once `anchord` has answered on the socket it made as that
 account — read in the system's log, the unified log or the Application event log — observing

@@ -64,8 +64,8 @@ trap cleanup EXIT
 # channel. The SCM answers START_PENDING until the supervisor says it runs, which is waited out.
 running() {
   if [ "$os" = darwin ]; then
-    # launchctl kickstart -k returns before the job is spawned again: a restart, as root's down
-    # makes, is waited out, as a pending start is on Windows.
+    # Root's down boots the job out and bootstraps it again, which returns before launchd has
+    # spawned it: that start is waited out, as a pending start is on Windows.
     for _ in $(seq 40); do
       grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)" && return 0
       sleep 0.5
@@ -82,21 +82,30 @@ running() {
   grep -q RUNNING <<<"$state"
 }
 
-# service_pid is the process the service runs as, nothing where none runs.
+# service_pid is the process the service runs as, nothing where none runs. Read whole, as the
+# rule above says, so that awk ending at its match ends no writer.
 service_pid() {
   if [ "$os" = darwin ]; then
-    launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+    awk '$1 == "pid" && $2 == "=" { print $3; exit }' <<<"$(launchctl print "system/$LABEL" 2>/dev/null || true)"
   else
-    sc.exe queryex conflux 2>/dev/null | tr -d '\r' | awk '$1 == "PID" { print $3; exit }'
+    awk '$1 == "PID" { print $3; exit }' <<<"$(sc.exe queryex conflux 2>/dev/null | tr -d '\r' || true)"
   fi
+}
+
+# launches is how many times launchd has spawned the job since it was bootstrapped, nothing
+# where launchctl print names no count.
+launches() {
+  awk '$1 == "runs" && $2 == "=" { print $3; exit }' <<<"$(launchctl print "system/$LABEL" 2>/dev/null || true)"
 }
 
 # up_after_down is root's down seen through: down restarts the service, so it runs again as
 # another process than before, and still as that one past launchd's ThrottleInterval (5s), so
-# that a supervisor that died at the restart and was spawned again is not taken for one that
-# ran on.
+# that a supervisor that dies again and again at the restart is not taken for one that ran on.
+# On macOS, where down bootstraps the job afresh, it is also the first process launchd spawned,
+# so that one that died once, quicker than a look, and was spawned again is caught too; the SCM
+# keeps no such count, and on Windows that one is not.
 up_after_down() {
-  local before=$1 now="" end=$((SECONDS + 20))
+  local before=$1 now="" end=$((SECONDS + 20)) runs=""
   while [ "$SECONDS" -lt "$end" ]; do
     if running; then
       now=$(service_pid)
@@ -106,6 +115,10 @@ up_after_down() {
     sleep 0.5
   done
   [ -n "$now" ] || return 1
+  if [ "$os" = darwin ]; then
+    runs=$(launches)
+    [ -z "$runs" ] || [ "$runs" = 1 ] || { echo "  launchd spawned the job $runs times since down" >&2; return 1; }
+  fi
   sleep 6
   running && [ "$(service_pid)" = "$now" ]
 }

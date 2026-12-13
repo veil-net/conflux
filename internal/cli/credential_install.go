@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -111,12 +112,10 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	// member's realm is no place for a range they choose.
 	address := req.IPv4
 	if address == "" {
-		if address, err = chooseImportedIPv4(m, ""); err == nil && address != "" {
-			err = anAddressAlone(address)
-		}
-
-		if err != nil {
-			return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
+		if address = m.IPv4(); address != "" {
+			if err := anAddressAlone(address); err != nil {
+				return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
+			}
 		}
 	} else if err := anAddressAlone(address); err != nil {
 		return nil, new(control.Failed("ipv4: " + err.Error()))
@@ -175,8 +174,16 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 	return nil
 }
 
-// anAddressAlone refuses an IPv4 that is not an overlay address written alone, or as a /32.
+// anAddressAlone refuses an IPv4 that is not an overlay address written alone, or as a /32. One
+// that is no address or prefix at all is told an address for its example, not the range
+// ParseOverlayIPv4 offers beside it, which would be refused next.
 func anAddressAlone(s string) error {
+	if _, err := netip.ParsePrefix(s); err != nil {
+		if _, err := netip.ParseAddr(s); err != nil {
+			return fmt.Errorf("%q is not an IPv4 address, for example 10.128.0.7", s)
+		}
+	}
+
 	p, err := config.ParseOverlayIPv4(s)
 	if err != nil {
 		return err

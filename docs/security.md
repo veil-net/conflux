@@ -131,8 +131,9 @@ one, and whether the anchor relays for others and announces itself on the LAN (`
 stream-fallback listener, no `listenPort` below 1024, and no IPv4 range, whose length anchor would route into the tunnel for every user. A
 field spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would
 read past conflux's checks, is refused, for `enrol` too, and at every start: a credential stored
-with one before this check starts no anchor, its key named, until `conflux reset` and `conflux enrol` replace it, or, on a
-machine the app installed, its `install-credential` does. With `useExit`, or `exit`, a member sends every user's internet traffic, root's
+with one before this check starts no anchor, its key named, until `conflux reset` removes it, after which `enrol`, or `up`
+and the verbs like it, configure the machine again, or, on a machine the app installed, its
+`install-credential` replaces it. With `useExit`, or `exit`, a member sends every user's internet traffic, root's
 included, through an exit in a realm they hold, and services listening on every interface are
 reachable from that realm: the control group is for people trusted with that. Root's own
 configuring refuses a machine the app installed until `conflux reset`. It

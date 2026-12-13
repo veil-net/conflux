@@ -246,12 +246,17 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		if field, ok := names[c.name]; ok && !strings.Contains(a.Detail, field) {
 			t.Errorf("%s: the detail does not name %s: %s", c.name, field, a.Detail)
 		}
+
+		// An IPv4 refused is never answered with a range for its example.
+		if strings.Contains(a.Detail, "10.128.0.7/24") {
+			t.Errorf("%s: the detail offers a range: %s", c.name, a.Detail)
+		}
 	}
 
 	if a := h.InstallCredential(t.Context(), control.Request{
 		Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: "not an address",
-	}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") {
-		t.Errorf("a bad IPv4 of the request's answered %+v, want failed, naming it", a)
+	}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || strings.Contains(a.Detail, "10.128.0.7/24") {
+		t.Errorf("a bad IPv4 of the request's answered %+v, want failed, naming it, offering no range", a)
 	}
 
 	for _, prefix := range []string{"10.0.0.9/16", "1.2.3.4/1", "10.0.0.9/31"} {

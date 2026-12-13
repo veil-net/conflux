@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -495,5 +496,44 @@ func TestRenewReadsFallbackPeers(t *testing.T) {
 				t.Errorf("FallbackPeers = %v, want non-nil len %d", got.FallbackPeers, tc.wantLen)
 			}
 		})
+	}
+}
+
+// TestARenewalIsReadAsTheRouteAnswersIt: DecodeRenewal reads the renew route's answer -- the
+// chain decoded from base64, the expiry, and the issuer's lists where anchor would dial every
+// entry -- passing over fields it does not know, as Renew reads the route; and refuses an answer
+// that is no renewal at now: not an object, a chain that is not base64 or is empty, an expiry
+// that is no timestamp or has passed.
+func TestARenewalIsReadAsTheRouteAnswersIt(t *testing.T) {
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+
+	r, err := DecodeRenewal([]byte(`{"chain":"dGhlIGNoYWlu","notAfter":"2027-01-12T00:00:00.000Z",`+
+		`"bootstrap":["genesis.veilnet.com.au:4700"],"fallbackPeers":[],"sessionHint":"x"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(r.Chain) != "the chain" || !r.NotAfter.Equal(time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC)) ||
+		!slices.Equal(r.Bootstrap, []string{"genesis.veilnet.com.au:4700"}) ||
+		r.FallbackPeers == nil || len(*r.FallbackPeers) != 0 {
+		t.Errorf("read as %+v", r)
+	}
+
+	if r, err := DecodeRenewal([]byte(`{"chain":"dGhlIGNoYWlu","notAfter":"2027-01-12T00:00:00Z","bootstrap":["not a peer"]}`), now); err != nil ||
+		r.Bootstrap != nil || r.FallbackPeers != nil {
+		t.Errorf("a bootstrap anchor would not dial read as %+v, %v", r, err)
+	}
+
+	for why, in := range map[string]string{
+		"not an object":        `["dGhlIGNoYWlu"]`,
+		"a chain not base64":   `{"chain":"not base64!","notAfter":"2027-01-12T00:00:00Z"}`,
+		"no chain":             `{"notAfter":"2027-01-12T00:00:00Z"}`,
+		"an expiry not a time": `{"chain":"dGhlIGNoYWlu","notAfter":"soon"}`,
+		"no expiry":            `{"chain":"dGhlIGNoYWlu"}`,
+		"an expiry passed":     `{"chain":"dGhlIGNoYWlu","notAfter":"2026-12-12T00:00:00Z"}`,
+	} {
+		if _, err := DecodeRenewal([]byte(in), now); err == nil {
+			t.Errorf("%s was read as a renewal", why)
+		}
 	}
 }

@@ -120,6 +120,7 @@ on.
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
 | `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
 | `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
+| `push-renewal` | `renewal` | installs a renewal of the credential the app renews on the running anchor, with no session dropped, and writes it for the next start; answers with `status` ([below](#push-renewal)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
@@ -190,6 +191,31 @@ either.
 Root's `conflux enrol` still refuses to replace a credential, and, as above, refuses a machine
 the app installed.
 
+## push-renewal
+
+`push-renewal` takes a renewal of a credential `install-credential` installed with `appRenewed`:
+one renewed by something conflux never holds, such as a Kyber Veil account's sign-in, which the
+app renews against the credential's renewal route itself. `renewal` is that route's answer as
+the app had it, one JSON object:
+
+```json
+{"op": "push-renewal", "renewal": {"chain": "…", "notAfter": "2027-01-12T00:00:00Z", "bootstrap": ["…"], "fallbackPeers": ["…"]}}
+```
+
+`chain` is the renewed chain, base64, and `notAfter` when it expires, RFC 3339; `bootstrap` and
+`fallbackPeers`, where they are there and anchor would dial every entry, replace the
+credential's own lists, as a renewal conflux fetches does. A field the route adds is passed
+over, so an app passes the answer through as it is. A `renewal` that is not an object is
+`refused-malformed`.
+
+With the anchor running, the chain is installed on it hot, by `anchorctl renew -cred -` on its
+stdin (the observer's too, where one runs): the identity does not change and no session drops.
+Then it is written into the stored manifest, with its expiry and the lists, and the state
+records the new window, so the next start runs on it. With no anchor running, as with a
+credential that expired waiting for this, the renewal is written and the anchor started on
+it; a machine kept down is left down, the renewal kept for its next start. All of it is under
+the root's lock, so it never meets a renewal or a bring-up halfway. The answer is `status`.
+
 ## What status answers
 
 `status` answers, in `status`, what the machine's anchor is doing. `installed`, `running` and
@@ -218,7 +244,7 @@ person at a terminal, which an app never shows:
 | `refused-not-member` | the caller is not root (on Windows SYSTEM or an elevated Administrator) and not in the control group |
 | `not-configured` | a `start` or an `exit` on a machine with no configuration; nothing was started or written |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
-| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`) |
+| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`, `push-renewal`'s `renewal`, an object) |
 | `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was written, and an anchor stopped for it is started again |
 | `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

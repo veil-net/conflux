@@ -43,6 +43,12 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"exit","on":"true"}`, ReasonMalformed},
 		{`{"op":"exit","on":true,"useExit":true}`, ReasonUnknown},
 		{`{"op":"status","on":true}`, ReasonUnknown},
+		{`{"op":"push-renewal"}`, ReasonMalformed},
+		{`{"op":"push-renewal","renewal":null}`, ReasonMalformed},
+		{`{"op":"push-renewal","renewal":"Y2hhaW4="}`, ReasonMalformed},
+		{`{"op":"push-renewal","renewal":["chain"]}`, ReasonMalformed},
+		{`{"op":"push-renewal","renewal":{},"manifest":"bQ=="}`, ReasonUnknown},
+		{`{"op":"status","renewal":{}}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
 		{`{"op":"status"`, ReasonMalformed},
@@ -99,6 +105,7 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"status"}`, `{"op":"status","report":null}`,
 		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
 		`{"op":"exit","on":false}`,
+		`{"op":"push-renewal","renewal":{"chain":"Yw==","notAfter":"2126-01-01T00:00:00Z","bootstrap":["a:1"]}}`,
 	} {
 		f.Add([]byte(seed))
 	}
@@ -141,22 +148,25 @@ func FuzzControlRequest(f *testing.F) {
 	})
 }
 
-// TestOnlyFiveOperationsAreServed: the channel serves status, start, down, install-credential and
-// exit, and nothing else:
+// TestOnlySixOperationsAreServed: the channel serves status, start, down, install-credential,
+// exit and push-renewal, and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
 // supervisor from a member.
-func TestOnlyFiveOperationsAreServed(t *testing.T) {
-	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit}) {
+func TestOnlySixOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit, OpPushRenewal}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
-	// What Decode serves is what Ops says: each is decoded, so a sixth served would be asked
+	// What Decode serves is what Ops says: each is decoded, so a seventh served would be asked
 	// after here.
 	for _, op := range Ops() {
 		in := `{"op":"` + op + `"}`
-		if op == OpExit {
+		switch op {
+		case OpExit:
 			in = `{"op":"exit","on":true}`
+		case OpPushRenewal:
+			in = `{"op":"push-renewal","renewal":{}}`
 		}
 
 		if req, reason := Decode(strings.NewReader(in)); reason != "" || req.Op != op {
@@ -167,7 +177,7 @@ func TestOnlyFiveOperationsAreServed(t *testing.T) {
 	for _, op := range []string{
 		// conflux's own verbs
 		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
-		"cert", "serve", "inventory", "version", "help", "push-renewal",
+		"cert", "serve", "inventory", "version", "help", "renewal",
 		// anchorctl's, which conflux passes through
 		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
 		"restart", "anchorctl",
@@ -212,6 +222,15 @@ func TestRequestsRedactTheirCredential(t *testing.T) {
 			t.Errorf("%s of a pointer prints %s", format, out)
 		}
 	}
+
+	// A pushed renewal carries the chain the anchor's credential is renewed with.
+	push := Request{Op: OpPushRenewal, Renewal: `{"chain":"` + secret + `"}`}
+
+	for _, format := range []string{"%v", "%+v", "%s", "%#v", "%q"} {
+		if out := fmt.Sprintf(format, push); strings.Contains(out, secret) || !strings.Contains(out, "redacted") {
+			t.Errorf("%s prints a pushed renewal as %s", format, out)
+		}
+	}
 }
 
 // TestARequestIsWrittenWithItsOperationsFieldsAlone: a request is written with the fields its
@@ -219,10 +238,12 @@ func TestRequestsRedactTheirCredential(t *testing.T) {
 // included, which it requires.
 func TestARequestIsWrittenWithItsOperationsFieldsAlone(t *testing.T) {
 	for req, want := range map[Request]string{
-		{Op: OpStatus, Report: true, Manifest: "bQ==", On: true}: `{"op":"status","report":true}`,
-		{Op: OpStart, Manifest: "bQ==", UseExit: true}:           `{"op":"start"}`,
-		{Op: OpExit, IPv4: "10.0.0.9"}:                           `{"on":false,"op":"exit"}`,
-		{Op: OpInstallCredential, Manifest: "bQ==", On: true}:    `{"manifest":"bQ==","op":"install-credential"}`,
+		{Op: OpStatus, Report: true, Manifest: "bQ==", On: true}:           `{"op":"status","report":true}`,
+		{Op: OpStart, Manifest: "bQ==", UseExit: true}:                     `{"op":"start"}`,
+		{Op: OpExit, IPv4: "10.0.0.9"}:                                     `{"on":false,"op":"exit"}`,
+		{Op: OpInstallCredential, Manifest: "bQ==", On: true}:              `{"manifest":"bQ==","op":"install-credential"}`,
+		{Op: OpPushRenewal, Renewal: `{"chain":"Yw=="}`, Manifest: "bQ=="}: `{"op":"push-renewal","renewal":{"chain":"Yw=="}}`,
+		{Op: OpStatus, Renewal: `{"chain":"Yw=="}`}:                        `{"op":"status"}`,
 	} {
 		got, err := json.Marshal(req)
 		if err != nil {

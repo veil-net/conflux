@@ -102,11 +102,11 @@ func renewChain(
 	return next, got.Chain, nil
 }
 
-// installRenewal installs a renewed chain on what runs under it: the anchor, and the observer,
+// InstallRenewal installs a renewed chain on what runs under it: the anchor, and the observer,
 // which holds its credential apart from the anchor's and goes on observing past a lapse
 // without exporting what it sees. Observing alone there is only the observer. Either one not
 // running takes nothing, and that is no failure: it starts under the manifest on disk.
-func installRenewal(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, chain []byte) error {
+func InstallRenewal(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, chain []byte) error {
 	var err error
 
 	if cfg.Anchor() {
@@ -185,7 +185,7 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 
 	got, err := renewStored(ctx, dirs, st, &enrol.Client{BaseURL: cfg.APIBase()}, m)
 	if err == nil {
-		if err = installRenewal(ctx, ctl, cfg, got.chain); err != nil {
+		if err = InstallRenewal(ctx, ctl, cfg, got.chain); err != nil {
 			// The renewed chain is on disk, so the next start runs on it, but the running
 			// anchor still holds the old one. The state keeps describing that one, so a
 			// renewal that was due is due again in a minute rather than three weeks after

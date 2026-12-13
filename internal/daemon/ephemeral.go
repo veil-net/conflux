@@ -393,7 +393,7 @@ func (s *Supervisor) keepEphemeral(
 
 			next, chain, err := renewChain(ctx, client, m, id)
 			if err == nil {
-				err = installRenewal(ctx, s.ctl, cfg, chain)
+				err = InstallRenewal(ctx, s.ctl, cfg, chain)
 			}
 
 			if err != nil {

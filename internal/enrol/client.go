@@ -260,6 +260,33 @@ func (c *Client) Renew(ctx context.Context, renewalURL, anchorID string, taints 
 		return Renewal{}, err
 	}
 
+	var out json.RawMessage
+
+	if err := c.do(ctx, http.MethodPost, renewalURL, body, c.Auth, &out); err != nil {
+		return Renewal{}, fmt.Errorf("renew: %w", err)
+	}
+
+	// Now is taken as the issuer's clock had it, as far as this one was measured off it, so a
+	// clock running ahead of the issuer's is not refused a fresh chain, and one running behind
+	// it does not take a chain the issuer's clock has seen expire.
+	r, err := DecodeRenewal(out, c.now().Add(c.offset))
+	if err != nil {
+		return Renewal{}, fmt.Errorf("renew: %w", err)
+	}
+
+	return r, nil
+}
+
+// DecodeRenewal reads b as the renew route answers it, at now: the chain, base64, which it
+// decodes; its expiry; and the issuer's bootstrap and fallbackPeers lists where anchor would dial
+// every entry of one (see Renewal). Fields it does not know are passed over, as a route that
+// adds one asks of every reader. An answer with no chain, or an expiry that is not a timestamp
+// or has passed at now, is no renewal: anchor would refuse the chain, and the state would
+// record a window already over, due again at once.
+//
+// What Renew reads the issuer's answer by, and the control channel's push-renewal the answer an
+// app had from it.
+func DecodeRenewal(b []byte, now time.Time) (Renewal, error) {
 	var out struct {
 		Chain         string    `json:"chain"`
 		NotAfter      string    `json:"notAfter"`
@@ -267,31 +294,26 @@ func (c *Client) Renew(ctx context.Context, renewalURL, anchorID string, taints 
 		FallbackPeers *[]string `json:"fallbackPeers"`
 	}
 
-	if err := c.do(ctx, http.MethodPost, renewalURL, body, c.Auth, &out); err != nil {
-		return Renewal{}, fmt.Errorf("renew: %w", err)
+	if err := json.Unmarshal(b, &out); err != nil {
+		return Renewal{}, fmt.Errorf("the renewal is not the renew route's answer: %w", err)
 	}
 
 	chain, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out.Chain))
 	if err != nil {
-		return Renewal{}, fmt.Errorf("renew: the returned chain is not base64: %w", err)
+		return Renewal{}, fmt.Errorf("the returned chain is not base64: %w", err)
 	}
 
 	if len(chain) == 0 {
-		return Renewal{}, errors.New("renew: the returned chain is empty")
+		return Renewal{}, errors.New("the returned chain is empty")
 	}
 
 	notAfter, err := time.Parse(time.RFC3339, strings.TrimSpace(out.NotAfter))
 	if err != nil {
-		return Renewal{}, fmt.Errorf("renew: the returned expiry %q is not a timestamp", out.NotAfter)
+		return Renewal{}, fmt.Errorf("the returned expiry %q is not a timestamp", out.NotAfter)
 	}
 
-	// A chain that has expired already is no renewal, and as bad an answer as one that is
-	// not a timestamp: anchor would refuse it, and the state would record a window already
-	// over, due again at once. Now is taken as the issuer's clock had it, as far as this one
-	// was measured off it, so a clock running ahead of the issuer's is not refused a fresh one,
-	// and one running behind it does not take a chain the issuer's clock has seen expire.
-	if !notAfter.After(c.now().Add(c.offset)) {
-		return Renewal{}, fmt.Errorf("renew: the returned expiry %s has passed", out.NotAfter)
+	if !notAfter.After(now) {
+		return Renewal{}, fmt.Errorf("the returned expiry %s has passed", out.NotAfter)
 	}
 
 	return Renewal{

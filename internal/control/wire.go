@@ -31,6 +31,10 @@ const (
 	// OpExit sets whether the machine sends its internet traffic over the overlay (--use-exit),
 	// and restarts the anchor on it.
 	OpExit = "exit"
+
+	// OpPushRenewal installs a renewal of the credential the app renews (install-credential's
+	// appRenewed), which the app had from the credential's issuer, on the running anchor.
+	OpPushRenewal = "push-renewal"
 )
 
 // operations are the operations the channel serves, each with the fields it takes, op aside: the
@@ -44,10 +48,11 @@ var operations = []struct {
 	{OpDown, nil},
 	{OpInstallCredential, []string{"manifest", "useExit", "ipv4", "appRenewed"}},
 	{OpExit, []string{"on"}},
+	{OpPushRenewal, []string{"renewal"}},
 }
 
 // required are the fields an operation is refused without, as refused-malformed.
-var required = map[string][]string{OpExit: {"on"}}
+var required = map[string][]string{OpExit: {"on"}, OpPushRenewal: {"renewal"}}
 
 // Ops are the operations the channel serves.
 func Ops() []string {
@@ -93,6 +98,13 @@ const (
 	// ReasonAdminOwned refuses to change a configuration an administrator installed -- the
 	// machine is a conflux node already -- or a credential with no configuration beside it.
 	ReasonAdminOwned = "refused-admin-owned"
+
+	// The reasons push-renewal refuses a renewal, the machine's credential left as it was:
+	// ReasonNotAppRenewed, a credential conflux renews itself, which nothing from outside
+	// replaces; ReasonChain, a chain that is no renewal of the credential held -- unreadable, or
+	// expired, or one the anchor refuses for another AnchorID, other taints or another tree.
+	ReasonNotAppRenewed = "refused-not-app-renewed"
+	ReasonChain         = "refused-chain"
 )
 
 // Request is one request, as Decode reads it.
@@ -115,6 +127,12 @@ type Request struct {
 
 	// On is exit's: whether the machine is to use an exit.
 	On bool `json:"on,omitempty"`
+
+	// Renewal is push-renewal's: the renew route's answer, as the app had it from the issuer --
+	// one JSON object, kept as its text, compact -- whose chain, notAfter, bootstrap and
+	// fallbackPeers conflux reads, and whose other fields it passes over. It carries the chain the
+	// credential is renewed with, so String and GoString never print it.
+	Renewal string `json:"renewal,omitempty"`
 }
 
 // MarshalJSON writes r as a request of its operation: op, and the fields it takes, exit's on
@@ -125,9 +143,14 @@ func (r Request) MarshalJSON() ([]byte, error) {
 	m := map[string]any{"op": r.Op}
 
 	for _, f := range fields {
+		var renewal any = r.Renewal
+		if r.Renewal != "" {
+			renewal = json.RawMessage(r.Renewal)
+		}
+
 		switch v := map[string]any{
 			"report": r.Report, "manifest": r.Manifest, "useExit": r.UseExit, "ipv4": r.IPv4,
-			"appRenewed": r.AppRenewed, "on": r.On,
+			"appRenewed": r.AppRenewed, "on": r.On, "renewal": renewal,
 		}[f]; {
 		case slices.Contains(required[r.Op], f), v != false && v != "":
 			m[f] = v
@@ -139,13 +162,17 @@ func (r Request) MarshalJSON() ([]byte, error) {
 
 // String is the request with its credential redacted, as %v and %+v print it.
 func (r Request) String() string {
-	manifest := ""
+	manifest, renewal := "", ""
 	if r.Manifest != "" {
 		manifest = "<redacted>"
 	}
 
-	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t On:%t}",
-		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed, r.On)
+	if r.Renewal != "" {
+		renewal = "<redacted>"
+	}
+
+	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t On:%t Renewal:%s}",
+		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed, r.On, renewal)
 }
 
 // GoString is String, as %#v prints it.
@@ -211,6 +238,8 @@ func Decode(r io.Reader) (Request, string) {
 			req.AppRenewed, ok = boolean(v)
 		case "on":
 			req.On, ok = boolean(v)
+		case "renewal":
+			req.Renewal, ok = obj(v)
 		default:
 			ok = name == "op"
 		}
@@ -276,6 +305,20 @@ func str(v json.RawMessage) (string, bool) {
 	}
 
 	return s, true
+}
+
+// obj is v as a JSON object, written as encoding/json writes one -- compact, and escaped for
+// HTML, so that a request decoded and written again is read as the same -- and whether it is
+// one: null is not.
+func obj(v json.RawMessage) (string, bool) {
+	var compact, escaped bytes.Buffer
+	if err := json.Compact(&compact, v); err != nil || compact.Len() == 0 || compact.Bytes()[0] != '{' {
+		return "", false
+	}
+
+	json.HTMLEscape(&escaped, compact.Bytes())
+
+	return escaped.String(), true
 }
 
 // boolean is v as a JSON true or false, and whether it is one: null is neither.

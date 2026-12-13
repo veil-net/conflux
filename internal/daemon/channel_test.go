@@ -2,14 +2,18 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
 )
@@ -396,5 +400,362 @@ func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
 
 	if n := tries.Load(); n < 2 {
 		t.Errorf("the start that came while one was prepared was folded into it: prepared %d times, want 2", n)
+	}
+}
+
+// TestAReplacedIdentityIsStartedWithNoOtherBesideIt: ReplaceIdentity, what install-credential
+// asks of the supervisor, ends the anchor running before the new identity is written -- so no
+// identity runs while another is on disk -- removes what the old anchor kept where the identity
+// changed, and keeps it where the same one, in the same realm and tree, was written again, withdraws a down,
+// and starts the identity written, in the same supervisor, as the AnchorID it was handed. One whose
+// write fails leaves the identity there, and starts it again.
+func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlByIDEnv, "1")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	runs := func(id string) func() bool {
+		return func() bool {
+			st, err := config.LoadState(s.Dirs)
+
+			return IsReady(s.Dirs) && err == nil && st.AnchorID == id
+		}
+	}
+
+	eventually(t, "the first identity up", runs("anchoraa"))
+
+	// What the old anchor kept, and a down the replace withdraws.
+	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "knowledge"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of the identity before"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Over the anchor running: it has ended, and its daemon with it, before the write.
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		s.mu.Lock()
+		running := s.runEnded != nil
+		s.mu.Unlock()
+
+		if running || IsReady(s.Dirs) {
+			t.Error("the new identity was written while the old anchor ran")
+		}
+
+		replaced(t, s.Dirs, "cc")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the new identity up", runs("anchorcc"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the old anchor kept, %s, is left: %v", f, err)
+		}
+	}
+
+	// Over a machine kept down: the down is withdrawn, and the identity written started.
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replaced(t, s.Dirs, "dd")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	if IsDown(s.Dirs) {
+		t.Error("the replace left the machine kept down")
+	}
+
+	eventually(t, "the identity written over a down up", runs("anchordd"))
+
+	// The same identity again -- an app sending its own credential once more -- keeps what its
+	// anchor knows.
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of this identity"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replaced(t, s.Dirs, "dd")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity up again", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("what the anchor of the same identity kept, %s, was removed: %v", f, err)
+		}
+	}
+
+	// The same identity in another tree: what it kept is another realm's, and goes.
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replacedIn(t, s.Dirs, "dd", "ee")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity in another tree up", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the anchor kept in another tree, %s, is left: %v", f, err)
+		}
+	}
+
+	// The same identity and tree in another realm: what it kept is that realm's, and goes.
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of this realm"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replacedAs(t, s.Dirs, "dd", "another realm", "ee")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity in another realm up", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the anchor kept in another realm, %s, is left: %v", f, err)
+		}
+	}
+
+	// A write that fails changes nothing: what ran runs again.
+	failed := errors.New("the write failed")
+	if _, err := s.ReplaceIdentity(t.Context(), func() error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("a failed write answered %v", err)
+	}
+
+	eventually(t, "the identity there up again", runs("anchordd"))
+
+	// A ctx that ends before the old run has: no write, and what ran runs again.
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := s.ReplaceIdentity(ended, func() error {
+		t.Error("the write came after the ctx had ended")
+
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a replace whose ctx ended answered %v", err)
+	}
+
+	s.mu.Lock()
+	held := s.held
+	s.mu.Unlock()
+
+	if held {
+		t.Error("a replace whose ctx ended still holds every start off")
+	}
+
+	eventually(t, "the identity there up after a replace whose ctx ended", runs("anchordd"))
+
+	// A write that panics -- recovered, as the control channel recovers a handler's -- holds
+	// nothing off for good: what ran runs again, and a start after it starts.
+	func() {
+		defer func() { _ = recover() }()
+
+		_, _ = s.ReplaceIdentity(t.Context(), func() error { panic("the write panicked") })
+	}()
+
+	eventually(t, "the identity there up after a panicked write", runs("anchordd"))
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the identity there up after a start", runs("anchordd"))
+}
+
+// TestAReplaceThatFailsWhileAStartIsPreparedStartsIt: a replace that comes while the supervisor
+// is preparing a start, between runs, holds that start off; if its write then fails, the start
+// held off is made, though no run was ended: the machine is not kept down, and is not left with
+// no anchor until someone asks for one.
+func TestAReplaceThatFailsWhileAStartIsPreparedStartsIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var tries atomic.Int32
+
+	preparing, release := make(chan struct{}), make(chan struct{})
+
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		if tries.Add(1) == 1 {
+			close(preparing)
+			<-release
+		}
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() { ended <- s.Run(ctx) }()
+
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+
+	t.Cleanup(func() {
+		unblock()
+		cancel()
+
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			t.Error("the supervisor did not end once stopped")
+		}
+	})
+
+	select {
+	case <-preparing:
+	case err := <-ended:
+		t.Fatalf("the supervisor ended: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor never prepared a start")
+	}
+
+	failed := errors.New("the write failed")
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		// The start being prepared goes on, and meets the hold.
+		unblock()
+		time.Sleep(500 * time.Millisecond)
+
+		return failed
+	}); !errors.Is(err, failed) {
+		t.Fatalf("a failed write answered %v", err)
+	}
+
+	eventually(t, "the anchor up after the failed replace", func() bool { return IsReady(s.Dirs) })
+}
+
+// replaced writes, as install-credential does, a credential for identity in place of the one
+// there, its state forgetting the identity before.
+func replaced(t *testing.T, d paths.Dirs, identity string) {
+	t.Helper()
+
+	replacedIn(t, d, identity, "bb")
+}
+
+// replacedIn is replaced, the credential of the tree genesis.
+func replacedIn(t *testing.T, d paths.Dirs, identity, genesis string) {
+	t.Helper()
+
+	replacedAs(t, d, identity, "", genesis)
+}
+
+// replacedAs is replacedIn, the credential naming realm where realm is not empty.
+func replacedAs(t *testing.T, d paths.Dirs, identity, realm, genesis string) {
+	t.Helper()
+
+	doc := map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": identity, "genesis": genesis,
+		"chain":    base64.StdEncoding.EncodeToString([]byte("the chain")),
+		"issuedAt": time.Now().Add(-time.Hour).UTC().Format(enrol.ManifestTime),
+		"notAfter": time.Now().Add(29 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),
+		"taints":   []string{"t"},
+	}
+	if realm != "" {
+		doc["realm"] = realm
+	}
+
+	saveDoc(t, d, doc)
+
+	st, err := config.LoadState(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st.NewIdentity()
+
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestARestartLeavesAMachineKeptDown: RestartUnlessDown, what exit asks once it has changed the
+// configuration, starts the anchor again on a machine that is not kept down, the run before
+// ended first, and on one kept down starts nothing and leaves the down.
+func TestARestartLeavesAMachineKeptDown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+	runServing(t, s)
+
+	eventually(t, "the anchor up", func() bool { return IsReady(s.Dirs) })
+
+	if _, started, err := s.RestartUnlessDown(t.Context()); err != nil || !started || IsReady(s.Dirs) {
+		t.Fatalf("a restart answered started %v, %v, and returned with the anchor before still up: %v",
+			started, err, IsReady(s.Dirs))
+	}
+
+	eventually(t, "the anchor up again", func() bool { return IsReady(s.Dirs) })
+
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, started, err := s.RestartUnlessDown(t.Context()); err != nil || started {
+		t.Fatalf("a restart of a machine kept down answered started %v, %v", started, err)
+	}
+
+	time.Sleep(300 * time.Millisecond)
+
+	if IsReady(s.Dirs) || !IsDown(s.Dirs) {
+		t.Errorf("a restart of a machine kept down: the anchor up %v, kept down %v", IsReady(s.Dirs), IsDown(s.Dirs))
 	}
 }

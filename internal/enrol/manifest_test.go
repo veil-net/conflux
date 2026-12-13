@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -312,11 +313,24 @@ func TestDecodeRefusals(t *testing.T) {
 		"no genesis":        b64(`{"formatVersion":1,"kind":"anchor","identity":"aa","chain":"YQ=="}`),
 		"no chain":          b64(`{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb"}`),
 		"no formatVersion":  b64(`{"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ=="}`),
+		// What anchorctl, decoding without regard to case, reads where conflux reads nothing.
+		"a field by another case": b64(`{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","LISTENPORT":53}`),
+		"a field folded":          b64(`{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","liſtenPort":53}`),
+		"a field twice":           b64(`{"formatVersion":1,"kind":"anchor","identity":"aa","Identity":"cc","genesis":"bb","chain":"YQ=="}`),
 	}
 
 	for why, env := range cases {
 		if _, err := Decode(config.Envelope(env)); err == nil {
 			t.Errorf("Decode accepted %s", why)
+		}
+	}
+
+	// A field spelled otherwise is named, as a start refusing a stored credential says it.
+	for why, key := range map[string]string{
+		"a field by another case": "LISTENPORT", "a field folded": "liſtenPort", "a field twice": "Identity",
+	} {
+		if _, err := Decode(config.Envelope(cases[why])); err == nil || !strings.Contains(err.Error(), strconv.Quote(key)) {
+			t.Errorf("%s: Decode answered %v, which does not name %q", why, err, key)
 		}
 	}
 }

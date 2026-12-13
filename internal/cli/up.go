@@ -364,10 +364,15 @@ func chooseTuning(cfg *config.Config, typed map[string]bool, port uint, lanDisco
 	return nil
 }
 
-// loadOrNew reads the existing configuration, or starts a fresh one.
+// loadOrNew reads the existing configuration, or starts a fresh one: root's own configuring
+// starts here, so a configuration the app installed is refused (errAppsMachine).
 func loadOrNew(d paths.Dirs) (*config.Config, error) {
 	cfg, err := config.Load(d)
 	if err == nil {
+		if cfg.AppInstalled() {
+			return nil, errAppsMachine
+		}
+
 		return cfg, nil
 	}
 

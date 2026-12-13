@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -43,6 +46,7 @@ const (
 	fakeAnchorctlStartedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_STARTED"
 	fakeAnchorctlObservedEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVED"
 	fakeAnchorctlCredEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER_CRED"
+	fakeAnchorctlByIDEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_ID_BY_IDENTITY"
 	fakeAnchordEnv           = "CONFLUX_TEST_FAKE_ANCHORD"
 	fakeAnchordListenEnv     = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
 )
@@ -81,6 +85,21 @@ anchor_rtt_seconds                                    n=4 mean=0.00214123575 min
 anchor_translated_to_ipv6                             0
 `
 
+// identityOf is the identity in the manifest env, or "unreadable".
+func identityOf(env []byte) string {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(env)))
+	if err != nil {
+		return "unreadable"
+	}
+
+	var doc struct{ Identity string }
+	if json.Unmarshal(b, &doc) != nil {
+		return "unreadable"
+	}
+
+	return doc.Identity
+}
+
 // fakeStarted is what `anchorctl start` prints for the anchor it started.
 const fakeStarted = `anchor ` + fakeAnchorID + `
   underlay 203.0.113.9:41641
@@ -114,17 +133,23 @@ func fakeAnchorctl(args []string) int {
 	case "start":
 		// The manifest arrives on stdin, as it does for the real one, and is read to the end
 		// so the writer never meets a closed pipe.
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+
+			return 1
+		}
+
 		if out := os.Getenv(fakeAnchorctlStartedEnv); out != "" {
-			b, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-
-				return 1
-			}
-
 			_ = os.WriteFile(out, b, 0o600)
-		} else {
-			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
+
+		// fakeAnchorctlByIDEnv, set, has the anchor started as "anchor" and its manifest's
+		// identity, so a test can tell which identity was started.
+		if os.Getenv(fakeAnchorctlByIDEnv) != "" {
+			fmt.Printf("anchor anchor%s\n", identityOf(b))
+
+			break
 		}
 
 		fmt.Print(fakeStarted)

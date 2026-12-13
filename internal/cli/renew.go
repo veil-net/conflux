@@ -75,7 +75,8 @@ func runRenew(ctx context.Context, args []string) int {
 // renewNow is the body, split out so the test can drive it against a temporary root
 // without going through privcheck.
 func renewNow(ctx context.Context, d paths.Dirs) int {
-	if _, err := config.Load(d); err != nil {
+	cfg, err := config.Load(d)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			ui.Errf("this machine has never been configured, so there is no credential to renew.\n\n" + configureHint)
 
@@ -87,6 +88,13 @@ func renewNow(ctx context.Context, d paths.Dirs) int {
 
 	if !config.HasManifest(d) {
 		return neverEnrolled()
+	}
+
+	// The app's to renew, whatever is running: nothing conflux does here would renew it.
+	if cfg.AppRenewed() {
+		ui.Errf("%v", daemon.ErrRenewedByApp)
+
+		return ExitUnavailable
 	}
 
 	// Renewal is a hot swap into a running anchor or observer -- observing alone runs under
@@ -125,7 +133,7 @@ func renewNow(ctx context.Context, d paths.Dirs) int {
 
 	// Unavailable rather than an error, like a machine that never enrolled: nothing went
 	// wrong, there is just nothing here this verb can do.
-	if err := daemon.RenewNow(ctx, d, ctl, reporter{}); errors.Is(err, enrol.ErrDoesNotRenew) {
+	if err := daemon.RenewNow(ctx, d, ctl, reporter{}); errors.Is(err, enrol.ErrDoesNotRenew) || errors.Is(err, daemon.ErrRenewedByApp) {
 		ui.Errf("%v", err)
 
 		return ExitUnavailable

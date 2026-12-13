@@ -504,6 +504,41 @@ func TestAnEnrolmentIsKeptBeforeItIsRead(t *testing.T) {
 	}
 }
 
+// TestAStoredCredentialSpelledOtherwiseIsRefusedForGood: a credential stored before Decode
+// refused a field anchor reads under another spelling is refused at every start, for good, and
+// by a renewal, naming the key, as security.md says.
+func TestAStoredCredentialSpelledOtherwiseIsRefusedForGood(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",
+		"chain":    base64.StdEncoding.EncodeToString([]byte("the chain")),
+		"issuedAt": time.Now().Add(-29 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),
+		"notAfter": time.Now().Add(time.Hour).UTC().Format(enrol.ManifestTime),
+		"taints":   []string{"t"}, "liſtenPort": 53,
+		"renewalUrl": is.srv.URL + "/ghosts/alpha/renew", "renewalAuth": "anchor-id",
+	})
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := config.LoadState(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, _, err := credential(t.Context(), d, st, cfg, nopReporter{}); err == nil || !Permanent(err) || !strings.Contains(err.Error(), `"liſtenPort"`) {
+		t.Errorf("a start answered %v, want a refusal for good naming the key", err)
+	}
+
+	if err := RenewNow(t.Context(), d, fakeCtl(t), nil); err == nil || !strings.Contains(err.Error(), `"liſtenPort"`) {
+		t.Errorf("a renewal answered %v, want a refusal naming the key", err)
+	}
+}
+
 // enroller stands in for POST /ghosts/alpha, answering with a document that grants
 // grants, and recording what it was asked for.
 func enroller(t *testing.T, grants []string) (*httptest.Server, *[]string, *atomic.Int32) {
@@ -767,5 +802,70 @@ func TestAnExpiredCredentialWithNoAnchorIDIsPermanent(t *testing.T) {
 
 	if is.calls.Load() != 0 {
 		t.Errorf("made %d calls to the issuer, want none", is.calls.Load())
+	}
+}
+
+// TestAnAppRenewedCredentialIsNeverRenewedByConflux: a credential install-credential marked as
+// the app's to renew (renewedBy "app") is never renewed by conflux -- not before a start that
+// finds it due, nor by conflux renew or the timer -- and its issuer is asked nothing; one that
+// has expired is refused for good at a start, which waits, with no call, for a renewal the app
+// pushes.
+func TestAnAppRenewedCredentialIsNeverRenewedByConflux(t *testing.T) {
+	is := newIssuer(t)
+
+	// Due: past two thirds of its window.
+	d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(2*24*time.Hour))
+
+	cfg := configOf(t, d)
+	cfg.RenewedBy = config.RenewedByApp
+
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
+		t.Fatalf("a start on a current app-renewed credential: %v", err)
+	}
+
+	if err := RenewNow(t.Context(), d, fakeCtl(t), nil); !errors.Is(err, ErrRenewedByApp) {
+		t.Errorf("conflux renew answered %v, want %v", err, ErrRenewedByApp)
+	}
+
+	// The timer: due, it ends at once rather than looking again every minute.
+	timer := make(chan struct{})
+
+	go func() {
+		defer close(timer)
+
+		(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(t.Context())
+	}()
+
+	select {
+	case <-timer:
+	case <-time.After(5 * time.Second):
+		t.Error("the renewal timer goes on beside an app-renewed credential")
+	}
+
+	// Expired: a start refuses it for good, and waits for the app.
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",
+		"chain":      base64.StdEncoding.EncodeToString([]byte("the first chain")),
+		"issuedAt":   time.Now().Add(-31 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),
+		"notAfter":   time.Now().Add(-time.Hour).UTC().Format(enrol.ManifestTime),
+		"taints":     []string{"t"},
+		"renewalUrl": is.srv.URL + "/ghosts/me/beta/renew", "renewalAuth": "firebase-id-token",
+	})
+
+	_, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+	if !Permanent(err) || !errors.Is(err, ErrRenewedByApp) {
+		t.Errorf("a start on an expired app-renewed credential = %v, want a refusal for good waiting for the app", err)
+	}
+
+	if n := is.calls.Load(); n != 0 {
+		t.Errorf("the issuer was asked %d times", n)
+	}
+
+	if st, _ := config.LoadState(d); st.LastRenewalError != "" {
+		t.Errorf("the state records a renewal that failed: %s", st.LastRenewalError)
 	}
 }

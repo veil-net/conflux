@@ -170,9 +170,22 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 
 // controlHandler answers the control channel for the supervisor serving it.
 type controlHandler struct {
-	sup *daemon.Supervisor
+	sup supervisor
 	d   paths.Dirs
 }
+
+// supervisor is what the channel asks of the supervisor serving it: a *daemon.Supervisor, but in
+// a test.
+type supervisor interface {
+	Start(ctx context.Context) (since time.Time, err error)
+	Down(ctx context.Context) error
+	ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error)
+	RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error)
+}
+
+// startedWait is how the channel waits for a start it asked for: waitFor, but in a test, which
+// has no anchor to wait for.
+var startedWait = waitFor
 
 func (h controlHandler) Status(ctx context.Context, report bool) control.Answer {
 	a := control.Answer{OK: true, Status: machineStatus(h.d)}
@@ -199,6 +212,9 @@ func machineStatus(d paths.Dirs) *control.Status {
 
 	st.Mode, st.Exit, st.Taint = string(cfg.Mode), cfg.UseExit, strings.Join(cfg.Taints, ",")
 	st.InstalledBy = control.InstalledByAdmin
+	if cfg.AppInstalled() {
+		st.InstalledBy = control.InstalledByApp
+	}
 
 	if runtime.GOOS == "windows" {
 		st.Wintun = map[bool]string{true: control.WintunReady, false: control.WintunMissing}[wintun.Ready(d)]
@@ -217,6 +233,8 @@ func machineStatus(d paths.Dirs) *control.Status {
 	st.CredentialExpiry = held.NotAfter()
 
 	switch {
+	case cfg.AppRenewed():
+		st.Renewal = control.RenewalAppPushed
 	case !held.Renews():
 		st.Renewal = control.RenewalFixedTerm
 	case state != nil && state.LastRenewalError != "":
@@ -246,7 +264,7 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 		return control.Failed(err.Error())
 	}
 
-	if _, err := waitFor(ctx, h.d, cfg, since); err != nil {
+	if _, err := startedWait(ctx, h.d, cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}
 

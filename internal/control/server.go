@@ -33,6 +33,12 @@ type Handler interface {
 	Status(ctx context.Context, report bool) Answer
 	Start(ctx context.Context, report bool) Answer
 	Down(ctx context.Context) Answer
+
+	// InstallCredential is install-credential: req's Manifest, UseExit, IPv4 and AppRenewed.
+	InstallCredential(ctx context.Context, req Request) Answer
+
+	// Exit is exit: whether the machine is to use an exit.
+	Exit(ctx context.Context, on bool) Answer
 }
 
 // Answer is what the channel answers: OK, or the Reason it did not do what it was asked, and
@@ -74,12 +80,14 @@ type Status struct {
 	Taint    string `json:"taint,omitempty"`
 
 	// CredentialExpiry is when the credential held expires. Renewal is how it is kept: ok,
-	// failing (since RenewalFailingSince, the last try) or fixed-term.
+	// failing (since RenewalFailingSince, the last try), fixed-term, or app-pushed, renewed by
+	// the app that installed it and never by conflux.
 	CredentialExpiry    time.Time `json:"credentialExpiry,omitzero"`
 	Renewal             string    `json:"renewal,omitempty"`
 	RenewalFailingSince time.Time `json:"renewalFailingSince,omitzero"`
 
-	// InstalledBy is who installed the configuration: admin.
+	// InstalledBy is who installed the configuration: app, install-credential, or admin,
+	// anybody else.
 	InstalledBy string `json:"installedBy,omitempty"`
 
 	// Wintun is, on Windows alone, whether the Wintun driver a TUN anchor needs is in place:
@@ -92,7 +100,9 @@ const (
 	RenewalOK        = "ok"
 	RenewalFailing   = "failing"
 	RenewalFixedTerm = "fixed-term"
+	RenewalAppPushed = "app-pushed"
 
+	InstalledByApp   = "app"
 	InstalledByAdmin = "admin"
 
 	WintunReady   = "ready"
@@ -252,6 +262,10 @@ func act(ctx context.Context, h Handler, req Request) (a Answer) {
 		return h.Start(ctx, req.Report)
 	case OpDown:
 		return h.Down(ctx)
+	case OpInstallCredential:
+		return h.InstallCredential(ctx, req)
+	case OpExit:
+		return h.Exit(ctx, req.On)
 	}
 
 	return refused(ReasonUnknown)

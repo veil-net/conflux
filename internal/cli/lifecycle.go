@@ -131,7 +131,9 @@ func installUnconfigured(d paths.Dirs, mgr service.Manager) int {
 
 // register names exe, the copy Place made, as the boot service, defined as this conflux
 // defines it: an upgraded conflux's definition reaches the service the next time it is
-// placed. Nothing at all when the definition is the one already there.
+// placed. Under launchd it also unloads the job, whatever its definition, so that the next
+// Restart bootstraps it afresh (test/service-host.sh reads launchd's count of spawns since down
+// on that). Elsewhere it puts the definition in place and stops and starts nothing.
 func register(mgr service.Manager, exe string) error {
 	return mgr.Install(exe, "serve")
 }

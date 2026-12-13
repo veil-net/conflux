@@ -364,6 +364,13 @@ func credential(
 	var renewed []byte
 
 	switch {
+	case cfg.AppRenewed():
+		// The app's to renew, never conflux's: nothing is asked of its issuer, and one that has
+		// expired, which anchor will not start on, waits for the renewal the app pushes.
+		if !m.NotAfter().IsZero() && time.Now().After(m.NotAfter()) {
+			return nil, nil, nil, &permanentError{path: d.ManifestFile(), err: fmt.Errorf(
+				"the credential expired %s ago: %w", time.Since(m.NotAfter()).Round(time.Minute), ErrRenewedByApp)}
+		}
 	case !m.Renews():
 		if !m.NotAfter().IsZero() {
 			if lapsed := time.Since(m.NotAfter()); lapsed > 0 {

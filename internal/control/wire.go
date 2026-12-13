@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 )
@@ -22,6 +23,14 @@ const (
 	OpStatus = "status" // what the machine's anchor is doing (Status)
 	OpStart  = "start"  // start the configured anchor, and keep it started across restarts
 	OpDown   = "down"   // stop the anchor, keep the supervisor serving, and keep it stopped
+
+	// OpInstallCredential replaces the identity the machine runs with one the app was issued,
+	// and starts it.
+	OpInstallCredential = "install-credential"
+
+	// OpExit sets whether the machine sends its internet traffic over the overlay (--use-exit),
+	// and restarts the anchor on it.
+	OpExit = "exit"
 )
 
 // operations are the operations the channel serves, each with the fields it takes, op aside: the
@@ -33,7 +42,12 @@ var operations = []struct {
 	{OpStatus, []string{"report"}},
 	{OpStart, []string{"report"}},
 	{OpDown, nil},
+	{OpInstallCredential, []string{"manifest", "useExit", "ipv4", "appRenewed"}},
+	{OpExit, []string{"on"}},
 }
+
+// required are the fields an operation is refused without, as refused-malformed.
+var required = map[string][]string{OpExit: {"on"}}
 
 // Ops are the operations the channel serves.
 func Ops() []string {
@@ -61,12 +75,24 @@ func takes(op string) ([]string, bool) {
 const (
 	ReasonNotMember = "refused-not-member" // the caller is not root, SYSTEM or in the control group
 	ReasonUnknown   = "refused-unknown"    // an operation the channel does not serve, or a field it does not take
-	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes
+	ReasonMalformed = "refused-malformed"  // not one JSON object with a string op, of at most MaxRequest bytes, with the fields it needs
 	ReasonFailed    = "failed"             // a request the channel took that did not succeed; Detail says why
 
 	// ReasonNotConfigured is a start refused because the machine has no configuration to start:
 	// conflux is installed, and nothing has configured it yet.
 	ReasonNotConfigured = "not-configured"
+
+	// The reasons install-credential refuses a manifest, each before anything is stopped or
+	// written: ReasonManifest, one that is not an anchor manifest this conflux starts, or has
+	// expired; ReasonTaints, taints conflux will not put the machine in; ReasonTree, one that
+	// renews somewhere, or by a scheme, conflux cannot renew it.
+	ReasonManifest = "refused-manifest"
+	ReasonTaints   = "refused-taints"
+	ReasonTree     = "refused-tree"
+
+	// ReasonAdminOwned refuses to change a configuration an administrator installed -- the
+	// machine is a conflux node already -- or a credential with no configuration beside it.
+	ReasonAdminOwned = "refused-admin-owned"
 )
 
 // Request is one request, as Decode reads it.
@@ -76,6 +102,66 @@ type Request struct {
 	// Report asks status and start for the report root's `conflux status` prints, besides the
 	// fields: what a member's conflux status prints. An app has no use for it.
 	Report bool `json:"report,omitempty"`
+
+	// Manifest is install-credential's credential: the anchor manifest, base64, as its issuer
+	// answered it. It is the request's secret -- the identity's seed is in it -- so String and
+	// GoString never print it. UseExit (--use-exit) and IPv4 (--ipv4) are the two settings
+	// install-credential takes beside it, and AppRenewed says the credential is the app's to
+	// renew, never conflux's.
+	Manifest   string `json:"manifest,omitempty"`
+	UseExit    bool   `json:"useExit,omitempty"`
+	IPv4       string `json:"ipv4,omitempty"`
+	AppRenewed bool   `json:"appRenewed,omitempty"`
+
+	// On is exit's: whether the machine is to use an exit.
+	On bool `json:"on,omitempty"`
+}
+
+// MarshalJSON writes r as a request of its operation: op, and the fields it takes, exit's on
+// always, since exit is refused without it, and any other where it is set.
+func (r Request) MarshalJSON() ([]byte, error) {
+	fields, _ := takes(r.Op)
+
+	m := map[string]any{"op": r.Op}
+
+	for _, f := range fields {
+		switch v := map[string]any{
+			"report": r.Report, "manifest": r.Manifest, "useExit": r.UseExit, "ipv4": r.IPv4,
+			"appRenewed": r.AppRenewed, "on": r.On,
+		}[f]; {
+		case slices.Contains(required[r.Op], f), v != false && v != "":
+			m[f] = v
+		}
+	}
+
+	return json.Marshal(m)
+}
+
+// String is the request with its credential redacted, as %v and %+v print it.
+func (r Request) String() string {
+	manifest := ""
+	if r.Manifest != "" {
+		manifest = "<redacted>"
+	}
+
+	return fmt.Sprintf("{Op:%s Report:%t Manifest:%s UseExit:%t IPv4:%s AppRenewed:%t On:%t}",
+		r.Op, r.Report, manifest, r.UseExit, r.IPv4, r.AppRenewed, r.On)
+}
+
+// GoString is String, as %#v prints it.
+func (r Request) GoString() string { return "control.Request" + r.String() }
+
+// Format prints the request as String does whatever the verb -- GoString for %#v -- so that no
+// verb, one meant for another type included, prints its fields, and the credential among them,
+// one by one.
+func (r Request) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('#') {
+		_, _ = io.WriteString(f, r.GoString())
+
+		return
+	}
+
+	_, _ = io.WriteString(f, r.String())
 }
 
 // Decode reads one request from r, no more than MaxRequest bytes of it, and returns it, or the
@@ -109,13 +195,35 @@ func Decode(r io.Reader) (Request, string) {
 
 	req := Request{Op: op}
 
-	if v, ok := raw["report"]; ok {
-		b, ok := boolean(v)
+	for name, v := range raw {
+		var ok bool
+
+		switch name {
+		case "report":
+			req.Report, ok = boolean(v)
+		case "useExit":
+			req.UseExit, ok = boolean(v)
+		case "manifest":
+			req.Manifest, ok = str(v)
+		case "ipv4":
+			req.IPv4, ok = str(v)
+		case "appRenewed":
+			req.AppRenewed, ok = boolean(v)
+		case "on":
+			req.On, ok = boolean(v)
+		default:
+			ok = name == "op"
+		}
+
 		if !ok {
 			return Request{}, ReasonMalformed
 		}
+	}
 
-		req.Report = b
+	for _, f := range required[op] {
+		if _, ok := raw[f]; !ok {
+			return Request{}, ReasonMalformed
+		}
 	}
 
 	return req, ""
@@ -158,6 +266,16 @@ func object(dec *json.Decoder) (map[string]json.RawMessage, error) {
 	}
 
 	return raw, nil
+}
+
+// str is v as a JSON string, and whether it is one: null is not.
+func str(v json.RawMessage) (string, bool) {
+	var s string
+	if len(v) == 0 || v[0] != '"' || json.Unmarshal(v, &s) != nil {
+		return "", false
+	}
+
+	return s, true
 }
 
 // boolean is v as a JSON true or false, and whether it is one: null is neither.

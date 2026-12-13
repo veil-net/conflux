@@ -118,10 +118,77 @@ on.
 | `status` | `report` | what the machine's anchor is doing |
 | `start` | `report` | starts the configured anchor, and keeps it started across restarts; answers once it is up, with `status`, or why it is not, as `not-configured` or `failed` |
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
+| `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
+| `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
 carries it in `report`, and the status that `conflux status` exits with in `reportExit`.
+
+## install-credential
+
+`manifest` is an anchor manifest, base64, as its issuer answered it: an alpha credential, a
+guardian's, or one of VeilNet's own ghost realms'. It is checked as `conflux enrol --manifest`
+checks one, before anything is stopped or written, and a manifest refused is answered with its
+reason, the machine left as it was:
+
+- `refused-manifest`: none, or not an anchor manifest this conflux starts (not base64, not
+  JSON, a realm manifest, another format version, no identity, genesis or chain, a field
+  spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would read and conflux would not), one
+  that has expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and,
+  unlike `enrol`, one that sets the machine beyond its identity: an `export` block, a
+  stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), a
+  `listenPort` below 1024, or an `ipv4` that is a range rather than an address (written alone,
+  or `/32`). Those are root's to install, with `conflux enrol`. The detail names the field. What
+  a manifest still decides is the peers the anchor dials (`bootstrap`, `fallbackPeers`,
+  `fallbackAfter`), a `listenPort` of 1024 or above, and whether the anchor relays for others
+  (`relay`) and announces itself on the LAN (`lanDiscovery`), which anchor reads from it;
+- `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
+  none, the realm's shared compartment, among them;
+- `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
+  `renewalAuth` this build does not implement, a `renewalAuth` with no `renewalUrl`, or a
+  `renewalUrl` that is not `https`. Not asked of one `appRenewed`. It does not tell whether the
+  credential is of the tree this build's anchor is pinned to, which conflux cannot read before
+  anchor starts: one of another tree is installed, in place of the one there, and anchor's
+  refusal of it at the start is answered `failed`.
+
+`appRenewed`, `true`, says the credential is the app's to renew, never conflux's: one renewed
+by something conflux never holds, as a Kyber Veil credential is by the account's sign-in. It is
+recorded in `conflux.json`, `"renewedBy": "app"`. conflux never calls its renewal URL — not
+before a start, on its timer, or for `conflux renew`, which says so — and `status` answers
+`renewal` `app-pushed`; one that has expired is not started, and waits for a renewal the app
+pushes. Without it, conflux renews the credential itself, as it renews any other.
+
+Then the supervisor stops the anchor running, and the new identity is written under the
+root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
+grants, the API its `renewalUrl` names, and the request's `useExit` (`--use-exit`, `false`
+where it is left out) and `ipv4` (`--ipv4`, the manifest's where it is left out) — nothing of
+the configuration before is kept; the state forgetting the identity before; and the manifest,
+in place of the one there, which is not kept. What the old anchor kept in its directories goes
+with it, unless the identity installed is the one there, in the same realm and tree, sent again. One identity never runs while another is on disk. A down is withdrawn, and the new
+anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
+`ipv4` of the request's that is not an address, or is a range (its length is the range anchor
+routes into the tunnel, for every user of the machine), is `failed`, before anything is
+stopped.
+
+Only a configuration `install-credential` wrote is changed. It is marked so in
+`conflux.json`, `"installedBy": "app"`, which nothing else writes. The machine is then the
+app's until it is reset: root's `up`, `proxy`, `seed`, `observe` and `enrol` refuse it, naming
+`conflux reset`, which leaves the machine as the install script left it (the credential, the
+boot service and the control group gone), so the app's identity and what it set are never kept
+under an administrator's configuration; root's `start`, `down`, `status`
+and `renew` (which says the app renews it, where it does) are served as on any. Their write
+asks again under the lock, so a configuration root read before the app installed one is not
+written over it. On a machine with an administrator's configuration, `install-credential` and `exit` are refused
+`refused-admin-owned`, and on one with a credential and no configuration `install-credential`
+is (an `exit` there is `not-configured`), before anything is stopped. `install-credential` is
+asked again under the lock the write holds: refused there, by root's configuring that came
+meanwhile, nothing is written, and the anchor it stopped is started again. A write that fails
+partway puts back the configuration and the state it found. `start` and `down` are served on
+either.
+
+Root's `conflux enrol` still refuses to replace a credential, and, as above, refuses a machine
+the app installed.
 
 ## What status answers
 
@@ -138,8 +205,8 @@ left out where there is none.
 | `anchorId` | the anchor's, once one has started under the credential held |
 | `taint` | the configuration's taints, comma-joined |
 | `credentialExpiry` | when the credential held expires, RFC 3339 |
-| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; or `fixed-term`, a credential nothing renews |
-| `installedBy` | who installed the configuration: `admin` |
+| `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; `fixed-term`, a credential nothing renews; or `app-pushed`, one the app that installed it renews |
+| `installedBy` | who installed the configuration: `app`, `install-credential`, or `admin`, anybody else |
 | `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
 
 Every answer carries `ok`, `true` or `false`. One that is `false` carries `reason`, a fixed
@@ -149,7 +216,9 @@ person at a terminal, which an app never shows:
 | reason | meaning |
 |---|---|
 | `refused-not-member` | the caller is not root (on Windows SYSTEM or an elevated Administrator) and not in the control group |
-| `not-configured` | a `start` on a machine with no configuration; nothing was started |
+| `not-configured` | a `start` or an `exit` on a machine with no configuration; nothing was started or written |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
-| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB |
+| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`) |
+| `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was written, and an anchor stopped for it is started again |
+| `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

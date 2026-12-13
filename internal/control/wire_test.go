@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,6 +30,19 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"report":true}`, ReasonMalformed},
 		{`{"op":7}`, ReasonMalformed},
 		{`{"op":"status","report":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","manifest":7}`, ReasonMalformed},
+		{`{"op":"install-credential","manifest":null}`, ReasonMalformed},
+		{`{"op":"install-credential","ipv4":false}`, ReasonMalformed},
+		{`{"op":"install-credential","useExit":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","report":true}`, ReasonUnknown},
+		{`{"op":"install-credential","appRenewed":"yes"}`, ReasonMalformed},
+		{`{"op":"install-credential","renewedBy":"app"}`, ReasonUnknown},
+		{`{"op":"status","manifest":"bQ=="}`, ReasonUnknown},
+		{`{"op":"exit"}`, ReasonMalformed},
+		{`{"op":"exit","on":null}`, ReasonMalformed},
+		{`{"op":"exit","on":"true"}`, ReasonMalformed},
+		{`{"op":"exit","on":true,"useExit":true}`, ReasonUnknown},
+		{`{"op":"status","on":true}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
 		{`{"op":"status"`, ReasonMalformed},
@@ -63,6 +77,11 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{` {"report":true, "op":"status"} `, Request{Op: OpStatus, Report: true}},
 		{`{"op":"start","report":false}`, Request{Op: OpStart}},
 		{`{"op":"down"}`, Request{Op: OpDown}},
+		{`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
+			Request{Op: OpInstallCredential, Manifest: "bQ==", UseExit: true, IPv4: "10.0.0.9", AppRenewed: true}},
+		{`{"op":"install-credential"}`, Request{Op: OpInstallCredential}},
+		{`{"op":"exit","on":true}`, Request{Op: OpExit, On: true}},
+		{`{"op":"exit","on":false}`, Request{Op: OpExit}},
 	} {
 		if req, reason := Decode(strings.NewReader(c.in)); reason != "" || req != c.want {
 			t.Errorf("%q: %+v, %q; want %+v", c.in, req, reason, c.want)
@@ -78,6 +97,8 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"status"}`, `{"op":"status","report":true}`, `{"op":"start"}`, `{"op":"down"}`,
 		`{"op":"reset"}`, `{"op":"status","x":1}`, `{"op":"status","op":"status"}`, `[]`, `{`, `null`,
 		`{"op":"status"}`, `{"op":"status","report":null}`,
+		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
+		`{"op":"exit","on":false}`,
 	} {
 		f.Add([]byte(seed))
 	}
@@ -108,25 +129,37 @@ func FuzzControlRequest(f *testing.F) {
 			t.Fatal(err)
 		}
 
+		// Escaped for HTML, as encoding/json writes them, characters in a string can grow it past
+		// what the channel reads: no client sends one so, and Decode refuses it as too long.
+		if len(again) > MaxRequest {
+			return
+		}
+
 		if back, reason := Decode(bytes.NewReader(again)); reason != "" || back != req {
 			t.Fatalf("%s decodes to %+v, %q; want %+v", again, back, reason, req)
 		}
 	})
 }
 
-// TestOnlyThreeOperationsAreServed: the channel serves status, start and down, and nothing else:
+// TestOnlyFiveOperationsAreServed: the channel serves status, start, down, install-credential and
+// exit, and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
-// supervisor from a member. A control: it passes on the tree before it as after.
-func TestOnlyThreeOperationsAreServed(t *testing.T) {
-	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown}) {
+// supervisor from a member.
+func TestOnlyFiveOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
-	// What Decode serves is what Ops says: each is decoded, so a fourth served would be asked
+	// What Decode serves is what Ops says: each is decoded, so a sixth served would be asked
 	// after here.
 	for _, op := range Ops() {
-		if req, reason := Decode(strings.NewReader(`{"op":"` + op + `"}`)); reason != "" || req.Op != op {
+		in := `{"op":"` + op + `"}`
+		if op == OpExit {
+			in = `{"op":"exit","on":true}`
+		}
+
+		if req, reason := Decode(strings.NewReader(in)); reason != "" || req.Op != op {
 			t.Errorf("%q is not served: %+v, %q", op, req, reason)
 		}
 	}
@@ -134,7 +167,7 @@ func TestOnlyThreeOperationsAreServed(t *testing.T) {
 	for _, op := range []string{
 		// conflux's own verbs
 		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
-		"cert", "serve", "inventory", "version", "help", "exit", "install-credential", "push-renewal",
+		"cert", "serve", "inventory", "version", "help", "push-renewal",
 		// anchorctl's, which conflux passes through
 		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
 		"restart", "anchorctl",
@@ -157,6 +190,51 @@ func TestTheBSDsServeNoChannel(t *testing.T) {
 	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
 		if _, err := Listen("/var/run/conflux/control.sock", "wheel"); !errors.Is(err, ErrNotServed) {
 			t.Errorf("Listen = %v, want ErrNotServed", err)
+		}
+	}
+}
+
+// TestRequestsRedactTheirCredential: a request carries a credential -- the manifest, with the
+// identity's seed in it -- which a request never prints, whatever the verb: %v, %+v, %s and %#v,
+// as a log line or a test's failure would print it, and a verb meant for another type.
+func TestRequestsRedactTheirCredential(t *testing.T) {
+	const secret = "c2VlZCBvZiB0aGUgaWRlbnRpdHk="
+
+	req := Request{Op: OpInstallCredential, Manifest: secret, UseExit: true, IPv4: "10.0.0.9"}
+
+	for _, format := range []string{"%v", "%+v", "%s", "%#v", "%d", "%t", "%q", "%x"} {
+		out := fmt.Sprintf(format, req)
+		if strings.Contains(out, secret) || !strings.Contains(out, "redacted") || !strings.Contains(out, OpInstallCredential) {
+			t.Errorf("%s prints %s", format, out)
+		}
+
+		if out := fmt.Sprintf(format, &req); strings.Contains(out, secret) {
+			t.Errorf("%s of a pointer prints %s", format, out)
+		}
+	}
+}
+
+// TestARequestIsWrittenWithItsOperationsFieldsAlone: a request is written with the fields its
+// operation takes and no others -- what Decode would refuse -- and exit's "on" always, false
+// included, which it requires.
+func TestARequestIsWrittenWithItsOperationsFieldsAlone(t *testing.T) {
+	for req, want := range map[Request]string{
+		{Op: OpStatus, Report: true, Manifest: "bQ==", On: true}: `{"op":"status","report":true}`,
+		{Op: OpStart, Manifest: "bQ==", UseExit: true}:           `{"op":"start"}`,
+		{Op: OpExit, IPv4: "10.0.0.9"}:                           `{"on":false,"op":"exit"}`,
+		{Op: OpInstallCredential, Manifest: "bQ==", On: true}:    `{"manifest":"bQ==","op":"install-credential"}`,
+	} {
+		got, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(got) != want {
+			t.Errorf("%s written as %s, want %s", req.Op, got, want)
+		}
+
+		if _, reason := Decode(bytes.NewReader(got)); reason != "" {
+			t.Errorf("%s written as %s, which is refused %q", req.Op, got, reason)
 		}
 	}
 }

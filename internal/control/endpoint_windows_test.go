@@ -106,6 +106,13 @@ type counted struct{ asked *atomic.Int32 }
 func (c counted) Status(context.Context, bool) Answer { c.asked.Add(1); return Answer{OK: true} }
 func (c counted) Start(context.Context, bool) Answer  { c.asked.Add(1); return Answer{OK: true} }
 func (c counted) Down(context.Context) Answer         { c.asked.Add(1); return Answer{OK: true} }
+func (c counted) Exit(context.Context, bool) Answer   { c.asked.Add(1); return Answer{OK: true} }
+
+func (c counted) InstallCredential(context.Context, Request) Answer {
+	c.asked.Add(1)
+
+	return Answer{OK: true}
+}
 
 // TestAMemberAsksOnlyTheServicesPipe: a request reaches the supervisor over the pipe and is
 // answered -- the test, an Administrator, served as one -- where the process serving the pipe is

@@ -64,8 +64,13 @@ trap cleanup EXIT
 # channel. The SCM answers START_PENDING until the supervisor says it runs, which is waited out.
 running() {
   if [ "$os" = darwin ]; then
-    grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)"
-    return
+    # Root's down boots the job out and bootstraps it again, which returns before launchd has
+    # spawned it: that start is waited out, as a pending start is on Windows.
+    for _ in $(seq 40); do
+      grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)" && return 0
+      sleep 0.5
+    done
+    return 1
   fi
 
   local state=""
@@ -75,6 +80,50 @@ running() {
     sleep 0.5
   done
   grep -q RUNNING <<<"$state"
+}
+
+# service_pid is the process the service runs as, nothing where none runs. Read whole, as the
+# rule above says, so that awk ending at its match ends no writer.
+service_pid() {
+  if [ "$os" = darwin ]; then
+    awk '$1 == "pid" && $2 == "=" { print $3; exit }' <<<"$(launchctl print "system/$LABEL" 2>/dev/null || true)"
+  else
+    awk '$1 == "PID" { print $3; exit }' <<<"$(sc.exe queryex conflux 2>/dev/null | tr -d '\r' || true)"
+  fi
+}
+
+# launches is how many times launchd has spawned the job since it was bootstrapped, nothing
+# where launchctl print names no count, which up_after_down takes for a failure rather than
+# a check passed unseen.
+launches() {
+  awk '$1 == "runs" && $2 == "=" { print $3; exit }' <<<"$(launchctl print "system/$LABEL" 2>/dev/null || true)"
+}
+
+# up_after_down is root's down seen through: down restarts the service, so it runs again as
+# another process than before, and still as that one past launchd's ThrottleInterval (5s), so
+# that a supervisor that dies again and again at the restart is not taken for one that ran on.
+# On macOS, where down bootstraps the job afresh, it is also the first process launchd spawned,
+# so that one that died once, quicker than a look, and was spawned again is caught too; the SCM
+# keeps no such count, and on Windows that one is not.
+up_after_down() {
+  local before=$1 now="" end=$((SECONDS + 20)) runs=""
+  while [ "$SECONDS" -lt "$end" ]; do
+    if running; then
+      now=$(service_pid)
+      [ -n "$now" ] && [ "$now" != "$before" ] && break
+    fi
+    now=""
+    sleep 0.5
+  done
+  [ -n "$now" ] || return 1
+  if [ "$os" = darwin ]; then
+    runs=$(launches)
+    [ -n "$runs" ] || { echo "  launchctl print names no runs count" >&2; return 1; }
+    echo "  launchd spawned the job $runs time(s) since down"
+    [ "$runs" = 1 ] || return 1
+  fi
+  sleep 6
+  running && [ "$(service_pid)" = "$now" ]
 }
 
 # A run cut short leaves its registration behind; a fresh runner has none to remove.
@@ -148,9 +197,10 @@ case "$out" in
 esac
 
 say "down on a service with nothing to start"
+pid=$(service_pid)
 "$CONFLUX" down || fail "down failed on a service with nothing to start"
 
-running || fail "down stopped the service, which serves the control channel with no anchor"
+up_after_down "$pid" || fail "down stopped the service, which serves the control channel with no anchor"
 
 if [ "$os" = darwin ]; then
   root="/Library/Application Support/.conflux"
@@ -199,8 +249,9 @@ grep -q 'enrolling' <<<"$(logs)" || { logs >&2; fail "anchord never answered on 
 kill "$starting" 2>/dev/null || true
 wait "$starting" 2>/dev/null || true
 starting=""
+pid=$(service_pid)
 "$CONFLUX" down || fail "down failed on a running service"
-running || fail "down stopped the service with the anchor"
+up_after_down "$pid" || fail "down stopped the service with the anchor"
 [ -e "$root/down" ] || fail "down did not keep the machine down"
 
 # Observing alone comes all the way up, under the credential the observer runs as: one

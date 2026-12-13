@@ -321,11 +321,34 @@ type Config struct {
 	// which is FreeBSD and OpenBSD.
 	Observer *Observer `json:"observer,omitempty"`
 
+	// InstalledBy is "app" where the control channel's install-credential wrote the
+	// configuration, for an app: the one writer of it. Absent, an administrator's, which the
+	// channel will not change. Root's own configuring refuses one marked so, until conflux reset.
+	InstalledBy string `json:"installedBy,omitempty"`
+
+	// RenewedBy is "app" where install-credential was told the credential is the app's to
+	// renew: one renewed by something conflux never holds, a Kyber Veil account's sign-in.
+	// conflux never calls its renewal URL, and an expired one waits for a renewal the app
+	// pushes. Absent, conflux renews the credential itself.
+	RenewedBy string `json:"renewedBy,omitempty"`
+
 	// When conflux first saved the file and when it last did. Absent in one written by hand,
 	// and left absent by the canonical form until a command saves it.
 	CreatedAt time.Time `json:"createdAt,omitzero"`
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
+
+// InstalledByApp is InstalledBy's one value: install-credential's.
+const InstalledByApp = "app"
+
+// RenewedByApp is RenewedBy's one value: a credential the app renews.
+const RenewedByApp = "app"
+
+// AppRenewed is whether c's credential is the app's to renew, and never conflux's.
+func (c *Config) AppRenewed() bool { return c.RenewedBy == RenewedByApp }
+
+// AppInstalled is whether install-credential wrote c, for an app.
+func (c *Config) AppInstalled() bool { return c.InstalledBy == InstalledByApp }
 
 // ObserverSupported says whether anchor can observe on goos: it captures on Linux, macOS
 // and Windows, and the BSDs give it nothing to capture with.

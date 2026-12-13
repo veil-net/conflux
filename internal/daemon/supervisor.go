@@ -95,7 +95,8 @@ type Supervisor struct {
 	// short of the anchor, are tried again: channelRetryDelay and retryDelay, but in a test.
 	channelRetry, retry time.Duration
 
-	// wake is Start's, which the waiting supervisor takes; stopRun ends the anchor's run of the
+	// wake is a start asked for -- Start's, RestartUnlessDown's and ReplaceIdentity's -- which the
+	// waiting supervisor takes; stopRun ends the anchor's run of the
 	// moment, where there is one, and runEnded is closed once that run has ended. Whether a run
 	// starts is decided under mu, against the down record, so Down either finds the run to stop
 	// or keeps it from starting.
@@ -103,6 +104,12 @@ type Supervisor struct {
 	wake     chan struct{}
 	stopRun  context.CancelFunc
 	runEnded chan struct{}
+
+	// held keeps any run from starting while ReplaceIdentity puts another identity in place,
+	// heldOff says a start met it, which the hold's end makes whatever becomes of the write, and
+	// replacing has one ReplaceIdentity at a time.
+	held, heldOff bool
+	replacing     sync.Mutex
 
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
@@ -441,7 +448,8 @@ var errStartedAgain = errors.New("started again")
 
 // runUnlessDown runs the anchor until it ends or is stopped (Start, Down), unless the machine is
 // kept down, which is decided under mu so that a Down either sees this run to stop or keeps it
-// from starting. Kept down, it starts nothing and returns nil.
+// from starting. Kept down, it starts nothing and returns nil; held by ReplaceIdentity, it starts
+// nothing either, and the hold's end starts it.
 func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 	run, stop := context.WithCancel(ctx)
 	defer stop()
@@ -460,6 +468,14 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 
 		return errStartedAgain
 	default:
+	}
+
+	if s.held {
+		s.heldOff = true
+		s.mu.Unlock()
+		s.report().Step("a new credential is being installed: starting once it is in place, or once it is not")
+
+		return nil
 	}
 
 	if IsDown(s.Dirs) {
@@ -490,11 +506,136 @@ func (s *Supervisor) runUnlessDown(ctx context.Context) error {
 // under mu, so that a Down comes wholly before it, and is withdrawn, or wholly after, and keeps
 // the machine down; the wait for that run to end is outside it, since the run's own end takes it.
 func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
+	since, _, err = s.start(ctx, true)
+
+	return since, err
+}
+
+// RestartUnlessDown is Start for a machine that is not kept down: the anchor started again on
+// the configuration as it now is, which exit asks for once it has changed it, and whether it was.
+// One kept down is left down, nothing started; that is decided under mu, as Start's withdrawal
+// is, so a Down comes wholly before it, and is kept, or wholly after.
+func (s *Supervisor) RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error) {
+	return s.start(ctx, false)
+}
+
+// start is Start, withdrawing a down where withdraw is set, and otherwise starting nothing on a
+// machine kept down; and whether it started.
+func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time, started bool, err error) {
 	s.mu.Lock()
 
-	if err := ClearDown(s.Dirs); err != nil {
+	if !withdraw && IsDown(s.Dirs) {
 		s.mu.Unlock()
 
+		return time.Time{}, false, nil
+	}
+
+	since, err = s.startHeld()
+	if err != nil {
+		s.mu.Unlock()
+
+		return time.Time{}, false, err
+	}
+
+	stop, ended := s.stopRun, s.runEnded
+	s.mu.Unlock()
+
+	if stop == nil {
+		return since, true, nil
+	}
+
+	stop()
+
+	select {
+	case <-ended:
+		return since, true, nil
+	case <-ctx.Done():
+		return since, true, ctx.Err()
+	}
+}
+
+// ReplaceIdentity has the supervisor run another identity: what the control channel's
+// install-credential asks of it. It ends the anchor's run of the moment and starts no other
+// while write puts the new identity in place -- so one identity never runs while another is on
+// disk -- then removes what the old anchor kept in its directories, which describes the realm
+// and the peers of an identity no longer held, as the reset a swap stands in for would, unless
+// the identity written is the one there, in the same realm and tree; and then
+// withdraws a down and starts what write left, as Start does, returning at once with the time
+// from which a readiness or a refusal recorded is this start's.
+//
+// A write that fails or panics, or a ctx that ends before the old run has, starts again the run it
+// ended, and a start it held off; the write is to leave what it found where it fails. One
+// ReplaceIdentity at a time; a Start or a Down asked meanwhile is
+// taken as asked before it, as one that came wholly before a Start is.
+func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error) {
+	s.replacing.Lock()
+	defer s.replacing.Unlock()
+
+	s.mu.Lock()
+
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+
+	s.held = true
+	stop, ended := s.stopRun, s.runEnded
+	s.mu.Unlock()
+
+	// Any way out but the identity written -- a ctx ended, a write failed or panicked -- ends
+	// the hold, starting again what it stopped or held off.
+	written := false
+
+	defer func() {
+		if !written {
+			s.release(stop != nil)
+		}
+	}()
+
+	if stop != nil {
+		stop()
+
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		}
+	}
+
+	before := holdingOn(s.Dirs)
+
+	if err := write(); err != nil {
+		return time.Time{}, err
+	}
+
+	written = true
+
+	// What the anchor kept is its identity's in its realm and tree: kept for the same identity in
+	// the same realm and tree written again, and gone with one that is no longer held there.
+	if before == ([3]string{}) || holdingOn(s.Dirs) != before {
+		if err := errors.Join(removeExcept(s.Dirs.AnchorDir(), nothing), removeExcept(s.Dirs.RootAnchorDir(), nothing)); err != nil {
+			s.report().Warn("could not remove what the last anchor kept: %v", err)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.held, s.heldOff = false, false
+
+	if since, err = s.startHeld(); err != nil {
+		// The down is left; the wake starts nothing on it, as a start held off on it would.
+		s.wakeUp()
+	}
+
+	return since, err
+}
+
+// startHeld withdraws a down (ClearDown) and the last start's readiness and refusal
+// (ClearForRestart), and has the waiting supervisor start, returning the time from which a
+// readiness or a refusal recorded is this start's: what Start and ReplaceIdentity end with. The
+// caller holds mu.
+func (s *Supervisor) startHeld() (since time.Time, err error) {
+	if err := ClearDown(s.Dirs); err != nil {
 		return time.Time{}, err
 	}
 
@@ -502,31 +643,50 @@ func (s *Supervisor) Start(ctx context.Context) (since time.Time, err error) {
 		s.report().Warn("could not clear the last start's record (%v); waiting for this start anyway", err)
 	}
 
-	since = time.Now()
-
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
 	}
 
+	since = time.Now()
+	s.wakeUp()
+
+	return since, nil
+}
+
+// holdingOn is the identity, realm and tree of the credential d holds (enrol.Manifest.Holding),
+// or nothing where it holds none it can read.
+func holdingOn(d paths.Dirs) [3]string {
+	env, err := config.LoadManifest(d)
+	if err != nil {
+		return [3]string{}
+	}
+
+	m, err := enrol.Decode(env)
+	if err != nil {
+		return [3]string{}
+	}
+
+	return m.Holding()
+}
+
+// release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one, and
+// the start it held off, where one met it.
+func (s *Supervisor) release(restart bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if restart || s.heldOff {
+		s.wakeUp()
+	}
+
+	s.held, s.heldOff = false, false
+}
+
+// wakeUp has the waiting supervisor start, as Start does. The caller holds mu.
+func (s *Supervisor) wakeUp() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
-	}
-
-	stop, ended := s.stopRun, s.runEnded
-	s.mu.Unlock()
-
-	if stop == nil {
-		return since, nil
-	}
-
-	stop()
-
-	select {
-	case <-ended:
-		return since, nil
-	case <-ctx.Done():
-		return since, ctx.Err()
 	}
 }
 
@@ -1242,7 +1402,10 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 		case err != nil:
 			s.report().Warn("%v", err)
 		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
-			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, enrol.ErrDoesNotRenew) {
+			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
+				// Nothing to keep current: the app pushes each renewal.
+				return
+			} else if errors.Is(err, enrol.ErrDoesNotRenew) {
 				s.report().Warn("%v", err)
 
 				return

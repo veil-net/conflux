@@ -64,8 +64,13 @@ trap cleanup EXIT
 # channel. The SCM answers START_PENDING until the supervisor says it runs, which is waited out.
 running() {
   if [ "$os" = darwin ]; then
-    grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)"
-    return
+    # launchctl kickstart -k returns before the job is spawned again: a restart, as root's down
+    # makes, is waited out, as a pending start is on Windows.
+    for _ in $(seq 40); do
+      grep -q 'state = running' <<<"$(launchctl print "system/$LABEL" 2>/dev/null)" && return 0
+      sleep 0.5
+    done
+    return 1
   fi
 
   local state=""

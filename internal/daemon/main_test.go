@@ -108,6 +108,14 @@ const fakeStarted = `anchor ` + fakeAnchorID + `
   hardware 5a:f0:a9:da:4e:32
 `
 
+// fakeRenewed is what `anchorctl renew` prints for the chain it installed, which works until
+// fakeWorksUntil.
+const (
+	fakeWorksUntil = "2027-01-12T00:00:00Z"
+	fakeRenewed    = "renewed in realm 7be1a0c4\n  renew by     " + fakeWorksUntil + "  (in 720h0m0s)\n" +
+		"  works until  " + fakeWorksUntil + "\n  cut depth 0  the tree above is whole\n"
+)
+
 func fakeAnchorctl(args []string) int {
 	if len(args) == 0 {
 		return 2
@@ -194,7 +202,7 @@ func fakeAnchorctl(args []string) int {
 			}
 		}
 
-		fmt.Println("ok")
+		fmt.Print(fakeRenewed)
 	case "stop":
 		fmt.Println("ok")
 	case "observe":

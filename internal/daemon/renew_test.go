@@ -927,9 +927,9 @@ func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
 	t.Setenv(fakeAnchorctlCredEnv, observed)
 	t.Setenv(fakeAnchorctlObserverEnv, "running")
 
-	ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("the pushed chain"))
-	if !ran || err != nil || observerErr != nil {
-		t.Fatalf("a push to a running anchor = %v, %v, %v", ran, err, observerErr)
+	p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("the pushed chain"))
+	if !p.Ran || err != nil || p.ObserverErr != nil || p.WorksUntil.Format(time.RFC3339) != fakeWorksUntil {
+		t.Fatalf("a push to a running anchor = %+v, %v, want taken, working until %s", p, err, fakeWorksUntil)
 	}
 
 	for _, f := range []string{sent, observed} {
@@ -941,16 +941,16 @@ func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
 	// The observer's refusal, beside an anchor that took it.
 	t.Setenv(fakeAnchorctlFailEnv, "observe")
 
-	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain")); !ran || err != nil || observerErr == nil {
-		t.Errorf("a push the observer refused = %v, %v, %v, want the anchor's taken and the observer's refusal", ran, err, observerErr)
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain")); !p.Ran || err != nil || p.ObserverErr == nil {
+		t.Errorf("a push the observer refused = %+v, %v, want the anchor's taken and the observer's refusal", p, err)
 	}
 
 	// The anchor's refusal: the observer is asked nothing.
 	t.Setenv(fakeAnchorctlFailEnv, "renew")
 	os.Remove(observed)
 
-	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("another chain")); !ran || err == nil || observerErr != nil {
-		t.Errorf("a push the anchor refused = %v, %v, %v, want its refusal alone", ran, err, observerErr)
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("another chain")); !p.Ran || err == nil || p.ObserverErr != nil {
+		t.Errorf("a push the anchor refused = %+v, %v, want its refusal alone", p, err)
 	}
 
 	if _, err := os.Stat(observed); err == nil {
@@ -962,11 +962,56 @@ func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
 	t.Setenv(fakeAnchorctlStatusEnv, "none")
 	os.Remove(sent)
 
-	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain for nothing")); ran || err != nil || observerErr != nil {
-		t.Errorf("a push with no anchor running = %v, %v, %v, want nothing taken and no error", ran, err, observerErr)
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain for nothing")); p.Ran || err != nil || p.ObserverErr != nil {
+		t.Errorf("a push with no anchor running = %+v, %v, want nothing taken and no error", p, err)
 	}
 
 	if _, err := os.Stat(observed); err == nil {
 		t.Error("the observer was handed a chain with no anchor running")
+	}
+}
+
+// TestAStartRecordsTheWindowOfTheChainItTook: a start records in the state the window of the
+// chain anchor took, as push-renewal leaves it to for a chain written while nothing ran: the
+// state's window is the chain anchor last took, which the next push is held to.
+func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	cfg := configOf(t, d)
+	cfg.RenewedBy = config.RenewedByApp
+
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// The window of a chain before it, which the start on the one written replaces.
+	st, err := config.LoadState(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st.IssuedAt, st.NotAfter = time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
+		t.Fatalf("a start on an app-renewed credential: %v", err)
+	}
+
+	env, err := config.LoadManifest(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := enrol.Decode(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if st, _ := config.LoadState(d); !st.NotAfter.Equal(m.NotAfter()) || !st.IssuedAt.Equal(m.IssuedAt()) {
+		t.Errorf("after a start the state's window is %s to %s, want the chain's, %s to %s",
+			st.IssuedAt, st.NotAfter, m.IssuedAt(), m.NotAfter())
 	}
 }

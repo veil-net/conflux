@@ -20,10 +20,10 @@ import (
 // renewHot installs chain on what runs under cfg -- the anchor, by anchorctl renew -cred -, on
 // its stdin, and the observer beside it -- and says whether an anchor was running to take it
 // (daemon.InstallPushed): push-renewal's hot install, but in a test.
-var renewHot = func(ctx context.Context, d paths.Dirs, cfg *config.Config, chain []byte) (bool, error, error) {
+var renewHot = func(ctx context.Context, d paths.Dirs, cfg *config.Config, chain []byte) (daemon.Pushed, error) {
 	ctl, err := runCtl(d)
 	if err != nil {
-		return true, err, nil
+		return daemon.Pushed{Renewed: anchorctl.Renewed{Ran: true}}, err
 	}
 
 	return daemon.InstallPushed(ctx, ctl, cfg, chain)
@@ -96,12 +96,18 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		}
 
 		if started {
-			if _, err := startedWait(ctx, h.d, p.cfg, since); err != nil {
+			status, err := startedWait(ctx, h.d, p.cfg, since)
+			if err != nil {
 				if why, ok := refusedSince(h.d, since); ok && anchorctl.CredRefusal(why) {
 					return h.takeBack(ctx, p, why)
 				}
 
 				return control.Failed(err.Error())
+			}
+
+			if err := p.settle(h.d, status.WorksUntil); err != nil {
+				return control.Failed("the anchor started on the pushed renewal, but anchor's reading of its expiry " +
+					"could not be recorded: " + err.Error())
 			}
 		}
 	}
@@ -156,15 +162,22 @@ type pushed struct {
 
 	was, now config.Envelope
 
+	// What now was made of: the manifest it renews, the renewal and when it was issued, for
+	// settle to make it again with anchor's reading of the expiry.
+	base    *enrol.Manifest
+	renewal enrol.Renewal
+	at      time.Time
+
 	// The observer's refusal of the chain, beside an anchor that took it.
 	observerErr error
 }
 
 // pushRenewal takes renewal, the renew route's answer, under the root's lock: on the running
-// anchor, then into the stored manifest and the state; or, with no anchor running, into them
-// alone. Refused before anything is asked or written: daemon.ErrNotConfigured, errAdminOwned,
-// errNotAppRenewed, and chainRefused for a renewal that is not the route's answer or one the
-// running anchor refuses.
+// anchor, then into the state's window, as anchor reads the chain, and the stored manifest; or,
+// with no anchor running, into the stored manifest alone, the start that takes it recording its
+// window. Refused before anything is asked or written: daemon.ErrNotConfigured, errAdminOwned,
+// errNotAppRenewed, and chainRefused for a renewal that is not the route's answer, expires
+// before the chain anchor last took, or that the running anchor refuses.
 func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, error) {
 	unlock, err := flock.Acquire(d.LockFile())
 	if err != nil {
@@ -216,22 +229,19 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
-	next, err := m.WithRenewal(r, time.Now())
+	at := time.Now()
+
+	next, nextEnv, err := withRenewal(m, r, at)
 	if err != nil {
 		return pushed{}, err
 	}
 
-	nextEnv, err := next.Encode()
-	if err != nil {
-		return pushed{}, err
-	}
-
-	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env, now: nextEnv}
+	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env, now: nextEnv, base: m, renewal: r, at: at}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.
 	if p.hot {
-		ran, err, observerErr := renewHot(ctx, d, cfg, r.Chain)
+		got, err := renewHot(ctx, d, cfg, r.Chain)
 
 		switch {
 		case anchorctl.CredRefused(err):
@@ -240,30 +250,98 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 			return pushed{}, fmt.Errorf("install the pushed renewal: %w", err)
 		}
 
-		p.hot, p.observerErr = ran, observerErr
+		p.hot, p.observerErr = got.Ran, got.ObserverErr
+
+		// The expiry anchor reads in the chain it took, where it gave one, over the app's word.
+		if p.hot && !got.WorksUntil.IsZero() && !got.WorksUntil.Equal(r.NotAfter) {
+			p.renewal.NotAfter = got.WorksUntil
+
+			if next, nextEnv, err = withRenewal(m, p.renewal, at); err != nil {
+				return pushed{}, err
+			}
+
+			p.now = nextEnv
+		}
 	}
 
-	// Where the anchor took it, a write that fails says so: the anchor runs on the renewal, and
-	// the disk holds the credential it replaced until the app pushes again.
-	took := ""
-	if p.hot {
-		took = ", though the running anchor took it"
-	}
+	// Taken: the state records its window, first, so that a write of the manifest that fails
+	// leaves the next push held to the chain the anchor runs on. Otherwise the start that takes
+	// it records it (bringUp).
+	var errs []error
 
-	if err := config.SaveManifest(d, nextEnv); err != nil {
-		return pushed{}, fmt.Errorf("the pushed renewal could not be written for the next start%s: %w", took, err)
-	}
-
-	// Taken: the state records its window. Otherwise the start that takes it does (bringUp).
 	if p.hot {
 		st.IssuedAt, st.NotAfter, st.LastRenewalError = next.IssuedAt(), next.NotAfter(), ""
 
 		if err := config.SaveState(d, st); err != nil {
-			return pushed{}, fmt.Errorf("the pushed renewal was written%s, but the state could not record its window: %w", took, err)
+			errs = append(errs, fmt.Errorf("the state could not record its window: %w", err))
 		}
 	}
 
+	if err := config.SaveManifest(d, nextEnv); err != nil {
+		errs = append(errs, fmt.Errorf("it could not be written for the next start: %w", err))
+	}
+
+	switch {
+	case len(errs) > 0 && p.hot:
+		return pushed{}, fmt.Errorf("the running anchor took the pushed renewal, but %w", errors.Join(errs...))
+	case len(errs) > 0:
+		return pushed{}, fmt.Errorf("the pushed renewal: %w", errors.Join(errs...))
+	}
+
 	return p, nil
+}
+
+// withRenewal is m renewed by r, issued at, and its encoding.
+func withRenewal(m *enrol.Manifest, r enrol.Renewal, at time.Time) (*enrol.Manifest, config.Envelope, error) {
+	next, err := m.WithRenewal(r, at)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	env, err := next.Encode()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return next, env, nil
+}
+
+// settle records, once a start has taken p's chain, the expiry anchor reads in it -- until,
+// from its status, zero where it gave none -- over the app's word, in the stored manifest and
+// the state's window the start recorded, under the root's lock, where the manifest is still
+// p.now.
+func (p pushed) settle(d paths.Dirs, until time.Time) error {
+	if until.IsZero() || until.Equal(p.renewal.NotAfter) {
+		return nil
+	}
+
+	unlock, err := flock.Acquire(d.LockFile())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	env, err := config.LoadManifest(d)
+	if err != nil || !bytes.Equal(env, p.now) {
+		return err
+	}
+
+	r := p.renewal
+	r.NotAfter = until
+
+	next, nextEnv, err := withRenewal(p.base, r, p.at)
+	if err != nil {
+		return err
+	}
+
+	st, err := config.LoadState(d)
+	if err != nil {
+		return err
+	}
+
+	st.IssuedAt, st.NotAfter = next.IssuedAt(), next.NotAfter()
+
+	return errors.Join(config.SaveState(d, st), config.SaveManifest(d, nextEnv))
 }
 
 // restore puts p.was back under the root's lock, where the stored manifest is still p.now, and

@@ -137,8 +137,9 @@ and the verbs like it, configure the machine again, or, on a machine the app ins
 included, through an exit in a realm they hold, and services listening on every interface are
 reachable from that realm: the control group is for people trusted with that. With
 `push-renewal` a member replaces the chain, its expiry and the peers it dials (`bootstrap`,
-`fallbackPeers`) of a credential the app renews, whose stated `notAfter` is no earlier than the
-chain anchor last took: hot, a chain the running anchor takes; with none running, checked at the
+`fallbackPeers`) of a credential the app renews, expiring no earlier than the
+chain anchor last took (by anchor's reading of the chain where it gives one, otherwise the
+`notAfter` stated): hot, a chain the running anchor takes; with none running, checked at the
 next start, for all but another place in the tree, and on a machine kept down unchecked until
 then. Never one conflux renews,
 never an administrator's. Root's own

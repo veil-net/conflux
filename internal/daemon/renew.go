@@ -120,27 +120,36 @@ func installRenewal(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config,
 	return err
 }
 
+// Pushed is what InstallPushed found: whether an anchor was running to take the chain, when
+// the chain it took expires by anchor's reading (zero where it said none), and the observer's
+// refusal of it beside an anchor that took it, which runs on it however the observer answers.
+type Pushed struct {
+	anchorctl.Renewed
+
+	ObserverErr error
+}
+
 // InstallPushed installs a chain the app pushed on what runs under cfg, as installRenewal does,
-// and says whether an anchor was running to take it. None was where anchord holds no anchor --
-// which a readiness marker left by one that has just gone does not show -- and then nothing is
-// installed or checked, and the caller starts one on the chain. err is the anchor's refusal,
-// before the observer is asked, or observing alone the observer's; observerErr is the
-// observer's, beside an anchor that took the chain, which runs on it however the observer
-// answers.
-func InstallPushed(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, chain []byte) (ran bool, err, observerErr error) {
+// and says what it found (Pushed). No anchor was running where anchord holds none -- which a
+// readiness marker left by one that has just gone does not show -- and then nothing is installed
+// or checked, and the caller starts one on the chain. err is the anchor's refusal, before the
+// observer is asked, or observing alone the observer's.
+func InstallPushed(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, chain []byte) (Pushed, error) {
 	if !cfg.Anchor() {
-		return true, ctl.ObserveRenew(ctx, chain), nil
+		return Pushed{Renewed: anchorctl.Renewed{Ran: true}}, ctl.ObserveRenew(ctx, chain)
 	}
 
-	if ran, err := ctl.RenewRunning(ctx, chain); err != nil || !ran {
-		return ran, err, nil
+	renewed, err := ctl.RenewRunning(ctx, chain)
+	if err != nil || !renewed.Ran {
+		return Pushed{Renewed: renewed}, err
 	}
 
+	p := Pushed{Renewed: renewed}
 	if cfg.Observer != nil {
-		observerErr = ctl.ObserveRenew(ctx, chain)
+		p.ObserverErr = ctl.ObserveRenew(ctx, chain)
 	}
 
-	return true, nil, observerErr
+	return p, nil
 }
 
 // RenewNow fetches a fresh chain and installs it on the running anchor and observer.

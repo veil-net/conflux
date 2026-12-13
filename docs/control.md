@@ -206,16 +206,20 @@ the app had it, one JSON object:
 `fallbackPeers`, where they are there and anchor would dial every entry, replace the
 credential's own lists, as a renewal conflux fetches does. A field the route adds is passed
 over, so an app passes the answer through as it is. A `renewal` that is not an object is
-`refused-malformed`. `notAfter` is taken as the route answered it, for the state and `status`:
-conflux cannot read the chain's own expiry, which anchor holds the anchor to whatever it says.
+`refused-malformed`. conflux cannot read a chain's expiry itself, so where anchor reads it --
+`anchorctl renew`'s `works until`, or once a start is up its status -- that is what is recorded,
+over the `notAfter` stated; a renewal written for a machine kept down is taken at its word until
+a later push or start's reading replaces it.
 
 With the anchor running, the chain is installed on it hot, by `anchorctl renew -cred -` on its
 stdin (the observer's too, where one runs): the identity does not change and no session drops.
-Then it is written into the stored manifest, with its expiry and the lists, so the next start
-runs on it, and the state records its window: the state's window is always the chain anchor last
-took. With no anchor running, as with a credential that expired waiting for this, the renewal
-is written and the anchor started on it, the state recording its window once anchor takes it; a
-machine kept down is left down, the renewal kept for its next start. All of it is under
+Then the state records its window, and it is written into the stored manifest, with its expiry
+and the lists, so the next start runs on it. The state's window is the chain anchor last took;
+a write that fails after the anchor took it says so, the state's window recorded first where it
+can be. With no anchor running, as with a credential that expired waiting for this, the renewal
+is written and the anchor started on it, the start recording its window once anchor takes it
+(root's `conflux status` names a renewal waiting for that start); a machine kept down is left
+down, the renewal kept for its next start. All of it is under
 the root's lock, so it never meets a renewal or a bring-up halfway. The answer is `status`.
 
 A credential conflux renews itself is never overwritten from outside. Each refusal below leaves

@@ -29,6 +29,7 @@ type renewedHot struct {
 	err         error
 	observerErr error
 	gone        bool
+	worksUntil  time.Time
 }
 
 // renewingHot has the handler's hot renewals go to a stand-in for the test.
@@ -39,10 +40,14 @@ func renewingHot(t *testing.T) *renewedHot {
 	was := renewHot
 	t.Cleanup(func() { renewHot = was })
 
-	renewHot = func(_ context.Context, _ paths.Dirs, _ *config.Config, chain []byte) (bool, error, error) {
+	renewHot = func(_ context.Context, _ paths.Dirs, _ *config.Config, chain []byte) (daemon.Pushed, error) {
 		r.chains = append(r.chains, chain)
 
-		return !r.gone, r.err, r.observerErr
+		if r.gone {
+			return daemon.Pushed{}, nil
+		}
+
+		return daemon.Pushed{Renewed: anchorctl.Renewed{Ran: true, WorksUntil: r.worksUntil}, ObserverErr: r.observerErr}, r.err
 	}
 
 	return r
@@ -257,6 +262,21 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 
 	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain for a machine kept down" {
 		t.Errorf("on a machine kept down, the stored chain is %q", chainOf(t, m))
+	}
+
+	// Root's status names the chain anchor last took, and the renewal waiting for the next start.
+	out, _ := captureUI(t)
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, st = storedCredential(t, d)
+	held, err := heldCredential(d)
+	reportCredentialWith(cfg, st, held, err)
+
+	if want := "pushed for the next start, valid until " + notAfter.Add(2*time.Hour).Format(time.RFC3339); !strings.Contains(out.String(), want) {
+		t.Errorf("root's status on a machine kept down says:\n%s\nwant %q", out, want)
 	}
 
 	if !slices.Equal(*asked, []string{"restart"}) {
@@ -519,7 +539,7 @@ func TestAPushIsRefusedForAConfluxRenewedCredential(t *testing.T) {
 // one the running anchor refuses, for another AnchorID, other taints or another tree, in
 // anchor's own words, before anything is written; one it could not be asked about is failed, and
 // nothing written. With no anchor running, a renewal anchor refuses the start on is taken back,
-// the credential and state put back as they were and the anchor started again on them; a start
+// the credential put back, the state as it was, and the anchor started again on it; a start
 // refused for anything else, or that fails with no refusal, keeps it, and answers failed.
 func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
@@ -579,8 +599,17 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 		}
 	}
 
-	// Nothing running: the start refused on the renewal takes it back.
+	// Nothing running: the start refused on the renewal takes it back. First a chain the anchor
+	// took, so the state's window is one to keep.
 	hot.err = nil
+
+	if a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "the chain the anchor took", time.Now().Add(12*time.Hour)),
+	}); !a.OK {
+		t.Fatalf("a push the anchor took answered %+v", a)
+	}
+
+	before, _ = os.ReadFile(d.ManifestFile())
 
 	if err := daemon.ClearReady(d); err != nil {
 		t.Fatal(err)
@@ -594,6 +623,9 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 	}
 
 	held, heldUntil := string(before), st.NotAfter
+	if heldUntil.IsZero() {
+		t.Fatal("no window recorded for the chain the anchor took")
+	}
 
 	refusing := func(why string) {
 		startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, since time.Time) (anchorctl.Status, error) {
@@ -677,5 +709,64 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 
 	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain slow to start on" {
 		t.Errorf("a renewal whose start failed with nothing refused was taken back: %q", chainOf(t, m))
+	}
+}
+
+// TestTheExpiryIsAnchorsReadingOfTheChain: the window a push records is the one anchor reads in
+// the chain it took -- hot, from anchorctl renew; with nothing running, from the status once the
+// start is up -- over the notAfter the app stated, so a renewal stating an expiry far past its
+// chain's never holds the next one to it.
+func TestTheExpiryIsAnchorsReadingOfTheChain(t *testing.T) {
+	h, d, _ := appRenewedMachine(t)
+	hot := renewingHot(t)
+
+	own := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+	stated := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	push := func(chain string, notAfter time.Time) control.Answer {
+		return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+	}
+
+	hot.worksUntil = own
+
+	if a := push("a chain stating far too much", stated); !a.OK {
+		t.Fatalf("a push answered %+v", a)
+	}
+
+	if m, st := storedCredential(t, d); !m.NotAfter().Equal(own) || !st.NotAfter.Equal(own) {
+		t.Errorf("hot, the stored expiry is %s and the state's %s, want anchor's reading, %s", m.NotAfter(), st.NotAfter, own)
+	}
+
+	// The next renewal is held to the chain's own expiry, not the one stated.
+	hot.worksUntil = time.Time{}
+
+	if a := push("the next chain", own.Add(time.Hour)); !a.OK {
+		t.Errorf("a renewal after the chain's own expiry answered %+v", a)
+	}
+
+	// Nothing running: the start's status gives anchor's reading.
+	if err := daemon.ClearReady(d); err != nil {
+		t.Fatal(err)
+	}
+
+	later := own.Add(48 * time.Hour)
+	startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, _ time.Time) (anchorctl.Status, error) {
+		// The start records the window it took, as bringUp does: the stated one.
+		m, st := storedCredential(t, d)
+		st.IssuedAt, st.NotAfter = m.IssuedAt(), m.NotAfter()
+
+		if err := config.SaveState(d, st); err != nil {
+			t.Fatal(err)
+		}
+
+		return anchorctl.Status{Running: true, WorksUntil: later}, nil
+	}
+
+	if a := push("a cold chain stating far too much", stated); !a.OK {
+		t.Fatalf("a cold push answered %+v", a)
+	}
+
+	if m, st := storedCredential(t, d); !m.NotAfter().Equal(later) || !st.NotAfter.Equal(later) {
+		t.Errorf("cold, the stored expiry is %s and the state's %s, want anchor's reading, %s", m.NotAfter(), st.NotAfter, later)
 	}
 }

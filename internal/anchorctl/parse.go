@@ -130,6 +130,22 @@ func ParseStatus(stdout string) Status {
 	return st
 }
 
+// ParseRenewed reads, from what `anchorctl renew` prints, when the credential the anchor took
+// expires by anchor's reading of it -- its `works until` row, the chain's own expiry, which the
+// `renew by` row above it is not where a cut above comes first -- or the zero time where it
+// printed none.
+func ParseRenewed(stdout string) time.Time {
+	for line := range strings.Lines(stdout) {
+		if v, ok := cutRow(line, "works until"); ok && singleToken(v) {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				return t
+			}
+		}
+	}
+
+	return time.Time{}
+}
+
 // ParseObserving reads the AnchorID `anchorctl observe` names the observer as, in full on
 // its `as` row, or "" where it names none.
 func ParseObserving(stdout string) string {

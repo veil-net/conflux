@@ -562,7 +562,9 @@ func (h heldOnMachine) note(now time.Time) string {
 		who = "The credential of " + h.anchorID
 	}
 
-	// The state mirrors the document's expiry, so it stands in where the document cannot be read.
+	// The state holds the expiry of the chain anchor last took, the document's but where the app
+	// pushed a renewal for a start that has not come, so it stands in where the document cannot
+	// be read.
 	notAfter := h.notAfter
 	if h.doc != nil {
 		notAfter = h.doc.NotAfter()

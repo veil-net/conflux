@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/veil-net/conflux/internal/config"
 )
@@ -302,13 +303,25 @@ func (c *Ctl) Renew(ctx context.Context, chain []byte) error {
 	return err
 }
 
-// RenewRunning is Renew, saying whether an anchor was running to take chain: false, and no
-// error, where anchord holds none, so nothing was installed or checked.
-func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (bool, error) {
-	_, err := c.run(ctx, chain, RenewArgs()...)
-	if said(err, notRunning) {
-		return false, nil
+// Renewed is what a renewal found: whether an anchor was running to take the chain, and when
+// the chain the anchor took expires by anchor's own reading of it, zero where it said none.
+type Renewed struct {
+	Ran        bool
+	WorksUntil time.Time
+}
+
+// RenewRunning is Renew, saying whether an anchor was running to take chain -- not, and no
+// error, where anchord holds none, so nothing was installed or checked -- and when the chain
+// it took expires (ParseRenewed).
+func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
+	out, err := c.run(ctx, chain, RenewArgs()...)
+
+	switch {
+	case said(err, notRunning):
+		return Renewed{}, nil
+	case err != nil:
+		return Renewed{Ran: true}, err
 	}
 
-	return true, err
+	return Renewed{Ran: true, WorksUntil: ParseRenewed(out)}, nil
 }

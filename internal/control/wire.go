@@ -101,8 +101,9 @@ const (
 
 	// The reasons push-renewal refuses a renewal, the machine's credential left as it was:
 	// ReasonNotAppRenewed, a credential conflux renews itself, which nothing from outside
-	// replaces; ReasonChain, a chain that is no renewal of the credential held -- unreadable, or
-	// expired, or one the anchor refuses for another AnchorID, other taints or another tree.
+	// replaces; ReasonChain, a chain that is no renewal of the credential held -- unreadable,
+	// expired, expiring before the chain anchor last took, or one the anchor refuses for another
+	// AnchorID, other taints or another tree.
 	ReasonNotAppRenewed = "refused-not-app-renewed"
 	ReasonChain         = "refused-chain"
 

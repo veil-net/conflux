@@ -212,9 +212,10 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 	// one -- would move the expiry back: refused, running or not, judged by the expiry it states
 	// against anchor's reading of the one it took (the state's window, and the chain it is of).
 	// One expiring before a chain written for a start anchor has not taken, as a machine kept
-	// down holds, is taken. So is the chain the manifest holds, pushed again, an app's retry --
-	// where it is the chain anchor took, or a manifest no older than it -- the expiry it states
-	// never moving the one held back.
+	// down holds, is taken. So is the chain the manifest holds, pushed again, an app's retry:
+	// where it is the chain anchor took, held to the window recorded when anchor took it
+	// (anchor's reading where it gave one) whatever it states; where it is a manifest no older
+	// than that, the expiry it states never moving the manifest's back.
 	took, hot := st.NotAfter, daemon.IsReady(d)
 	taken := st.ChainTaken != "" && st.ChainTaken == m.ChainDigest()
 

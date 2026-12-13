@@ -844,6 +844,37 @@ func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
 		}
 	})
 
+	// A chain written for a start that has not come, pushed again stating less, keeps the
+	// manifest's expiry.
+	t.Run("kept down, never taken", func(t *testing.T) {
+		h, d, _ := appRenewedMachine(t)
+		renewingHot(t)
+
+		if err := errors.Join(daemon.ClearReady(d), daemon.MarkDown(d)); err != nil {
+			t.Fatal(err)
+		}
+
+		stated := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+
+		push := func(notAfter time.Time) control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{
+				Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain for the next start", notAfter),
+			})
+		}
+
+		if a := push(stated); !a.OK {
+			t.Fatalf("a push to a machine kept down answered %+v", a)
+		}
+
+		if a := push(time.Now().Add(2 * time.Hour)); !a.OK {
+			t.Fatalf("a retry stating less answered %+v", a)
+		}
+
+		if m, _ := storedCredential(t, d); !m.NotAfter().Equal(stated) {
+			t.Errorf("a retry stating less left the stored expiry %s, want the one written, %s", m.NotAfter(), stated)
+		}
+	})
+
 	// The chain anchor took, pushed again stating more than anchor read, is held to the reading:
 	// the word never replaces anchor's reading of a chain it took.
 	t.Run("stating more", func(t *testing.T) {
@@ -1076,9 +1107,12 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 		name       string
 		doc        string
 		appRenewed bool
+		stopped    bool
 	}{
 		{name: "a credential conflux renews", doc: ghostNodeDoc},
 		{name: "one the app renews", doc: betaDoc, appRenewed: true},
+		// The supervisor's stop, within the bound, ends the wait: failed.
+		{name: "a stop meanwhile", doc: betaDoc, appRenewed: true, stopped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, d, _ := channelSwaps(t)
@@ -1113,12 +1147,21 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 				return anchorctl.Status{Running: true}, nil
 			}
 
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+
+			if tc.stopped {
+				startsWrites = time.Minute
+
+				time.AfterFunc(100*time.Millisecond, stop)
+			}
+
 			answered := make(chan control.Answer, 1)
-			go func() { answered <- h.Start(t.Context(), false) }()
+			go func() { answered <- h.Start(ctx, false) }()
 
 			select {
 			case a := <-answered:
-				if !a.OK {
+				if a.OK == tc.stopped {
 					t.Errorf("start answered %+v", a)
 				}
 			case <-time.After(10 * time.Second):
@@ -1210,7 +1253,9 @@ func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
 						return
 					}
 
-					st.NotAfter = next.NotAfter()
+					// The AnchorID, which every start records, and the expiry, which one the app
+					// renews records as anchor reads it.
+					st.AnchorID, st.NotAfter = "anchorstarted", next.NotAfter()
 					if err := errors.Join(config.SaveManifest(d, env), config.SaveState(d, st)); err != nil {
 						t.Error(err)
 					}
@@ -1227,8 +1272,8 @@ func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
 				t.Fatalf("%s answered %+v without the start it asked for", tc.name, a)
 			}
 
-			if !a.OK || a.Status == nil || !a.Status.CredentialExpiry.Equal(reads) {
-				t.Errorf("%s answered %+v, want the expiry the start recorded, %s", tc.name, a, reads)
+			if !a.OK || a.Status == nil || a.Status.AnchorID != "anchorstarted" || !a.Status.CredentialExpiry.Equal(reads) {
+				t.Errorf("%s answered %+v, want the AnchorID and expiry the start recorded, %s", tc.name, a, reads)
 			}
 
 			// And the lock is the root's again once it is answered.
@@ -1251,8 +1296,9 @@ func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
 }
 
 // TestOnlyAWaitingPushedRenewalIsNamed: root's status names a renewal pushed for the next start
-// only where the app renews the credential and the stored one expires after the chain anchor
-// last took; never one anchor took, nor conflux's own.
+// only where the app renews the credential and the stored one is not the chain anchor last took
+// -- told by the chain where the state records it, else by an expiry after its window -- and
+// expires no earlier than it; never one anchor took, nor conflux's own.
 func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 	_, d, _ := appRenewedMachine(t)
 
@@ -1280,7 +1326,9 @@ func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 		{name: "conflux's own renewal", took: held.NotAfter().Add(-time.Hour)},
 		// Told by the chain where the state records it, whatever the expiries say.
 		{name: "the chain anchor took, its word later", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), chain: this},
-		{name: "another chain, its word earlier", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(time.Hour), chain: other, want: true},
+		{name: "another chain, its word later", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), chain: other, want: true},
+		// An older chain a failed write left in the manifest, beside one anchor took: none waits.
+		{name: "another chain, its word earlier", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(time.Hour), chain: other},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, _ := captureUI(t)

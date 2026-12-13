@@ -329,7 +329,9 @@ func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Mani
 
 	waiting := next.After(st.NotAfter)
 	if st.ChainTaken != "" {
-		waiting = held.ChainDigest() != st.ChainTaken
+		// Never one expiring before the chain anchor took: a push of one is refused, so it is
+		// one a failed write left behind.
+		waiting = held.ChainDigest() != st.ChainTaken && !next.Before(st.NotAfter)
 	}
 
 	if cfg.AppRenewed() && waiting {

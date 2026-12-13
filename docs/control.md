@@ -239,9 +239,10 @@ the machine as it was, with nothing asked of the anchor or the supervisor:
   arriving after a later one: `refused-chain`, whether the anchor runs or not. It is judged by
   the `notAfter` it states, since anchor reads a chain only once it takes it, so a route answers
   its chain's own expiry there. The chain the stored manifest holds, pushed again, an app's
-  retry, is taken where it is the chain anchor took, held to anchor's reading of it whatever it
-  states, or where the manifest is no older than it, the expiry it states never moving the one
-  held back (anchor's reading of the chain, hot or at a start, is recorded as anchor reads it); and so is one expiring before a chain written for a
+  retry, is taken where it is the chain anchor took, held to the window recorded when anchor
+  took it (anchor's reading where it gave one) whatever it states, or where the manifest is no
+  older than it, the expiry it states never moving the manifest's back (anchor's reading of the
+  chain, hot or at a start, is recorded as anchor reads it); and so is one expiring before a chain written for a
   start that has not come, as on a machine kept down. These rest on conflux's own writes of
   `state.json` and `manifest.b64`: after one fails (the push answered `failed`, a start warning
   of it), until the next that succeeds, a push is judged against what was written, which may

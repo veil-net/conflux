@@ -530,25 +530,11 @@ func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time,
 		return time.Time{}, false, nil
 	}
 
-	if err := ClearDown(s.Dirs); err != nil {
+	since, err = s.startHeld()
+	if err != nil {
 		s.mu.Unlock()
 
 		return time.Time{}, false, err
-	}
-
-	if err := ClearForRestart(s.Dirs); err != nil {
-		s.report().Warn("could not clear the last start's record (%v); waiting for this start anyway", err)
-	}
-
-	since = time.Now()
-
-	if s.wake == nil {
-		s.wake = make(chan struct{}, 1)
-	}
-
-	select {
-	case s.wake <- struct{}{}:
-	default:
 	}
 
 	stop, ended := s.stopRun, s.runEnded
@@ -626,7 +612,7 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 	// What the anchor kept is its identity's: kept for the same identity written again, and
 	// gone with one that is no longer held.
 	if before == "" || identityOn(s.Dirs) != before {
-		if err := errors.Join(os.RemoveAll(s.Dirs.AnchorDir()), os.RemoveAll(s.Dirs.RootAnchorDir())); err != nil {
+		if err := errors.Join(removeExcept(s.Dirs.AnchorDir(), nothing), removeExcept(s.Dirs.RootAnchorDir(), nothing)); err != nil {
 			s.report().Warn("could not remove what the last anchor kept: %v", err)
 		}
 	}
@@ -636,14 +622,29 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 
 	s.held, s.heldOff = false, false
 
-	if err := ClearDown(s.Dirs); err != nil {
+	if since, err = s.startHeld(); err != nil {
+		// The down is left; the wake starts nothing on it, as a start held off on it would.
 		s.wakeUp()
+	}
 
+	return since, err
+}
+
+// startHeld withdraws a down (ClearDown) and the last start's readiness and refusal
+// (ClearForRestart), and has the waiting supervisor start, returning the time from which a
+// readiness or a refusal recorded is this start's: what Start and ReplaceIdentity end with. The
+// caller holds mu.
+func (s *Supervisor) startHeld() (since time.Time, err error) {
+	if err := ClearDown(s.Dirs); err != nil {
 		return time.Time{}, err
 	}
 
 	if err := ClearForRestart(s.Dirs); err != nil {
 		s.report().Warn("could not clear the last start's record (%v); waiting for this start anyway", err)
+	}
+
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
 	}
 
 	since = time.Now()

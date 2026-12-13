@@ -143,7 +143,10 @@ reason, the machine left as it was:
   none, the realm's shared compartment, among them;
 - `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
   `renewalAuth` this build does not implement, a `renewalAuth` with no `renewalUrl`, or a
-  `renewalUrl` that is not `https`. Not asked of one `appRenewed`.
+  `renewalUrl` that is not `https`. Not asked of one `appRenewed`. It does not tell whether the
+  credential is of the tree this build's anchor is pinned to, which conflux cannot read before
+  anchor starts: one of another tree is installed, in place of the one there, and anchor's
+  refusal of it at the start is answered `failed`.
 
 `appRenewed`, `true`, says the credential is the app's to renew, never conflux's: one renewed
 by something conflux never holds, as a Kyber Veil credential is by the account's sign-in. It is
@@ -159,7 +162,7 @@ grants, the API its `renewalUrl` names, and the request's `useExit` (`--use-exit
 where it is left out) and `ipv4` (`--ipv4`, the manifest's where it is left out) — nothing of
 the configuration before is kept; the state forgetting the identity before; and the manifest,
 in place of the one there, which is not kept. What the old anchor kept in its directories goes
-with it. One identity never runs while another is on disk. A down is withdrawn, and the new
+with it, unless the identity installed is the one there, sent again. One identity never runs while another is on disk. A down is withdrawn, and the new
 anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
 `ipv4` of the request's that is not an address, or is a range (its length is the range anchor
 routes into the tunnel, for every user of the machine), is `failed`, before anything is

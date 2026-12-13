@@ -281,6 +281,14 @@ func (m *Manifest) IPv4() string {
 	return s
 }
 
+// Identity is the anchor's identity, base64, as the document holds it: the secret itself, to
+// compare one credential's identity with another's, and never to print.
+func (m *Manifest) Identity() string {
+	s, _ := m.string("identity")
+
+	return s
+}
+
 // Export is the telemetry configuration the issuer suggested, as raw JSON.
 //
 // **Seeded at import and never obeyed at run time**, exactly like IPv4, and this

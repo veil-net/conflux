@@ -405,7 +405,8 @@ func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
 
 // TestAReplacedIdentityIsStartedWithNoOtherBesideIt: ReplaceIdentity, what install-credential
 // asks of the supervisor, ends the anchor running before the new identity is written -- so no
-// identity runs while another is on disk -- removes what the old anchor kept, withdraws a down,
+// identity runs while another is on disk -- removes what the old anchor kept where the identity
+// changed, and keeps it where the same one was written again, withdraws a down,
 // and starts the identity written, in the same supervisor, as the AnchorID it was handed. One whose
 // write fails leaves the identity there, and starts it again.
 func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
@@ -486,6 +487,34 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 	}
 
 	eventually(t, "the identity written over a down up", runs("anchordd"))
+
+	// The same identity again -- an app sending its own credential once more -- keeps what its
+	// anchor knows.
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of this identity"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replaced(t, s.Dirs, "dd")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity up again", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("what the anchor of the same identity kept, %s, was removed: %v", f, err)
+		}
+	}
 
 	// A write that fails changes nothing: what ran runs again.
 	failed := errors.New("the write failed")

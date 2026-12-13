@@ -572,7 +572,8 @@ func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time,
 // install-credential asks of it. It ends the anchor's run of the moment and starts no other
 // while write puts the new identity in place -- so one identity never runs while another is on
 // disk -- then removes what the old anchor kept in its directories, which describes the realm
-// and the peers of an identity no longer held, as the reset a swap stands in for would; and then
+// and the peers of an identity no longer held, as the reset a swap stands in for would, unless
+// the identity written is the one there; and then
 // withdraws a down and starts what write left, as Start does, returning at once with the time
 // from which a readiness or a refusal recorded is this start's.
 //
@@ -614,14 +615,20 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 		}
 	}
 
+	before := identityOn(s.Dirs)
+
 	if err := write(); err != nil {
 		return time.Time{}, err
 	}
 
 	written = true
 
-	if err := errors.Join(os.RemoveAll(s.Dirs.AnchorDir()), os.RemoveAll(s.Dirs.RootAnchorDir())); err != nil {
-		s.report().Warn("could not remove what the last anchor kept: %v", err)
+	// What the anchor kept is its identity's: kept for the same identity written again, and
+	// gone with one that is no longer held.
+	if before == "" || identityOn(s.Dirs) != before {
+		if err := errors.Join(os.RemoveAll(s.Dirs.AnchorDir()), os.RemoveAll(s.Dirs.RootAnchorDir())); err != nil {
+			s.report().Warn("could not remove what the last anchor kept: %v", err)
+		}
 	}
 
 	s.mu.Lock()
@@ -643,6 +650,21 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 	s.wakeUp()
 
 	return since, nil
+}
+
+// identityOn is the identity of the credential d holds, or "" where it holds none it can read.
+func identityOn(d paths.Dirs) string {
+	env, err := config.LoadManifest(d)
+	if err != nil {
+		return ""
+	}
+
+	m, err := enrol.Decode(env)
+	if err != nil {
+		return ""
+	}
+
+	return m.Identity()
 }
 
 // release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one, and

@@ -114,18 +114,12 @@ var anchorFields = []string{
 // spelledOnce refuses a document that anchorctl would read otherwise than conflux does.
 // encoding/json matches a struct's fields without regard to case, folding ſ to s and K to k, as
 // anchorctl decodes a manifest, where conflux reads each field by its exact name: a key that
-// folds to another, or to one of anchor's fields without being it, would be read by anchorctl
-// and passed over by every check conflux makes.
+// folds to one of anchor's fields without being it would be read by anchorctl and passed over
+// by every check conflux makes. Two keys that fold together are refused by this alone, since one
+// of them is not anchor's spelling; anchor reads neither of two that are none of its fields, and
+// conflux reads each by its exact name. Keys are taken in order, so the one named is the same each time.
 func spelledOnce(raw map[string]json.RawMessage) error {
-	keys := slices.Sorted(maps.Keys(raw))
-
-	for i, k := range keys {
-		for _, other := range keys[i+1:] {
-			if strings.EqualFold(k, other) {
-				return fmt.Errorf("the credential carries %q and %q, which anchor reads as one field", k, other)
-			}
-		}
-
+	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		for _, f := range anchorFields {
 			if k != f && strings.EqualFold(k, f) {
 				return fmt.Errorf("the credential carries %q, which anchor reads as %q: it is written %q or not at all", k, f, f)

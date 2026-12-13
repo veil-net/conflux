@@ -115,7 +115,7 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 			return refuse(control.ReasonManifest, err)
 		} else if address != "" {
 			if err := anAddressAlone(address); err != nil {
-				return refuse(control.ReasonManifest, err)
+				return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
 			}
 		}
 	} else if err := anAddressAlone(address); err != nil {

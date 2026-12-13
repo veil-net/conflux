@@ -198,6 +198,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		"an export block": "export", "a stream-fallback listener": "fallbackListen",
 		"a stream-fallback domain": "fallbackDomain", "a stream-fallback path": "fallbackPath",
 		"a privileged listenPort": "listenPort", "the last privileged listenPort": "listenPort",
+		"an IPv4 prefix of the issuer's": "the manifest's ipv4",
 	}
 
 	for _, c := range []struct {

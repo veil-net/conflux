@@ -406,7 +406,7 @@ func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
 // TestAReplacedIdentityIsStartedWithNoOtherBesideIt: ReplaceIdentity, what install-credential
 // asks of the supervisor, ends the anchor running before the new identity is written -- so no
 // identity runs while another is on disk -- removes what the old anchor kept where the identity
-// changed, and keeps it where the same one, in the same realm, was written again, withdraws a down,
+// changed, and keeps it where the same one, in the same realm and tree, was written again, withdraws a down,
 // and starts the identity written, in the same supervisor, as the AnchorID it was handed. One whose
 // write fails leaves the identity there, and starts it again.
 func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
@@ -530,6 +530,33 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 	for _, f := range kept {
 		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("what the anchor kept in another tree, %s, is left: %v", f, err)
+		}
+	}
+
+	// The same identity and tree in another realm: what it kept is that realm's, and goes.
+	for _, f := range kept {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(f, []byte("of this realm"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replacedAs(t, s.Dirs, "dd", "another realm", "ee")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity in another realm up", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the anchor kept in another realm, %s, is left: %v", f, err)
 		}
 	}
 
@@ -662,13 +689,25 @@ func replaced(t *testing.T, d paths.Dirs, identity string) {
 func replacedIn(t *testing.T, d paths.Dirs, identity, genesis string) {
 	t.Helper()
 
-	saveDoc(t, d, map[string]any{
+	replacedAs(t, d, identity, "", genesis)
+}
+
+// replacedAs is replacedIn, the credential naming realm where realm is not empty.
+func replacedAs(t *testing.T, d paths.Dirs, identity, realm, genesis string) {
+	t.Helper()
+
+	doc := map[string]any{
 		"formatVersion": 1, "kind": "anchor", "identity": identity, "genesis": genesis,
 		"chain":    base64.StdEncoding.EncodeToString([]byte("the chain")),
 		"issuedAt": time.Now().Add(-time.Hour).UTC().Format(enrol.ManifestTime),
 		"notAfter": time.Now().Add(29 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),
 		"taints":   []string{"t"},
-	})
+	}
+	if realm != "" {
+		doc["realm"] = realm
+	}
+
+	saveDoc(t, d, doc)
 
 	st, err := config.LoadState(d)
 	if err != nil {

@@ -555,11 +555,11 @@ func (m *Manifest) WithNotAfter(notAfter time.Time) *Manifest {
 	return next
 }
 
-// Holds says whether chain is the one m carries: a renewal pushed again.
+// Holds says whether chain is the one m carries, by its digest: a renewal pushed again.
 func (m *Manifest) Holds(chain []byte) bool {
-	s, err := m.string("chain")
+	held := m.ChainDigest()
 
-	return err == nil && s == base64.StdEncoding.EncodeToString(chain)
+	return held != "" && held == ChainDigest(chain)
 }
 
 // ChainDigest is the digest a chain is recorded by (config.State's ChainTaken): SHA-256, in

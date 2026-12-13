@@ -238,7 +238,9 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
-	if again && r.NotAfter.Before(held) {
+	// The chain anchor took is held to anchor's reading of it, whatever is stated; another, to
+	// no earlier than the manifest's.
+	if again && (taken || r.NotAfter.Before(held)) {
 		r.NotAfter = held
 	}
 

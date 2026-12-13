@@ -140,6 +140,14 @@ func appRenewedMachine(t *testing.T) (controlHandler, paths.Dirs, *[]string) {
 		t.Fatalf("install-credential answered %+v", a)
 	}
 
+	// The root's lock is free once it is answered: one left held would hang the next push.
+	unlock, ok, err := flock.TryAcquire(d.LockFile())
+	if err != nil || !ok {
+		t.Fatalf("the root's lock is held once install-credential is answered: %v, %v", ok, err)
+	}
+
+	unlock()
+
 	*asked = nil
 
 	return h, d, asked
@@ -836,6 +844,52 @@ func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
 		}
 	})
 
+	// The chain anchor took, pushed again stating more than anchor read, is held to the reading:
+	// the word never replaces anchor's reading of a chain it took.
+	t.Run("stating more", func(t *testing.T) {
+		h, d, _ := appRenewedMachine(t)
+		hot := renewingHot(t)
+		captureUI(t)
+
+		stated := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+		hot.worksUntil = stated.Add(-3 * time.Hour)
+
+		push := func() control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{
+				Op: control.OpPushRenewal, Renewal: renewalOf(t, "the chain", stated),
+			})
+		}
+
+		if a := push(); !a.OK {
+			t.Fatalf("a push answered %+v", a)
+		}
+
+		if err := errors.Join(daemon.ClearReady(d), daemon.MarkDown(d)); err != nil {
+			t.Fatal(err)
+		}
+
+		if a := push(); !a.OK {
+			t.Fatalf("a retry stating more answered %+v", a)
+		}
+
+		m, st := storedCredential(t, d)
+		if !m.NotAfter().Equal(hot.worksUntil) {
+			t.Errorf("a retry stating more left the stored expiry %s, want anchor's reading, %s", m.NotAfter(), hot.worksUntil)
+		}
+
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		out, _ := captureUI(t)
+		reportCredentialWith(cfg, st, m, nil)
+
+		if strings.Contains(out.String(), "pushed for the next start") {
+			t.Errorf("root's status names the chain anchor took as waiting:\n%s", out)
+		}
+	})
+
 	t.Run("an older chain the manifest kept", func(t *testing.T) {
 		h, d, _ := appRenewedMachine(t)
 		hot := renewingHot(t)
@@ -1010,18 +1064,21 @@ func TestTheChainAnchorTookIsToldFromTheManifestsWord(t *testing.T) {
 	})
 }
 
-// TestTheWaitForAStartsWritesIsBounded: the wait for a start's writes is only where the start
-// writes after it is up -- a credential the app renews -- so a start of one conflux renews never
-// queues behind a renewal holding the root's lock; and it ends with the request.
+// TestTheWaitForAStartsWritesIsBounded: the wait for a start's writes has a bound of its own, so
+// a start never waits out whatever else holds the root's lock past it -- a renewal of a credential
+// conflux renews, its issuer slow -- and answers, as it is, once the bound has passed.
 func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
+	was := startsWrites
+	t.Cleanup(func() { startsWrites = was })
+	startsWrites = 300 * time.Millisecond
+
 	for _, tc := range []struct {
 		name       string
 		doc        string
 		appRenewed bool
-		ok         bool
 	}{
-		{name: "a credential conflux renews", doc: ghostNodeDoc, ok: true},
-		{name: "a request that ends", doc: betaDoc, appRenewed: true},
+		{name: "a credential conflux renews", doc: ghostNodeDoc},
+		{name: "one the app renews", doc: betaDoc, appRenewed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, d, _ := channelSwaps(t)
@@ -1056,19 +1113,16 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 				return anchorctl.Status{Running: true}, nil
 			}
 
-			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-			defer cancel()
-
 			answered := make(chan control.Answer, 1)
-			go func() { answered <- h.Start(ctx, false) }()
+			go func() { answered <- h.Start(t.Context(), false) }()
 
 			select {
 			case a := <-answered:
-				if a.OK != tc.ok {
-					t.Errorf("start answered %+v, want OK %v", a, tc.ok)
+				if !a.OK {
+					t.Errorf("start answered %+v", a)
 				}
 			case <-time.After(10 * time.Second):
-				t.Error("start waited on the root's lock past its request")
+				t.Error("start waited on the root's lock past its bound")
 			}
 		})
 	}
@@ -1097,6 +1151,12 @@ func TestTheChannelAnswersAsTheStartLeftIt(t *testing.T) {
 		{name: "install-credential", ask: func(h controlHandler, ctx context.Context, _ time.Time) control.Answer {
 			return h.InstallCredential(ctx, control.Request{
 				Op: control.OpInstallCredential, Manifest: b64(betaDoc), UseExit: true, AppRenewed: true,
+			})
+		}},
+		// One conflux renews: the start's writes, the AnchorID among them, come after it is up too.
+		{name: "install-credential conflux renews", ask: func(h controlHandler, ctx context.Context, _ time.Time) control.Answer {
+			return h.InstallCredential(ctx, control.Request{
+				Op: control.OpInstallCredential, Manifest: b64(ghostNodeDoc), UseExit: true,
 			})
 		}},
 	} {
@@ -1206,21 +1266,27 @@ func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	this, other := held.ChainDigest(), enrol.ChainDigest([]byte("another chain"))
+
 	for _, tc := range []struct {
 		name      string
 		renewedBy string
 		took      time.Time
+		chain     string
 		want      bool
 	}{
 		{name: "a pushed renewal waiting", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), want: true},
 		{name: "the one anchor took", renewedBy: config.RenewedByApp, took: held.NotAfter()},
 		{name: "conflux's own renewal", took: held.NotAfter().Add(-time.Hour)},
+		// Told by the chain where the state records it, whatever the expiries say.
+		{name: "the chain anchor took, its word later", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), chain: this},
+		{name: "another chain, its word earlier", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(time.Hour), chain: other, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, _ := captureUI(t)
 			cfg.RenewedBy = tc.renewedBy
 
-			reportCredentialWith(cfg, &config.State{NotAfter: tc.took}, held, nil)
+			reportCredentialWith(cfg, &config.State{NotAfter: tc.took, ChainTaken: tc.chain}, held, nil)
 
 			if got := strings.Contains(out.String(), "pushed for the next start"); got != tc.want {
 				t.Errorf("root's status names a waiting renewal: %v, want %v:\n%s", got, tc.want, out)

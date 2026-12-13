@@ -323,8 +323,16 @@ func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Mani
 	}
 
 	// The state's window is the chain anchor last took; a renewal the app pushed while nothing
-	// ran waits in the manifest for the start that takes it.
-	if next := held.NotAfter(); cfg.AppRenewed() && next.After(st.NotAfter) {
+	// ran waits in the manifest for the start that takes it: told by the chain where the state
+	// records which it took, otherwise by an expiry after its window.
+	next := held.NotAfter()
+
+	waiting := next.After(st.NotAfter)
+	if st.ChainTaken != "" {
+		waiting = held.ChainDigest() != st.ChainTaken
+	}
+
+	if cfg.AppRenewed() && waiting {
 		ui.Field("renewed", "pushed for the next start, valid until "+next.Format(time.RFC3339))
 	}
 

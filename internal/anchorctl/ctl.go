@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -229,6 +230,33 @@ func said(err error, words string) bool {
 	var e *Error
 
 	return errors.As(err, &e) && strings.Contains(e.Stderr, words)
+}
+
+// credRefusals are anchor's words for a credential it will not run an anchor on, at a start or
+// a renewal: the messages of its ErrCredRefused (one that does not verify, for another AnchorID
+// among them), ErrCredMoved (another place in the realm tree), ErrCredTaints (other taints),
+// ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's refusals carry
+// and anchorctl relays.
+var credRefusals = []string{
+	"the realm credential was refused",
+	"names a different realm path",
+	"does not grant this anchor's taints",
+	"is not the pinned genesis",
+	"this realm requires a realm credential",
+}
+
+// CredRefused reports whether err is anchorctl relaying anchor's refusal of the credential it
+// was handed, rather than a run that failed for another reason.
+func CredRefused(err error) bool {
+	var e *Error
+
+	return errors.As(err, &e) && CredRefusal(e.Stderr)
+}
+
+// CredRefusal reports whether words -- anchorctl's, or the supervisor's for a start it gave up
+// on, anchor's among them -- are anchor's refusal of a credential.
+func CredRefusal(words string) bool {
+	return slices.ContainsFunc(credRefusals, func(refusal string) bool { return strings.Contains(words, refusal) })
 }
 
 // ObserveStop stops the observer, which records and ends every flow it holds. Not

@@ -869,3 +869,38 @@ func TestAnAppRenewedCredentialIsNeverRenewedByConflux(t *testing.T) {
 		t.Errorf("the state records a renewal that failed: %s", st.LastRenewalError)
 	}
 }
+
+// TestAChainAnchorRefusesIsRefusedForGoodWhenTheAppRenewsIt: a start anchor refuses for the
+// credential -- for another AnchorID, say, as a renewal the app pushed could be -- is refused for
+// good where the app renews the credential, since nothing conflux does changes it and only the
+// app's next push can, and in anchor's words, so whoever waits for the start reads why. Where
+// conflux renews it, the start is tried again, as any refusal that is not for good is: the
+// control.
+func TestAChainAnchorRefusesIsRefusedForGoodWhenTheAppRenewsIt(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	const refused = "anchorctl: start: anchor: the realm credential was refused: realm: credential names a different anchor"
+	t.Setenv(fakeAnchorctlStartSaysEnv, refused)
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err == nil || Permanent(err) {
+		t.Errorf("a start refused for a credential conflux renews = %v, want one tried again", err)
+	}
+
+	cfg := configOf(t, d)
+	cfg.RenewedBy = config.RenewedByApp
+
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+	if !Permanent(err) || !errors.Is(err, ErrRenewedByApp) || !strings.Contains(err.Error(), "names a different anchor") {
+		t.Errorf("a start refused for an app-renewed credential = %v, want a refusal for good, in anchor's words, "+
+			"waiting for the app", err)
+	}
+
+	if n := is.calls.Load(); n != 0 {
+		t.Errorf("the issuer was asked %d times", n)
+	}
+}

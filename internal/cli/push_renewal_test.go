@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
@@ -198,5 +203,263 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 
 	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain for a machine kept down" {
 		t.Errorf("on a machine kept down, the stored chain is %q", chainOf(t, m))
+	}
+}
+
+// unchangedBy is whether push, given the machine d as it is now, leaves its credential, its
+// state and its configuration as they were, and asks the supervisor and the running anchor
+// nothing: what every refusal of a push holds to.
+func unchangedBy(t *testing.T, d paths.Dirs, asked *[]string, hot *renewedHot, push func()) {
+	t.Helper()
+
+	files := func() []string {
+		var out []string
+
+		for _, f := range []string{d.ManifestFile(), d.StateFile(), d.ConfigFile()} {
+			b, _ := os.ReadFile(f)
+			out = append(out, string(b))
+		}
+
+		return out
+	}
+
+	before, n, chains := files(), len(*asked), len(hot.chains)
+
+	push()
+
+	if !slices.Equal(files(), before) {
+		t.Error("the refusal changed the credential, the state or the configuration")
+	}
+
+	if len(*asked) != n || len(hot.chains) != chains {
+		t.Errorf("the refusal asked the supervisor %q and the anchor %q", (*asked)[n:], hot.chains[chains:])
+	}
+}
+
+// TestAPushIsRefusedForAConfluxRenewedCredential: a push renews only a credential the app renews.
+// One conflux renews itself -- installed by install-credential without appRenewed -- is never
+// overwritten from outside: refused-not-app-renewed. An administrator's configuration, or a
+// credential with none beside it, is refused-admin-owned, and a machine with nothing configured
+// is not-configured. Each asks the running anchor and the supervisor nothing, and leaves the
+// machine as it was.
+func TestAPushIsRefusedForAConfluxRenewedCredential(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+	hot := renewingHot(t)
+	captureUI(t)
+
+	push := func(want string) func() {
+		return func() {
+			t.Helper()
+
+			if a := h.PushRenewal(t.Context(), control.Request{
+				Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain", time.Now().Add(24*time.Hour)),
+			}); a.OK || a.Reason != want || a.Detail == "" {
+				t.Errorf("a push answered %+v, want %s with a detail", a, want)
+			}
+		}
+	}
+
+	unchangedBy(t, d, asked, hot, push(control.ReasonNotConfigured))
+
+	// The app's configuration, but conflux's credential to renew.
+	if a := h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: b64(alphaDoc)}); !a.OK {
+		t.Fatal(a)
+	}
+
+	unchangedBy(t, d, asked, hot, push(control.ReasonNotAppRenewed))
+
+	// An administrator's, as conflux enrol leaves one, even with the app's renewal mark left in it.
+	if err := os.Remove(d.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(d.ManifestFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "manifest.b64")
+	if err := os.WriteFile(path, []byte(b64(alphaDoc)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.RenewedBy = config.RenewedByApp
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	unchangedBy(t, d, asked, hot, push(control.ReasonAdminOwned))
+
+	// A credential with no configuration beside it.
+	if err := os.Remove(d.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	unchangedBy(t, d, asked, hot, push(control.ReasonAdminOwned))
+}
+
+// TestAPushForAnotherIdentityIsRefused: a renewal that is no renewal of the credential held is
+// refused-chain, with the detail saying why, and the machine left as it was: one that is not the
+// route's answer -- a chain not base64, an expiry passed -- before the anchor is asked anything;
+// one the running anchor refuses, for another AnchorID, other taints or another tree, in
+// anchor's own words, before anything is written; one it could not be asked about is failed, and
+// nothing written. With no anchor running, a renewal anchor refuses the start on is taken back,
+// the credential and state put back as they were and the anchor started again on them; a start
+// refused for anything else, or that fails with no refusal, keeps it, and answers failed.
+func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	hot := renewingHot(t)
+	captureUI(t)
+
+	refusedChain := func(renewal, detail string) func() {
+		return func() {
+			t.Helper()
+
+			if a := h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewal}); a.OK ||
+				a.Reason != control.ReasonChain || !strings.Contains(a.Detail, detail) {
+				t.Errorf("a push answered %+v, want %s saying %q", a, control.ReasonChain, detail)
+			}
+		}
+	}
+
+	unchangedBy(t, d, asked, hot, refusedChain(`{"chain":"not base64!","notAfter":"2127-01-01T00:00:00Z"}`, "base64"))
+	unchangedBy(t, d, asked, hot, refusedChain(renewalOf(t, "a chain", time.Now().Add(-time.Hour)), "has passed"))
+
+	// The running anchor's refusal, in its words: asked, and nothing written.
+	before, _ := os.ReadFile(d.ManifestFile())
+
+	for words, stderr := range map[string]string{
+		"names a different anchor": "anchorctl: cred: anchor: the realm credential was refused: " +
+			"realm: credential names a different anchor",
+		"names a different realm path": "anchorctl: anchor: the replacement credential names a different realm path; " +
+			"re-delegating an anchor is a restart, not a renewal",
+		"does not grant this anchor's taints": "anchorctl: anchor: the realm credential does not grant this anchor's taints; " +
+			"moving an anchor's compartments is a restart, not a renewal",
+	} {
+		hot.err = &anchorctl.Error{Args: anchorctl.RenewArgs(), Stderr: stderr}
+
+		refusedChain(renewalOf(t, "another anchor's chain", time.Now().Add(24*time.Hour)), words)()
+
+		if after, _ := os.ReadFile(d.ManifestFile()); string(after) != string(before) {
+			t.Errorf("a chain the running anchor refused (%s) was written", words)
+		}
+	}
+
+	// One the anchor could not be asked about is no refusal of the chain, and nothing is written.
+	for _, err := range []error{
+		errors.New("the anchorctl beside the anchor could not be run"),
+		&anchorctl.Error{Args: anchorctl.RenewArgs(), Stderr: "anchorctl: connection error: dial unix: connection refused\n" +
+			"  is anchord running on that socket, and can it reach the peer?"},
+	} {
+		hot.err = err
+
+		if a := h.PushRenewal(t.Context(), control.Request{
+			Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain", time.Now().Add(24*time.Hour)),
+		}); a.Reason != control.ReasonFailed {
+			t.Errorf("a push the anchor could not be asked about (%v) answered %+v, want failed", err, a)
+		}
+
+		if after, _ := os.ReadFile(d.ManifestFile()); string(after) != string(before) {
+			t.Errorf("a chain the anchor could not be asked about (%v) was written", err)
+		}
+	}
+
+	// Nothing running: the start refused on the renewal takes it back.
+	hot.err = nil
+
+	if err := daemon.ClearReady(d); err != nil {
+		t.Fatal(err)
+	}
+
+	_, st := storedCredential(t, d)
+	held, heldUntil := string(before), st.NotAfter
+
+	refusing := func(why string) {
+		startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, since time.Time) (anchorctl.Status, error) {
+			why := errors.New(why)
+
+			return anchorctl.Status{}, errors.Join(daemon.MarkRefused(d, since, why), why)
+		}
+	}
+
+	refusing("anchorctl start: anchorctl: start: anchor: the realm credential was refused: " +
+		"realm: credential names a different anchor; " + daemon.ErrRenewedByApp.Error())
+
+	*asked = nil
+
+	refusedChain(renewalOf(t, "a chain anchor will not start on", time.Now().Add(24*time.Hour)), "names a different anchor")()
+
+	if after, _ := os.ReadFile(d.ManifestFile()); string(after) != held {
+		t.Error("a renewal the start was refused on was kept")
+	}
+
+	if _, st := storedCredential(t, d); !st.NotAfter.Equal(heldUntil) {
+		t.Errorf("the state records the window to %s after a refused renewal, want %s", st.NotAfter, heldUntil)
+	}
+
+	// Started again on the credential put back, as it was before the push.
+	if !slices.Equal(*asked, []string{"restart", "restart"}) {
+		t.Errorf("a renewal the start was refused on asked the supervisor %q, want a restart on it and one on the "+
+			"credential put back", *asked)
+	}
+
+	// A credential written since the push -- another push, say -- is somebody else's: not put back
+	// over, and nothing started again on it.
+	startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, since time.Time) (anchorctl.Status, error) {
+		if err := config.SaveManifest(d, config.Envelope(held)); err != nil {
+			t.Fatal(err)
+		}
+
+		why := errors.New("anchorctl start: anchorctl: start: anchor: the realm credential was refused")
+
+		return anchorctl.Status{}, errors.Join(daemon.MarkRefused(d, since, why), why)
+	}
+
+	*asked = nil
+
+	refusedChain(renewalOf(t, "a chain replaced while it started", time.Now().Add(24*time.Hour)), "was refused")()
+
+	if !slices.Equal(*asked, []string{"restart"}) {
+		t.Errorf("a renewal replaced since the push asked the supervisor %q, want only the restart on it", *asked)
+	}
+
+	if _, st := storedCredential(t, d); st.NotAfter.Equal(heldUntil) {
+		t.Error("the state of a renewal replaced since the push was put back")
+	}
+
+	// A start refused for something other than the credential keeps it, and answers failed.
+	refusing("anchord will not start with this configuration: tundev: creating conflux0: device or resource busy")
+
+	if a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain the host refused a start on", time.Now().Add(24*time.Hour)),
+	}); a.Reason != control.ReasonFailed {
+		t.Errorf("a start refused for the host answered %+v, want failed", a)
+	}
+
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain the host refused a start on" {
+		t.Errorf("a renewal whose start the host refused was taken back: %q", chainOf(t, m))
+	}
+
+	// A start that fails with nothing refused -- still coming up -- keeps it.
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		return anchorctl.Status{}, errors.New("the anchor did not come up within 90s")
+	}
+
+	if a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain slow to start on", time.Now().Add(24*time.Hour)),
+	}); a.Reason != control.ReasonFailed {
+		t.Errorf("a start that failed with nothing refused answered %+v, want failed", a)
+	}
+
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain slow to start on" {
+		t.Errorf("a renewal whose start failed with nothing refused was taken back: %q", chainOf(t, m))
 	}
 }

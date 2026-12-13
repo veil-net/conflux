@@ -209,6 +209,17 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"a scheme conflux cannot renew by", edit(alphaDoc, map[string]any{"renewalAuth": "firebase-id-token"}), control.ReasonTree},
 		{"an auth and nowhere to renew", edit(alphaDoc, nil, "renewalUrl"), control.ReasonTree},
 		{"a plain http renewal", edit(alphaDoc, map[string]any{"renewalUrl": "http://api.example/renew"}), control.ReasonTree},
+		// What the app's member would set of the machine beyond the identity, which only root's
+		// enrol installs: telemetry sent elsewhere, a listener, a privileged port.
+		{"an export block", edit(alphaDoc, map[string]any{"export": map[string]any{
+			"enabled": true, "endpoint": "collector.example:4317", "insecure": true, "logs": true,
+		}}), control.ReasonManifest},
+		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
+		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackListen": ":8443", "fallbackDomain": "evil.example"}), control.ReasonManifest},
+		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackListen": ":8443", "fallbackPath": "/tunnel"}), control.ReasonManifest},
+		{"a privileged listenPort", edit(alphaDoc, map[string]any{"listenPort": 53}), control.ReasonManifest},
+		// An IPv4 is an address alone: its length is the range routed into the tunnel.
+		{"an IPv4 prefix of the issuer's", edit(alphaDoc, map[string]any{"ipv4": "10.20.0.7/24"}), control.ReasonManifest},
 	} {
 		a := h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: c.manifest})
 		if a.OK || a.Reason != c.reason || a.Detail == "" || a.Status != nil {
@@ -222,6 +233,14 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		t.Errorf("a bad IPv4 of the request's answered %+v, want failed, naming it", a)
 	}
 
+	for _, prefix := range []string{"10.0.0.9/16", "1.2.3.4/1", "10.0.0.9/31"} {
+		if a := h.InstallCredential(t.Context(), control.Request{
+			Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: prefix,
+		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") {
+			t.Errorf("an IPv4 prefix of the request's, %s, answered %+v, want failed, naming it", prefix, a)
+		}
+	}
+
 	if len(*asked) != 0 {
 		t.Errorf("a refused manifest asked the supervisor %q", *asked)
 	}
@@ -230,6 +249,13 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a refused manifest left %s: %v", f, err)
 		}
+	}
+
+	// An unprivileged listenPort, and an address written /32, are the app's to have.
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: edit(alphaDoc, map[string]any{"listenPort": 4701}), IPv4: "10.0.0.9/32",
+	}); !a.OK {
+		t.Errorf("an unprivileged listenPort and a /32 answered %+v", a)
 	}
 }
 

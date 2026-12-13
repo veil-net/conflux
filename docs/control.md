@@ -134,7 +134,11 @@ reason, the machine left as it was:
 
 - `refused-manifest`: none, or not an anchor manifest this conflux starts (not base64, not
   JSON, a realm manifest, another format version, no identity, genesis or chain), one that has
-  expired, or one whose own `ipv4`, `export` or stream-fallback fields conflux refuses;
+  expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and, unlike
+  `enrol`, one that sets the machine beyond its identity: an `export` block, a stream-fallback
+  listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), a `listenPort` below 1024, or
+  an `ipv4` that is a range rather than an address (written alone, or `/32`). Those are root's
+  to install, with `conflux enrol`;
 - `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
   none, the realm's shared compartment, among them;
 - `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
@@ -157,7 +161,9 @@ the configuration before is kept; the state forgetting the identity before; and 
 in place of the one there, which is not kept. What the old anchor kept in its directories goes
 with it. One identity never runs while another is on disk. A down is withdrawn, and the new
 anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
-`ipv4` of the request's that is not an address is `failed`, before anything is stopped.
+`ipv4` of the request's that is not an address, or is a range (its length is the range anchor
+routes into the tunnel, for every user of the machine), is `failed`, before anything is
+stopped.
 
 Only a configuration `install-credential` wrote is changed. It is marked so in
 `conflux.json`, `"installedBy": "app"`, which nothing else writes, and which root's own

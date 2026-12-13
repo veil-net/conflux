@@ -101,14 +101,24 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		return refuse(control.ReasonTaints, err)
 	}
 
+	if err := beyondTheIdentity(m); err != nil {
+		return refuse(control.ReasonManifest, err)
+	}
+
 	// The request's IPv4 is the app's, and the manifest's the issuer's: a bad one of the app's is
-	// no refusal of the manifest.
+	// no refusal of the manifest. Either is an address alone, never a range: an IPv4's length is
+	// the range anchor routes into the tunnel, every user's traffic to it included, and a
+	// member's realm is no place for a range they choose.
 	address := req.IPv4
 	if address == "" {
 		if address, err = chooseImportedIPv4(m, ""); err != nil {
 			return refuse(control.ReasonManifest, err)
+		} else if address != "" {
+			if err := anAddressAlone(address); err != nil {
+				return refuse(control.ReasonManifest, err)
+			}
 		}
-	} else if _, err := config.ParseOverlayIPv4(address); err != nil {
+	} else if err := anAddressAlone(address); err != nil {
 		return nil, new(control.Failed("ipv4: " + err.Error()))
 	}
 
@@ -124,10 +134,8 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		cfg.IPv4 = &address
 	}
 
-	if err := seedExport(cfg, m); err != nil {
-		return refuse(control.ReasonManifest, err)
-	}
-
+	// What is left of the stream fallback once its listener is refused: the peers to fall back
+	// to and when, which open nothing here.
 	if err := seedFallback(cfg, m); err != nil {
 		return refuse(control.ReasonManifest, err)
 	}
@@ -137,6 +145,45 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	}
 
 	return &installPlan{env: env, cfg: cfg}, nil
+}
+
+// beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, which
+// enrol installs from root's hand but install-credential, a member's, does not: telemetry sent to
+// a collector of the issuer's (export, the files its TLS names read by root), a stream-fallback
+// listener on any TCP port and the name it answers for, and a UDP port only root may bind.
+func beyondTheIdentity(m *enrol.Manifest) error {
+	if raw := m.Export(); len(raw) > 0 && string(raw) != "null" {
+		return errors.New("the manifest carries an export block, which only conflux enrol installs: " +
+			"a credential an app installs sends no telemetry")
+	}
+
+	for field, value := range map[string]string{
+		"fallbackListen": m.FallbackListen(), "fallbackDomain": m.FallbackDomain(), "fallbackPath": m.FallbackPath(),
+	} {
+		if value != "" {
+			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", field)
+		}
+	}
+
+	if port := m.ListenPort(); port > 0 && port < 1024 {
+		return fmt.Errorf("the manifest's listenPort, %d, is one only root may bind: an app's credential takes 1024 or above", port)
+	}
+
+	return nil
+}
+
+// anAddressAlone refuses an IPv4 that is not an overlay address written alone, or as a /32.
+func anAddressAlone(s string) error {
+	p, err := config.ParseOverlayIPv4(s)
+	if err != nil {
+		return err
+	}
+
+	if p.Bits() != 32 {
+		return fmt.Errorf("%s is a range, /%d: an app's IPv4 is an address alone, for example %s", s, p.Bits(), p.Addr())
+	}
+
+	return nil
 }
 
 // write puts p in place under the root's lock, as enrol does: the configuration, then the state

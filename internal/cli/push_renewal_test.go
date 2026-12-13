@@ -23,13 +23,14 @@ import (
 
 // renewedHot stands in for the running anchor's anchorctl renew: each chain it is handed, and
 // what it answers -- the anchor's refusal, the observer's beside it, and gone, an anchord that
-// holds no anchor though the marker says one runs.
+// holds no anchor though the marker says one runs -- and during, set, run as anchor takes it.
 type renewedHot struct {
 	chains      [][]byte
 	err         error
 	observerErr error
 	gone        bool
 	worksUntil  time.Time
+	during      func()
 }
 
 // renewingHot has the handler's hot renewals go to a stand-in for the test.
@@ -42,6 +43,10 @@ func renewingHot(t *testing.T) *renewedHot {
 
 	renewHot = func(_ context.Context, _ paths.Dirs, _ *config.Config, chain []byte) (daemon.Pushed, error) {
 		r.chains = append(r.chains, chain)
+
+		if r.during != nil {
+			r.during()
+		}
 
 		if r.gone {
 			return daemon.Pushed{}, nil
@@ -744,29 +749,88 @@ func TestTheExpiryIsAnchorsReadingOfTheChain(t *testing.T) {
 		t.Errorf("a renewal after the chain's own expiry answered %+v", a)
 	}
 
-	// Nothing running: the start's status gives anchor's reading.
-	if err := daemon.ClearReady(d); err != nil {
-		t.Fatal(err)
+	// One stating less than its chain holds is held to anchor's reading of it; pushed again, an
+	// app's retry, it is the same renewal, and taken.
+	hot.worksUntil = own.Add(3 * time.Hour)
+
+	for range 2 {
+		if a := push("a chain stating too little", own.Add(2*time.Hour)); !a.OK {
+			t.Errorf("a renewal stating less than its chain holds, pushed again, answered %+v", a)
+		}
 	}
 
-	later := own.Add(48 * time.Hour)
-	startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, _ time.Time) (anchorctl.Status, error) {
-		// The start records the window it took, as bringUp does: the stated one.
-		m, st := storedCredential(t, d)
-		st.IssuedAt, st.NotAfter = m.IssuedAt(), m.NotAfter()
+	// Nothing running, the start reads it (bringUp; TestAStartRecordsTheWindowOfTheChainItTook).
+}
 
-		if err := config.SaveState(d, st); err != nil {
+// TestATakenPushThatCannotBeWrittenSaysSo: a renewal the running anchor took is recorded in the
+// state's window first, which the next push is held to, so that a manifest that cannot then be
+// written leaves the machine held to the chain it runs on; and the answer says anchor took it.
+func TestATakenPushThatCannotBeWrittenSaysSo(t *testing.T) {
+	h, d, _ := appRenewedMachine(t)
+	hot := renewingHot(t)
+
+	notAfter := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+
+	// The manifest's place taken by a directory once it is read, so its write fails.
+	hot.during = func() {
+		if err := os.Remove(d.ManifestFile()); err != nil {
 			t.Fatal(err)
 		}
 
-		return anchorctl.Status{Running: true, WorksUntil: later}, nil
+		if err := os.MkdirAll(filepath.Join(d.ManifestFile(), "in the way"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if a := push("a cold chain stating far too much", stated); !a.OK {
-		t.Fatalf("a cold push answered %+v", a)
+	a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain that cannot be written", notAfter),
+	})
+	if a.OK || a.Reason != control.ReasonFailed ||
+		!strings.Contains(a.Detail, "the running anchor took the pushed renewal, but") ||
+		!strings.Contains(a.Detail, "could not be written") {
+		t.Errorf("a push taken but not written answered %+v", a)
 	}
 
-	if m, st := storedCredential(t, d); !m.NotAfter().Equal(later) || !st.NotAfter.Equal(later) {
-		t.Errorf("cold, the stored expiry is %s and the state's %s, want anchor's reading, %s", m.NotAfter(), st.NotAfter, later)
+	if st, err := config.LoadState(d); err != nil || !st.NotAfter.Equal(notAfter) {
+		t.Errorf("the state's window ends %v (%v), want the chain anchor took, %s", st.NotAfter, err, notAfter)
+	}
+}
+
+// TestOnlyAWaitingPushedRenewalIsNamed: root's status names a renewal pushed for the next start
+// only where the app renews the credential and the stored one expires after the chain anchor
+// last took; never one anchor took, nor conflux's own.
+func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
+	_, d, _ := appRenewedMachine(t)
+
+	held, err := heldCredential(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		renewedBy string
+		took      time.Time
+		want      bool
+	}{
+		{name: "a pushed renewal waiting", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), want: true},
+		{name: "the one anchor took", renewedBy: config.RenewedByApp, took: held.NotAfter()},
+		{name: "conflux's own renewal", took: held.NotAfter().Add(-time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _ := captureUI(t)
+			cfg.RenewedBy = tc.renewedBy
+
+			reportCredentialWith(cfg, &config.State{NotAfter: tc.took}, held, nil)
+
+			if got := strings.Contains(out.String(), "pushed for the next start"); got != tc.want {
+				t.Errorf("root's status names a waiting renewal: %v, want %v:\n%s", got, tc.want, out)
+			}
+		})
 	}
 }

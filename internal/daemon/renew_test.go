@@ -973,45 +973,65 @@ func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
 
 // TestAStartRecordsTheWindowOfTheChainItTook: a start records in the state the window of the
 // chain anchor took, as push-renewal leaves it to for a chain written while nothing ran: the
-// state's window is the chain anchor last took, which the next push is held to.
+// state's window is the chain anchor last took, which the next push is held to. Where the app
+// renews it, the expiry is anchor's reading of the chain, from its status, over the app's word,
+// in the state and the stored manifest both: a renewal written while the machine was kept down,
+// stating an expiry its chain does not hold, would otherwise hold every later push to it.
 func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
-	is := newIssuer(t)
-	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+	stated := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	reads, _ := time.Parse(time.RFC3339, fakeWorksUntil)
 
-	cfg := configOf(t, d)
-	cfg.RenewedBy = config.RenewedByApp
+	for _, tc := range []struct {
+		name       string
+		renewedBy  string
+		worksUntil string
+		want       time.Time
+	}{
+		{name: "anchor's reading over the app's word", renewedBy: config.RenewedByApp, worksUntil: fakeWorksUntil, want: reads},
+		{name: "the app's word where anchor reads none", renewedBy: config.RenewedByApp, want: stated},
+		// Control: conflux's own renewal states the chain's expiry, from conflux's issuer.
+		{name: "conflux's renewal at its word", worksUntil: fakeWorksUntil, want: stated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := newIssuer(t)
+			d := machine(t, is, time.Now().Add(-time.Hour), stated)
 
-	if err := config.Save(d, cfg); err != nil {
-		t.Fatal(err)
-	}
+			cfg := configOf(t, d)
+			cfg.RenewedBy = tc.renewedBy
 
-	// The window of a chain before it, which the start on the one written replaces.
-	st, err := config.LoadState(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+			if err := config.Save(d, cfg); err != nil {
+				t.Fatal(err)
+			}
 
-	st.IssuedAt, st.NotAfter = time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
-	if err := config.SaveState(d, st); err != nil {
-		t.Fatal(err)
-	}
+			// The window of a chain before it, which the start on the one written replaces.
+			st, err := config.LoadState(d)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
-		t.Fatalf("a start on an app-renewed credential: %v", err)
-	}
+			st.IssuedAt, st.NotAfter = time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
+			if err := config.SaveState(d, st); err != nil {
+				t.Fatal(err)
+			}
 
-	env, err := config.LoadManifest(d)
-	if err != nil {
-		t.Fatal(err)
-	}
+			issued := stored(t, d).IssuedAt()
+			ctl := fakeCtl(t)
+			t.Setenv(fakeAnchorctlStatusEnv, "running")
+			t.Setenv(fakeAnchorctlWorksUntilEnv, tc.worksUntil)
 
-	m, err := enrol.Decode(env)
-	if err != nil {
-		t.Fatal(err)
-	}
+			if _, err := bringUp(t.Context(), d, ctl, nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
+				t.Fatalf("a start: %v", err)
+			}
 
-	if st, _ := config.LoadState(d); !st.NotAfter.Equal(m.NotAfter()) || !st.IssuedAt.Equal(m.IssuedAt()) {
-		t.Errorf("after a start the state's window is %s to %s, want the chain's, %s to %s",
-			st.IssuedAt, st.NotAfter, m.IssuedAt(), m.NotAfter())
+			if st, _ := config.LoadState(d); !st.NotAfter.Equal(tc.want) || !st.IssuedAt.Equal(issued) {
+				t.Errorf("after a start the state's window is %s to %s, want %s to %s",
+					st.IssuedAt, st.NotAfter, issued, tc.want)
+			}
+
+			if m := stored(t, d); !m.NotAfter().Equal(tc.want) || !m.IssuedAt().Equal(issued) {
+				t.Errorf("after a start the manifest's window is %s to %s, want %s to %s",
+					m.IssuedAt(), m.NotAfter(), issued, tc.want)
+			}
+		})
 	}
 }

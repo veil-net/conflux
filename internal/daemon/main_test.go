@@ -35,21 +35,22 @@ import (
 // daemon capture does. fakeAnchorctlRenewedEnv names a file `renew` writes the chain it was
 // handed on stdin to, and fakeAnchorctlStartSaysEnv is what anchord refuses a start with.
 const (
-	fakeAnchorctlEnv          = "CONFLUX_TEST_FAKE_ANCHORCTL"
-	fakeAnchorctlLogEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_LOG"
-	fakeAnchorctlFailEnv      = "CONFLUX_TEST_FAKE_ANCHORCTL_FAIL"
-	fakeAnchorctlRefuseEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_REFUSE"
-	fakeAnchorctlStatusEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_STATUS"
-	fakeAnchorctlObserverEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER"
-	fakeAnchorctlCaptureEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_NO_CAPTURE"
-	fakeAnchorctlRenewedEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_RENEWED"
-	fakeAnchorctlStartedEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_STARTED"
-	fakeAnchorctlObservedEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVED"
-	fakeAnchorctlCredEnv      = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER_CRED"
-	fakeAnchorctlByIDEnv      = "CONFLUX_TEST_FAKE_ANCHORCTL_ID_BY_IDENTITY"
-	fakeAnchorctlStartSaysEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
-	fakeAnchordEnv            = "CONFLUX_TEST_FAKE_ANCHORD"
-	fakeAnchordListenEnv      = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
+	fakeAnchorctlEnv           = "CONFLUX_TEST_FAKE_ANCHORCTL"
+	fakeAnchorctlLogEnv        = "CONFLUX_TEST_FAKE_ANCHORCTL_LOG"
+	fakeAnchorctlFailEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_FAIL"
+	fakeAnchorctlRefuseEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_REFUSE"
+	fakeAnchorctlStatusEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_STATUS"
+	fakeAnchorctlObserverEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER"
+	fakeAnchorctlCaptureEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_NO_CAPTURE"
+	fakeAnchorctlRenewedEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_RENEWED"
+	fakeAnchorctlStartedEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_STARTED"
+	fakeAnchorctlObservedEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVED"
+	fakeAnchorctlCredEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_OBSERVER_CRED"
+	fakeAnchorctlByIDEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_ID_BY_IDENTITY"
+	fakeAnchorctlStartSaysEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
+	fakeAnchorctlWorksUntilEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_WORKS_UNTIL"
+	fakeAnchordEnv             = "CONFLUX_TEST_FAKE_ANCHORD"
+	fakeAnchordListenEnv       = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
 )
 
 func TestMain(m *testing.M) {
@@ -211,6 +212,11 @@ func fakeAnchorctl(args []string) int {
 		switch os.Getenv(fakeAnchorctlStatusEnv) {
 		case "running":
 			fmt.Println("anchor       " + fakeAnchorID)
+
+			// fakeAnchorctlWorksUntilEnv, set, is the expiry anchor reads in the chain it runs on.
+			if until := os.Getenv(fakeAnchorctlWorksUntilEnv); until != "" {
+				fmt.Println("  works until  " + until)
+			}
 		case "none":
 			fmt.Println("no anchor is running")
 		default:

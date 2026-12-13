@@ -258,7 +258,44 @@ func bringUp(
 	st.AnchorID = started.ID
 	st.IssuedAt, st.NotAfter = m.IssuedAt(), m.NotAfter()
 
+	if cfg.AppRenewed() {
+		readExpiry(ctx, d, ctl, r, m, st)
+	}
+
 	return started, nil
+}
+
+// readExpiry records, for a credential the app renews, the expiry anchor reads in the chain it
+// started on, from its status, over the word of the renewal that brought it: in the state's
+// window, which the next push is held to, and in the stored manifest, which status reports. A
+// renewal pushed while the machine was kept down was written at its word, and one stating an
+// expiry its chain does not hold would otherwise refuse every honest push after it. Where
+// anchor reads none, or says nothing, the word stands, and the start does too.
+func readExpiry(ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporter, m *enrol.Manifest, st *config.State) {
+	status, err := ctl.Status(ctx)
+	if err != nil {
+		r.Warn("could not read the expiry anchor took the credential to: %v", err)
+
+		return
+	}
+
+	until := status.WorksUntil
+	if until.IsZero() || until.Equal(m.NotAfter()) {
+		return
+	}
+
+	// The state first: it is what the next push is held to.
+	next := m.WithNotAfter(until)
+	st.NotAfter = next.NotAfter()
+
+	env, err := next.Encode()
+	if err == nil {
+		err = config.SaveManifest(d, env)
+	}
+
+	if err != nil {
+		r.Warn("could not write the expiry anchor took the credential to into %s: %v", d.ManifestFile(), err)
+	}
 }
 
 // FetchDriver fetches Windows' driver where cfg runs an interface, and says what came of it:

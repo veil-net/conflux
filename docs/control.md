@@ -207,9 +207,10 @@ the app had it, one JSON object:
 credential's own lists, as a renewal conflux fetches does. A field the route adds is passed
 over, so an app passes the answer through as it is. A `renewal` that is not an object is
 `refused-malformed`. conflux cannot read a chain's expiry itself, so where anchor reads it --
-`anchorctl renew`'s `works until`, or once a start is up its status -- that is what is recorded,
-over the `notAfter` stated; a renewal written for a machine kept down is taken at its word until
-a later push or start's reading replaces it.
+`anchorctl renew`'s `works until` hot, or the started anchor's status at every start of a
+credential the app renews -- that is what is recorded, in the state's window and the stored
+manifest, over the `notAfter` stated; a renewal written for a start that has not come waits at
+its word for the start that takes it.
 
 With the anchor running, the chain is installed on it hot, by `anchorctl renew -cred -` on its
 stdin (the observer's too, where one runs): the identity does not change and no session drops.
@@ -233,9 +234,11 @@ the machine as it was, with nothing asked of the anchor or the supervisor:
 - a `renewal` that is not the route's answer (no `chain`, a chain that is not base64, an expiry
   that has passed or is not RFC 3339): `refused-chain`, `detail` saying which;
 - a renewal expiring before the chain anchor last took (the state's window), replayed or
-  arriving after a later one: `refused-chain`, whether the anchor runs or not. The same renewal
-  pushed again, an app's retry, is taken, and so is one expiring before a chain written for a
-  start that has not come, as on a machine kept down.
+  arriving after a later one: `refused-chain`, whether the anchor runs or not. It is judged by
+  the `notAfter` it states, since anchor reads a chain only once it takes it, so a route answers
+  its chain's own expiry there. The same chain pushed again, an app's retry, is taken whatever
+  it states, and so is one expiring before a chain written for a start that has not come, as on
+  a machine kept down.
 
 A chain anchor will not run this anchor on is `refused-chain` too, `detail` in anchor's own
 words saying why. With the anchor running it refuses the chain hot, before anything is

@@ -544,6 +544,22 @@ func (m *Manifest) WithRenewal(r Renewal, issuedAt time.Time) (*Manifest, error)
 	return next, nil
 }
 
+// WithNotAfter is m expiring at notAfter, and otherwise as it is: the expiry anchor reads in the
+// chain, recorded over the word of the renewal that brought it.
+func (m *Manifest) WithNotAfter(notAfter time.Time) *Manifest {
+	next := &Manifest{raw: maps.Clone(m.raw)}
+	next.raw["notAfter"] = json.RawMessage(strconv.Quote(notAfter.UTC().Format(ManifestTime)))
+
+	return next
+}
+
+// Holds says whether chain is the one m carries: a renewal pushed again.
+func (m *Manifest) Holds(chain []byte) bool {
+	s, err := m.string("chain")
+
+	return err == nil && s == base64.StdEncoding.EncodeToString(chain)
+}
+
 func (m *Manifest) string(key string) (string, error) {
 	v, ok := m.raw[key]
 	if !ok {

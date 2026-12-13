@@ -95,19 +95,14 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 			return control.Failed(err.Error())
 		}
 
+		// The start records anchor's reading of the chain's expiry (bringUp).
 		if started {
-			status, err := startedWait(ctx, h.d, p.cfg, since)
-			if err != nil {
+			if _, err := startedWait(ctx, h.d, p.cfg, since); err != nil {
 				if why, ok := refusedSince(h.d, since); ok && anchorctl.CredRefusal(why) {
 					return h.takeBack(ctx, p, why)
 				}
 
 				return control.Failed(err.Error())
-			}
-
-			if err := p.settle(h.d, status.WorksUntil); err != nil {
-				return control.Failed("the anchor started on the pushed renewal, but anchor's reading of its expiry " +
-					"could not be recorded: " + err.Error())
 			}
 		}
 	}
@@ -162,12 +157,6 @@ type pushed struct {
 
 	was, now config.Envelope
 
-	// What now was made of: the manifest it renews, the renewal and when it was issued, for
-	// settle to make it again with anchor's reading of the expiry.
-	base    *enrol.Manifest
-	renewal enrol.Renewal
-	at      time.Time
-
 	// The observer's refusal of the chain, beside an anchor that took it.
 	observerErr error
 }
@@ -221,22 +210,21 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 	}
 
 	// An older renewal than the one anchor last took -- one replayed, or arriving after a later
-	// one -- would move the expiry back: refused, running or not. The same one again, an app's
-	// retry, is taken, and so is one expiring before a chain written for a start anchor has not
-	// taken, as a machine kept down holds.
-	if took := st.NotAfter; !took.IsZero() && r.NotAfter.Before(took) {
+	// one -- would move the expiry back: refused, running or not, judged by the expiry it states
+	// against anchor's reading of the one it took. The same chain again, an app's retry, is
+	// taken whatever it states, and so is one expiring before a chain written for a start anchor
+	// has not taken, as a machine kept down holds.
+	if took := st.NotAfter; !took.IsZero() && r.NotAfter.Before(took) && !m.Holds(r.Chain) {
 		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential anchor last took, "+
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
-	at := time.Now()
-
-	next, nextEnv, err := withRenewal(m, r, at)
+	next, err := m.WithRenewal(r, time.Now())
 	if err != nil {
 		return pushed{}, err
 	}
 
-	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env, now: nextEnv, base: m, renewal: r, at: at}
+	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.
@@ -253,15 +241,13 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		p.hot, p.observerErr = got.Ran, got.ObserverErr
 
 		// The expiry anchor reads in the chain it took, where it gave one, over the app's word.
-		if p.hot && !got.WorksUntil.IsZero() && !got.WorksUntil.Equal(r.NotAfter) {
-			p.renewal.NotAfter = got.WorksUntil
-
-			if next, nextEnv, err = withRenewal(m, p.renewal, at); err != nil {
-				return pushed{}, err
-			}
-
-			p.now = nextEnv
+		if p.hot && !got.WorksUntil.IsZero() && !got.WorksUntil.Equal(next.NotAfter()) {
+			next = next.WithNotAfter(got.WorksUntil)
 		}
+	}
+
+	if p.now, err = next.Encode(); err != nil {
+		return pushed{}, err
 	}
 
 	// Taken: the state records its window, first, so that a write of the manifest that fails
@@ -277,7 +263,7 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		}
 	}
 
-	if err := config.SaveManifest(d, nextEnv); err != nil {
+	if err := config.SaveManifest(d, p.now); err != nil {
 		errs = append(errs, fmt.Errorf("it could not be written for the next start: %w", err))
 	}
 
@@ -289,59 +275,6 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 	}
 
 	return p, nil
-}
-
-// withRenewal is m renewed by r, issued at, and its encoding.
-func withRenewal(m *enrol.Manifest, r enrol.Renewal, at time.Time) (*enrol.Manifest, config.Envelope, error) {
-	next, err := m.WithRenewal(r, at)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	env, err := next.Encode()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return next, env, nil
-}
-
-// settle records, once a start has taken p's chain, the expiry anchor reads in it -- until,
-// from its status, zero where it gave none -- over the app's word, in the stored manifest and
-// the state's window the start recorded, under the root's lock, where the manifest is still
-// p.now.
-func (p pushed) settle(d paths.Dirs, until time.Time) error {
-	if until.IsZero() || until.Equal(p.renewal.NotAfter) {
-		return nil
-	}
-
-	unlock, err := flock.Acquire(d.LockFile())
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	env, err := config.LoadManifest(d)
-	if err != nil || !bytes.Equal(env, p.now) {
-		return err
-	}
-
-	r := p.renewal
-	r.NotAfter = until
-
-	next, nextEnv, err := withRenewal(p.base, r, p.at)
-	if err != nil {
-		return err
-	}
-
-	st, err := config.LoadState(d)
-	if err != nil {
-		return err
-	}
-
-	st.IssuedAt, st.NotAfter = next.IssuedAt(), next.NotAfter()
-
-	return errors.Join(config.SaveState(d, st), config.SaveManifest(d, nextEnv))
 }
 
 // restore puts p.was back under the root's lock, where the stored manifest is still p.now, and

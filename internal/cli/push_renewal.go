@@ -225,8 +225,9 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		took = m.NotAfter()
 	}
 
-	// The expiry held: anchor's reading where the manifest is the chain it took -- a start that
-	// could not write it there leaves the manifest at the app's word -- else the manifest's.
+	// The expiry held: the window recorded when anchor took it (anchor's reading where it gave
+	// one), where the manifest is that chain -- a start that could not write the reading there
+	// leaves the manifest at the app's word -- else the manifest's.
 	held := m.NotAfter()
 	if taken {
 		held = st.NotAfter
@@ -239,8 +240,8 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
-	// The chain anchor took is held to anchor's reading of it, whatever is stated; another, to
-	// no earlier than the manifest's.
+	// The chain anchor took is held to the window recorded when it took it, whatever is stated;
+	// another, to no earlier than the manifest's.
 	if again && (taken || r.NotAfter.Before(held)) {
 		r.NotAfter = held
 	}

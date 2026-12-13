@@ -810,7 +810,8 @@ func TestATakenPushThatCannotBeWrittenSaysSo(t *testing.T) {
 }
 
 // TestARetryNeverMovesTheExpiryBack: the same chain pushed again is a retry only where the stored
-// manifest is the chain anchor last took, and never records an expiry earlier than the one held:
+// manifest is the chain anchor last took, or one no older than it, and never records an expiry
+// earlier than the one held:
 // a retry stating less, kept down, keeps the expiry; and an older chain the manifest still holds,
 // because the write of a later one anchor took failed, is refused, not installed again.
 func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
@@ -850,24 +851,28 @@ func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
 		h, d, _ := appRenewedMachine(t)
 		renewingHot(t)
 
+		push := func(chain string, notAfter time.Time) control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+		}
+
+		// A window anchor took first, so the retry below states less than it.
+		window := time.Now().Add(10 * 24 * time.Hour).Truncate(time.Second)
+		if a := push("the chain anchor took", window); !a.OK {
+			t.Fatalf("a push answered %+v", a)
+		}
+
 		if err := errors.Join(daemon.ClearReady(d), daemon.MarkDown(d)); err != nil {
 			t.Fatal(err)
 		}
 
 		stated := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
 
-		push := func(notAfter time.Time) control.Answer {
-			return h.PushRenewal(t.Context(), control.Request{
-				Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain for the next start", notAfter),
-			})
-		}
-
-		if a := push(stated); !a.OK {
+		if a := push("a chain for the next start", stated); !a.OK {
 			t.Fatalf("a push to a machine kept down answered %+v", a)
 		}
 
-		if a := push(time.Now().Add(2 * time.Hour)); !a.OK {
-			t.Fatalf("a retry stating less answered %+v", a)
+		if a := push("a chain for the next start", window.Add(-time.Hour)); !a.OK {
+			t.Fatalf("a retry stating less than the window answered %+v", a)
 		}
 
 		if m, _ := storedCredential(t, d); !m.NotAfter().Equal(stated) {
@@ -1101,7 +1106,6 @@ func TestTheChainAnchorTookIsToldFromTheManifestsWord(t *testing.T) {
 func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 	was := startsWrites
 	t.Cleanup(func() { startsWrites = was })
-	startsWrites = 300 * time.Millisecond
 
 	for _, tc := range []struct {
 		name       string
@@ -1150,6 +1154,8 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 
+			// Each case its own bound: a stop is told within one far past the test's wait.
+			startsWrites = 300 * time.Millisecond
 			if tc.stopped {
 				startsWrites = time.Minute
 
@@ -1161,7 +1167,7 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 
 			select {
 			case a := <-answered:
-				if a.OK == tc.stopped {
+				if a.OK == tc.stopped || tc.stopped && !strings.Contains(a.Detail, context.Canceled.Error()) {
 					t.Errorf("start answered %+v", a)
 				}
 			case <-time.After(10 * time.Second):
@@ -1324,9 +1330,11 @@ func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 		{name: "a pushed renewal waiting", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), want: true},
 		{name: "the one anchor took", renewedBy: config.RenewedByApp, took: held.NotAfter()},
 		{name: "conflux's own renewal", took: held.NotAfter().Add(-time.Hour)},
-		// Told by the chain where the state records it, whatever the expiries say.
+		// Told by the chain where the state records it: the chain anchor took, whatever its word.
 		{name: "the chain anchor took, its word later", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), chain: this},
 		{name: "another chain, its word later", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(-time.Hour), chain: other, want: true},
+		// A push stating the window's own expiry is taken, and waits.
+		{name: "another chain, its word the same", renewedBy: config.RenewedByApp, took: held.NotAfter(), chain: other, want: true},
 		// An older chain a failed write left in the manifest, beside one anchor took: none waits.
 		{name: "another chain, its word earlier", renewedBy: config.RenewedByApp, took: held.NotAfter().Add(time.Hour), chain: other},
 	} {

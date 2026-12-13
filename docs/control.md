@@ -133,12 +133,16 @@ checks one, before anything is stopped or written, and a manifest refused is ans
 reason, the machine left as it was:
 
 - `refused-manifest`: none, or not an anchor manifest this conflux starts (not base64, not
-  JSON, a realm manifest, another format version, no identity, genesis or chain), one that has
-  expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and, unlike
-  `enrol`, one that sets the machine beyond its identity: an `export` block, a stream-fallback
-  listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), a `listenPort` below 1024, or
-  an `ipv4` that is a range rather than an address (written alone, or `/32`). Those are root's
-  to install, with `conflux enrol`;
+  JSON, a realm manifest, another format version, no identity, genesis or chain, a field
+  written in another case than anchor's, which anchor would read and conflux would not), one
+  that has expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and,
+  unlike `enrol`, one that sets the machine beyond its identity: an `export` block, a
+  stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), a
+  `listenPort` below 1024, or an `ipv4` that is a range rather than an address (written alone,
+  or `/32`). Those are root's to install, with `conflux enrol`. The detail names the field. What
+  a manifest still decides is the peers the anchor dials (`bootstrap`, `fallbackPeers`,
+  `fallbackAfter`), a `listenPort` of 1024 or above, and whether the anchor relays for others
+  (`relay`) and announces itself on the LAN (`lanDiscovery`), which anchor reads from it;
 - `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
   none, the realm's shared compartment, among them;
 - `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a
@@ -153,8 +157,7 @@ by something conflux never holds, as a Kyber Veil credential is by the account's
 recorded in `conflux.json`, `"renewedBy": "app"`. conflux never calls its renewal URL — not
 before a start, on its timer, or for `conflux renew`, which says so — and `status` answers
 `renewal` `app-pushed`; one that has expired is not started, and waits for a renewal the app
-pushes. Until the channel serves a pushed renewal, the app renews by installing the credential
-renewed with `install-credential` again. Without it, conflux renews the credential itself, as it renews any other.
+pushes. Without it, conflux renews the credential itself, as it renews any other.
 
 Then the supervisor stops the anchor running, and the new identity is written under the
 root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
@@ -162,7 +165,7 @@ grants, the API its `renewalUrl` names, and the request's `useExit` (`--use-exit
 where it is left out) and `ipv4` (`--ipv4`, the manifest's where it is left out) — nothing of
 the configuration before is kept; the state forgetting the identity before; and the manifest,
 in place of the one there, which is not kept. What the old anchor kept in its directories goes
-with it, unless the identity installed is the one there, sent again. One identity never runs while another is on disk. A down is withdrawn, and the new
+with it, unless the identity installed is the one there, in the same realm, sent again. One identity never runs while another is on disk. A down is withdrawn, and the new
 anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
 `ipv4` of the request's that is not an address, or is a range (its length is the range anchor
 routes into the tunnel, for every user of the machine), is `failed`, before anything is
@@ -184,7 +187,8 @@ meanwhile, nothing is written, and the anchor it stopped is started again. A wri
 partway puts back the configuration and the state it found. `start` and `down` are served on
 either.
 
-Root's `conflux enrol` is unchanged: it still refuses to replace a credential.
+Root's `conflux enrol` still refuses to replace a credential, and, as above, refuses a machine
+the app installed.
 
 ## What status answers
 

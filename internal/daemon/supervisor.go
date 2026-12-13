@@ -559,7 +559,7 @@ func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time,
 // while write puts the new identity in place -- so one identity never runs while another is on
 // disk -- then removes what the old anchor kept in its directories, which describes the realm
 // and the peers of an identity no longer held, as the reset a swap stands in for would, unless
-// the identity written is the one there; and then
+// the identity written is the one there, in the same realm; and then
 // withdraws a down and starts what write left, as Start does, returning at once with the time
 // from which a readiness or a refusal recorded is this start's.
 //
@@ -601,7 +601,7 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 		}
 	}
 
-	before := identityOn(s.Dirs)
+	before := holdingOn(s.Dirs)
 
 	if err := write(); err != nil {
 		return time.Time{}, err
@@ -609,9 +609,9 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 
 	written = true
 
-	// What the anchor kept is its identity's: kept for the same identity written again, and
-	// gone with one that is no longer held.
-	if before == "" || identityOn(s.Dirs) != before {
+	// What the anchor kept is its identity's in its realm: kept for the same identity in the
+	// same realm written again, and gone with one that is no longer held there.
+	if before == ([3]string{}) || holdingOn(s.Dirs) != before {
 		if err := errors.Join(removeExcept(s.Dirs.AnchorDir(), nothing), removeExcept(s.Dirs.RootAnchorDir(), nothing)); err != nil {
 			s.report().Warn("could not remove what the last anchor kept: %v", err)
 		}
@@ -653,19 +653,20 @@ func (s *Supervisor) startHeld() (since time.Time, err error) {
 	return since, nil
 }
 
-// identityOn is the identity of the credential d holds, or "" where it holds none it can read.
-func identityOn(d paths.Dirs) string {
+// holdingOn is the identity, realm and tree of the credential d holds (enrol.Manifest.Holding),
+// or nothing where it holds none it can read.
+func holdingOn(d paths.Dirs) [3]string {
 	env, err := config.LoadManifest(d)
 	if err != nil {
-		return ""
+		return [3]string{}
 	}
 
 	m, err := enrol.Decode(env)
 	if err != nil {
-		return ""
+		return [3]string{}
 	}
 
-	return m.Identity()
+	return m.Holding()
 }
 
 // release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one, and

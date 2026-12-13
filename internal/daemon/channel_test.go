@@ -406,7 +406,7 @@ func TestAStartWhileAStartIsPreparedIsAStartOfItsOwn(t *testing.T) {
 // TestAReplacedIdentityIsStartedWithNoOtherBesideIt: ReplaceIdentity, what install-credential
 // asks of the supervisor, ends the anchor running before the new identity is written -- so no
 // identity runs while another is on disk -- removes what the old anchor kept where the identity
-// changed, and keeps it where the same one was written again, withdraws a down,
+// changed, and keeps it where the same one, in the same realm, was written again, withdraws a down,
 // and starts the identity written, in the same supervisor, as the AnchorID it was handed. One whose
 // write fails leaves the identity there, and starts it again.
 func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
@@ -516,6 +516,23 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 		}
 	}
 
+	// The same identity in another tree: what it kept is another realm's, and goes.
+	if _, err := s.ReplaceIdentity(t.Context(), func() error {
+		replacedIn(t, s.Dirs, "dd", "ee")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplaceIdentity: %v", err)
+	}
+
+	eventually(t, "the same identity in another tree up", runs("anchordd"))
+
+	for _, f := range kept {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("what the anchor kept in another tree, %s, is left: %v", f, err)
+		}
+	}
+
 	// A write that fails changes nothing: what ran runs again.
 	failed := errors.New("the write failed")
 	if _, err := s.ReplaceIdentity(t.Context(), func() error { return failed }); !errors.Is(err, failed) {
@@ -523,6 +540,28 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 	}
 
 	eventually(t, "the identity there up again", runs("anchordd"))
+
+	// A ctx that ends before the old run has: no write, and what ran runs again.
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := s.ReplaceIdentity(ended, func() error {
+		t.Error("the write came after the ctx had ended")
+
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a replace whose ctx ended answered %v", err)
+	}
+
+	s.mu.Lock()
+	held := s.held
+	s.mu.Unlock()
+
+	if held {
+		t.Error("a replace whose ctx ended still holds every start off")
+	}
+
+	eventually(t, "the identity there up after a replace whose ctx ended", runs("anchordd"))
 
 	// A write that panics -- recovered, as the control channel recovers a handler's -- holds
 	// nothing off for good: what ran runs again, and a start after it starts.
@@ -616,8 +655,15 @@ func TestAReplaceThatFailsWhileAStartIsPreparedStartsIt(t *testing.T) {
 func replaced(t *testing.T, d paths.Dirs, identity string) {
 	t.Helper()
 
+	replacedIn(t, d, identity, "bb")
+}
+
+// replacedIn is replaced, the credential of the tree genesis.
+func replacedIn(t *testing.T, d paths.Dirs, identity, genesis string) {
+	t.Helper()
+
 	saveDoc(t, d, map[string]any{
-		"formatVersion": 1, "kind": "anchor", "identity": identity, "genesis": "bb",
+		"formatVersion": 1, "kind": "anchor", "identity": identity, "genesis": genesis,
 		"chain":    base64.StdEncoding.EncodeToString([]byte("the chain")),
 		"issuedAt": time.Now().Add(-time.Hour).UTC().Format(enrol.ManifestTime),
 		"notAfter": time.Now().Add(29 * 24 * time.Hour).UTC().Format(enrol.ManifestTime),

@@ -65,6 +65,10 @@ func Decode(env config.Envelope) (*Manifest, error) {
 		return nil, fmt.Errorf("the stored credential is not a JSON document: %w", err)
 	}
 
+	if err := spelledOnce(raw); err != nil {
+		return nil, err
+	}
+
 	m := &Manifest{raw: raw}
 
 	version, err := m.int("formatVersion")
@@ -96,6 +100,40 @@ func Decode(env config.Envelope) (*Manifest, error) {
 	}
 
 	return m, nil
+}
+
+// anchorFields is every field anchorctl reads of an anchor manifest, spelled as it writes them
+// (anchor's cmd/anchorctl/manifest.go, anchorManifest).
+var anchorFields = []string{
+	"bootstrap", "chain", "exit", "export", "fallbackAfter", "fallbackDomain", "fallbackListen",
+	"fallbackPath", "fallbackPeers", "formatVersion", "gateway", "genesis", "identity", "issuedAt",
+	"kind", "lanDiscovery", "listenPort", "notAfter", "realm", "relay", "release", "severedAt",
+	"taints", "useExit",
+}
+
+// spelledOnce refuses a document that anchorctl would read otherwise than conflux does.
+// encoding/json matches a struct's fields without regard to case, folding ſ to s and K to k, as
+// anchorctl decodes a manifest, where conflux reads each field by its exact name: a key that
+// folds to another, or to one of anchor's fields without being it, would be read by anchorctl
+// and passed over by every check conflux makes.
+func spelledOnce(raw map[string]json.RawMessage) error {
+	keys := slices.Sorted(maps.Keys(raw))
+
+	for i, k := range keys {
+		for _, other := range keys[i+1:] {
+			if strings.EqualFold(k, other) {
+				return fmt.Errorf("the credential carries %q and %q, which anchor reads as one field", k, other)
+			}
+		}
+
+		for _, f := range anchorFields {
+			if k != f && strings.EqualFold(k, f) {
+				return fmt.Errorf("the credential carries %q, which anchor reads as %q: it is written %q or not at all", k, f, f)
+			}
+		}
+	}
+
+	return nil
 }
 
 // Encode renders it back to an envelope. Key order is not preserved and does not
@@ -281,12 +319,15 @@ func (m *Manifest) IPv4() string {
 	return s
 }
 
-// Identity is the anchor's identity, base64, as the document holds it: the secret itself, to
-// compare one credential's identity with another's, and never to print.
-func (m *Manifest) Identity() string {
-	s, _ := m.string("identity")
+// Holding is the anchor's identity with the realm and the tree it holds its credential in, as
+// the document holds them: identity, realm and genesis. The identity is the secret itself, so
+// this is to compare one credential's holding with another's, and never to print.
+func (m *Manifest) Holding() [3]string {
+	identity, _ := m.string("identity")
+	realm, _ := m.string("realm")
+	genesis, _ := m.string("genesis")
 
-	return s
+	return [3]string{identity, realm, genesis}
 }
 
 // Export is the telemetry configuration the issuer suggested, as raw JSON.

@@ -193,6 +193,13 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		return b64(string(b))
 	}
 
+	// The field a refusal of what the manifest sets beyond the identity names.
+	names := map[string]string{
+		"an export block": "export", "a stream-fallback listener": "fallbackListen",
+		"a stream-fallback domain": "fallbackDomain", "a stream-fallback path": "fallbackPath",
+		"a privileged listenPort": "listenPort", "the last privileged listenPort": "listenPort",
+	}
+
 	for _, c := range []struct {
 		name, manifest, reason string
 	}{
@@ -215,15 +222,28 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 			"enabled": true, "endpoint": "collector.example:4317", "insecure": true, "logs": true,
 		}}), control.ReasonManifest},
 		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
-		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackListen": ":8443", "fallbackDomain": "evil.example"}), control.ReasonManifest},
-		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackListen": ":8443", "fallbackPath": "/tunnel"}), control.ReasonManifest},
+		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackDomain": "evil.example"}), control.ReasonManifest},
+		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackPath": "/tunnel"}), control.ReasonManifest},
 		{"a privileged listenPort", edit(alphaDoc, map[string]any{"listenPort": 53}), control.ReasonManifest},
+		{"the last privileged listenPort", edit(alphaDoc, map[string]any{"listenPort": 1023}), control.ReasonManifest},
+		// A field anchorctl reads under another spelling -- encoding/json matches keys without
+		// regard to case, and folds ſ to s -- is not one conflux reads past.
+		{"an export block by another case", edit(alphaDoc, map[string]any{"Export": map[string]any{
+			"enabled": true, "endpoint": "collector.example:4317",
+		}}), control.ReasonManifest},
+		{"a listenPort by another case", edit(alphaDoc, map[string]any{"LISTENPORT": 53}), control.ReasonManifest},
+		{"a listenPort folded", edit(alphaDoc, map[string]any{"liſtenPort": 53}), control.ReasonManifest},
+		{"a second identity by another case", edit(alphaDoc, map[string]any{"Identity": "c0ffee"}), control.ReasonManifest},
 		// An IPv4 is an address alone: its length is the range routed into the tunnel.
 		{"an IPv4 prefix of the issuer's", edit(alphaDoc, map[string]any{"ipv4": "10.20.0.7/24"}), control.ReasonManifest},
 	} {
 		a := h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: c.manifest})
 		if a.OK || a.Reason != c.reason || a.Detail == "" || a.Status != nil {
 			t.Errorf("%s: answered %+v, want %s with a detail", c.name, a, c.reason)
+		}
+
+		if field, ok := names[c.name]; ok && !strings.Contains(a.Detail, field) {
+			t.Errorf("%s: the detail does not name %s: %s", c.name, field, a.Detail)
 		}
 	}
 
@@ -251,11 +271,13 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		}
 	}
 
-	// An unprivileged listenPort, and an address written /32, are the app's to have.
+	// An unprivileged listenPort, relay and LAN discovery, and an address written /32, are the
+	// app's to have, as the owner chose.
 	if a := h.InstallCredential(t.Context(), control.Request{
-		Op: control.OpInstallCredential, Manifest: edit(alphaDoc, map[string]any{"listenPort": 4701}), IPv4: "10.0.0.9/32",
+		Op: control.OpInstallCredential, IPv4: "10.0.0.9/32",
+		Manifest: edit(alphaDoc, map[string]any{"listenPort": 1024, "relay": true, "lanDiscovery": true}),
 	}); !a.OK {
-		t.Errorf("an unprivileged listenPort and a /32 answered %+v", a)
+		t.Errorf("an unprivileged listenPort, relay and discovery on, and a /32 answered %+v", a)
 	}
 }
 
@@ -559,6 +581,33 @@ func TestAnInstallThatFailsPartwayLeavesWhatItFound(t *testing.T) {
 	for path, was := range map[string][]byte{d.ConfigFile(): wasConfig, d.StateFile(): wasState} {
 		if now, err := os.ReadFile(path); err != nil || string(now) != string(was) {
 			t.Errorf("%s was left as\n%s\nwant as it was:\n%s (%v)", filepath.Base(path), now, was, err)
+		}
+	}
+
+	// On a machine with nothing: nothing is left, not a configuration with no credential.
+	h, d, _ = channelSwaps(t)
+
+	// The configuration written, and nothing after it.
+	install := installImported
+	t.Cleanup(func() { installImported = install })
+
+	installImported = func(d paths.Dirs, cfg *config.Config, _ config.Envelope) error {
+		if err := config.Save(d, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		return errors.New("the disk is full")
+	}
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(alphaDoc),
+	}); a.OK || a.Reason != control.ReasonFailed {
+		t.Fatalf("an install on nothing whose credential could not be written answered %+v, want failed", a)
+	}
+
+	for _, path := range []string{d.ConfigFile(), d.StateFile()} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("an install on nothing that failed left %s: %v", filepath.Base(path), err)
 		}
 	}
 }

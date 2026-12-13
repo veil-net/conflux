@@ -150,18 +150,21 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 // beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, which
 // enrol installs from root's hand but install-credential, a member's, does not: telemetry sent to
 // a collector of the issuer's (export, the files its TLS names read by root), a stream-fallback
-// listener on any TCP port and the name it answers for, and a UDP port only root may bind.
+// listener on any TCP port and the name it answers for, and a UDP port only root may bind. What
+// it leaves the member's, as the owner chose -- the peers dialled (bootstrap, fallbackPeers,
+// fallbackAfter), a port of 1024 or above, and relay and LAN discovery, which anchorctl reads from
+// the manifest -- opens no privilege.
 func beyondTheIdentity(m *enrol.Manifest) error {
 	if raw := m.Export(); len(raw) > 0 && string(raw) != "null" {
 		return errors.New("the manifest carries an export block, which only conflux enrol installs: " +
 			"a credential an app installs sends no telemetry")
 	}
 
-	for field, value := range map[string]string{
-		"fallbackListen": m.FallbackListen(), "fallbackDomain": m.FallbackDomain(), "fallbackPath": m.FallbackPath(),
+	for _, f := range []struct{ field, value string }{
+		{"fallbackListen", m.FallbackListen()}, {"fallbackDomain", m.FallbackDomain()}, {"fallbackPath", m.FallbackPath()},
 	} {
-		if value != "" {
-			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", field)
+		if f.value != "" {
+			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", f.field)
 		}
 	}
 
@@ -210,12 +213,15 @@ func (p *installPlan) write(d paths.Dirs) error {
 		return err
 	}
 
-	if err := saveImported(d, p.cfg, p.env); err != nil {
+	if err := installImported(d, p.cfg, p.env); err != nil {
 		return errors.Join(err, found.restore())
 	}
 
 	return nil
 }
+
+// installImported is saveImported, but in a test.
+var installImported = saveImported
 
 // kept is files as they were, a nil one absent.
 type kept map[string][]byte

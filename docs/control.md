@@ -120,6 +120,7 @@ on.
 | `down` | | stops the anchor and keeps it stopped, through restarts and reboots, until a `start`; answers once it has stopped, with `status`; the supervisor goes on serving |
 | `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
 | `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
+| `push-renewal` | `renewal` | installs a renewal of the credential the app renews on the running anchor, with no session dropped, and writes it for the next start; answers with `status`, or why not ([below](#push-renewal)) |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer
@@ -190,6 +191,83 @@ either.
 Root's `conflux enrol` still refuses to replace a credential, and, as above, refuses a machine
 the app installed.
 
+## push-renewal
+
+`push-renewal` takes a renewal of a credential `install-credential` installed with `appRenewed`:
+one renewed by something conflux never holds, such as a Kyber Veil account's sign-in, which the
+app renews against the credential's renewal route itself. `renewal` is that route's answer as
+the app had it, one JSON object:
+
+```json
+{"op": "push-renewal", "renewal": {"chain": "…", "notAfter": "2027-01-12T00:00:00Z", "bootstrap": ["…"], "fallbackPeers": ["…"]}}
+```
+
+`chain` is the renewed chain, base64, and `notAfter` when it expires, RFC 3339; `bootstrap` and
+`fallbackPeers`, where they are there and anchor would dial every entry, replace the
+credential's own lists, as a renewal conflux fetches does. A field the route adds is passed
+over, so an app passes the answer through as it is. A `renewal` that is not an object is
+`refused-malformed`. conflux cannot read a chain's expiry itself, so where anchor reads it --
+`anchorctl renew`'s `works until` hot, or the started anchor's status at every start of a
+credential the app renews -- that is what is recorded, in the state's window and the stored
+manifest, over the `notAfter` stated; a renewal written for a start that has not come waits at
+its word for the start that takes it.
+
+With the anchor running, the chain is installed on it hot, by `anchorctl renew -cred -` on its
+stdin (the observer's too, where one runs): the identity does not change and no session drops.
+Then the state records its window, and it is written into the stored manifest, with its expiry
+and the lists, so the next start runs on it. The state's window is the chain anchor last took;
+a write that fails after the anchor took it says so, the state's window recorded first where it
+can be. With no anchor running, as with a credential that expired waiting for this, the renewal
+is written and the anchor started on it, the start recording its window once anchor takes it
+(root's `conflux status` names a renewal waiting for that start); a machine kept down is left
+down, the renewal kept for its next start. All of it is under
+the root's lock, so it never meets a renewal or a bring-up halfway. The answer is `status`.
+
+A credential conflux renews itself is never overwritten from outside. Each refusal below leaves
+the machine as it was, with nothing asked of the anchor or the supervisor:
+
+- nothing configured: `not-configured`;
+- an administrator's configuration, or a credential with no configuration beside it:
+  `refused-admin-owned`;
+- a credential `install-credential` installed without `appRenewed`, which conflux renews from
+  its issuer: `refused-not-app-renewed`;
+- a `renewal` that is not the route's answer (no `chain`, a chain that is not base64, an expiry
+  that has passed or is not RFC 3339): `refused-chain`, `detail` saying which;
+- a renewal expiring before the chain anchor last took (the state's window, which records the
+  chain it is of; with the anchor running, a stored manifest holding another chain is one anchor
+  took whose window could not be written, and is held to as well where it is later), replayed or
+  arriving after a later one: `refused-chain`, whether the anchor runs or not. It is judged by
+  the `notAfter` it states, since anchor reads a chain only once it takes it, so a route answers
+  its chain's own expiry there. The chain the stored manifest holds, pushed again, an app's
+  retry, is taken where it is the chain anchor took, held to the window recorded when anchor
+  took it (anchor's reading where it gave one) whatever it states, or where the manifest is no
+  older than it, the expiry it states never moving the manifest's back (anchor's reading of the
+  chain, hot or at a start, is recorded as anchor reads it); and so is one expiring before a chain written for a
+  start that has not come, as on a machine kept down. These rest on conflux's own writes of
+  `state.json` and `manifest.b64`: after one fails (the push answered `failed`, a start warning
+  of it), until the next that succeeds, a push is judged against what was written, which may
+  take the chain before one anchor took, running or not.
+
+A chain anchor will not run this anchor on is `refused-chain` too, `detail` in anchor's own
+words saying why. With the anchor running it refuses the chain hot, before anything is
+written: one for another AnchorID, or that does not verify; one for another place in the realm
+tree; one granting other taints; one from another tree. With none running (or an anchor that
+has just gone, which anchord reports holding none) the chain is written and the anchor started
+on it, and anchor refuses that start for all of these but another place in the tree, which
+anchor starts on as on any chain that verifies: conflux cannot read a chain itself. The
+supervisor gives such a start up after three tries in a row, a few seconds, since only the
+app's next push changes a credential the app renews (one not valid yet by the host's clock is
+tried on until the clock is set, so the push answers `failed` and keeps the renewal, where hot
+anchor refuses it `refused-chain`), and the credential it replaced is put back and the anchor started
+again on it, as before the push. A start refused for anything
+else, the host's TUN say, or that is not up in time, keeps the renewal and answers `failed`. A
+credential written since the push, by another, is never put back over.
+
+One push is taken at a time, to the end of the start it asked for: one that meets another under
+way is answered `refused-busy` at once, the machine as it was, and is pushed again once the
+other is answered. Where the anchor took the chain and the observer beside it refused it, the renewal is
+written, since the anchor runs on it, and the answer is `failed`, naming the observer.
+
 ## What status answers
 
 `status` answers, in `status`, what the machine's anchor is doing. `installed`, `running` and
@@ -216,9 +294,12 @@ person at a terminal, which an app never shows:
 | reason | meaning |
 |---|---|
 | `refused-not-member` | the caller is not root (on Windows SYSTEM or an elevated Administrator) and not in the control group |
-| `not-configured` | a `start` or an `exit` on a machine with no configuration; nothing was started or written |
+| `not-configured` | a `start`, an `exit` or a `push-renewal` on a machine with no configuration; nothing was started or written |
 | `refused-unknown` | an operation the channel does not serve, or a field it does not take |
-| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`) |
-| `refused-admin-owned` | an `install-credential` or an `exit` on a machine an administrator configured: the machine is a conflux node already; nothing was written, and an anchor stopped for it is started again |
+| `refused-malformed` | not one JSON object with a string `op`, of at most 64 KiB, with the fields its operation needs (`exit`'s `on`, `push-renewal`'s `renewal`, an object) |
+| `refused-admin-owned` | an `install-credential`, an `exit` or a `push-renewal` on a machine an administrator configured: the machine is a conflux node already; nothing was written, and an anchor stopped for it is started again |
+| `refused-not-app-renewed` | a `push-renewal` for a credential conflux renews itself; nothing was asked or written |
+| `refused-busy` | a `push-renewal` that met another still under way, its start included; nothing was asked or written, and it is pushed again once the other is answered |
+| `refused-chain` | a `push-renewal` whose `renewal` is not the renew route's answer, expires before the chain anchor last took, or whose chain anchor will not run this anchor on, `detail` saying why, [above](#push-renewal); the pushed chain is not kept |
 | `refused-manifest`, `refused-taints`, `refused-tree` | an `install-credential` whose manifest is refused, [above](#install-credential); nothing was stopped or written |
 | `failed` | a request the channel took that did not succeed; `detail` says why |

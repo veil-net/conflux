@@ -322,6 +322,22 @@ func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Mani
 		ui.Field("credential", "valid until "+st.NotAfter.Format(time.RFC3339)+" ("+ui.Until(st.NotAfter)+")")
 	}
 
+	// The state's window is the chain anchor last took; a renewal the app pushed while nothing
+	// ran waits in the manifest for the start that takes it: told by the chain where the state
+	// records which it took, otherwise by an expiry after its window.
+	next := held.NotAfter()
+
+	waiting := next.After(st.NotAfter)
+	if st.ChainTaken != "" {
+		// Never one expiring before the chain anchor took: a push of one is refused, so it is
+		// one a failed write left behind.
+		waiting = held.ChainDigest() != st.ChainTaken && !next.Before(st.NotAfter)
+	}
+
+	if cfg.AppRenewed() && waiting {
+		ui.Field("renewed", "pushed for the next start, valid until "+next.Format(time.RFC3339))
+	}
+
 	// A bad clock and a failing renewal are reported rather than hidden. An anchor can
 	// be running perfectly while every handshake it attempts is refused, and status
 	// that says "running" and nothing else would be describing the wrong thing. The

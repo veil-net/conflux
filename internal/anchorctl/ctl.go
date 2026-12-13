@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/veil-net/conflux/internal/config"
 )
@@ -231,6 +233,43 @@ func said(err error, words string) bool {
 	return errors.As(err, &e) && strings.Contains(e.Stderr, words)
 }
 
+// credRefusals are anchor's words for a credential it will not run an anchor on, at a start or
+// a renewal: the messages of its ErrCredRefused (one that does not verify, for another AnchorID
+// among them), ErrCredMoved (another place in the realm tree), ErrCredTaints (other taints),
+// ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's refusals carry
+// and anchorctl relays.
+var credRefusals = []string{
+	"the realm credential was refused",
+	"names a different realm path",
+	"does not grant this anchor's taints",
+	"is not the pinned genesis",
+	"this realm requires a realm credential",
+}
+
+// CredRefused reports whether err is anchorctl relaying anchor's refusal of the credential it
+// was handed, rather than a run that failed for another reason.
+func CredRefused(err error) bool {
+	var e *Error
+
+	return errors.As(err, &e) && CredRefusal(e.Stderr)
+}
+
+// notYetValid is anchor's word for a credential whose validity has not begun by the host's
+// clock (realm's ErrCredNotYet), which ErrCredRefused wraps: a clock behind, as at a boot before
+// it is set, which time fixes.
+const notYetValid = "credential is not valid yet"
+
+// NotYetValid reports whether err is anchorctl relaying anchor's refusal of a credential that is
+// not valid yet by the host's clock: a refusal of the credential (CredRefused) that the clock,
+// not the credential, may be wrong about.
+func NotYetValid(err error) bool { return said(err, notYetValid) }
+
+// CredRefusal reports whether words -- anchorctl's, or the supervisor's for a start it gave up
+// on, anchor's among them -- are anchor's refusal of a credential.
+func CredRefusal(words string) bool {
+	return slices.ContainsFunc(credRefusals, func(refusal string) bool { return strings.Contains(words, refusal) })
+}
+
 // ObserveStop stops the observer, which records and ends every flow it holds. Not
 // observing is not an error.
 //
@@ -259,10 +298,30 @@ func (c *Ctl) Export(ctx context.Context, endpoint string, insecure bool, signal
 // decodes it on the way in. Getting that backwards produces a credential the daemon
 // refuses, with nothing saying the encoding is why.
 func (c *Ctl) Renew(ctx context.Context, chain []byte) error {
-	_, err := c.run(ctx, chain, RenewArgs()...)
-	if said(err, notRunning) {
-		return nil
-	}
+	_, err := c.RenewRunning(ctx, chain)
 
 	return err
+}
+
+// Renewed is what a renewal found: whether an anchor was running to take the chain, and when
+// the chain the anchor took expires by anchor's own reading of it, zero where it said none.
+type Renewed struct {
+	Ran        bool
+	WorksUntil time.Time
+}
+
+// RenewRunning is Renew, saying whether an anchor was running to take chain -- not, and no
+// error, where anchord holds none, so nothing was installed or checked -- and when the chain
+// it took expires (ParseRenewed).
+func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
+	out, err := c.run(ctx, chain, RenewArgs()...)
+
+	switch {
+	case said(err, notRunning):
+		return Renewed{}, nil
+	case err != nil:
+		return Renewed{Ran: true}, err
+	}
+
+	return Renewed{Ran: true, WorksUntil: ParseRenewed(out)}, nil
 }

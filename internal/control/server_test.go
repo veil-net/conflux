@@ -41,6 +41,7 @@ func (answers) Start(context.Context, bool) Answer                { return Answe
 func (answers) Down(context.Context) Answer                       { return Answer{OK: true} }
 func (answers) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
 func (answers) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
+func (answers) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
 
 // TestAClientStillSendingHoldsUpNoStop: the supervisor stopping ends the read of a client that has
 // not finished its request, so a member holding a connection open delays no stop, restart or
@@ -71,5 +72,47 @@ func TestAClientStillSendingHoldsUpNoStop(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve waited for a client that had not finished sending")
+	}
+}
+
+// recorded is a Handler that answers each operation with its name as the detail, and what
+// push-renewal and install-credential were handed.
+type recorded struct{ req *Request }
+
+func (recorded) Status(context.Context, bool) Answer { return Answer{OK: true, Detail: OpStatus} }
+func (recorded) Start(context.Context, bool) Answer  { return Answer{OK: true, Detail: OpStart} }
+func (recorded) Down(context.Context) Answer         { return Answer{OK: true, Detail: OpDown} }
+func (recorded) Exit(context.Context, bool) Answer   { return Answer{OK: true, Detail: OpExit} }
+
+func (r recorded) InstallCredential(_ context.Context, req Request) Answer {
+	*r.req = req
+
+	return Answer{OK: true, Detail: OpInstallCredential}
+}
+
+func (r recorded) PushRenewal(_ context.Context, req Request) Answer {
+	*r.req = req
+
+	return Answer{OK: true, Detail: OpPushRenewal}
+}
+
+// TestEachOperationReachesItsHandler: every operation the channel serves is handed to the
+// handler's method for it, push-renewal with its renewal.
+func TestEachOperationReachesItsHandler(t *testing.T) {
+	for _, op := range Ops() {
+		var got Request
+
+		req := Request{Op: op}
+		if op == OpPushRenewal {
+			req.Renewal = `{"chain":"Yw=="}`
+		}
+
+		if a := act(t.Context(), recorded{&got}, req); !a.OK || a.Detail != op {
+			t.Errorf("%s answered %+v, want its handler's", op, a)
+		}
+
+		if op == OpPushRenewal && got != req {
+			t.Errorf("push-renewal was handed %+v, want %+v", got, req)
+		}
 	}
 }

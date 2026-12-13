@@ -243,13 +243,65 @@ func bringUp(
 
 	started, err = ctl.Start(ctx, startEnv, anchorctl.ModeFromConfig(cfg, dir))
 	if err != nil {
+		// A credential anchor will not run on, where the app renews it: nothing conflux does
+		// changes it, and the app's next push does, so it is refused for good, in anchor's words,
+		// and waits for that -- push-renewal, which starts the anchor again. One not valid yet is
+		// the host's clock as likely as the credential, which time fixes, and one conflux renews
+		// is tried again too, as any other refusal not for good is.
+		if cfg.AppRenewed() && anchorctl.CredRefused(err) && !anchorctl.NotYetValid(err) {
+			return anchorctl.Started{}, &permanentError{path: d.ManifestFile(), err: fmt.Errorf("%w; %w", err, ErrRenewedByApp)}
+		}
+
 		return anchorctl.Started{}, err
 	}
 
 	st.AnchorID = started.ID
 	st.IssuedAt, st.NotAfter = m.IssuedAt(), m.NotAfter()
 
+	// Where the app renews it, which chain the window is of, and anchor's reading of its expiry.
+	if cfg.AppRenewed() {
+		st.ChainTaken = m.ChainDigest()
+		readExpiry(ctx, d, ctl, r, m, st)
+	}
+
 	return started, nil
+}
+
+// readExpiry records, for a credential the app renews, the expiry anchor reads in the chain it
+// started on, from its status, over the word of the renewal that brought it: in the state's
+// window, which the next push is held to, and in the stored manifest, which status reports. A
+// renewal pushed while the machine was kept down was written at its word, and one stating an
+// expiry its chain does not hold would otherwise refuse every honest push after it. Where
+// anchor reads none, or says nothing, the word stands, and the start does too.
+func readExpiry(ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporter, m *enrol.Manifest, st *config.State) {
+	status, err := ctl.Status(ctx)
+	if err != nil {
+		// A stop that came meanwhile is no failure to say.
+		if ctx.Err() == nil {
+			r.Warn("could not read the expiry anchor took the credential to: %v", err)
+		}
+
+		return
+	}
+
+	until := status.WorksUntil
+	if until.IsZero() || until.Equal(m.NotAfter()) {
+		return
+	}
+
+	// The state, which bringUp writes whatever becomes of the manifest's write, records it: it is
+	// what the next push is held to.
+	next := m.WithNotAfter(until)
+	st.NotAfter = next.NotAfter()
+
+	env, err := next.Encode()
+	if err == nil {
+		err = config.SaveManifest(d, env)
+	}
+
+	if err != nil {
+		r.Warn("could not write the expiry anchor took the credential to into %s: %v", d.ManifestFile(), err)
+	}
 }
 
 // FetchDriver fetches Windows' driver where cfg runs an interface, and says what came of it:

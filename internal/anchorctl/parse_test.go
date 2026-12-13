@@ -236,3 +236,30 @@ func TestParseObservingReadsTheIdentity(t *testing.T) {
 		t.Errorf("ParseObserving of an observer naming no identity = %q, want none", got)
 	}
 }
+
+// TestParseRenewedReadsTheChainsOwnExpiry: what anchorctl renew prints, as anchor's
+// cmd/anchorctl/lifecycle.go prints it, gives the chain's own expiry from its `works until` row,
+// never the `renew by` date above it, which a cut in the tree brings earlier; and none where the
+// row is not there.
+func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
+	const out = `renewed in realm 7be1a0c4
+  renew by     2027-01-05T00:00:00Z  (in 523h0m0s)
+  works until  2027-01-12T00:00:00Z
+  cut depth 0  the tree above is whole
+  sent to every peer connected now; a connection that has not taken it by the old expiry is cut then
+`
+
+	if got, want := ParseRenewed(out), time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("ParseRenewed = %s, want %s", got, want)
+	}
+
+	for _, out := range []string{
+		"renewed in realm 7be1a0c4\n  renew by     2027-01-05T00:00:00Z  (in 523h0m0s)\n  cut depth 0\n",
+		"  works until  soon\n",
+		"",
+	} {
+		if got := ParseRenewed(out); !got.IsZero() {
+			t.Errorf("ParseRenewed(%q) = %s, want none", out, got)
+		}
+	}
+}

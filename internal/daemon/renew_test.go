@@ -869,3 +869,219 @@ func TestAnAppRenewedCredentialIsNeverRenewedByConflux(t *testing.T) {
 		t.Errorf("the state records a renewal that failed: %s", st.LastRenewalError)
 	}
 }
+
+// TestAChainAnchorRefusesIsRefusedForGoodWhenTheAppRenewsIt: a start anchor refuses for the
+// credential -- for another AnchorID, say, as a renewal the app pushed could be -- is refused for
+// good where the app renews the credential, since nothing conflux does changes it and only the
+// app's next push can, and in anchor's words, so whoever waits for the start reads why. Where
+// conflux renews it, the start is tried again, as any refusal that is not for good is: the
+// control.
+func TestAChainAnchorRefusesIsRefusedForGoodWhenTheAppRenewsIt(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+
+	const refused = "anchorctl: start: anchor: the realm credential was refused: realm: credential names a different anchor"
+	t.Setenv(fakeAnchorctlStartSaysEnv, refused)
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err == nil || Permanent(err) {
+		t.Errorf("a start refused for a credential conflux renews = %v, want one tried again", err)
+	}
+
+	cfg := configOf(t, d)
+	cfg.RenewedBy = config.RenewedByApp
+
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+	if !Permanent(err) || !errors.Is(err, ErrRenewedByApp) || !strings.Contains(err.Error(), "names a different anchor") {
+		t.Errorf("a start refused for an app-renewed credential = %v, want a refusal for good, in anchor's words, "+
+			"waiting for the app", err)
+	}
+
+	// One not valid yet by the host's clock is tried again: the clock, set late at a boot, may be
+	// what is wrong, and time fixes it.
+	t.Setenv(fakeAnchorctlStartSaysEnv, "anchorctl: config: anchor: the realm credential was refused: "+
+		"realm: credential is not valid yet")
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err == nil || Permanent(err) {
+		t.Errorf("a start refused for an app-renewed credential not valid yet = %v, want one tried again", err)
+	}
+
+	if n := is.calls.Load(); n != 0 {
+		t.Errorf("the issuer was asked %d times", n)
+	}
+}
+
+// TestAPushedChainIsInstalledOnlyOnARunningAnchor: a chain the app pushed is handed to the
+// running anchor on stdin, and then to the observer beside it, whose refusal is told apart
+// from the anchor's; where anchord holds no anchor, though a marker says one runs, nothing is
+// installed and it says so, for the caller to start one on the chain; and the anchor's refusal
+// is its own, the observer asked nothing.
+func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
+	cfg := &config.Config{Mode: config.ModeProxy, Observer: &config.Observer{}}
+
+	sent, observed := filepath.Join(t.TempDir(), "sent"), filepath.Join(t.TempDir(), "observed")
+	t.Setenv(fakeAnchorctlRenewedEnv, sent)
+	t.Setenv(fakeAnchorctlCredEnv, observed)
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+
+	p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("the pushed chain"))
+	if !p.Ran || err != nil || p.ObserverErr != nil || p.WorksUntil.Format(time.RFC3339) != fakeWorksUntil {
+		t.Fatalf("a push to a running anchor = %+v, %v, want taken, working until %s", p, err, fakeWorksUntil)
+	}
+
+	for _, f := range []string{sent, observed} {
+		if got, _ := os.ReadFile(f); string(got) != "the pushed chain" {
+			t.Errorf("%s was handed %q", filepath.Base(f), got)
+		}
+	}
+
+	// The observer's refusal, beside an anchor that took it.
+	t.Setenv(fakeAnchorctlFailEnv, "observe")
+
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain")); !p.Ran || err != nil || p.ObserverErr == nil {
+		t.Errorf("a push the observer refused = %+v, %v, want the anchor's taken and the observer's refusal", p, err)
+	}
+
+	// The anchor's refusal: the observer is asked nothing.
+	t.Setenv(fakeAnchorctlFailEnv, "renew")
+	os.Remove(observed)
+
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("another chain")); !p.Ran || err == nil || p.ObserverErr != nil {
+		t.Errorf("a push the anchor refused = %+v, %v, want its refusal alone", p, err)
+	}
+
+	if _, err := os.Stat(observed); err == nil {
+		t.Error("the observer was handed a chain the anchor refused")
+	}
+
+	// No anchor in anchord: nothing installed, and it says so.
+	t.Setenv(fakeAnchorctlFailEnv, "")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	os.Remove(sent)
+
+	if p, err := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain for nothing")); p.Ran || err != nil || p.ObserverErr != nil {
+		t.Errorf("a push with no anchor running = %+v, %v, want nothing taken and no error", p, err)
+	}
+
+	if _, err := os.Stat(observed); err == nil {
+		t.Error("the observer was handed a chain with no anchor running")
+	}
+}
+
+// TestAStartRecordsTheWindowOfTheChainItTook: a start records in the state the window of the
+// chain anchor took, as push-renewal leaves it to for a chain written while nothing ran: the
+// state's window is the chain anchor last took, which the next push is held to. Where the app
+// renews it, the expiry is anchor's reading of the chain, from its status, over the app's word,
+// in the state and the stored manifest both: a renewal written while the machine was kept down,
+// stating an expiry its chain does not hold, would otherwise hold every later push to it.
+func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
+	stated := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	reads, _ := time.Parse(time.RFC3339, fakeWorksUntil)
+
+	for _, tc := range []struct {
+		name       string
+		renewedBy  string
+		status     string
+		worksUntil string
+		want       time.Time
+	}{
+		{name: "anchor's reading over the app's word", renewedBy: config.RenewedByApp, status: "running", worksUntil: fakeWorksUntil, want: reads},
+		{name: "the app's word where anchor reads none", renewedBy: config.RenewedByApp, status: "running", want: stated},
+		// A status that fails leaves the start standing, the app's word with it.
+		{name: "the app's word where anchor says nothing", renewedBy: config.RenewedByApp, worksUntil: fakeWorksUntil, want: stated},
+		// Control: conflux's own renewal states the chain's expiry, from conflux's issuer.
+		{name: "conflux's renewal at its word", status: "running", worksUntil: fakeWorksUntil, want: stated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := newIssuer(t)
+			d := machine(t, is, time.Now().Add(-time.Hour), stated)
+
+			cfg := configOf(t, d)
+			cfg.RenewedBy = tc.renewedBy
+
+			if err := config.Save(d, cfg); err != nil {
+				t.Fatal(err)
+			}
+
+			// The window of a chain before it, which the start on the one written replaces.
+			st, err := config.LoadState(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			st.IssuedAt, st.NotAfter = time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
+			if err := config.SaveState(d, st); err != nil {
+				t.Fatal(err)
+			}
+
+			issued := stored(t, d).IssuedAt()
+			ctl := fakeCtl(t)
+			t.Setenv(fakeAnchorctlStatusEnv, tc.status)
+			t.Setenv(fakeAnchorctlWorksUntilEnv, tc.worksUntil)
+
+			started, err := bringUp(t.Context(), d, ctl, nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+			if err != nil || started.ID != fakeAnchorID {
+				t.Fatalf("a start came to %+v, %v", started, err)
+			}
+
+			if st, _ := config.LoadState(d); !st.NotAfter.Equal(tc.want) || !st.IssuedAt.Equal(issued) {
+				t.Errorf("after a start the state's window is %s to %s, want %s to %s",
+					st.IssuedAt, st.NotAfter, issued, tc.want)
+			}
+
+			if m := stored(t, d); !m.NotAfter().Equal(tc.want) || !m.IssuedAt().Equal(issued) {
+				t.Errorf("after a start the manifest's window is %s to %s, want %s to %s",
+					m.IssuedAt(), m.NotAfter(), issued, tc.want)
+			}
+
+			// And, where the app renews it, which chain the window is of.
+			want := ""
+			if tc.renewedBy == config.RenewedByApp {
+				want = enrol.ChainDigest([]byte("the first chain"))
+			}
+
+			if st, _ := config.LoadState(d); st.ChainTaken != want {
+				t.Errorf("after a start the state records the chain taken as %q, want %q", st.ChainTaken, want)
+			}
+		})
+	}
+}
+
+// TestAStopDuringTheExpirysReadingSaysNothing: anchor's status failing as the start reads the
+// expiry is warned of, the app's word standing; failing because a stop came, it is no failure to
+// say.
+func TestAStopDuringTheExpirysReadingSaysNothing(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-time.Hour), time.Now().Add(29*24*time.Hour))
+	ctl := fakeCtl(t)
+	t.Setenv(fakeAnchorctlStatusEnv, "") // the stand-in's status fails
+
+	m, st := stored(t, d), &config.State{}
+
+	for _, tc := range []struct {
+		name    string
+		stopped bool
+		warned  int
+	}{
+		{name: "a status that fails", warned: 1},
+		{name: "a stop meanwhile", stopped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			if tc.stopped {
+				cancel()
+			}
+			defer cancel()
+
+			w := &warnings{}
+			readExpiry(ctx, d, ctl, w, m, st)
+
+			if len(w.said) != tc.warned {
+				t.Errorf("warned %q, want %d", w.said, tc.warned)
+			}
+		})
+	}
+}

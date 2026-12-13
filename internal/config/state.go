@@ -34,6 +34,11 @@ type State struct {
 	IssuedAt time.Time `json:"issuedAt,omitzero"`
 	NotAfter time.Time `json:"notAfter,omitzero"`
 
+	// ChainTaken is the digest (enrol.ChainDigest) of the chain the window above is of, where
+	// the app renews the credential: recorded beside it when anchor takes a chain, hot or at a
+	// start, so a push can tell the chain anchor took from one written for a start to come.
+	ChainTaken string `json:"chainTaken,omitempty"`
+
 	// ClockSkew is how far this machine's clock was from the API's at the last call
 	// that measured it, which every enrolment and renewal does. Here rather than in
 	// memory because the supervisor that measures it and the `conflux status` that
@@ -126,7 +131,7 @@ func encodeState(s *State) ([]byte, error) {
 // AnchorID above all, which a renewal would otherwise send for the old anchor and splice
 // the chain it got back into the new one's manifest.
 func (s *State) NewIdentity() {
-	s.AnchorID, s.IssuedAt, s.NotAfter, s.ClockSkew = "", time.Time{}, time.Time{}, 0
+	s.AnchorID, s.IssuedAt, s.NotAfter, s.ChainTaken, s.ClockSkew = "", time.Time{}, time.Time{}, "", 0
 	s.LastRenewalError, s.LastRenewalTry = "", time.Time{}
 	s.LinkReopens, s.LastLinkReopen = 0, time.Time{}
 }

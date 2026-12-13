@@ -78,3 +78,60 @@ func TestConfluxsOwnCallsReachConfluxsDaemon(t *testing.T) {
 		t.Errorf("pass-through with nothing set: %s = %q, want conflux's", SocketEnv, got)
 	}
 }
+
+// TestACredentialRefusalIsToldFromOtherFailures: anchor's refusal of a credential -- one that
+// does not verify, for another AnchorID among them; one for another place in the realm tree; one
+// granting other taints; one from another tree than the pinned genesis; none at all -- is told,
+// in the words anchord answers with and anchorctl relays, from a run that failed for any other
+// reason, which says nothing about the credential.
+func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
+	refused := map[string]string{
+		"another AnchorID": "anchorctl: cred: anchor: the realm credential was refused: " +
+			"realm: credential names a different anchor",
+		"another place in the tree": "anchorctl: anchor: the replacement credential names a different realm path; " +
+			"re-delegating an anchor is a restart, not a renewal\n  issue the credential for the realm its holder is already in",
+		"other taints": "anchorctl: anchor: the realm credential does not grant this anchor's taints; " +
+			"moving an anchor's compartments is a restart, not a renewal",
+		"another tree": "anchorctl: start: anchor: realm root is not the pinned genesis: have x, want y",
+		"none at all":  "anchorctl: cred: anchor: this realm requires a realm credential",
+	}
+
+	for name, stderr := range refused {
+		err := &Error{Args: RenewArgs(), Stderr: stderr, Err: errors.New("exit status 1")}
+
+		if !CredRefused(err) || !CredRefusal(err.Error()) {
+			t.Errorf("%s: %q is not told as a refusal of the credential", name, stderr)
+		}
+	}
+
+	for name, err := range map[string]error{
+		"nothing running": &Error{Args: RenewArgs(), Stderr: "anchorctl: no anchor is running"},
+		"no daemon": &Error{Args: RenewArgs(), Stderr: "anchorctl: connection error: dial unix /run/conflux/anchord.sock\n" +
+			"  is anchord running on that socket, and can it reach the peer?"},
+		"no anchorctl":  &Error{Args: RenewArgs(), Err: exec.ErrNotFound},
+		"not anchorctl": errors.New("anchor: the realm credential was refused"),
+		"none":          nil,
+	} {
+		if CredRefused(err) {
+			t.Errorf("%s: %v is told as a refusal of the credential", name, err)
+		}
+	}
+
+	if CredRefusal("anchord will not start with this configuration: the TUN device is busy") {
+		t.Error("a start refused for the host is told as a refusal of the credential")
+	}
+
+	// A credential not valid yet by the host's clock is refused as any that does not verify, and
+	// told apart, since the clock may be what is wrong.
+	notYet := &Error{Args: RenewArgs(), Stderr: "anchorctl: config: anchor: the realm credential was refused: " +
+		"realm: credential is not valid yet"}
+	if !CredRefused(notYet) || !NotYetValid(notYet) {
+		t.Errorf("%v is not told as a credential not valid yet", notYet)
+	}
+
+	for _, stderr := range refused {
+		if err := (&Error{Args: RenewArgs(), Stderr: stderr}); NotYetValid(err) {
+			t.Errorf("%v is told as a credential not valid yet", err)
+		}
+	}
+}

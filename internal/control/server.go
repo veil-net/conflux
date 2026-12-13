@@ -39,6 +39,9 @@ type Handler interface {
 
 	// Exit is exit: whether the machine is to use an exit.
 	Exit(ctx context.Context, on bool) Answer
+
+	// PushRenewal is push-renewal: req's Renewal.
+	PushRenewal(ctx context.Context, req Request) Answer
 }
 
 // Answer is what the channel answers: OK, or the Reason it did not do what it was asked, and
@@ -266,6 +269,8 @@ func act(ctx context.Context, h Handler, req Request) (a Answer) {
 		return h.InstallCredential(ctx, req)
 	case OpExit:
 		return h.Exit(ctx, req.On)
+	case OpPushRenewal:
+		return h.PushRenewal(ctx, req)
 	}
 
 	return refused(ReasonUnknown)

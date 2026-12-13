@@ -14,7 +14,9 @@
 package enrol
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -542,6 +544,45 @@ func (m *Manifest) WithRenewal(r Renewal, issuedAt time.Time) (*Manifest, error)
 	delete(next.raw, "severedAt")
 
 	return next, nil
+}
+
+// WithNotAfter is m expiring at notAfter, and otherwise as it is: the expiry anchor reads in the
+// chain, recorded over the word of the renewal that brought it.
+func (m *Manifest) WithNotAfter(notAfter time.Time) *Manifest {
+	next := &Manifest{raw: maps.Clone(m.raw)}
+	next.raw["notAfter"] = json.RawMessage(strconv.Quote(notAfter.UTC().Format(ManifestTime)))
+
+	return next
+}
+
+// Holds says whether chain is the one m carries, by its digest: a renewal pushed again.
+func (m *Manifest) Holds(chain []byte) bool {
+	held := m.ChainDigest()
+
+	return held != "" && held == ChainDigest(chain)
+}
+
+// ChainDigest is the digest a chain is recorded by (config.State's ChainTaken): SHA-256, in
+// hex.
+func ChainDigest(chain []byte) string {
+	sum := sha256.Sum256(chain)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// ChainDigest is the digest of the chain m carries, empty where it carries none that decodes.
+func (m *Manifest) ChainDigest() string {
+	s, err := m.string("chain")
+	if err != nil {
+		return ""
+	}
+
+	chain, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return ""
+	}
+
+	return ChainDigest(chain)
 }
 
 func (m *Manifest) string(key string) (string, error) {

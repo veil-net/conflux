@@ -45,7 +45,7 @@ func (h controlHandler) InstallCredential(ctx context.Context, req control.Reque
 		return refusedFor(err)
 	}
 
-	if _, err := startedWait(ctx, h.d, plan.cfg, since); err != nil {
+	if err := startedUp(ctx, h.d, plan.cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}
 
@@ -331,7 +331,7 @@ func (h controlHandler) Exit(ctx context.Context, on bool) control.Answer {
 	}
 
 	if started {
-		if _, err := startedWait(ctx, h.d, cfg, since); err != nil {
+		if err := startedUp(ctx, h.d, cfg, since); err != nil {
 			return control.Failed(err.Error())
 		}
 	}

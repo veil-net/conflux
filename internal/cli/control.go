@@ -16,6 +16,7 @@ import (
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
@@ -187,6 +188,49 @@ type supervisor interface {
 // has no anchor to wait for.
 var startedWait = waitFor
 
+// startedUp waits for a start the channel asked for (startedWait), then for that start to have
+// written what it records under the root's lock -- the AnchorID and the window, and where the app
+// renews the credential anchor's reading of its expiry (bringUp) -- since the anchor is up before
+// it has: the status answered after is the one the start left. That wait is startsWrites at most,
+// then the status is answered as it is, so a start never waits out another holder of the lock --
+// a renewal of a credential conflux renews, its issuer slow -- nor past the supervisor's stop.
+func startedUp(ctx context.Context, d paths.Dirs, cfg *config.Config, since time.Time) error {
+	if _, err := startedWait(ctx, d, cfg, since); err != nil {
+		return err
+	}
+
+	deadline := time.After(startsWrites)
+
+	for {
+		unlock, ok, err := flock.TryAcquire(d.LockFile())
+		if err != nil {
+			return err
+		}
+
+		if ok {
+			unlock()
+
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline:
+			return nil
+		case <-time.After(lockPoll):
+		}
+	}
+}
+
+// lockPoll is how often startedUp looks again for the root's lock.
+const lockPoll = 50 * time.Millisecond
+
+// startsWrites is how long startedUp waits for a start's writes, at most, before it answers as
+// the machine is: bringUp's are a status call and two files, and anything that holds the lock
+// longer is another's.
+var startsWrites = 5 * time.Second
+
 func (h controlHandler) Status(ctx context.Context, report bool) control.Answer {
 	a := control.Answer{OK: true, Status: machineStatus(h.d)}
 
@@ -264,7 +308,7 @@ func (h controlHandler) Start(ctx context.Context, report bool) control.Answer {
 		return control.Failed(err.Error())
 	}
 
-	if _, err := startedWait(ctx, h.d, cfg, since); err != nil {
+	if err := startedUp(ctx, h.d, cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}
 

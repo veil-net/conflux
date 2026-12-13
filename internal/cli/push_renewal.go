@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"sync"
 	"time"
 
 	"github.com/veil-net/conflux/internal/anchorctl"
@@ -30,11 +29,15 @@ var renewHot = func(ctx context.Context, d paths.Dirs, cfg *config.Config, chain
 	return daemon.InstallPushed(ctx, ctl, cfg, chain)
 }
 
-// pushes holds one push-renewal at a time, from its first look at the machine to the end of
-// the start it asked for: a second, written while the first's start is still coming up, would
-// otherwise have the first answered in the second's words, and taken back to a chain no anchor
-// checked.
-var pushes sync.Mutex
+// pushes holds the one push-renewal under way, from its first look at the machine to the end
+// of the start it asked for: a second, written while the first's start is still coming up, would
+// otherwise have the first answered in the second's words, and be taken back to a chain no
+// anchor checked. A push that finds one under way is answered at once rather than queued, so
+// that waiting pushes never hold the places the channel serves members' start and down in.
+var pushes = make(chan struct{}, 1)
+
+// errPushUnderWay is a push that met another still under way.
+var errPushUnderWay = errors.New("another push-renewal is under way, its start included; push again once it is answered")
 
 // errNotAppRenewed is a push to a credential conflux renews itself, from its issuer: never
 // overwritten from outside.
@@ -64,8 +67,17 @@ func (e chainRefused) Unwrap() error { return e.err }
 // refused-not-app-renewed; and for a renewal that is not the route's answer, or a chain the
 // running anchor will not take, refused-chain, saying why.
 func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) control.Answer {
-	pushes.Lock()
-	defer pushes.Unlock()
+	select {
+	case pushes <- struct{}{}:
+		defer func() { <-pushes }()
+	default:
+		return control.Failed(errPushUnderWay.Error())
+	}
+
+	// The supervisor stopping, while this one waited its turn to be read: nothing is written.
+	if err := ctx.Err(); err != nil {
+		return control.Failed(err.Error())
+	}
 
 	p, err := pushRenewal(ctx, h.d, []byte(req.Renewal))
 	if err != nil {
@@ -198,9 +210,13 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	// An older renewal than the one held -- one replayed, or arriving after a later one -- would
-	// move the expiry back: refused. The same one again, an app's retry, is taken.
-	if held := m.NotAfter(); !held.IsZero() && r.NotAfter.Before(held) {
+	ready := daemon.IsReady(d)
+
+	// An older renewal than the one the running anchor took -- one replayed, or arriving after a
+	// later one -- would move the expiry back: refused. The same one again, an app's retry, is
+	// taken. With nothing running the credential held may be one anchor never took, or will not
+	// start on, which a renewal expiring earlier is how the app puts right: taken.
+	if held := m.NotAfter(); ready && !held.IsZero() && r.NotAfter.Before(held) {
 		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential held, which expires %s",
 			r.NotAfter.UTC().Format(time.RFC3339), held.UTC().Format(time.RFC3339))}
 	}
@@ -221,7 +237,7 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 	}
 
 	p := pushed{
-		hot: daemon.IsReady(d), cfg: cfg, was: env, now: nextEnv,
+		hot: ready, cfg: cfg, was: env, now: nextEnv,
 		issuedAt: st.IssuedAt, notAfter: st.NotAfter, lastError: st.LastRenewalError,
 	}
 

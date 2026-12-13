@@ -227,8 +227,10 @@ the machine as it was, with nothing asked of the anchor or the supervisor:
   its issuer: `refused-not-app-renewed`;
 - a `renewal` that is not the route's answer (no `chain`, a chain that is not base64, an expiry
   that has passed or is not RFC 3339): `refused-chain`, `detail` saying which;
-- a renewal expiring before the credential held, replayed or arriving after a later one:
-  `refused-chain`. The same renewal pushed again, an app's retry, is taken.
+- with the anchor running, a renewal expiring before the credential it runs on, replayed or
+  arriving after a later one: `refused-chain`. The same renewal pushed again, an app's retry, is
+  taken; and with nothing running an earlier one is too, since the credential held may be one
+  anchor never took or will not start on, which an earlier renewal is how the app puts right.
 
 A chain anchor will not run this anchor on is `refused-chain` too, `detail` in anchor's own
 words saying why. With the anchor running it refuses the chain hot, before anything is
@@ -239,14 +241,16 @@ on it, and anchor refuses that start for all of these but another place in the t
 anchor starts on as on any chain that verifies: conflux cannot read a chain itself. The
 supervisor gives such a start up after three tries in a row, a few seconds, since only the
 app's next push changes a credential the app renews (one not valid yet by the host's clock is
-tried on, as time fixes it), and the credential and the state's window it replaced are put
+tried on until the clock is set, so the push answers `failed` and keeps the renewal, where hot
+anchor refuses it `refused-chain`), and the credential and the state's window it replaced are put
 back and the anchor started again on them, as before the push. A start refused for anything
 else, the host's TUN say, or that is not up in time, keeps the renewal and answers `failed`. A
 credential written since the push, by another, is never put back over.
 
-Pushes are taken one at a time, each to the end of the start it asked for. Where the anchor
-took the chain and the observer beside it refused it, the renewal is written, since the anchor
-runs on it, and the answer is `failed`, naming the observer.
+One push is taken at a time, to the end of the start it asked for: one that meets another under
+way is answered `failed` at once, the machine as it was, and is pushed again once the other is
+answered. Where the anchor took the chain and the observer beside it refused it, the renewal is
+written, since the anchor runs on it, and the answer is `failed`, naming the observer.
 
 ## What status answers
 

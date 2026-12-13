@@ -261,9 +261,10 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 	}
 }
 
-// TestAnEarlierRenewalIsRefused: a renewal expiring before the credential held -- replayed, or
-// arriving after a later one -- is refused-chain, saying so, and the machine left as it was; the
-// same renewal again, an app's retry, is taken.
+// TestAnEarlierRenewalIsRefused: a renewal expiring before the credential the running anchor
+// took -- replayed, or arriving after a later one -- is refused-chain, saying so, and the machine
+// left as it was; the same renewal again, an app's retry, is taken, and with nothing running an
+// earlier one too.
 func TestAnEarlierRenewalIsRefused(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
 	hot := renewingHot(t)
@@ -288,36 +289,90 @@ func TestAnEarlierRenewalIsRefused(t *testing.T) {
 	if a := push("the later chain", later); !a.OK {
 		t.Errorf("the same renewal again answered %+v", a)
 	}
+
+	// With nothing running the credential held may be one anchor will not start on, which an
+	// earlier renewal is how the app puts right: taken, and started on.
+	if err := daemon.ClearReady(d); err != nil {
+		t.Fatal(err)
+	}
+
+	*asked = nil
+
+	if a := push("an earlier chain to start on", later.Add(-time.Hour)); !a.OK || !slices.Equal(*asked, []string{"restart"}) {
+		t.Errorf("an earlier renewal with nothing running answered %+v, the supervisor asked %q", a, *asked)
+	}
 }
 
-// TestPushesAreTakenOneAtATime: a push waits for one under way -- its start included -- so that
-// neither is answered in the other's words, nor taken back to a chain no anchor checked.
+// TestPushesAreTakenOneAtATime: a push that meets another under way -- its start included -- is
+// answered failed at once, the machine as it was, rather than queued, so that neither is answered
+// in the other's words, nor taken back to a chain no anchor checked, and waiting pushes never
+// hold the places members' start and down are served in; and one read as the supervisor stops
+// writes nothing.
 func TestPushesAreTakenOneAtATime(t *testing.T) {
-	h, _, _ := appRenewedMachine(t)
-	renewingHot(t)
+	h, d, asked := appRenewedMachine(t)
+	hot := renewingHot(t)
+	captureUI(t)
 
-	pushes.Lock()
+	push := func(ctx context.Context, chain string) control.Answer {
+		return h.PushRenewal(ctx, control.Request{
+			Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, time.Now().Add(24*time.Hour)),
+		})
+	}
+
+	underWay := func() {
+		if a := push(t.Context(), "a chain pushed meanwhile"); a.Reason != control.ReasonFailed ||
+			!strings.Contains(a.Detail, "under way") {
+			t.Errorf("a push meeting another answered %+v, want failed saying one is under way", a)
+		}
+	}
+
+	// Nothing running: the first push waits for the start it asked for, and holds its place.
+	if err := daemon.ClearReady(d); err != nil {
+		t.Fatal(err)
+	}
+
+	waiting, release := make(chan struct{}), make(chan struct{})
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		close(waiting)
+		<-release
+
+		return anchorctl.Status{}, nil
+	}
 
 	done := make(chan control.Answer, 1)
+	go func() { done <- push(t.Context(), "the first chain") }()
 
-	go func() {
-		done <- h.PushRenewal(t.Context(), control.Request{
-			Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain", time.Now().Add(24*time.Hour)),
-		})
-	}()
+	select {
+	case <-waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first push never waited for its start")
+	}
+
+	unchangedBy(t, d, asked, hot, underWay)
+	close(release)
 
 	select {
 	case a := <-done:
-		pushes.Unlock()
-		t.Fatalf("a push answered %+v while another was under way", a)
-	case <-time.After(100 * time.Millisecond):
+		if !a.OK {
+			t.Errorf("the first push answered %+v", a)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first push never answered")
 	}
 
-	pushes.Unlock()
-
-	if a := <-done; !a.OK {
-		t.Errorf("a push answered %+v once the other was done", a)
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		return anchorctl.Status{}, nil
 	}
+
+	// One read as the supervisor stops: nothing written, nothing asked.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	unchangedBy(t, d, asked, hot, func() {
+		if a := push(ctx, "a chain pushed as the supervisor stops"); a.OK {
+			t.Errorf("a push as the supervisor stops answered %+v", a)
+		}
+	})
 }
 
 // unchangedBy is whether push, given the machine d as it is now, leaves its credential, its

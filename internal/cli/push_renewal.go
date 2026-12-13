@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync"
 	"time"
 
 	"github.com/veil-net/conflux/internal/anchorctl"
@@ -18,16 +19,22 @@ import (
 )
 
 // renewHot installs chain on what runs under cfg -- the anchor, by anchorctl renew -cred -, on
-// its stdin -- as conflux renew installs one it fetched: push-renewal's hot install, but in a
-// test.
-var renewHot = func(ctx context.Context, d paths.Dirs, cfg *config.Config, chain []byte) error {
+// its stdin, and the observer beside it -- and says whether an anchor was running to take it
+// (daemon.InstallPushed): push-renewal's hot install, but in a test.
+var renewHot = func(ctx context.Context, d paths.Dirs, cfg *config.Config, chain []byte) (bool, error, error) {
 	ctl, err := runCtl(d)
 	if err != nil {
-		return err
+		return true, err, nil
 	}
 
-	return daemon.InstallRenewal(ctx, ctl, cfg, chain)
+	return daemon.InstallPushed(ctx, ctl, cfg, chain)
 }
+
+// pushes holds one push-renewal at a time, from its first look at the machine to the end of
+// the start it asked for: a second, written while the first's start is still coming up, would
+// otherwise have the first answered in the second's words, and taken back to a chain no anchor
+// checked.
+var pushes sync.Mutex
 
 // errNotAppRenewed is a push to a credential conflux renews itself, from its issuer: never
 // overwritten from outside.
@@ -57,9 +64,17 @@ func (e chainRefused) Unwrap() error { return e.err }
 // refused-not-app-renewed; and for a renewal that is not the route's answer, or a chain the
 // running anchor will not take, refused-chain, saying why.
 func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) control.Answer {
+	pushes.Lock()
+	defer pushes.Unlock()
+
 	p, err := pushRenewal(ctx, h.d, []byte(req.Renewal))
 	if err != nil {
 		return pushRefusal(err)
+	}
+
+	if p.observerErr != nil {
+		return control.Failed(fmt.Sprintf("the anchor runs on the pushed renewal, written for its next start, "+
+			"but the observer beside it refused it: %v", p.observerErr))
 	}
 
 	if !p.hot {
@@ -104,16 +119,23 @@ func pushRefusal(err error) control.Answer {
 // a manifest that is still the pushed one is put back: one written since is somebody else's.
 func (h controlHandler) takeBack(ctx context.Context, p pushed, why string) control.Answer {
 	restored, err := p.restore(h.d)
-	if err != nil {
-		return control.Failed(fmt.Sprintf("anchor refused the pushed renewal (%s), and the credential it replaced "+
-			"could not be put back: %v", why, err))
+	if !restored {
+		if err != nil {
+			return control.Failed(fmt.Sprintf("anchor refused the pushed renewal (%s), and the credential it replaced "+
+				"could not be put back: %v", why, err))
+		}
+
+		return control.Answer{Reason: control.ReasonChain, Detail: why}
 	}
 
-	if restored {
-		if _, _, err := h.sup.RestartUnlessDown(ctx); err != nil {
-			why += fmt.Sprintf("\n  the credential it replaced was put back, but the anchor could not be started "+
-				"again on it: %v", err)
-		}
+	// The credential is back, whatever became of the state's window: started again on it.
+	if err != nil {
+		why += fmt.Sprintf("\n  the credential it replaced was put back, but the state could not record its window: %v", err)
+	}
+
+	if _, _, err := h.sup.RestartUnlessDown(ctx); err != nil {
+		why += fmt.Sprintf("\n  the credential it replaced was put back, but the anchor could not be started "+
+			"again on it: %v", err)
 	}
 
 	return control.Answer{Reason: control.ReasonChain, Detail: why}
@@ -131,6 +153,9 @@ type pushed struct {
 	// The state's window for was, and why its last renewal failed.
 	issuedAt, notAfter time.Time
 	lastError          string
+
+	// The observer's refusal of the chain, beside an anchor that took it.
+	observerErr error
 }
 
 // pushRenewal takes renewal, the renew route's answer, under the root's lock: on the running
@@ -173,6 +198,13 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
+	// An older renewal than the one held -- one replayed, or arriving after a later one -- would
+	// move the expiry back: refused. The same one again, an app's retry, is taken.
+	if held := m.NotAfter(); !held.IsZero() && r.NotAfter.Before(held) {
+		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential held, which expires %s",
+			r.NotAfter.UTC().Format(time.RFC3339), held.UTC().Format(time.RFC3339))}
+	}
+
 	next, err := m.WithRenewal(r, time.Now())
 	if err != nil {
 		return pushed{}, err
@@ -193,24 +225,36 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		issuedAt: st.IssuedAt, notAfter: st.NotAfter, lastError: st.LastRenewalError,
 	}
 
+	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
+	// and it is started on, as with none running.
 	if p.hot {
-		if err := renewHot(ctx, d, cfg, r.Chain); err != nil {
-			if anchorctl.CredRefused(err) {
-				return pushed{}, chainRefused{fmt.Errorf("the running anchor refused the renewal: %w", err)}
-			}
+		ran, err, observerErr := renewHot(ctx, d, cfg, r.Chain)
 
+		switch {
+		case anchorctl.CredRefused(err):
+			return pushed{}, chainRefused{fmt.Errorf("the running anchor refused the renewal: %w", err)}
+		case err != nil:
 			return pushed{}, fmt.Errorf("install the pushed renewal: %w", err)
 		}
+
+		p.hot, p.observerErr = ran, observerErr
+	}
+
+	// Where the anchor took it, a write that fails says so: the anchor runs on the renewal, and
+	// the disk holds the credential it replaced until the app pushes again.
+	took := ""
+	if p.hot {
+		took = ", though the running anchor took it"
 	}
 
 	if err := config.SaveManifest(d, nextEnv); err != nil {
-		return pushed{}, fmt.Errorf("save the pushed renewal: %w", err)
+		return pushed{}, fmt.Errorf("the pushed renewal could not be written for the next start%s: %w", took, err)
 	}
 
 	st.IssuedAt, st.NotAfter, st.LastRenewalError = next.IssuedAt(), next.NotAfter(), ""
 
 	if err := config.SaveState(d, st); err != nil {
-		return pushed{}, fmt.Errorf("record the pushed renewal: %w", err)
+		return pushed{}, fmt.Errorf("the pushed renewal was written%s, but the state could not record its window: %w", took, err)
 	}
 
 	return p, nil

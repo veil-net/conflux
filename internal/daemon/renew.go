@@ -120,6 +120,29 @@ func InstallRenewal(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config,
 	return err
 }
 
+// InstallPushed installs a chain the app pushed on what runs under cfg, as InstallRenewal does,
+// and says whether an anchor was running to take it. None was where anchord holds no anchor --
+// which a readiness marker left by one that has just gone does not show -- and then nothing is
+// installed or checked, and the caller starts one on the chain. err is the anchor's refusal,
+// before the observer is asked, or observing alone the observer's; observerErr is the
+// observer's, beside an anchor that took the chain, which runs on it however the observer
+// answers.
+func InstallPushed(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, chain []byte) (ran bool, err, observerErr error) {
+	if !cfg.Anchor() {
+		return true, ctl.ObserveRenew(ctx, chain), nil
+	}
+
+	if ran, err := ctl.RenewRunning(ctx, chain); err != nil || !ran {
+		return ran, err, nil
+	}
+
+	if cfg.Observer != nil {
+		observerErr = ctl.ObserveRenew(ctx, chain)
+	}
+
+	return true, nil, observerErr
+}
+
 // RenewNow fetches a fresh chain and installs it on the running anchor and observer.
 //
 // Hot, via anchorctl renew, which calls SetRealmCred: the identity does not change

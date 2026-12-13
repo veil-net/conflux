@@ -135,7 +135,11 @@ with one before this check starts no anchor, its key named, until `conflux reset
 and the verbs like it, configure the machine again, or, on a machine the app installed, its
 `install-credential` replaces it. With `useExit`, or `exit`, a member sends every user's internet traffic, root's
 included, through an exit in a realm they hold, and services listening on every interface are
-reachable from that realm: the control group is for people trusted with that. Root's own
+reachable from that realm: the control group is for people trusted with that. With
+`push-renewal` a member replaces the chain, its expiry and the peers it dials (`bootstrap`,
+`fallbackPeers`) of a credential the app renews, with a chain anchor's own checks take (with the anchor
+running; with none, the start checks it) expiring no earlier than the one held; never one
+conflux renews, never an administrator's. Root's own
 configuring refuses a machine the app installed until `conflux reset`. It
 owns the root-only state — the identity, and the binaries root executes — and it is the
 part that hands `anchord` exactly what its mode needs.

@@ -21,10 +21,13 @@ import (
 )
 
 // renewedHot stands in for the running anchor's anchorctl renew: each chain it is handed, and
-// what it answers.
+// what it answers -- the anchor's refusal, the observer's beside it, and gone, an anchord that
+// holds no anchor though the marker says one runs.
 type renewedHot struct {
-	chains [][]byte
-	err    error
+	chains      [][]byte
+	err         error
+	observerErr error
+	gone        bool
 }
 
 // renewingHot has the handler's hot renewals go to a stand-in for the test.
@@ -35,10 +38,10 @@ func renewingHot(t *testing.T) *renewedHot {
 	was := renewHot
 	t.Cleanup(func() { renewHot = was })
 
-	renewHot = func(_ context.Context, _ paths.Dirs, _ *config.Config, chain []byte) error {
+	renewHot = func(_ context.Context, _ paths.Dirs, _ *config.Config, chain []byte) (bool, error, error) {
 		r.chains = append(r.chains, chain)
 
-		return r.err
+		return !r.gone, r.err, r.observerErr
 	}
 
 	return r
@@ -109,14 +112,18 @@ func chainOf(t *testing.T, m *enrol.Manifest) string {
 }
 
 // appRenewedMachine is a handler over the stand-in supervisor on a machine the app installed a
-// Kyber Veil credential on, the app's to renew, running.
+// Kyber Veil credential on, the app's to renew, expiring in an hour, its anchor running.
 func appRenewedMachine(t *testing.T) (controlHandler, paths.Dirs, *[]string) {
 	t.Helper()
 
 	h, d, asked := channelSwaps(t)
 
+	// Expiring in an hour, so a renewal a test pushes is later than the credential held.
+	doc := strings.Replace(betaDoc, `"notAfter": "2126-10-03T11:25:49.000Z"`,
+		`"notAfter": "`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"`, 1)
+
 	if a := h.InstallCredential(t.Context(), control.Request{
-		Op: control.OpInstallCredential, Manifest: b64(betaDoc), UseExit: true, AppRenewed: true,
+		Op: control.OpInstallCredential, Manifest: b64(doc), UseExit: true, AppRenewed: true,
 	}); !a.OK {
 		t.Fatalf("install-credential answered %+v", a)
 	}
@@ -136,8 +143,14 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
 	hot := renewingHot(t)
 
-	before, _ := storedCredential(t, d)
+	before, st := storedCredential(t, d)
 	notAfter := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+
+	// A failure recorded before is no longer one once the app's renewal is in.
+	st.LastRenewalError = "a failure from before"
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
+	}
 
 	a := h.PushRenewal(t.Context(), control.Request{
 		Op: control.OpPushRenewal, Renewal: renewalOf(t, "the renewed chain", notAfter, "seed.example:4700"),
@@ -161,9 +174,40 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 			chainOf(t, m), m.NotAfter(), m.Bootstrap(), m.Holding())
 	}
 
-	if !st.NotAfter.Equal(notAfter) {
-		t.Errorf("the state records the window to %s, want %s", st.NotAfter, notAfter)
+	if !st.NotAfter.Equal(notAfter) || st.LastRenewalError != "" {
+		t.Errorf("the state records the window to %s, want %s, and the failure %q", st.NotAfter, notAfter, st.LastRenewalError)
 	}
+
+	// The observer beside the anchor refusing it: the anchor runs on it, so it is written, and
+	// the answer says the observer refused it.
+	hot.observerErr = errors.New("anchorctl observe -cred -: refused")
+
+	if a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain the observer refused", notAfter.Add(10*time.Minute)),
+	}); a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "observer") {
+		t.Errorf("a push the observer refused answered %+v, want failed naming the observer", a)
+	}
+
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain the observer refused" || len(*asked) != 0 {
+		t.Errorf("a push the anchor took and the observer refused: stored %q, the supervisor asked %q", chainOf(t, m), *asked)
+	}
+
+	hot.observerErr = nil
+
+	// A marker left by an anchor that has gone: nothing took it, so it is started on.
+	hot.gone = true
+
+	if a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain for an anchor gone", notAfter.Add(20*time.Minute)),
+	}); !a.OK || !slices.Equal(*asked, []string{"restart"}) {
+		t.Errorf("a push to an anchor gone answered %+v, the supervisor asked %q, want a restart", a, *asked)
+	}
+
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain for an anchor gone" {
+		t.Errorf("a push to an anchor gone left the stored chain %q", chainOf(t, m))
+	}
+
+	hot.gone, *asked = false, nil
 
 	// Nothing running: written, and the anchor started on it.
 	if err := daemon.ClearReady(d); err != nil {
@@ -190,9 +234,16 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 		t.Errorf("with nothing running, the stored chain is %q", chainOf(t, m))
 	}
 
-	// Kept down: written, and left down, as exit leaves it.
+	// Kept down: written, and left down, as exit leaves it, nothing waited for.
 	if err := daemon.MarkDown(d); err != nil {
 		t.Fatal(err)
+	}
+
+	*asked = nil
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		t.Error("a push to a machine kept down waited for a start")
+
+		return anchorctl.Status{}, nil
 	}
 
 	if a := h.PushRenewal(t.Context(), control.Request{
@@ -203,6 +254,69 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 
 	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain for a machine kept down" {
 		t.Errorf("on a machine kept down, the stored chain is %q", chainOf(t, m))
+	}
+
+	if !slices.Equal(*asked, []string{"restart"}) {
+		t.Errorf("a push to a machine kept down asked the supervisor %q, want the restart that starts nothing", *asked)
+	}
+}
+
+// TestAnEarlierRenewalIsRefused: a renewal expiring before the credential held -- replayed, or
+// arriving after a later one -- is refused-chain, saying so, and the machine left as it was; the
+// same renewal again, an app's retry, is taken.
+func TestAnEarlierRenewalIsRefused(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	hot := renewingHot(t)
+	captureUI(t)
+
+	later := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+	push := func(chain string, notAfter time.Time) control.Answer {
+		return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+	}
+
+	if a := push("the later chain", later); !a.OK {
+		t.Fatalf("a push answered %+v", a)
+	}
+
+	unchangedBy(t, d, asked, hot, func() {
+		if a := push("an earlier chain", later.Add(-time.Hour)); a.Reason != control.ReasonChain ||
+			!strings.Contains(a.Detail, "before the credential held") {
+			t.Errorf("an earlier renewal answered %+v, want refused-chain saying it expires before", a)
+		}
+	})
+
+	if a := push("the later chain", later); !a.OK {
+		t.Errorf("the same renewal again answered %+v", a)
+	}
+}
+
+// TestPushesAreTakenOneAtATime: a push waits for one under way -- its start included -- so that
+// neither is answered in the other's words, nor taken back to a chain no anchor checked.
+func TestPushesAreTakenOneAtATime(t *testing.T) {
+	h, _, _ := appRenewedMachine(t)
+	renewingHot(t)
+
+	pushes.Lock()
+
+	done := make(chan control.Answer, 1)
+
+	go func() {
+		done <- h.PushRenewal(t.Context(), control.Request{
+			Op: control.OpPushRenewal, Renewal: renewalOf(t, "a chain", time.Now().Add(24*time.Hour)),
+		})
+	}()
+
+	select {
+	case a := <-done:
+		pushes.Unlock()
+		t.Fatalf("a push answered %+v while another was under way", a)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	pushes.Unlock()
+
+	if a := <-done; !a.OK {
+		t.Errorf("a push answered %+v once the other was done", a)
 	}
 }
 
@@ -267,6 +381,15 @@ func TestAPushIsRefusedForAConfluxRenewedCredential(t *testing.T) {
 	}
 
 	unchangedBy(t, d, asked, hot, push(control.ReasonNotAppRenewed))
+
+	// Whatever the renewal: the credential is not the app's to renew, before the renewal is read.
+	unchangedBy(t, d, asked, hot, func() {
+		if a := h.PushRenewal(t.Context(), control.Request{
+			Op: control.OpPushRenewal, Renewal: `{"chain":"not base64!","notAfter":"2127-01-01T00:00:00Z"}`,
+		}); a.Reason != control.ReasonNotAppRenewed {
+			t.Errorf("a push of no renewal to a credential conflux renews answered %+v, want %s", a, control.ReasonNotAppRenewed)
+		}
+	})
 
 	// An administrator's, as conflux enrol leaves one, even with the app's renewal mark left in it.
 	if err := os.Remove(d.ConfigFile()); err != nil {
@@ -380,6 +503,12 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 	}
 
 	_, st := storedCredential(t, d)
+	st.LastRenewalError = "a failure from before"
+
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
+	}
+
 	held, heldUntil := string(before), st.NotAfter
 
 	refusing := func(why string) {
@@ -401,8 +530,9 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 		t.Error("a renewal the start was refused on was kept")
 	}
 
-	if _, st := storedCredential(t, d); !st.NotAfter.Equal(heldUntil) {
-		t.Errorf("the state records the window to %s after a refused renewal, want %s", st.NotAfter, heldUntil)
+	if _, st := storedCredential(t, d); !st.NotAfter.Equal(heldUntil) || st.LastRenewalError != "a failure from before" {
+		t.Errorf("the state records the window to %s and the failure %q after a refused renewal, want %s and the one before",
+			st.NotAfter, st.LastRenewalError, heldUntil)
 	}
 
 	// Started again on the credential put back, as it was before the push.
@@ -448,8 +578,14 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 		t.Errorf("a renewal whose start the host refused was taken back: %q", chainOf(t, m))
 	}
 
-	// A start that fails with nothing refused -- still coming up -- keeps it.
-	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+	// A start that fails with nothing refused -- still coming up -- keeps it, though a refusal of
+	// a credential is on record from a start before this one.
+	startedWait = func(_ context.Context, d paths.Dirs, _ *config.Config, since time.Time) (anchorctl.Status, error) {
+		why := errors.New("anchorctl start: anchorctl: start: anchor: the realm credential was refused")
+		if err := daemon.MarkRefused(d, since.Add(-time.Minute), why); err != nil {
+			t.Fatal(err)
+		}
+
 		return anchorctl.Status{}, errors.New("the anchor did not come up within 90s")
 	}
 

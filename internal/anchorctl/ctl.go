@@ -253,6 +253,16 @@ func CredRefused(err error) bool {
 	return errors.As(err, &e) && CredRefusal(e.Stderr)
 }
 
+// notYetValid is anchor's word for a credential whose validity has not begun by the host's
+// clock (realm's ErrCredNotYet), which ErrCredRefused wraps: a clock behind, as at a boot before
+// it is set, which time fixes.
+const notYetValid = "credential is not valid yet"
+
+// NotYetValid reports whether err is anchorctl relaying anchor's refusal of a credential that is
+// not valid yet by the host's clock: a refusal of the credential (CredRefused) that the clock,
+// not the credential, may be wrong about.
+func NotYetValid(err error) bool { return said(err, notYetValid) }
+
 // CredRefusal reports whether words -- anchorctl's, or the supervisor's for a start it gave up
 // on, anchor's among them -- are anchor's refusal of a credential.
 func CredRefusal(words string) bool {
@@ -287,10 +297,18 @@ func (c *Ctl) Export(ctx context.Context, endpoint string, insecure bool, signal
 // decodes it on the way in. Getting that backwards produces a credential the daemon
 // refuses, with nothing saying the encoding is why.
 func (c *Ctl) Renew(ctx context.Context, chain []byte) error {
-	_, err := c.run(ctx, chain, RenewArgs()...)
-	if said(err, notRunning) {
-		return nil
-	}
+	_, err := c.RenewRunning(ctx, chain)
 
 	return err
+}
+
+// RenewRunning is Renew, saying whether an anchor was running to take chain: false, and no
+// error, where anchord holds none, so nothing was installed or checked.
+func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (bool, error) {
+	_, err := c.run(ctx, chain, RenewArgs()...)
+	if said(err, notRunning) {
+		return false, nil
+	}
+
+	return true, err
 }

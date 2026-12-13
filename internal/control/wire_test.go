@@ -106,6 +106,9 @@ func FuzzControlRequest(f *testing.F) {
 		`{"op":"install-credential","manifest":"bQ==","useExit":true,"ipv4":"10.0.0.9","appRenewed":true}`,
 		`{"op":"exit","on":false}`,
 		`{"op":"push-renewal","renewal":{"chain":"Yw==","notAfter":"2126-01-01T00:00:00Z","bootstrap":["a:1"]}}`,
+		// A renewal is held as it encodes, HTML-escaped as encoding/json escapes it, or it would
+		// not decode to the same request again.
+		`{"op":"push-renewal","renewal":{"x":"<&>"}}`,
 	} {
 		f.Add([]byte(seed))
 	}

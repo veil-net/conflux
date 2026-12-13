@@ -120,4 +120,18 @@ func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 	if CredRefusal("anchord will not start with this configuration: the TUN device is busy") {
 		t.Error("a start refused for the host is told as a refusal of the credential")
 	}
+
+	// A credential not valid yet by the host's clock is refused as any that does not verify, and
+	// told apart, since the clock may be what is wrong.
+	notYet := &Error{Args: RenewArgs(), Stderr: "anchorctl: config: anchor: the realm credential was refused: " +
+		"realm: credential is not valid yet"}
+	if !CredRefused(notYet) || !NotYetValid(notYet) {
+		t.Errorf("%v is not told as a credential not valid yet", notYet)
+	}
+
+	for _, stderr := range refused {
+		if err := (&Error{Args: RenewArgs(), Stderr: stderr}); NotYetValid(err) {
+			t.Errorf("%v is told as a credential not valid yet", err)
+		}
+	}
 }

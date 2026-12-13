@@ -900,7 +900,73 @@ func TestAChainAnchorRefusesIsRefusedForGoodWhenTheAppRenewsIt(t *testing.T) {
 			"waiting for the app", err)
 	}
 
+	// One not valid yet by the host's clock is tried again: the clock, set late at a boot, may be
+	// what is wrong, and time fixes it.
+	t.Setenv(fakeAnchorctlStartSaysEnv, "anchorctl: config: anchor: the realm credential was refused: "+
+		"realm: credential is not valid yet")
+
+	if _, err := bringUp(t.Context(), d, fakeCtl(t), nopReporter{}, d.RootAnchorDir(), false, nil, nil); err == nil || Permanent(err) {
+		t.Errorf("a start refused for an app-renewed credential not valid yet = %v, want one tried again", err)
+	}
+
 	if n := is.calls.Load(); n != 0 {
 		t.Errorf("the issuer was asked %d times", n)
+	}
+}
+
+// TestAPushedChainIsInstalledOnlyOnARunningAnchor: a chain the app pushed is handed to the
+// running anchor on stdin, and then to the observer beside it, whose refusal is told apart
+// from the anchor's; where anchord holds no anchor, though a marker says one runs, nothing is
+// installed and it says so, for the caller to start one on the chain; and the anchor's refusal
+// is its own, the observer asked nothing.
+func TestAPushedChainIsInstalledOnlyOnARunningAnchor(t *testing.T) {
+	cfg := &config.Config{Mode: config.ModeProxy, Observer: &config.Observer{}}
+
+	sent, observed := filepath.Join(t.TempDir(), "sent"), filepath.Join(t.TempDir(), "observed")
+	t.Setenv(fakeAnchorctlRenewedEnv, sent)
+	t.Setenv(fakeAnchorctlCredEnv, observed)
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+
+	ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("the pushed chain"))
+	if !ran || err != nil || observerErr != nil {
+		t.Fatalf("a push to a running anchor = %v, %v, %v", ran, err, observerErr)
+	}
+
+	for _, f := range []string{sent, observed} {
+		if got, _ := os.ReadFile(f); string(got) != "the pushed chain" {
+			t.Errorf("%s was handed %q", filepath.Base(f), got)
+		}
+	}
+
+	// The observer's refusal, beside an anchor that took it.
+	t.Setenv(fakeAnchorctlFailEnv, "observe")
+
+	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain")); !ran || err != nil || observerErr == nil {
+		t.Errorf("a push the observer refused = %v, %v, %v, want the anchor's taken and the observer's refusal", ran, err, observerErr)
+	}
+
+	// The anchor's refusal: the observer is asked nothing.
+	t.Setenv(fakeAnchorctlFailEnv, "renew")
+	os.Remove(observed)
+
+	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("another chain")); !ran || err == nil || observerErr != nil {
+		t.Errorf("a push the anchor refused = %v, %v, %v, want its refusal alone", ran, err, observerErr)
+	}
+
+	if _, err := os.Stat(observed); err == nil {
+		t.Error("the observer was handed a chain the anchor refused")
+	}
+
+	// No anchor in anchord: nothing installed, and it says so.
+	t.Setenv(fakeAnchorctlFailEnv, "")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	os.Remove(sent)
+
+	if ran, err, observerErr := InstallPushed(t.Context(), fakeCtl(t), cfg, []byte("a chain for nothing")); ran || err != nil || observerErr != nil {
+		t.Errorf("a push with no anchor running = %v, %v, %v, want nothing taken and no error", ran, err, observerErr)
+	}
+
+	if _, err := os.Stat(observed); err == nil {
+		t.Error("the observer was handed a chain with no anchor running")
 	}
 }

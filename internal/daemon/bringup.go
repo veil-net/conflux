@@ -245,9 +245,10 @@ func bringUp(
 	if err != nil {
 		// A credential anchor will not run on, where the app renews it: nothing conflux does
 		// changes it, and the app's next push does, so it is refused for good, in anchor's words,
-		// and waits for that -- push-renewal, which starts the anchor again. One conflux renews
-		// is tried again, as any other refusal not for good is.
-		if cfg.AppRenewed() && anchorctl.CredRefused(err) {
+		// and waits for that -- push-renewal, which starts the anchor again. One not valid yet is
+		// the host's clock as likely as the credential, which time fixes, and one conflux renews
+		// is tried again too, as any other refusal not for good is.
+		if cfg.AppRenewed() && anchorctl.CredRefused(err) && !anchorctl.NotYetValid(err) {
 			return anchorctl.Started{}, &permanentError{path: d.ManifestFile(), err: fmt.Errorf("%w; %w", err, ErrRenewedByApp)}
 		}
 

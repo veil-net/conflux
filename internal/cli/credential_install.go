@@ -175,11 +175,12 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 }
 
 // anAddressAlone refuses an IPv4 that is not an overlay address written alone, or as a /32. One
-// that is no address or prefix at all is told an address for its example, not the range
-// ParseOverlayIPv4 offers beside it, which would be refused next.
+// that is no prefix and no IPv4 address -- nothing parsable, or an IPv6 address -- is told an
+// address for its example, not the range ParseOverlayIPv4 offers beside it, which would be
+// refused next.
 func anAddressAlone(s string) error {
 	if _, err := netip.ParsePrefix(s); err != nil {
-		if _, err := netip.ParseAddr(s); err != nil {
+		if a, err := netip.ParseAddr(s); err != nil || !a.Is4() {
 			return fmt.Errorf("%q is not an IPv4 address, for example 10.128.0.7", s)
 		}
 	}

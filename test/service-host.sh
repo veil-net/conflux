@@ -93,7 +93,8 @@ service_pid() {
 }
 
 # launches is how many times launchd has spawned the job since it was bootstrapped, nothing
-# where launchctl print names no count.
+# where launchctl print names no count, which up_after_down takes for a failure rather than
+# a check passed unseen.
 launches() {
   awk '$1 == "runs" && $2 == "=" { print $3; exit }' <<<"$(launchctl print "system/$LABEL" 2>/dev/null || true)"
 }
@@ -117,7 +118,9 @@ up_after_down() {
   [ -n "$now" ] || return 1
   if [ "$os" = darwin ]; then
     runs=$(launches)
-    [ -z "$runs" ] || [ "$runs" = 1 ] || { echo "  launchd spawned the job $runs times since down" >&2; return 1; }
+    [ -n "$runs" ] || { echo "  launchctl print names no runs count" >&2; return 1; }
+    echo "  launchd spawned the job $runs time(s) since down"
+    [ "$runs" = 1 ] || return 1
   fi
   sleep 6
   running && [ "$(service_pid)" = "$now" ]

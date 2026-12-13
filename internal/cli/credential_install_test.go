@@ -199,6 +199,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		"a stream-fallback domain": "fallbackDomain", "a stream-fallback path": "fallbackPath",
 		"a privileged listenPort": "listenPort", "the last privileged listenPort": "listenPort",
 		"an IPv4 prefix of the issuer's": "the manifest's ipv4", "a bad issuer IPv4": "the manifest's ipv4",
+		"an IPv6 of the issuer's": "the manifest's ipv4", "a loopback of the issuer's": "the manifest's ipv4",
 	}
 
 	for _, c := range []struct {
@@ -212,6 +213,8 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"a later format", edit(alphaDoc, map[string]any{"formatVersion": 2}), control.ReasonManifest},
 		{"expired", edit(alphaDoc, map[string]any{"notAfter": "2020-01-01T00:00:00.000Z"}), control.ReasonManifest},
 		{"a bad issuer IPv4", edit(guardianDoc, map[string]any{"ipv4": "300.1.1.1"}), control.ReasonManifest},
+		{"an IPv6 of the issuer's", edit(guardianDoc, map[string]any{"ipv4": "2001:db8::1"}), control.ReasonManifest},
+		{"a loopback of the issuer's", edit(guardianDoc, map[string]any{"ipv4": "127.0.0.1"}), control.ReasonManifest},
 		{"alpha in the commons", edit(alphaDoc, map[string]any{"taints": []string{}}), control.ReasonTaints},
 		{"a taint conflux cannot hold", edit(alphaDoc, map[string]any{"taints": []string{"no spaces"}}), control.ReasonTaints},
 		{"a scheme conflux cannot renew by", edit(alphaDoc, map[string]any{"renewalAuth": "firebase-id-token"}), control.ReasonTree},
@@ -253,10 +256,12 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		}
 	}
 
-	if a := h.InstallCredential(t.Context(), control.Request{
-		Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: "not an address",
-	}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || strings.Contains(a.Detail, "10.128.0.7/24") {
-		t.Errorf("a bad IPv4 of the request's answered %+v, want failed, naming it, offering no range", a)
+	for _, bad := range []string{"not an address", "::1"} {
+		if a := h.InstallCredential(t.Context(), control.Request{
+			Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: bad,
+		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || strings.Contains(a.Detail, "10.128.0.7/24") {
+			t.Errorf("a bad IPv4 of the request's, %s, answered %+v, want failed, naming it, offering no range", bad, a)
+		}
 	}
 
 	for _, prefix := range []string{"10.0.0.9/16", "1.2.3.4/1", "10.0.0.9/31"} {

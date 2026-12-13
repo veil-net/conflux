@@ -72,9 +72,9 @@ func bring(ctx context.Context, d paths.Dirs, cfg *config.Config, verb string, s
 
 // saveConfig writes cfg under the machine's lock, which the supervisor holds as it rewrites
 // conflux.json in its own form at a start (config.Canonical): without it, a start that read
-// the file before this write would put the old one back. It is root's own configuring, so the
-// configuration is an administrator's from here, whoever installed it: the control channel
-// changes it no more.
+// the file before this write would put the old one back. It is root's own configuring, which
+// a machine the app installed refuses until it is reset (errAppsMachine): asked again here,
+// under the lock, since the app may have installed one after cfg was read.
 func saveConfig(d paths.Dirs, cfg *config.Config) error {
 	unlock, err := flock.Acquire(d.LockFile())
 	if err != nil {
@@ -82,10 +82,19 @@ func saveConfig(d paths.Dirs, cfg *config.Config) error {
 	}
 	defer unlock()
 
-	cfg.Administrators()
+	if there, err := config.Load(d); err == nil && there.AppInstalled() {
+		return errAppsMachine
+	}
 
 	return config.Save(d, cfg)
 }
+
+// errAppsMachine is root's configuring of a machine the control channel's install-credential
+// installed, for an app: the app's until conflux reset, so that its identity, the marks and
+// what it set are never kept under an administrator's configuration.
+var errAppsMachine = errors.New("the app that installed this machine owns its configuration.\n" +
+	"  Run `conflux reset` first, which leaves the machine as the install script left it, its\n" +
+	"  credential, the boot service and the control group gone, and configure it then")
 
 // restartService hands the machine to the boot service rather than running an
 // anchor from this process.

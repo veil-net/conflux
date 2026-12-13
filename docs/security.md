@@ -123,7 +123,14 @@ outside the root that only root, SYSTEM, Administrators and the control group re
 caller checked by the kernel's credentials for it, taking a short fixed list of requests.
 One of them, `install-credential`, replaces the identity the machine runs with one a member
 hands it: a member can put the machine in any realm whose credential they hold, as a TUN
-anchor, and nothing more than `enrol` itself would install. It
+anchor, never over a machine an administrator configured. Of what `enrol` would install from
+the same manifest, it installs the identity alone, its taints and an IPv4 address: no export
+block (telemetry, and files root would read for it), no stream-fallback listener, no
+`listenPort` below 1024, and no IPv4 range, whose length anchor would route into the tunnel for
+every user. With `useExit`, or `exit`, a member sends every user's internet traffic, root's
+included, through an exit in a realm they hold, and services listening on every interface are
+reachable from that realm: the control group is for people trusted with that. Root's own
+configuring refuses a machine the app installed until `conflux reset`. It
 owns the root-only state — the identity, and the binaries root executes — and it is the
 part that hands `anchord` exactly what its mode needs.
 

@@ -323,7 +323,7 @@ type Config struct {
 
 	// InstalledBy is "app" where the control channel's install-credential wrote the
 	// configuration, for an app: the one writer of it. Absent, an administrator's, which the
-	// channel will not change; root's own configuring takes it back (see Administrators).
+	// channel will not change. Root's own configuring refuses one marked so, until conflux reset.
 	InstalledBy string `json:"installedBy,omitempty"`
 
 	// RenewedBy is "app" where install-credential was told the credential is the app's to
@@ -349,10 +349,6 @@ func (c *Config) AppRenewed() bool { return c.RenewedBy == RenewedByApp }
 
 // AppInstalled is whether install-credential wrote c, for an app.
 func (c *Config) AppInstalled() bool { return c.InstalledBy == InstalledByApp }
-
-// Administrators makes c an administrator's: what root's own configuring writes, whoever
-// installed what it rewrites.
-func (c *Config) Administrators() { c.InstalledBy = "" }
 
 // ObserverSupported says whether anchor can observe on goos: it captures on Linux, macOS
 // and Windows, and the BSDs give it nothing to capture with.

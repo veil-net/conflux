@@ -262,9 +262,8 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 // TestAnAdminsConfigurationIsRefused: install-credential marks the configuration it writes as
 // the app's, installedBy "app", and nothing else writes the mark: status reports the
 // configuration as the app's or, any other, as an administrator's; install-credential on an
-// administrator's -- one conflux enrol or up wrote, a credential with no configuration, or an
-// app's that root's up has since rewritten -- is refused-admin-owned, before the supervisor is
-// asked anything, the machine as it was.
+// administrator's -- one conflux enrol or up wrote, or a credential with no configuration -- is
+// refused-admin-owned, before the supervisor is asked anything, the machine as it was.
 func TestAnAdminsConfigurationIsRefused(t *testing.T) {
 	h, d, asked := channelSwaps(t)
 	captureUI(t)
@@ -327,22 +326,6 @@ func TestAnAdminsConfigurationIsRefused(t *testing.T) {
 	if a := install(); !a.OK {
 		t.Fatalf("install-credential over the app's own answered %+v", a)
 	}
-
-	// Root's own configuring takes the configuration from the app.
-	cfg, err := config.Load(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := saveConfig(d, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	if st := machineStatus(d); st.InstalledBy != control.InstalledByAdmin {
-		t.Errorf("a configuration root's up rewrote is installed by %q", st.InstalledBy)
-	}
-
-	refused("a configuration root's up rewrote")
 }
 
 // betaDoc is a Kyber Veil credential, as /ghosts/me/beta/credentials answers one: renewed by the
@@ -496,7 +479,9 @@ func TestExitSetsUseExitAndKeepsTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := saveConfig(d, cfg); err != nil {
+	cfg.InstalledBy = ""
+
+	if err := config.Save(d, cfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -607,5 +592,66 @@ func TestAnAdminsConfigurationWrittenMeanwhileIsNotReplaced(t *testing.T) {
 
 	if cfg, err := config.Load(d); err != nil || cfg.AppInstalled() || config.HasManifest(d) {
 		t.Errorf("the administrator's configuration was replaced: %+v, a credential %v (%v)", cfg, config.HasManifest(d), err)
+	}
+}
+
+// TestRootsConfiguringRefusesAnAppsMachine: a machine the app installed is the app's until root
+// resets it. Root's up, proxy, seed and observe (which start from the machine's configuration,
+// loadOrNew) and enrol refuse it, naming conflux reset, and change nothing; and a configuration
+// root read before the app installed one is not written over it, the owner asked again under the
+// lock the write holds.
+func TestRootsConfiguringRefusesAnAppsMachine(t *testing.T) {
+	h, d, _ := channelSwaps(t)
+	captureUI(t)
+
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op: control.OpInstallCredential, Manifest: b64(betaDoc), AppRenewed: true,
+	}); !a.OK {
+		t.Fatalf("install-credential answered %+v", a)
+	}
+
+	before, err := os.ReadFile(d.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unchanged := func(when string) {
+		t.Helper()
+
+		if after, _ := os.ReadFile(d.ConfigFile()); string(after) != string(before) {
+			t.Errorf("%s changed the app's configuration:\n%s", when, after)
+		}
+	}
+
+	if _, err := loadOrNew(d); err == nil || !strings.Contains(err.Error(), "conflux reset") {
+		t.Errorf("up, proxy, seed and observe would start from the app's configuration: %v", err)
+	}
+
+	// Read before the app installed: written under the lock, it is refused there.
+	if err := saveConfig(d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}); err == nil ||
+		!strings.Contains(err.Error(), "conflux reset") {
+		t.Errorf("a configuration read before the app's was written over it: %v", err)
+	}
+
+	unchanged("root's up")
+
+	// enrol, where the app's configuration has no credential beside it: a crash between the two.
+	if err := os.Remove(d.ManifestFile()); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := filepath.Join(t.TempDir(), "manifest.b64")
+	if err := os.WriteFile(manifest, []byte(b64(alphaDoc)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCredential(d, manifest, "", ""); err == nil || !strings.Contains(err.Error(), "conflux reset") {
+		t.Errorf("enrol over the app's configuration: %v", err)
+	}
+
+	unchanged("root's enrol")
+
+	if config.HasManifest(d) {
+		t.Error("enrol over the app's configuration installed its credential")
 	}
 }

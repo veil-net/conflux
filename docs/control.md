@@ -166,9 +166,14 @@ routes into the tunnel, for every user of the machine), is `failed`, before anyt
 stopped.
 
 Only a configuration `install-credential` wrote is changed. It is marked so in
-`conflux.json`, `"installedBy": "app"`, which nothing else writes, and which root's own
-configuring takes away: `up`, `proxy`, `seed`, `observe` and `enrol` write an administrator's.
-On a machine with an administrator's configuration, `install-credential` and `exit` are refused
+`conflux.json`, `"installedBy": "app"`, which nothing else writes. The machine is then the
+app's until it is reset: root's `up`, `proxy`, `seed`, `observe` and `enrol` refuse it, naming
+`conflux reset`, which leaves the machine as the install script left it (the credential, the
+boot service and the control group gone), so the app's identity and what it set are never kept
+under an administrator's configuration; root's `start`, `down`, `status`
+and `renew` (which says the app renews it, where it does) are served as on any. Their write
+asks again under the lock, so a configuration root read before the app installed one is not
+written over it. On a machine with an administrator's configuration, `install-credential` and `exit` are refused
 `refused-admin-owned`, and on one with a credential and no configuration `install-credential`
 is (an `exit` there is `not-configured`), before anything is stopped. `install-credential` is
 asked again under the lock the write holds: refused there, by root's configuring that came

@@ -71,10 +71,10 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 	case pushes <- struct{}{}:
 		defer func() { <-pushes }()
 	default:
-		return control.Failed(errPushUnderWay.Error())
+		return control.Answer{Reason: control.ReasonBusy, Detail: errPushUnderWay.Error()}
 	}
 
-	// The supervisor stopping, while this one waited its turn to be read: nothing is written.
+	// The supervisor stopping, while this one waited its turn to be acted on: nothing is written.
 	if err := ctx.Err(); err != nil {
 		return control.Failed(err.Error())
 	}
@@ -125,24 +125,18 @@ func pushRefusal(err error) control.Answer {
 	return refusedFor(err)
 }
 
-// takeBack puts back the credential p replaced, and the state's window for it, where anchor
-// refused to start on the pushed one -- why, in the supervisor's words, anchor's among them --
+// takeBack puts back the credential p replaced where anchor refused to start on the pushed one -- why, in the supervisor's words, anchor's among them --
 // and starts the anchor again on it, as it was before the push, without waiting for it. Only
 // a manifest that is still the pushed one is put back: one written since is somebody else's.
 func (h controlHandler) takeBack(ctx context.Context, p pushed, why string) control.Answer {
 	restored, err := p.restore(h.d)
-	if !restored {
-		if err != nil {
-			return control.Failed(fmt.Sprintf("anchor refused the pushed renewal (%s), and the credential it replaced "+
-				"could not be put back: %v", why, err))
-		}
 
+	switch {
+	case err != nil:
+		return control.Failed(fmt.Sprintf("anchor refused the pushed renewal (%s), and the credential it replaced "+
+			"could not be put back: %v", why, err))
+	case !restored:
 		return control.Answer{Reason: control.ReasonChain, Detail: why}
-	}
-
-	// The credential is back, whatever became of the state's window: started again on it.
-	if err != nil {
-		why += fmt.Sprintf("\n  the credential it replaced was put back, but the state could not record its window: %v", err)
 	}
 
 	if _, _, err := h.sup.RestartUnlessDown(ctx); err != nil {
@@ -161,10 +155,6 @@ type pushed struct {
 	cfg *config.Config
 
 	was, now config.Envelope
-
-	// The state's window for was, and why its last renewal failed.
-	issuedAt, notAfter time.Time
-	lastError          string
 
 	// The observer's refusal of the chain, beside an anchor that took it.
 	observerErr error
@@ -210,15 +200,20 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	ready := daemon.IsReady(d)
+	// The state's window is the chain anchor last took, hot or at a start: never one written for
+	// a start that has not come.
+	st, err := config.LoadState(d)
+	if err != nil {
+		return pushed{}, err
+	}
 
-	// An older renewal than the one the running anchor took -- one replayed, or arriving after a
-	// later one -- would move the expiry back: refused. The same one again, an app's retry, is
-	// taken. With nothing running the credential held may be one anchor never took, or will not
-	// start on, which a renewal expiring earlier is how the app puts right: taken.
-	if held := m.NotAfter(); ready && !held.IsZero() && r.NotAfter.Before(held) {
-		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential held, which expires %s",
-			r.NotAfter.UTC().Format(time.RFC3339), held.UTC().Format(time.RFC3339))}
+	// An older renewal than the one anchor last took -- one replayed, or arriving after a later
+	// one -- would move the expiry back: refused, running or not. The same one again, an app's
+	// retry, is taken, and so is one expiring before a chain written for a start anchor has not
+	// taken, as a machine kept down holds.
+	if took := st.NotAfter; !took.IsZero() && r.NotAfter.Before(took) {
+		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential anchor last took, "+
+			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
 	}
 
 	next, err := m.WithRenewal(r, time.Now())
@@ -231,15 +226,7 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	st, err := config.LoadState(d)
-	if err != nil {
-		return pushed{}, err
-	}
-
-	p := pushed{
-		hot: ready, cfg: cfg, was: env, now: nextEnv,
-		issuedAt: st.IssuedAt, notAfter: st.NotAfter, lastError: st.LastRenewalError,
-	}
+	p := pushed{hot: daemon.IsReady(d), cfg: cfg, was: env, now: nextEnv}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.
@@ -267,17 +254,20 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, fmt.Errorf("the pushed renewal could not be written for the next start%s: %w", took, err)
 	}
 
-	st.IssuedAt, st.NotAfter, st.LastRenewalError = next.IssuedAt(), next.NotAfter(), ""
+	// Taken: the state records its window. Otherwise the start that takes it does (bringUp).
+	if p.hot {
+		st.IssuedAt, st.NotAfter, st.LastRenewalError = next.IssuedAt(), next.NotAfter(), ""
 
-	if err := config.SaveState(d, st); err != nil {
-		return pushed{}, fmt.Errorf("the pushed renewal was written%s, but the state could not record its window: %w", took, err)
+		if err := config.SaveState(d, st); err != nil {
+			return pushed{}, fmt.Errorf("the pushed renewal was written%s, but the state could not record its window: %w", took, err)
+		}
 	}
 
 	return p, nil
 }
 
-// restore puts p.was back, and the state's window for it, under the root's lock, where the
-// stored manifest is still p.now, and says whether it did.
+// restore puts p.was back under the root's lock, where the stored manifest is still p.now, and
+// says whether it did. The state is as it was: a push that was not taken hot never wrote it.
 func (p pushed) restore(d paths.Dirs) (bool, error) {
 	unlock, err := flock.Acquire(d.LockFile())
 	if err != nil {
@@ -294,16 +284,9 @@ func (p pushed) restore(d paths.Dirs) (bool, error) {
 		return false, nil
 	}
 
-	st, err := config.LoadState(d)
-	if err != nil {
-		return false, err
-	}
-
 	if err := config.SaveManifest(d, p.was); err != nil {
 		return false, err
 	}
 
-	st.IssuedAt, st.NotAfter, st.LastRenewalError = p.issuedAt, p.notAfter, p.lastError
-
-	return true, config.SaveState(d, st)
+	return true, nil
 }

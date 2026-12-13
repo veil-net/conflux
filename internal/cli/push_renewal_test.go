@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -230,8 +231,10 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 		t.Errorf("with nothing running, the supervisor was asked %q, want a restart", *asked)
 	}
 
-	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain for a stopped anchor" {
-		t.Errorf("with nothing running, the stored chain is %q", chainOf(t, m))
+	// Written for the start, and the state's window left to the start that takes it.
+	if m, st := storedCredential(t, d); chainOf(t, m) != "a chain for a stopped anchor" || !st.NotAfter.Equal(notAfter.Add(10*time.Minute)) {
+		t.Errorf("with nothing running, the stored chain is %q and the state's window ends %s, want the one anchor took",
+			chainOf(t, m), st.NotAfter)
 	}
 
 	// Kept down: written, and left down, as exit leaves it, nothing waited for.
@@ -261,10 +264,11 @@ func TestAPushedRenewalIsInstalledHot(t *testing.T) {
 	}
 }
 
-// TestAnEarlierRenewalIsRefused: a renewal expiring before the credential the running anchor
-// took -- replayed, or arriving after a later one -- is refused-chain, saying so, and the machine
-// left as it was; the same renewal again, an app's retry, is taken, and with nothing running an
-// earlier one too.
+// TestAnEarlierRenewalIsRefused: a renewal expiring before the credential anchor last took --
+// replayed, or arriving after a later one -- is refused-chain, saying so, and the machine left as
+// it was, whether the anchor runs or not; the same renewal again, an app's retry, is taken, and
+// so is one expiring before a chain written for a start that has not come, as on a machine kept
+// down, which the state's window, the chain anchor took, never records.
 func TestAnEarlierRenewalIsRefused(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
 	hot := renewingHot(t)
@@ -279,32 +283,47 @@ func TestAnEarlierRenewalIsRefused(t *testing.T) {
 		t.Fatalf("a push answered %+v", a)
 	}
 
-	unchangedBy(t, d, asked, hot, func() {
+	earlier := func() {
 		if a := push("an earlier chain", later.Add(-time.Hour)); a.Reason != control.ReasonChain ||
-			!strings.Contains(a.Detail, "before the credential held") {
+			!strings.Contains(a.Detail, "before the credential anchor last took") {
 			t.Errorf("an earlier renewal answered %+v, want refused-chain saying it expires before", a)
 		}
-	})
+	}
+
+	unchangedBy(t, d, asked, hot, earlier)
 
 	if a := push("the later chain", later); !a.OK {
 		t.Errorf("the same renewal again answered %+v", a)
 	}
 
-	// With nothing running the credential held may be one anchor will not start on, which an
-	// earlier renewal is how the app puts right: taken, and started on.
+	// Nothing running, as after a down or a reboot: refused all the same.
 	if err := daemon.ClearReady(d); err != nil {
 		t.Fatal(err)
 	}
 
-	*asked = nil
+	unchangedBy(t, d, asked, hot, earlier)
 
-	if a := push("an earlier chain to start on", later.Add(-time.Hour)); !a.OK || !slices.Equal(*asked, []string{"restart"}) {
-		t.Errorf("an earlier renewal with nothing running answered %+v, the supervisor asked %q", a, *asked)
+	// Kept down: a chain written for the next start is not one anchor took, so a renewal expiring
+	// before it, but after the one anchor took, is taken.
+	if err := daemon.MarkDown(d); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := push("a chain for the next start", later.Add(2*time.Hour)); !a.OK {
+		t.Fatalf("a push to a machine kept down answered %+v", a)
+	}
+
+	if a := push("a chain expiring before it", later.Add(time.Hour)); !a.OK {
+		t.Errorf("a renewal expiring before a chain anchor never took answered %+v", a)
+	}
+
+	if m, _ := storedCredential(t, d); chainOf(t, m) != "a chain expiring before it" {
+		t.Errorf("the stored chain is %q", chainOf(t, m))
 	}
 }
 
 // TestPushesAreTakenOneAtATime: a push that meets another under way -- its start included -- is
-// answered failed at once, the machine as it was, rather than queued, so that neither is answered
+// answered refused-busy at once, the machine as it was, rather than queued, so that neither is answered
 // in the other's words, nor taken back to a chain no anchor checked, and waiting pushes never
 // hold the places members' start and down are served in; and one read as the supervisor stops
 // writes nothing.
@@ -320,9 +339,16 @@ func TestPushesAreTakenOneAtATime(t *testing.T) {
 	}
 
 	underWay := func() {
-		if a := push(t.Context(), "a chain pushed meanwhile"); a.Reason != control.ReasonFailed ||
-			!strings.Contains(a.Detail, "under way") {
-			t.Errorf("a push meeting another answered %+v, want failed saying one is under way", a)
+		answered := make(chan control.Answer, 1)
+		go func() { answered <- push(t.Context(), "a chain pushed meanwhile") }()
+
+		select {
+		case a := <-answered:
+			if a.Reason != control.ReasonBusy || a.Detail == "" {
+				t.Errorf("a push meeting another answered %+v, want %s with a detail", a, control.ReasonBusy)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("a push meeting another queued behind it")
 		}
 	}
 
@@ -332,6 +358,9 @@ func TestPushesAreTakenOneAtATime(t *testing.T) {
 	}
 
 	waiting, release := make(chan struct{}), make(chan struct{})
+	var released sync.Once
+	t.Cleanup(func() { released.Do(func() { close(release) }) })
+
 	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
 		close(waiting)
 		<-release
@@ -349,7 +378,7 @@ func TestPushesAreTakenOneAtATime(t *testing.T) {
 	}
 
 	unchangedBy(t, d, asked, hot, underWay)
-	close(release)
+	released.Do(func() { close(release) })
 
 	select {
 	case a := <-done:
@@ -614,10 +643,6 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 
 	if !slices.Equal(*asked, []string{"restart"}) {
 		t.Errorf("a renewal replaced since the push asked the supervisor %q, want only the restart on it", *asked)
-	}
-
-	if _, st := storedCredential(t, d); st.NotAfter.Equal(heldUntil) {
-		t.Error("the state of a renewal replaced since the push was put back")
 	}
 
 	// A start refused for something other than the credential keeps it, and answers failed.

@@ -105,6 +105,10 @@ const (
 	// expired, or one the anchor refuses for another AnchorID, other taints or another tree.
 	ReasonNotAppRenewed = "refused-not-app-renewed"
 	ReasonChain         = "refused-chain"
+
+	// ReasonBusy is a push-renewal that met another still under way, its start included: nothing
+	// was asked or written, and it is pushed again once the other is answered.
+	ReasonBusy = "refused-busy"
 )
 
 // Request is one request, as Decode reads it.

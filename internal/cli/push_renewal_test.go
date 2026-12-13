@@ -18,6 +18,7 @@ import (
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
 	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -718,9 +719,9 @@ func TestAPushForAnotherIdentityIsRefused(t *testing.T) {
 }
 
 // TestTheExpiryIsAnchorsReadingOfTheChain: the window a push records is the one anchor reads in
-// the chain it took -- hot, from anchorctl renew; with nothing running, from the status once the
-// start is up -- over the notAfter the app stated, so a renewal stating an expiry far past its
-// chain's never holds the next one to it.
+// the chain it took, hot, from anchorctl renew, over the notAfter the app stated, so a renewal
+// stating an expiry far past its chain's never holds the next one to it. With nothing running
+// the start reads it (TestAStartRecordsTheWindowOfTheChainItTook).
 func TestTheExpiryIsAnchorsReadingOfTheChain(t *testing.T) {
 	h, d, _ := appRenewedMachine(t)
 	hot := renewingHot(t)
@@ -793,6 +794,165 @@ func TestATakenPushThatCannotBeWrittenSaysSo(t *testing.T) {
 
 	if st, err := config.LoadState(d); err != nil || !st.NotAfter.Equal(notAfter) {
 		t.Errorf("the state's window ends %v (%v), want the chain anchor took, %s", st.NotAfter, err, notAfter)
+	}
+}
+
+// TestARetryNeverMovesTheExpiryBack: the same chain pushed again is a retry only where the stored
+// manifest is the chain anchor last took, and never records an expiry earlier than the one held:
+// a retry stating less, kept down, keeps the expiry; and an older chain the manifest still holds,
+// because the write of a later one anchor took failed, is refused, not installed again.
+func TestARetryNeverMovesTheExpiryBack(t *testing.T) {
+	t.Run("stating less", func(t *testing.T) {
+		h, d, _ := appRenewedMachine(t)
+		hot := renewingHot(t)
+
+		stated := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Second)
+		hot.worksUntil = stated.Add(3 * time.Hour)
+
+		push := func(notAfter time.Time) control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{
+				Op: control.OpPushRenewal, Renewal: renewalOf(t, "the chain", notAfter),
+			})
+		}
+
+		if a := push(stated); !a.OK {
+			t.Fatalf("a push answered %+v", a)
+		}
+
+		if err := errors.Join(daemon.ClearReady(d), daemon.MarkDown(d)); err != nil {
+			t.Fatal(err)
+		}
+
+		if a := push(time.Now().Add(2 * time.Minute)); !a.OK {
+			t.Fatalf("a retry stating less answered %+v", a)
+		}
+
+		if m, _ := storedCredential(t, d); !m.NotAfter().Equal(hot.worksUntil) {
+			t.Errorf("a retry stating less left the stored expiry %s, want the one held, %s", m.NotAfter(), hot.worksUntil)
+		}
+	})
+
+	t.Run("an older chain the manifest kept", func(t *testing.T) {
+		h, d, _ := appRenewedMachine(t)
+		hot := renewingHot(t)
+
+		push := func(chain string, notAfter time.Time) control.Answer {
+			return h.PushRenewal(t.Context(), control.Request{Op: control.OpPushRenewal, Renewal: renewalOf(t, chain, notAfter)})
+		}
+
+		older := time.Now().Add(10 * 24 * time.Hour).Truncate(time.Second)
+		if a := push("the older chain", older); !a.OK {
+			t.Fatalf("a push answered %+v", a)
+		}
+
+		kept, err := os.ReadFile(d.ManifestFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The later chain is taken hot, and its write fails.
+		hot.during = func() {
+			if err := os.Remove(d.ManifestFile()); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.MkdirAll(filepath.Join(d.ManifestFile(), "in the way"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if a := push("the later chain", older.Add(10*24*time.Hour)); a.OK {
+			t.Fatalf("a push whose write failed answered %+v", a)
+		}
+
+		hot.during = nil
+
+		if err := os.RemoveAll(d.ManifestFile()); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(d.ManifestFile(), kept, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		handed := len(hot.chains)
+
+		if a := push("the older chain", older); a.Reason != control.ReasonChain {
+			t.Errorf("the older chain the manifest kept, pushed again, answered %+v, want %s", a, control.ReasonChain)
+		}
+
+		if len(hot.chains) != handed {
+			t.Errorf("the older chain was handed to the running anchor again: %q", hot.chains[handed:])
+		}
+	})
+}
+
+// TestAColdPushAnswersAsTheStartLeftIt: the status a push answers with, once the start it asked
+// for is up, is read once that start has finished writing what it records -- the expiry anchor
+// reads in the chain among it -- not while it is still writing.
+func TestAColdPushAnswersAsTheStartLeftIt(t *testing.T) {
+	h, d, _ := appRenewedMachine(t)
+	hot := renewingHot(t)
+	hot.gone = true
+
+	reads := time.Now().Add(40 * 24 * time.Hour).Truncate(time.Second)
+	finished := make(chan struct{})
+
+	// The start is up, and bringUp, holding the root's lock, has yet to record anchor's reading.
+	startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+		unlock, err := flock.Acquire(d.LockFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		go func() {
+			defer close(finished)
+			defer unlock()
+
+			time.Sleep(200 * time.Millisecond)
+
+			m, st := storedCredential(t, d)
+			next := m.WithNotAfter(reads)
+
+			env, err := next.Encode()
+			if err != nil {
+				t.Error(err)
+
+				return
+			}
+
+			st.NotAfter = next.NotAfter()
+			if err := errors.Join(config.SaveManifest(d, env), config.SaveState(d, st)); err != nil {
+				t.Error(err)
+			}
+		}()
+
+		return anchorctl.Status{Running: true}, nil
+	}
+
+	a := h.PushRenewal(t.Context(), control.Request{
+		Op: control.OpPushRenewal, Renewal: renewalOf(t, "a cold chain", reads.Add(time.Hour)),
+	})
+	<-finished
+
+	if !a.OK || a.Status == nil || !a.Status.CredentialExpiry.Equal(reads) {
+		t.Errorf("a cold push answered %+v, want the expiry the start recorded, %s", a, reads)
+	}
+
+	// And the lock is the root's again once it is answered.
+	freed := make(chan struct{})
+	go func() {
+		if unlock, err := flock.Acquire(d.LockFile()); err == nil {
+			unlock()
+		}
+
+		close(freed)
+	}()
+
+	select {
+	case <-freed:
+	case <-time.After(10 * time.Second):
+		t.Error("the root's lock is still held once the push is answered")
 	}
 }
 

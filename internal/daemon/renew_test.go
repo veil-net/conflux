@@ -984,13 +984,16 @@ func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		renewedBy  string
+		status     string
 		worksUntil string
 		want       time.Time
 	}{
-		{name: "anchor's reading over the app's word", renewedBy: config.RenewedByApp, worksUntil: fakeWorksUntil, want: reads},
-		{name: "the app's word where anchor reads none", renewedBy: config.RenewedByApp, want: stated},
+		{name: "anchor's reading over the app's word", renewedBy: config.RenewedByApp, status: "running", worksUntil: fakeWorksUntil, want: reads},
+		{name: "the app's word where anchor reads none", renewedBy: config.RenewedByApp, status: "running", want: stated},
+		// A status that fails leaves the start standing, the app's word with it.
+		{name: "the app's word where anchor says nothing", renewedBy: config.RenewedByApp, worksUntil: fakeWorksUntil, want: stated},
 		// Control: conflux's own renewal states the chain's expiry, from conflux's issuer.
-		{name: "conflux's renewal at its word", worksUntil: fakeWorksUntil, want: stated},
+		{name: "conflux's renewal at its word", status: "running", worksUntil: fakeWorksUntil, want: stated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			is := newIssuer(t)
@@ -1016,11 +1019,12 @@ func TestAStartRecordsTheWindowOfTheChainItTook(t *testing.T) {
 
 			issued := stored(t, d).IssuedAt()
 			ctl := fakeCtl(t)
-			t.Setenv(fakeAnchorctlStatusEnv, "running")
+			t.Setenv(fakeAnchorctlStatusEnv, tc.status)
 			t.Setenv(fakeAnchorctlWorksUntilEnv, tc.worksUntil)
 
-			if _, err := bringUp(t.Context(), d, ctl, nopReporter{}, d.RootAnchorDir(), false, nil, nil); err != nil {
-				t.Fatalf("a start: %v", err)
+			started, err := bringUp(t.Context(), d, ctl, nopReporter{}, d.RootAnchorDir(), false, nil, nil)
+			if err != nil || started.ID != fakeAnchorID {
+				t.Fatalf("a start came to %+v, %v", started, err)
 			}
 
 			if st, _ := config.LoadState(d); !st.NotAfter.Equal(tc.want) || !st.IssuedAt.Equal(issued) {

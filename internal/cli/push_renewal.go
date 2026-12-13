@@ -95,7 +95,6 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 			return control.Failed(err.Error())
 		}
 
-		// The start records anchor's reading of the chain's expiry (bringUp).
 		if started {
 			if _, err := startedWait(ctx, h.d, p.cfg, since); err != nil {
 				if why, ok := refusedSince(h.d, since); ok && anchorctl.CredRefusal(why) {
@@ -104,6 +103,15 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 
 				return control.Failed(err.Error())
 			}
+
+			// The anchor is up before the start has recorded anchor's reading of the chain's
+			// expiry (bringUp), under the root's lock: the answer waits for it.
+			unlock, err := flock.Acquire(h.d.LockFile())
+			if err != nil {
+				return control.Failed(err.Error())
+			}
+
+			unlock()
 		}
 	}
 
@@ -211,12 +219,21 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 
 	// An older renewal than the one anchor last took -- one replayed, or arriving after a later
 	// one -- would move the expiry back: refused, running or not, judged by the expiry it states
-	// against anchor's reading of the one it took. The same chain again, an app's retry, is
-	// taken whatever it states, and so is one expiring before a chain written for a start anchor
-	// has not taken, as a machine kept down holds.
-	if took := st.NotAfter; !took.IsZero() && r.NotAfter.Before(took) && !m.Holds(r.Chain) {
+	// against anchor's reading of the one it took. One expiring before a chain written for a start
+	// anchor has not taken, as a machine kept down holds, is taken. So is the chain the manifest
+	// holds, pushed again, an app's retry, where the manifest is no older than the chain anchor
+	// took -- not where the write of a later one anchor took failed -- its expiry never moved
+	// back from the one held.
+	took := st.NotAfter
+	again := m.Holds(r.Chain) && !m.NotAfter().Before(took)
+
+	if !took.IsZero() && r.NotAfter.Before(took) && !again {
 		return pushed{}, chainRefused{fmt.Errorf("the renewal expires %s, before the credential anchor last took, "+
 			"which expires %s", r.NotAfter.UTC().Format(time.RFC3339), took.UTC().Format(time.RFC3339))}
+	}
+
+	if again && r.NotAfter.Before(m.NotAfter()) {
+		r.NotAfter = m.NotAfter()
 	}
 
 	next, err := m.WithRenewal(r, time.Now())

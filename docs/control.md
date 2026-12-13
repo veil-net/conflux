@@ -236,9 +236,11 @@ the machine as it was, with nothing asked of the anchor or the supervisor:
 - a renewal expiring before the chain anchor last took (the state's window), replayed or
   arriving after a later one: `refused-chain`, whether the anchor runs or not. It is judged by
   the `notAfter` it states, since anchor reads a chain only once it takes it, so a route answers
-  its chain's own expiry there. The same chain pushed again, an app's retry, is taken whatever
-  it states, and so is one expiring before a chain written for a start that has not come, as on
-  a machine kept down.
+  its chain's own expiry there. The chain the stored manifest holds, pushed again, an app's
+  retry, is taken, never recording an expiry earlier than the one held, where that manifest is
+  no older than the chain anchor last took (not where the write of a later one anchor took
+  failed); and so is one expiring before a chain written for a start that has not come, as on a
+  machine kept down.
 
 A chain anchor will not run this anchor on is `refused-chain` too, `detail` in anchor's own
 words saying why. With the anchor running it refuses the chain hot, before anything is

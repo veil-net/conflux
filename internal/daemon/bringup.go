@@ -274,7 +274,10 @@ func bringUp(
 func readExpiry(ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporter, m *enrol.Manifest, st *config.State) {
 	status, err := ctl.Status(ctx)
 	if err != nil {
-		r.Warn("could not read the expiry anchor took the credential to: %v", err)
+		// A stop that came meanwhile is no failure to say.
+		if ctx.Err() == nil {
+			r.Warn("could not read the expiry anchor took the credential to: %v", err)
+		}
 
 		return
 	}
@@ -284,7 +287,8 @@ func readExpiry(ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporte
 		return
 	}
 
-	// The state first: it is what the next push is held to.
+	// The state, which bringUp writes whatever becomes of the manifest's write, records it: it is
+	// what the next push is held to.
 	next := m.WithNotAfter(until)
 	st.NotAfter = next.NotAfter()
 

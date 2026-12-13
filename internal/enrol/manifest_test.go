@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,15 @@ func TestDecodeRefusals(t *testing.T) {
 	for why, env := range cases {
 		if _, err := Decode(config.Envelope(env)); err == nil {
 			t.Errorf("Decode accepted %s", why)
+		}
+	}
+
+	// A field spelled otherwise is named, as a start refusing a stored credential says it.
+	for why, key := range map[string]string{
+		"a field by another case": "LISTENPORT", "a field folded": "liſtenPort", "a field twice": "Identity",
+	} {
+		if _, err := Decode(config.Envelope(cases[why])); err == nil || !strings.Contains(err.Error(), strconv.Quote(key)) {
+			t.Errorf("%s: Decode answered %v, which does not name %q", why, err, key)
 		}
 	}
 }

@@ -111,12 +111,12 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	// member's realm is no place for a range they choose.
 	address := req.IPv4
 	if address == "" {
-		if address, err = chooseImportedIPv4(m, ""); err != nil {
-			return refuse(control.ReasonManifest, err)
-		} else if address != "" {
-			if err := anAddressAlone(address); err != nil {
-				return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
-			}
+		if address, err = chooseImportedIPv4(m, ""); err == nil && address != "" {
+			err = anAddressAlone(address)
+		}
+
+		if err != nil {
+			return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
 		}
 	} else if err := anAddressAlone(address); err != nil {
 		return nil, new(control.Failed("ipv4: " + err.Error()))
@@ -183,7 +183,7 @@ func anAddressAlone(s string) error {
 	}
 
 	if p.Bits() != 32 {
-		return fmt.Errorf("%s is a range, /%d: an app's IPv4 is an address alone, for example %s", s, p.Bits(), p.Addr())
+		return fmt.Errorf("%s is a range, /%d: an IPv4 here is an address alone, for example %s", s, p.Bits(), p.Addr())
 	}
 
 	return nil

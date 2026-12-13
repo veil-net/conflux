@@ -82,6 +82,34 @@ running() {
   grep -q RUNNING <<<"$state"
 }
 
+# service_pid is the process the service runs as, nothing where none runs.
+service_pid() {
+  if [ "$os" = darwin ]; then
+    launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+  else
+    sc.exe queryex conflux 2>/dev/null | tr -d '\r' | awk '$1 == "PID" { print $3; exit }'
+  fi
+}
+
+# up_after_down is root's down seen through: down restarts the service, so it runs again as
+# another process than before, and still as that one past launchd's ThrottleInterval (5s), so
+# that a supervisor that died at the restart and was spawned again is not taken for one that
+# ran on.
+up_after_down() {
+  local before=$1 now="" end=$((SECONDS + 20))
+  while [ "$SECONDS" -lt "$end" ]; do
+    if running; then
+      now=$(service_pid)
+      [ -n "$now" ] && [ "$now" != "$before" ] && break
+    fi
+    now=""
+    sleep 0.5
+  done
+  [ -n "$now" ] || return 1
+  sleep 6
+  running && [ "$(service_pid)" = "$now" ]
+}
+
 # A run cut short leaves its registration behind; a fresh runner has none to remove.
 "$CONFLUX" uninstall --yes >/dev/null 2>&1 || true
 
@@ -153,9 +181,10 @@ case "$out" in
 esac
 
 say "down on a service with nothing to start"
+pid=$(service_pid)
 "$CONFLUX" down || fail "down failed on a service with nothing to start"
 
-running || fail "down stopped the service, which serves the control channel with no anchor"
+up_after_down "$pid" || fail "down stopped the service, which serves the control channel with no anchor"
 
 if [ "$os" = darwin ]; then
   root="/Library/Application Support/.conflux"
@@ -204,8 +233,9 @@ grep -q 'enrolling' <<<"$(logs)" || { logs >&2; fail "anchord never answered on 
 kill "$starting" 2>/dev/null || true
 wait "$starting" 2>/dev/null || true
 starting=""
+pid=$(service_pid)
 "$CONFLUX" down || fail "down failed on a running service"
-running || fail "down stopped the service with the anchor"
+up_after_down "$pid" || fail "down stopped the service with the anchor"
 [ -e "$root/down" ] || fail "down did not keep the machine down"
 
 # Observing alone comes all the way up, under the credential the observer runs as: one

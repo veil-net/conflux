@@ -79,14 +79,9 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 
 	wasRoot := st.Uid == routerRecordRootUID
 
-	if int(st.Uid) != p.UID || int(st.Gid) != p.GID {
-		if err := dirFD.Chown(p.UID, p.GID); err != nil {
-			report.Warn("could not give %s to %s: %v", routerRecordDir, p.As, err)
-
-			return
-		}
-	}
-
+	// Tighten directory mode before any handover or chown so the directory is never exposed
+	// under wider or special mode bits, and hand over any root-owned record file while the
+	// directory is still root-owned 0700 (never re-owning inside an account-writable directory).
 	if dirFI.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o700 {
 		if err := dirFD.Chmod(0o700); err != nil {
 			report.Warn("could not set mode on %s: %v", routerRecordDir, err)
@@ -95,14 +90,25 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		}
 	}
 
-	if !wasRoot {
-		return
+	if wasRoot {
+		handOverRouterRecord(dirFI, p, report)
 	}
 
-	// Hand over a pre-existing root-owned regular record file (e.g. from a crashed root run)
-	// through an os.Root handle and a config.OpenUntrusted descriptor verified with Lstat +
-	// SameFile + single link + root ownership so symlinks, hard links, FIFOs, and non-root
-	// files are never followed, blocked on, or re-owned.
+	if int(st.Uid) != p.UID || int(st.Gid) != p.GID {
+		if err := dirFD.Chown(p.UID, p.GID); err != nil {
+			report.Warn("could not give %s to %s: %v", routerRecordDir, p.As, err)
+
+			return
+		}
+	}
+}
+
+// handOverRouterRecord hands over a pre-existing root-owned regular record file (e.g. from a
+// crashed root run) while routerRecordDir is still root-owned 0700, through an os.Root handle
+// and a config.OpenUntrusted descriptor verified with Lstat + SameFile + single link + root
+// ownership so symlinks, hard links, FIFOs, and non-root files are never followed, blocked on,
+// or re-owned.
+func handOverRouterRecord(dirFI fs.FileInfo, p Privilege, report Reporter) {
 	root, err := os.OpenRoot(routerRecordDir)
 	if err != nil {
 		report.Warn("could not open %s: %v", routerRecordDir, err)
@@ -162,17 +168,17 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 
-	if int(rst.Uid) != p.UID || int(rst.Gid) != p.GID {
-		if err := f.Chown(p.UID, p.GID); err != nil {
-			report.Warn("could not give %s/%s to %s: %v", routerRecordDir, routerRecordName, p.As, err)
+	if ffi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o600 {
+		if err := f.Chmod(0o600); err != nil {
+			report.Warn("could not set mode on %s/%s: %v", routerRecordDir, routerRecordName, err)
 
 			return
 		}
 	}
 
-	if ffi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o600 {
-		if err := f.Chmod(0o600); err != nil {
-			report.Warn("could not set mode on %s/%s: %v", routerRecordDir, routerRecordName, err)
+	if int(rst.Uid) != p.UID || int(rst.Gid) != p.GID {
+		if err := f.Chown(p.UID, p.GID); err != nil {
+			report.Warn("could not give %s/%s to %s: %v", routerRecordDir, routerRecordName, p.As, err)
 		}
 	}
 }

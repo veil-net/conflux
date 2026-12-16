@@ -102,6 +102,22 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	statOwner := func(t *testing.T, dir string) (uid, gid int) {
+		t.Helper()
+
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatalf("unexpected Stat_t for %s", dir)
+		}
+
+		return int(st.Uid), int(st.Gid)
+	}
+
 	t.Run("owner denies despite group and other execute", func(t *testing.T) {
 		dir := filepath.Join(base, "owner-deny")
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -109,11 +125,13 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
+		uid, gid := statOwner(t, dir)
+
 		if err := os.Chmod(dir, 0o011); err != nil {
 			t.Fatal(err)
 		}
 
-		p := Privilege{UID: os.Geteuid(), GID: os.Getegid()}
+		p := Privilege{UID: uid, GID: gid}
 		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != dir {
 			t.Errorf("unsearchable = %q, want %q", got, dir)
 		}
@@ -125,11 +143,13 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		uid, gid := statOwner(t, dir)
+
 		if err := os.Chmod(dir, 0o701); err != nil {
 			t.Fatal(err)
 		}
 
-		p := Privilege{UID: os.Geteuid() + 1, GID: os.Getegid()}
+		p := Privilege{UID: uid + 1, GID: gid}
 		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != dir {
 			t.Errorf("unsearchable = %q, want %q", got, dir)
 		}
@@ -141,11 +161,13 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		uid, gid := statOwner(t, dir)
+
 		if err := os.Chmod(dir, 0o701); err != nil {
 			t.Fatal(err)
 		}
 
-		p := Privilege{UID: os.Geteuid() + 1, GID: os.Getegid() + 1}
+		p := Privilege{UID: uid + 1, GID: gid + 1}
 		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != "" {
 			t.Errorf("unsearchable = %q, want empty", got)
 		}

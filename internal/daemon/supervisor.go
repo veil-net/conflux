@@ -1064,9 +1064,11 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		return nil, nil, err
 	}
 
-	p := s.privilege(cfg)
+	var p Privilege
 	if s.decidePriv != nil {
 		p = s.decidePriv(cfg)
+	} else {
+		p = s.privilege(cfg)
 	}
 	defer s.releaseDrop()
 

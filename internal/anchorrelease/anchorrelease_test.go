@@ -38,8 +38,10 @@ type fakeRelease struct {
 	// served, when set, is what the asset endpoint answers for the manifest in place of
 	// the file the release document lists and digests: a substitution past the API.
 	served string
-	// noDigest leaves the release document's digests out.
-	noDigest bool
+	// noDigest leaves the release document's digests out; manifestDigest overrides the
+	// manifest's digest when set.
+	noDigest       bool
+	manifestDigest string
 
 	// mu guards what the server records: Fetch downloads every binary at once, so the
 	// handlers that append run side by side.
@@ -180,6 +182,8 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 			digest := "sha256:" + hex.EncodeToString(sum[:])
 			if f.noDigest {
 				digest = ""
+			} else if name == manifestName && f.manifestDigest != "" {
+				digest = f.manifestDigest
 			}
 
 			assets = append(assets, a{ID: ids[name], Name: name, Size: int64(len(bodies(name))), State: state, Digest: digest})
@@ -737,5 +741,110 @@ func TestFetchRedirectRules(t *testing.T) {
 	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor", nil)
 	if err := httpClient.CheckRedirect(downgradeReq, []*http.Request{originReq}); err == nil || !strings.Contains(err.Error(), "plain http") {
 		t.Errorf("http downgrade error = %v, want plain http refusal", err)
+	}
+}
+
+func TestFetchValidatesRepoFormat(t *testing.T) {
+	f := newRelease(pair())
+	_, base := f.serve(t, testPin, 1)
+
+	bad := []string{
+		"noslash",
+		"/veil-net/anchor",
+		"veil-net/anchor/",
+		"veil-net/anchor/extra",
+		"../anchor",
+		"veil-net/..",
+		"veil-net/.",
+		"./anchor",
+		"veil-net/anchor?x=1",
+		"veil-net/anchor#frag",
+		"veil-net/my anchor",
+		"veil-net/anchor\t",
+	}
+
+	for _, repo := range bad {
+		src := base
+		src.Repo = repo
+		if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet); err == nil || !strings.Contains(err.Error(), "owner/name") {
+			t.Errorf("Fetch(%q) = %v, want owner/name validation error", repo, err)
+		}
+	}
+}
+
+func TestFetchPrevalidatesManifestDigestsAndBounds(t *testing.T) {
+	files := pair()
+	goodHash := hex.EncodeToString(sha256Of(files["anchord-linux-amd64"]))
+
+	cases := []struct {
+		name string
+		mut  func(string) string
+		want string
+	}{
+		{
+			name: "short sha256",
+			mut:  func(m string) string { return strings.Replace(m, goodHash, "abcd", 1) },
+			want: "SHA-256",
+		},
+		{
+			name: "non-hex sha256",
+			mut:  func(m string) string { return strings.Replace(m, goodHash, strings.Repeat("z", 64), 1) },
+			want: "SHA-256",
+		},
+		{
+			name: "negative bytes",
+			mut: func(m string) string {
+				return strings.Replace(m, fmt.Sprintf(`"bytes":%d`, len(files["anchord-linux-amd64"])), `"bytes":-1`, 1)
+			},
+			want: "bytes",
+		},
+		{
+			name: "oversize bytes",
+			mut: func(m string) string {
+				return strings.Replace(m, fmt.Sprintf(`"bytes":%d`, len(files["anchord-linux-amd64"])), fmt.Sprintf(`"bytes":%d`, maxBinary+1), 1)
+			},
+			want: "bytes",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRelease(files)
+			f.manifestJSON = tc.mut(f.manifest(testPin, 1))
+			_, src := f.serve(t, testPin, 1)
+
+			err := Fetch(context.Background(), src, []string{"anchord-linux-amd64", "anchorctl-linux-amd64"}, t.TempDir(), quiet)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Fetch = %v, want error mentioning %q", err, tc.want)
+			}
+
+			// Pre-validation must reject before downloading any binary asset.
+			reqs, _ := f.seen()
+			var assetGets int
+			for _, p := range reqs {
+				if strings.Contains(p, "/releases/assets/") {
+					assetGets++
+				}
+			}
+			if assetGets != 1 {
+				t.Errorf("made %d asset requests, want only 1 (manifest.json): %v", assetGets, reqs)
+			}
+		})
+	}
+
+	// Non-hex manifest asset digest in the release document is also rejected.
+	f := newRelease(files)
+	f.manifestDigest = "sha256:" + strings.Repeat("z", 64)
+	_, src := f.serve(t, testPin, 1)
+	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet); err == nil || !strings.Contains(err.Error(), "vouches") {
+		t.Errorf("non-hex manifest digest: got %v, want refusal mentioning vouches", err)
+	}
+
+	// Oversize manifest body produces a clear size error rather than a digest/JSON error.
+	big := newRelease(files)
+	big.manifestJSON = strings.Repeat(" ", maxManifest+1)
+	_, src = big.serve(t, testPin, 1)
+	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet); err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Errorf("oversize manifest: got %v, want error mentioning exceeded", err)
 	}
 }

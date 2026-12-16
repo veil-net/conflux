@@ -4,7 +4,7 @@
 // the state CI is in and the state a fresh clone starts in.
 //
 // Go rather than shell, and a program rather than curl piped into a JSON parser, because
-// docs/build.md promises "Go 1.27.4 or newer, and nothing else" and a fresh clone should
+// docs/build.md promises "Go 1.27.5 or newer, and nothing else" and a fresh clone should
 // not need python or jq to become buildable. It also puts the digest check, the redirect
 // rules and the atomic write somewhere they can be tested.
 //
@@ -34,7 +34,15 @@ func main() {
 
 	flag.Parse()
 
-	names := strings.FieldsFunc(*want, func(r rune) bool { return r == ',' })
+	rawNames := strings.FieldsFunc(*want, func(r rune) bool { return r == ',' })
+	names := make([]string, 0, len(rawNames))
+	seen := make(map[string]struct{}, len(rawNames))
+	for _, n := range rawNames {
+		if _, ok := seen[n]; !ok {
+			seen[n] = struct{}{}
+			names = append(names, n)
+		}
+	}
 	if len(names) == 0 {
 		fmt.Fprintln(os.Stderr, "anchor-fetch: -want is required and names the files to fetch")
 		os.Exit(2)

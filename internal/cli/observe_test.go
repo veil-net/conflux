@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // TestObserveRefusesAnchorctlFlags: conflux observe and anchorctl's share a name, and what
@@ -252,5 +253,29 @@ func TestSwitchingAnAnchorToObservingIsConfirmed(t *testing.T) {
 
 	if !confirmObserving(cfg, true) {
 		t.Error("--yes did not say so")
+	}
+}
+
+// TestObserveStatusOmitsKeptAnchorUplink: switching from an anchor with --uplink to observe
+// keeps cfg.Uplink for the next up, proxy or seed, so status must not report that uplink as
+// active in observe mode.
+func TestObserveStatusOmitsKeptAnchorUplink(t *testing.T) {
+	out, _ := captureUI(t)
+
+	cfg := &config.Config{
+		Mode:   config.ModeObserve,
+		Uplink: "serial:/dev/ttyUSB0?baud=115200",
+		Taints: []string{"t1"},
+	}
+
+	reportConfigWith(paths.Dirs{}, cfg, nil, nil)
+
+	got := out.String()
+	if !strings.Contains(got, "observe — this host's traffic inventoried; no anchor, no realm") {
+		t.Fatalf("status omitted observe mode line:\n%s", got)
+	}
+
+	if strings.Contains(got, "uplink") || strings.Contains(got, "serial:/dev/ttyUSB0") {
+		t.Errorf("observe status printed kept anchor uplink:\n%s", got)
 	}
 }

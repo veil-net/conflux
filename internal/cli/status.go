@@ -222,6 +222,14 @@ func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
 }
 
 func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *enrol.Manifest) {
+	if cfg.Mode == config.ModeObserve {
+		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
+
+		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
+		// that runs now.
+		return
+	}
+
 	// Before the mode, because it is the medium the mode runs over.
 	if cfg.Uplink != "" {
 		ui.Field("uplink", cfg.Uplink+" — no host network under it")
@@ -241,12 +249,6 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 
 		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
-	case config.ModeObserve:
-		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
-
-		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
-		// that runs now.
-		return
 	}
 
 	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.

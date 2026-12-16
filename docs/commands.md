@@ -10,8 +10,8 @@ conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`
 escape hatch and a hidden `serve` the boot service runs.
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
-`events`, `metrics`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`, `taints`,
-`subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
+`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
+`taints`, `subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
 `install-link`, `id`, `inspect`, `config`, `mint-realm`, `mint-anchor`. The two `mint-*`
 verbs exist only in the lockdown build, which is the one conflux embeds; `root`, which
 mints a realm root, is not in that build at all, and answers as an unknown command.

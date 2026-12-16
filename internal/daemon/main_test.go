@@ -114,7 +114,7 @@ const fakeStarted = `anchor ` + fakeAnchorID + `
 const (
 	fakeWorksUntil = "2027-01-12T00:00:00Z"
 	fakeRenewed    = "renewed in realm 7be1a0c4\n  renew by     " + fakeWorksUntil + "  (in 720h0m0s)\n" +
-		"  works until  " + fakeWorksUntil + "\n  cut depth 0  the tree above is whole\n"
+		"  works until  " + fakeWorksUntil + "\n  cut depth 0  joined to the whole tree\n"
 )
 
 func fakeAnchorctl(args []string) int {

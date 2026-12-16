@@ -1,6 +1,7 @@
 package libexec
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/veil-net/conflux/anchor"
@@ -32,13 +32,24 @@ const verifiedMarker = ".verified"
 // The CLI keeps Ensure's three stats: what it runs is anchorctl, as the caller, and status
 // and pass-through are paid for on every invocation.
 func Intact(d paths.Dirs) (*Tools, error) {
-	t, err := Ensure(d)
-	if err != nil {
-		return nil, err
+	if !anchor.Supported {
+		return nil, unsupportedErr()
 	}
 
-	if t.verified() {
-		return t, nil
+	t := toolsIn(d)
+	if infos, ok := t.completeInfo(); ok {
+		if t.verifiedInfos(infos) {
+			return t, nil
+		}
+	} else {
+		var err error
+		if t, err = Ensure(d); err != nil {
+			return nil, err
+		}
+
+		if t.verified() {
+			return t, nil
+		}
 	}
 
 	if !t.digestsMatch() {
@@ -46,6 +57,7 @@ func Intact(d paths.Dirs) (*Tools, error) {
 			return nil, err
 		}
 
+		var err error
 		if t, err = Ensure(d); err != nil {
 			return nil, err
 		}
@@ -68,49 +80,67 @@ func Intact(d paths.Dirs) (*Tools, error) {
 // Written in place, not by an atomic write: the record is only ever compared whole with the
 // pair's identities, so one a crash tore matches nothing, and costs that same read.
 func (t *Tools) Reverified() {
-	id := t.identities()
-	if id == "" {
+	infos, ok := t.statPair()
+	if !ok {
 		return
 	}
 
+	var buf [192]byte
+	id := t.appendIdentities(buf[:0], infos)
+
 	path := filepath.Join(t.Dir, verifiedMarker)
 
-	if os.WriteFile(path, []byte(id), 0o600) == nil {
+	if os.WriteFile(path, id, 0o600) == nil {
 		_ = paths.Restrict(path, false)
 	}
 }
 
 // verified reports whether the pair's files are the ones last held to the digests.
 func (t *Tools) verified() bool {
-	id := t.identities()
-	if id == "" {
+	infos, ok := t.statPair()
+	if !ok {
 		return false
 	}
 
-	b, err := os.ReadFile(filepath.Join(t.Dir, verifiedMarker))
-
-	return err == nil && string(b) == id
+	return t.verifiedInfos(infos)
 }
 
-// identities is the record of the pair's files as they are now, or "" for one that is gone.
-func (t *Tools) identities() string {
-	var b strings.Builder
+func (t *Tools) verifiedInfos(infos [2]os.FileInfo) bool {
+	var buf [192]byte
+	id := t.appendIdentities(buf[:0], infos)
 
-	for _, p := range [2]string{t.Anchord, t.Anchorctl} {
-		fi, err := os.Stat(p)
-		if err != nil {
-			return ""
-		}
+	b, err := os.ReadFile(filepath.Join(t.Dir, verifiedMarker))
 
-		b.WriteString(filepath.Base(p))
-		b.WriteByte(' ')
-		b.WriteString(strconv.FormatInt(fi.Size(), 10))
-		b.WriteByte(' ')
-		b.WriteString(fileIdentity(fi))
-		b.WriteByte('\n')
+	return err == nil && bytes.Equal(b, id)
+}
+
+func (t *Tools) statPair() ([2]os.FileInfo, bool) {
+	fiD, err := os.Lstat(t.Anchord)
+	if err != nil {
+		return [2]os.FileInfo{}, false
 	}
 
-	return b.String()
+	fiC, err := os.Lstat(t.Anchorctl)
+	if err != nil {
+		return [2]os.FileInfo{}, false
+	}
+
+	return [2]os.FileInfo{fiD, fiC}, true
+}
+
+// appendIdentities appends the record of the pair's files to dst.
+func (t *Tools) appendIdentities(dst []byte, infos [2]os.FileInfo) []byte {
+	names := [2]string{filepath.Base(t.Anchord), filepath.Base(t.Anchorctl)}
+	for i, fi := range infos {
+		dst = append(dst, names[i]...)
+		dst = append(dst, ' ')
+		dst = strconv.AppendInt(dst, fi.Size(), 10)
+		dst = append(dst, ' ')
+		dst = appendFileIdentity(dst, fi)
+		dst = append(dst, '\n')
+	}
+
+	return dst
 }
 
 // digestsMatch reports whether both binaries hold the bytes this build embeds, read side by

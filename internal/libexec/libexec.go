@@ -221,17 +221,42 @@ func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error)
 // one another account made first, marker and sizes and all, would otherwise be run as
 // SYSTEM. One that fails any of this is extracted again.
 func (t *Tools) complete() bool {
+	_, ok := t.completeInfo()
+
+	return ok
+}
+
+func (t *Tools) completeInfo() ([2]os.FileInfo, bool) {
 	if _, err := os.Stat(filepath.Join(t.Dir, completeMarker)); err != nil {
-		return false
+		return [2]os.FileInfo{}, false
 	}
 
-	return ours(t.Anchord, len(anchor.Anchord())) && ours(t.Anchorctl, len(anchor.Anchorctl()))
+	fiD, ok := oursInfo(t.Anchord, len(anchor.Anchord()))
+	if !ok {
+		return [2]os.FileInfo{}, false
+	}
+
+	fiC, ok := oursInfo(t.Anchorctl, len(anchor.Anchorctl()))
+	if !ok {
+		return [2]os.FileInfo{}, false
+	}
+
+	return [2]os.FileInfo{fiD, fiC}, true
 }
 
 func ours(path string, size int) bool {
-	fi, err := os.Lstat(path)
+	_, ok := oursInfo(path, size)
 
-	return err == nil && fi.Mode().IsRegular() && fi.Size() == int64(size) && trustedOwner(path, fi)
+	return ok
+}
+
+func oursInfo(path string, size int) (os.FileInfo, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != int64(size) || !trustedOwner(path, fi) {
+		return nil, false
+	}
+
+	return fi, true
 }
 
 func extract(root, target string, t *Tools) (bool, error) {

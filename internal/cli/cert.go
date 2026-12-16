@@ -446,27 +446,20 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	p8, err := pki.MarshalPrivateKey(k)
-	if err != nil {
-		return fail(err)
-	}
-	defer clear(p8)
-
-	obj := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-
+	var p []byte
 	if *encrypt {
-		p, err := pass.get(ctx, "Passphrase for the new key: ", true)
-		if err != nil {
+		if p, err = pass.get(ctx, "Passphrase for the new key: ", true); err != nil {
 			return fail(err)
 		}
 		defer clear(p)
+	}
 
-		enc, err := pki.EncryptPrivateKey(p8, p)
-		if err != nil {
-			return fail(err)
-		}
-
-		obj = pki.Object{Kind: pki.KindEncryptedKey, DER: enc}
+	obj, err := pki.KeyObject(k, p)
+	if err != nil {
+		return fail(err)
+	}
+	if obj.Secret() {
+		defer clear(obj.DER)
 	}
 
 	if err := out.write(obj); err != nil {
@@ -1053,24 +1046,15 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 		return o, err
 	}
 
-	if p8, err = pki.MarshalPrivateKey(k); err != nil {
-		return o, err
+	var np []byte
+	if encrypt {
+		if np, err = newPass.get(ctx, "New passphrase: ", true); err != nil {
+			return o, err
+		}
+		defer clear(np)
 	}
 
-	if !encrypt {
-		return pki.Object{Kind: pki.KindPrivateKey, DER: p8}, nil
-	}
-	defer clear(p8)
-
-	np, err := newPass.get(ctx, "New passphrase: ", true)
-	if err != nil {
-		return o, err
-	}
-	defer clear(np)
-
-	enc, err := pki.EncryptPrivateKey(p8, np)
-
-	return pki.Object{Kind: pki.KindEncryptedKey, DER: enc}, err
+	return pki.KeyObject(k, np)
 }
 
 func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {

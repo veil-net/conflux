@@ -195,6 +195,19 @@ func TestPBES2RoundTrips(t *testing.T) {
 	if _, err := EncryptPrivateKey([]byte{0}, []byte("short")); err == nil {
 		t.Error("a passphrase under 8 characters was accepted")
 	}
+
+	// KeyObject gates encryption strictly on passphrase != nil so an empty non-nil
+	// slice is refused rather than silently written in the clear.
+	k, _ := Ed25519.Generate()
+	if obj, err := KeyObject(k, nil); err != nil || obj.Kind != KindPrivateKey {
+		t.Errorf("KeyObject(nil) = (%s, %v), want (%s, nil)", obj.Kind, err, KindPrivateKey)
+	}
+	if _, err := KeyObject(k, []byte{}); err == nil {
+		t.Error("KeyObject(empty non-nil slice) succeeded, want short passphrase refusal")
+	}
+	if obj, err := KeyObject(k, []byte("correct horse")); err != nil || obj.Kind != KindEncryptedKey {
+		t.Errorf("KeyObject(pass) = (%s, %v), want (%s, nil)", obj.Kind, err, KindEncryptedKey)
+	}
 }
 
 // TestPBES2KnownAnswer: under a fixed salt and IV, the encryption is these exact bytes -- the

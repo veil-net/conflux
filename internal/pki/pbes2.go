@@ -258,6 +258,8 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 		for _, p := range prfs {
 			if prf.Equal(p.oid) {
 				s.prf, s.newHash = p.name, p.new
+
+				break
 			}
 		}
 
@@ -278,6 +280,8 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 	for _, c := range ciphers {
 		if params.Enc.Algorithm.Equal(c.oid) {
 			s.cipher, s.keySize = c.name, c.size
+
+			break
 		}
 	}
 
@@ -326,11 +330,7 @@ func DecryptPrivateKey(der, passphrase []byte) ([]byte, error) {
 
 	// What a wrong passphrase decrypts is not PKCS#8. What the right one decrypts is, and a
 	// key inside it this does not read is refused by name where the key is parsed.
-	var p8 struct {
-		Version    int
-		Algo       pkix.AlgorithmIdentifier
-		PrivateKey []byte
-	}
+	var p8 pkcs8Info
 
 	if rest, err := asn1.Unmarshal(out, &p8); err != nil || len(rest) != 0 {
 		clear(out)

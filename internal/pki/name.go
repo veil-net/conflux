@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -80,9 +81,7 @@ func ParseName(s string) (pkix.Name, error) {
 	}
 
 	if reversed {
-		for i, j := 0, len(atvs)-1; i < j; i, j = i+1, j-1 {
-			atvs[i], atvs[j] = atvs[j], atvs[i]
-		}
+		slices.Reverse(atvs)
 	}
 
 	// ExtraNames alone, so the order given is the order written: pkix.Name's own fields

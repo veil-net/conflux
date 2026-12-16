@@ -25,6 +25,34 @@ func MarshalPrivateKey(k crypto.Signer) ([]byte, error) {
 	return x509.MarshalPKCS8PrivateKey(k)
 }
 
+// KeyObject encodes k as a PKCS#8 Object, encrypted when passphrase is non-nil (even if
+// empty, so a short passphrase is refused rather than silently written in the clear).
+func KeyObject(k crypto.Signer, passphrase []byte) (Object, error) {
+	p8, err := MarshalPrivateKey(k)
+	if err != nil {
+		return Object{}, err
+	}
+
+	if passphrase == nil {
+		return Object{Kind: KindPrivateKey, DER: p8}, nil
+	}
+	defer clear(p8)
+
+	enc, err := EncryptPrivateKey(p8, passphrase)
+	if err != nil {
+		return Object{}, err
+	}
+
+	return Object{Kind: KindEncryptedKey, DER: enc}, nil
+}
+
+// pkcs8Info is RFC 5958's OneAsymmetricKey / PrivateKeyInfo ASN.1 envelope.
+type pkcs8Info struct {
+	Version    int
+	Algo       pkix.AlgorithmIdentifier
+	PrivateKey []byte
+}
+
 // ParsePrivateKey reads a PKCS#8 private key, an ML-DSA one in any of RFC 9881's three
 // forms but the one without its seed.
 //
@@ -47,11 +75,7 @@ func ParsePrivateKey(der []byte) (crypto.Signer, error) {
 		return s, nil
 	}
 
-	var p8 struct {
-		Version    int
-		Algo       pkix.AlgorithmIdentifier
-		PrivateKey []byte
-	}
+	var p8 pkcs8Info
 
 	if rest, aerr := asn1.Unmarshal(der, &p8); aerr != nil || len(rest) != 0 {
 		return nil, err

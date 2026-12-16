@@ -71,7 +71,9 @@ func caUsage(w io.Writer, cmds map[string]caCommand) {
 
 // caFlags is a cert ca subcommand's flag set.
 func caFlags(name string) *flag.FlagSet {
-	return certFlagsNamed("ca "+name, caCommands()[name].summary, "ca "+caCommands()[name].usage)
+	c := caCommands()[name]
+
+	return certFlagsNamed("ca "+name, c.summary, "ca "+c.usage)
 }
 
 // caPass is the passphrase of the CA's keys, asked only where they are encrypted.

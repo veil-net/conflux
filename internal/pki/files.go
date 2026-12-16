@@ -59,29 +59,39 @@ func (o Object) Secret() bool { return o.Kind == KindPrivateKey }
 // path to a disk image does not fill memory.
 const maxInput = 16 << 20
 
-// ReadFile reads every object path holds, PEM or DER; - is stdin.
-func ReadFile(path string) ([]Object, error) {
-	var (
-		b   []byte
-		err error
-	)
+// ReadRaw reads path (or stdin when path is "-") up to 16 MiB. what names the kind of input
+// expected in the size-limit error.
+func ReadRaw(path, what string) ([]byte, error) {
+	r := io.Reader(os.Stdin)
 
-	if path == "-" {
-		b, err = io.ReadAll(io.LimitReader(os.Stdin, maxInput+1))
-	} else {
-		var f *os.File
-		if f, err = os.Open(path); err == nil {
-			b, err = io.ReadAll(io.LimitReader(f, maxInput+1))
-			f.Close()
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
 		}
+
+		defer f.Close()
+
+		r = f
 	}
 
+	b, err := io.ReadAll(io.LimitReader(r, maxInput+1))
 	if err != nil {
 		return nil, err
 	}
 
 	if len(b) > maxInput {
-		return nil, fmt.Errorf("%s is larger than %d MiB, which no certificate, request, list or key is", path, maxInput>>20)
+		return nil, fmt.Errorf("%s is larger than %d MiB, which no %s is", path, maxInput>>20, what)
+	}
+
+	return b, nil
+}
+
+// ReadFile reads every object path holds, PEM or DER; - is stdin.
+func ReadFile(path string) ([]Object, error) {
+	b, err := ReadRaw(path, "certificate, request, list or key")
+	if err != nil {
+		return nil, err
 	}
 
 	objs, err := Parse(b)

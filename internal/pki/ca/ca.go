@@ -28,7 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -243,20 +242,12 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 		return nil, nil, err
 	}
 
-	p8, err := pki.MarshalPrivateKey(k)
+	key, err := pki.KeyObject(k, pass)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	key := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-
-	if pass != nil {
-		enc, err := pki.EncryptPrivateKey(p8, pass)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		key = pki.Object{Kind: pki.KindEncryptedKey, DER: enc}
+	if key.Secret() {
+		defer clear(key.DER)
 	}
 
 	if err := pki.WriteFile(c.path(file+".key"), key.PEM(), 0o600, true); err != nil {
@@ -668,7 +659,7 @@ func (c *CA) List(now time.Time) ([]Entry, error) {
 		out = append(out, e)
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].NotAfter.Before(out[j].NotAfter) })
+	slices.SortFunc(out, func(a, b Entry) int { return a.NotAfter.Compare(b.NotAfter) })
 
 	return out, nil
 }

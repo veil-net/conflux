@@ -460,6 +460,47 @@ func TestManifestWithoutExport(t *testing.T) {
 	if withExp.Export() == nil {
 		t.Errorf("WithoutExport mutated the original Manifest")
 	}
+
+	nullExpEnv := config.Envelope(base64.StdEncoding.EncodeToString([]byte(
+		`{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch","export": null }`)))
+	nullExp, err := Decode(nullExpEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nullExp.Export(); got != nil {
+		t.Errorf("Export() for JSON null = %s, want nil", got)
+	}
+
+	strippedNull, err := nullExp.WithoutExport(nullExpEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decodeToMap(t, strippedNull)["export"]; ok {
+		t.Errorf("WithoutExport kept \"export\": null in envelope")
+	}
+}
+
+func TestManifestRaw(t *testing.T) {
+	doc := `{"formatVersion":1,"kind":"anchor","identity":"id","genesis":"gen","chain":"ch",` +
+		`"export": null ,"listenPort":1024,"fallbackListen":"","useExit":false}`
+	m := manifest(t, doc)
+
+	if raw, ok := m.Raw("missing"); ok || raw != nil {
+		t.Errorf("Raw(missing) = (%s, %v), want (nil, false)", raw, ok)
+	}
+	if raw, ok := m.Raw("export"); ok || raw != nil {
+		t.Errorf("Raw(export=null) = (%s, %v), want (nil, false)", raw, ok)
+	}
+	for key, want := range map[string]string{
+		"listenPort":     "1024",
+		"fallbackListen": `""`,
+		"useExit":        "false",
+	} {
+		raw, ok := m.Raw(key)
+		if !ok || string(raw) != want {
+			t.Errorf("Raw(%q) = (%s, %v), want (%s, true)", key, raw, ok, want)
+		}
+	}
 }
 
 // decodeToMap returns each field's value in compacted form, so that comparing two

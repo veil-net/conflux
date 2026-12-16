@@ -14,6 +14,7 @@
 package enrol
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -326,7 +327,18 @@ func (m *Manifest) Holding() [3]string {
 	return [3]string{identity, realm, genesis}
 }
 
-// Export is the telemetry configuration the issuer suggested, as raw JSON.
+// Raw returns the raw JSON value of key when present and not JSON null.
+func (m *Manifest) Raw(key string) (json.RawMessage, bool) {
+	v, ok := m.raw[key]
+	if !ok || len(v) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		return nil, false
+	}
+
+	return v, true
+}
+
+// Export is the telemetry configuration the issuer suggested, as raw JSON, or nil when absent
+// or JSON null.
 //
 // **Seeded at import and never obeyed at run time**, exactly like IPv4, and this
 // is the field where that distinction was hardest to settle. The precedent cuts
@@ -357,7 +369,7 @@ func (m *Manifest) Holding() [3]string {
 // Raw rather than parsed, because enrol knows nothing about the shape -- config
 // owns it, and a second decoder here would be a second schema.
 func (m *Manifest) Export() json.RawMessage {
-	v, ok := m.raw["export"]
+	v, ok := m.Raw("export")
 	if !ok {
 		return nil
 	}

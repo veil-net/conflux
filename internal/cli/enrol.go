@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -467,7 +466,7 @@ func chooseImportedIPv4(m *enrol.Manifest, flagValue string) (string, error) {
 // document must not overwrite that.
 func seedExport(cfg *config.Config, m *enrol.Manifest) error {
 	raw := m.Export()
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || cfg.Export != nil {
+	if len(raw) == 0 || cfg.Export != nil {
 		return nil
 	}
 

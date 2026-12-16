@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,7 +103,7 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		return refuse(control.ReasonTaints, err)
 	}
 
-	if err := beyondTheIdentity(env); err != nil {
+	if err := beyondTheIdentity(m); err != nil {
 		return refuse(control.ReasonManifest, err)
 	}
 
@@ -156,29 +154,15 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 // malformed value for any of those fields). What it leaves the member's, as the owner chose --
 // the peers dialled (bootstrap, fallbackPeers, fallbackAfter), a port of 1024 or above, and relay
 // and LAN discovery, which anchorctl reads from the manifest -- opens no privilege.
-func beyondTheIdentity(env config.Envelope) error {
-	b, err := base64.StdEncoding.DecodeString(string(env))
-	if err != nil {
-		return fmt.Errorf("the stored credential is not base64: %w", err)
-	}
-
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(b, &fields); err != nil {
-		return fmt.Errorf("the stored credential is not a JSON document: %w", err)
-	}
-
-	isNull := func(raw json.RawMessage) bool {
-		return len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-	}
-
-	if raw, ok := fields["export"]; ok && !isNull(raw) {
+func beyondTheIdentity(m *enrol.Manifest) error {
+	if _, ok := m.Raw("export"); ok {
 		return errors.New("the manifest carries an export block, which only conflux enrol installs: " +
 			"a credential an app installs sends no telemetry")
 	}
 
 	for _, field := range []string{"fallbackListen", "fallbackDomain", "fallbackPath"} {
-		raw, ok := fields[field]
-		if !ok || isNull(raw) {
+		raw, ok := m.Raw(field)
+		if !ok {
 			continue
 		}
 
@@ -192,7 +176,7 @@ func beyondTheIdentity(env config.Envelope) error {
 		}
 	}
 
-	if raw, ok := fields["listenPort"]; ok && !isNull(raw) {
+	if raw, ok := m.Raw("listenPort"); ok {
 		var port int64
 		if err := json.Unmarshal(raw, &port); err != nil {
 			return fmt.Errorf("the manifest's listenPort is not a valid port number: %w", err)

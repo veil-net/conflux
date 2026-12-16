@@ -252,6 +252,10 @@ func runUpdate(ctx context.Context, args []string) int {
 	return moveService(ctx, exe)
 }
 
+// askRunningDaemon is how moveService asks whether an anchor is running: a variable so a test
+// can exercise the running-anchor handoff to the new conflux's `start` without a live anchord.
+var askRunningDaemon = askDaemon
+
 // moveService puts the boot service on the conflux at exe, which has just replaced this one.
 //
 // A running anchor is restarted by the new conflux's own `start`, which places the copy
@@ -273,7 +277,7 @@ func moveService(ctx context.Context, exe string) int {
 
 	d := paths.Default()
 
-	a := askDaemon(ctx, d, false)
+	a := askRunningDaemon(ctx, d, false)
 	a.wg.Wait()
 
 	if a.asked && a.statErr == nil {

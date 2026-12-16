@@ -31,7 +31,7 @@ boot() {
   [ "${2:-}" = notun ] && tun=()
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" --network "$NET" --privileged --cgroupns=host \
-    -v /sys/fs/cgroup:/sys/fs/cgroup:rw "${tun[@]}" "$IMAGE" >/dev/null
+    -v /sys/fs/cgroup:/sys/fs/cgroup:rw ${tun[@]+"${tun[@]}"} "$IMAGE" >/dev/null
   for _ in $(seq 40); do
     if [ "$(docker exec "$name" systemctl is-system-running 2>/dev/null)" = running ]; then
       [ "${2:-}" = notun ] || return 0

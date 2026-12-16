@@ -183,7 +183,12 @@ func TestTheSecretIsNotPrinted(t *testing.T) {
 		// staticcheck is right that String() would produce this value; it is wrong
 		// that this call should be it. The verb is the thing under test.
 		//lint:ignore S1025 the %s path is the assertion, not a way to reach String()
-		"%s": fmt.Sprintf("%s", m),
+		"%s":      fmt.Sprintf("%s", m),
+		"val %v":  fmt.Sprintf("%v", *m),
+		"val %+v": fmt.Sprintf("%+v", *m),
+		"val %#v": fmt.Sprintf("%#v", *m),
+		//lint:ignore S1025 the %s path is the assertion, not a way to reach String()
+		"val %s": fmt.Sprintf("%s", *m),
 	} {
 		if s != redacted {
 			t.Errorf("%s printed %.60q, not the redaction", name, s)

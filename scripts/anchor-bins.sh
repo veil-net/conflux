@@ -89,7 +89,7 @@ for f in "$DEST"/*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   case " ${every[*]} " in
     *" $(basename "$f") "*) ;;
-    *) echo "anchor-bins: removing $(basename "$f") -- not a target" >&2; rm -f "$f" ;;
+    *) echo "anchor-bins: removing $(basename "$f") -- not a target" >&2; rm -rf "$f" ;;
   esac
 done
 

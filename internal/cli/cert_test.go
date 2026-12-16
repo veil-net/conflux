@@ -2,9 +2,13 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/json"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -91,6 +95,55 @@ func TestACertificateAuthorityEndToEnd(t *testing.T) {
 	}
 }
 
+// TestCRLRefusesHoldAndDuplicates: cert crl refuses a --from CRL carrying certificateHold
+// and refuses duplicate serials across --from and --revoke.
+func TestCRLRefusesHoldAndDuplicates(t *testing.T) {
+	dir := t.TempDir()
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ecdsa-p256", "--out", "root.key")
+	certIn(t, dir, ExitOK, "selfsign", "--key", "root.key", "--subject", "CN=CRL Root", "--out", "root.pem")
+
+	// Duplicate serials in --revoke flags.
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01", "--revoke", "01", "--out", "dup1.crl")
+
+	// Build a valid CRL carrying serial 01, then try to revoke 01 again via --from + --revoke.
+	certIn(t, dir, ExitOK, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01", "--out", "base.crl")
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--from", "base.crl", "--revoke", "01", "--out", "dup2.crl")
+
+	// Build a CRL directly via crypto/x509 carrying certificateHold (6) and pass as --from.
+	issuers, err := loadCerts(filepath.Join(dir, "root.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := loadKey(t.Context(), filepath.Join(dir, "root.key"), passFlags{file: new(string), env: new(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	holdDER, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now,
+		NextUpdate: now.AddDate(0, 0, 7),
+		RevokedCertificateEntries: []x509.RevocationListEntry{{
+			SerialNumber:   big.NewInt(2),
+			RevocationTime: now,
+			ReasonCode:     6,
+		}},
+	}, issuers[0], k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hold.crl"), pki.Object{Kind: pki.KindCRL, DER: holdDER}.PEM(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--from", "hold.crl", "--out", "out.crl")
+}
+
 // TestKeysAreKept: a key is never written over without --force, nor printed in the clear, and
 // a passphrase is asked of nobody when there is no terminal -- it says where one comes from.
 func TestKeysAreKept(t *testing.T) {
@@ -128,6 +181,96 @@ func TestKeysAreKept(t *testing.T) {
 	out, _ := certIn(t, dir, ExitOK, "convert", "k.pem", "--pubout", "-")
 	if !strings.Contains(out, "BEGIN PUBLIC KEY") || strings.Contains(out, "PRIVATE") {
 		t.Errorf("--pubout - wrote:\n%s", out)
+	}
+}
+
+// TestRefusesUnapprovedEncryptionBeforePassphrasePrompt: an unapproved encrypted key or
+// PKCS#12 bundle is refused with the OpenSSL re-encrypt/rewrite line before asking for a
+// passphrase (even with no terminal and no passphrase flag).
+func TestRefusesUnapprovedEncryptionBeforePassphrasePrompt(t *testing.T) {
+	dir := t.TempDir()
+
+	was := ui.OpenTerminal
+	ui.OpenTerminal = func() (*os.File, error) { return nil, os.ErrNotExist }
+	t.Cleanup(func() { ui.OpenTerminal = was })
+
+	// 1. Unapproved EncryptedPrivateKeyInfo (PBES1 OID 1.2.840.113549.1.5.3).
+	badKeyDER, err := asn1.Marshal(struct {
+		Algo pkix.AlgorithmIdentifier
+		Data []byte
+	}{
+		Algo: pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 3}},
+		Data: make([]byte, 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.key"), pki.Object{Kind: pki.KindEncryptedKey, DER: badKeyDER}.PEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr := certIn(t, dir, ExitError, "convert", "bad.key", "--decrypt", "--out", "out.key")
+	if !strings.Contains(stderr, "openssl pkey") {
+		t.Errorf("unapproved encrypted key with no terminal said:\n%s\nwant OpenSSL re-encrypt hint", stderr)
+	}
+
+	// 2. Unapproved PKCS#12 bundle (PKCS#12's own SHA-1 MAC 1.3.14.3.2.26).
+	emptyAuthSafe, err := asn1.Marshal([]byte{0x30, 0x00})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badP12DER, err := asn1.Marshal(struct {
+		Version  int
+		AuthSafe struct {
+			ContentType asn1.ObjectIdentifier
+			Content     asn1.RawValue `asn1:"explicit,tag:0"`
+		}
+		MacData struct {
+			Mac struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}
+			Salt       []byte
+			Iterations int
+		}
+	}{
+		Version: 3,
+		AuthSafe: struct {
+			ContentType asn1.ObjectIdentifier
+			Content     asn1.RawValue `asn1:"explicit,tag:0"`
+		}{
+			ContentType: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1},
+			Content:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: emptyAuthSafe},
+		},
+		MacData: struct {
+			Mac struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}
+			Salt       []byte
+			Iterations int
+		}{
+			Mac: struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}{
+				Algorithm: pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}, Parameters: asn1.NullRawValue},
+				Digest:    make([]byte, 20),
+			},
+			Salt:       make([]byte, 8),
+			Iterations: 2048,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.p12"), badP12DER, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr = certIn(t, dir, ExitError, "p12", "import", "bad.p12", "--key-out", "k.pem", "--cert-out", "c.pem")
+	if !strings.Contains(stderr, "openssl pkcs12") {
+		t.Errorf("unapproved PKCS#12 bundle with no terminal said:\n%s\nwant OpenSSL rewrite hint", stderr)
 	}
 }
 

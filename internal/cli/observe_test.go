@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // TestObserveRefusesAnchorctlFlags: conflux observe and anchorctl's share a name, and what
@@ -86,7 +87,7 @@ func TestObserveIsRefusedWhereThereIsNoCapture(t *testing.T) {
 				t.Errorf("conflux observe on %s exited %d, saying: %s; want the privilege check reached, exit %d", goos, code, errOut, ExitDenied)
 			}
 
-			err := chooseObserver(&config.Config{}, observerFlags(t, "--observe"))
+			err := applyObserver(t, &config.Config{}, "--observe")
 			if got := err != nil && strings.Contains(err.Error(), "no capture"); got != refused {
 				t.Errorf("--observe on %s: refused for no capture %v, want %v (%v)", goos, got, refused, err)
 			}
@@ -94,8 +95,8 @@ func TestObserveIsRefusedWhereThereIsNoCapture(t *testing.T) {
 	}
 }
 
-// observerFlags parses args as up's and proxy's observer flags would be.
-func observerFlags(t *testing.T, args ...string) *flag.FlagSet {
+// applyObserver parses args as up's and proxy's observer flags and applies them to cfg.
+func applyObserver(t *testing.T, cfg *config.Config, args ...string) error {
 	t.Helper()
 
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
@@ -106,7 +107,7 @@ func observerFlags(t *testing.T, args ...string) *flag.FlagSet {
 		t.Fatalf("parse %v: %v", args, err)
 	}
 
-	return fs
+	return chooseObserver(cfg, fs, typedFlags(fs))
 }
 
 // TestTheObserverIsKeptOrReplaced: up and proxy keep the observer they are not told
@@ -145,7 +146,7 @@ func TestTheObserverIsKeptOrReplaced(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := &config.Config{Observer: tc.have}
 
-			err := chooseObserver(cfg, observerFlags(t, tc.args...))
+			err := applyObserver(t, cfg, tc.args...)
 
 			switch {
 			case tc.refused:
@@ -172,7 +173,7 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 	}
 
 	cfg := &config.Config{Export: have}
-	if err := chooseObserver(cfg, observerFlags(t, "--export", "collector.example:4317")); err != nil {
+	if err := applyObserver(t, cfg, "--export", "collector.example:4317"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -190,7 +191,7 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 	}
 
 	cfg = &config.Config{}
-	if err := chooseObserver(cfg, observerFlags(t, "--export", "127.0.0.1:4317", "--export-insecure")); err != nil {
+	if err := applyObserver(t, cfg, "--export", "127.0.0.1:4317", "--export-insecure"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,12 +199,12 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 		t.Errorf("--export-insecure: %+v", cfg.Export)
 	}
 
-	if err := chooseObserver(&config.Config{}, observerFlags(t, "--export-insecure")); err == nil {
+	if err := applyObserver(t, &config.Config{}, "--export-insecure"); err == nil {
 		t.Error("--export-insecure with no --export was accepted")
 	}
 
 	cfg = &config.Config{}
-	if err := chooseObserver(cfg, observerFlags(t)); err != nil || cfg.Export != nil {
+	if err := applyObserver(t, cfg); err != nil || cfg.Export != nil {
 		t.Errorf("no --export, and the export became %+v (%v)", cfg.Export, err)
 	}
 }
@@ -252,5 +253,102 @@ func TestSwitchingAnAnchorToObservingIsConfirmed(t *testing.T) {
 
 	if !confirmObserving(cfg, true) {
 		t.Error("--yes did not say so")
+	}
+}
+
+// TestObserveStatusOmitsKeptAnchorUplink: switching from an anchor with --uplink to observe
+// keeps cfg.Uplink for the next up, proxy or seed, so status must not report that uplink as
+// active in observe mode.
+func TestObserveStatusOmitsKeptAnchorUplink(t *testing.T) {
+	out, _ := captureUI(t)
+
+	cfg := &config.Config{
+		Mode:   config.ModeObserve,
+		Uplink: "serial:/dev/ttyUSB0?baud=115200",
+		Taints: []string{"t1"},
+	}
+
+	reportConfigWith(paths.Dirs{}, cfg, nil, nil)
+
+	got := out.String()
+	if !strings.Contains(got, "observe — this host's traffic inventoried; no anchor, no realm") {
+		t.Fatalf("status omitted observe mode line:\n%s", got)
+	}
+
+	if strings.Contains(got, "uplink") || strings.Contains(got, "serial:/dev/ttyUSB0") {
+		t.Errorf("observe status printed kept anchor uplink:\n%s", got)
+	}
+}
+
+// TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies: bad --api or
+// --taint flags (syntax or mismatch against a held credential) must be refused before
+// confirmObserving prompts/refuses and before announcing dropped proxies.
+func TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies(t *testing.T) {
+	asRoot(t, true)
+
+	wasOS, wasTTY := hostOS, atTerminal
+	hostOS = "linux"
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { hostOS, atTerminal = wasOS, wasTTY })
+
+	for name, tc := range map[string]struct {
+		hold bool
+		args []string
+		want string
+	}{
+		"bad api without --yes": {
+			args: []string{"observe", "--api", "http://insecure.example"},
+			want: "plain http",
+		},
+		"bad api with --yes": {
+			args: []string{"observe", "--yes", "--api", "http://insecure.example"},
+			want: "plain http",
+		},
+		"bad taint syntax with --yes": {
+			args: []string{"observe", "--yes", "--taint", "bad taint"},
+			want: "taint",
+		},
+		"mismatched taint against held credential without --yes": {
+			hold: true,
+			args: []string{"observe", "--taint", "wrong-taint"},
+			want: "wrong-taint",
+		},
+		"mismatched taint against held credential with --yes": {
+			hold: true,
+			args: []string{"observe", "--yes", "--taint", "wrong-taint"},
+			want: "wrong-taint",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := seedRoot(t)
+			if err := config.Save(d, &config.Config{
+				Mode:    config.ModeProxy,
+				Proxies: []string{"8080=127.0.0.1:3000"},
+				Taints:  []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.hold {
+				holdCredential(t, d, alphaDoc)
+			}
+
+			_, errOut, code := capture(t, tc.args...)
+			if code == ExitOK {
+				t.Fatalf("%v exited 0, want failure", tc.args)
+			}
+
+			if strings.Contains(errOut, "Pass --yes") {
+				t.Errorf("%v hit confirmObserving before validating flags:\n%s", tc.args, errOut)
+			}
+
+			if strings.Contains(errOut, "proxied service(s) this machine served are dropped") {
+				t.Errorf("%v printed dropped-proxies message before validating flags:\n%s", tc.args, errOut)
+			}
+
+			if !strings.Contains(errOut, tc.want) {
+				t.Errorf("%v stderr should mention %q:\n%s", tc.args, tc.want, errOut)
+			}
+		})
 	}
 }

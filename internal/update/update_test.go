@@ -28,10 +28,12 @@ type fakeRelease struct {
 	tag string
 
 	// served replaces what the asset endpoint answers, for a body that is not the one
-	// the document describes. state and noDigest change what the document says.
+	// the document describes. state, noDigest, digest and size change what the document says.
 	served   []byte
 	state    string
 	noDigest bool
+	digest   string
+	size     int64
 
 	// status, if set, is what the release document answers instead.
 	status int
@@ -77,6 +79,8 @@ func (f *fakeRelease) serve(t *testing.T) Source {
 			digest := "sha256:" + hex.EncodeToString(sum[:])
 			if f.noDigest {
 				digest = ""
+			} else if f.digest != "" {
+				digest = f.digest
 			}
 
 			state := "uploaded"
@@ -84,7 +88,12 @@ func (f *fakeRelease) serve(t *testing.T) Source {
 				state = f.state
 			}
 
-			assets = append(assets, map[string]any{"id": i + 1, "name": name, "size": len(body), "state": state, "digest": digest})
+			size := int64(len(body))
+			if f.size != 0 {
+				size = f.size
+			}
+
+			assets = append(assets, map[string]any{"id": i + 1, "name": name, "size": size, "state": state, "digest": digest})
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -250,6 +259,9 @@ func TestAReleaseThatCannotBeTrustedOrUsedIsRefused(t *testing.T) {
 		want string
 	}{
 		{"no digest", fakeRelease{files: map[string][]byte{"conflux-linux-amd64": newBuild}, noDigest: true}, "no SHA-256"},
+		{"non-hex digest", fakeRelease{files: map[string][]byte{"conflux-linux-amd64": newBuild}, digest: "sha256:" + strings.Repeat("g", 64)}, "SHA-256"},
+		{"oversize asset", fakeRelease{files: map[string][]byte{"conflux-linux-amd64": newBuild}, size: maxBinary + 1}, "bytes"},
+		{"negative size", fakeRelease{files: map[string][]byte{"conflux-linux-amd64": newBuild}, size: -1}, "bytes"},
 		{"still uploading", fakeRelease{files: map[string][]byte{"conflux-linux-amd64": newBuild}, state: "starter"}, "not finished"},
 		{"no build for this platform", fakeRelease{files: map[string][]byte{"conflux-darwin-arm64": newBuild}}, "no conflux-linux-amd64"},
 		{"no release", fakeRelease{status: http.StatusNotFound}, "no release tagged"},

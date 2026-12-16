@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -226,5 +227,64 @@ func TestAMembersStatusGoesThroughTheChannel(t *testing.T) {
 
 	if out, _, code := capture(t, "status"); code == ExitNoConfig && out == rootsReport {
 		t.Error("a member's status with no channel printed a report nobody answered")
+	}
+}
+
+// TestAMembersStatusReportsTheUsersEphemeralRun: root's status, asked over the control channel,
+// sees root's ephemeral root rather than the invoking member's, so a member's status reports its
+// own ephemeral run beside root's report and exits 0 when the installed service has no config
+// while the user's ephemeral run is live.
+func TestAMembersStatusReportsTheUsersEphemeralRun(t *testing.T) {
+	asRoot(t, false)
+	withServices(t, noService{})
+	servedAt(t, answering{})
+
+	d := startingEphemeral(t)
+
+	out, errOut, code := capture(t, "status")
+	if code != ExitOK {
+		t.Fatalf("member status with live ephemeral run exited %d, want %d:\n%s%s", code, ExitOK, out, errOut)
+	}
+
+	if !strings.Contains(out, rootsReport) {
+		t.Errorf("member status omitted root's report:\n%s", out)
+	}
+
+	if !strings.Contains(out, "ephemeral:") || !strings.Contains(out, d.Root) {
+		t.Errorf("member status omitted the user's ephemeral run (%s):\n%s", d.Root, out)
+	}
+}
+
+// TestResetRemovesControlEndpoint: on Linux and macOS, reset and uninstall remove any stale
+// control socket and its parent directory so no trace of conflux remains.
+func TestResetRemovesControlEndpoint(t *testing.T) {
+	installedMachine(t, alphaDoc, "anchorabc")
+
+	sockDir := filepath.Join(t.TempDir(), "conflux")
+	sockPath := filepath.Join(sockDir, "control.sock")
+
+	if err := os.MkdirAll(sockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(sockPath, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+
+	wasPath := controlPath
+	controlPath = func() string { return sockPath }
+
+	t.Cleanup(func() { controlPath = wasPath })
+
+	if _, errOut, code := capture(t, "reset", "--yes"); code != ExitOK {
+		t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
+	}
+
+	if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("reset left control socket %s: %v", sockPath, err)
+	}
+
+	if _, err := os.Lstat(sockDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("reset left control socket directory %s: %v", sockDir, err)
 	}
 }

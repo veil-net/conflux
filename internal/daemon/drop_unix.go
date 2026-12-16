@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
@@ -125,6 +124,11 @@ func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 		return false, err
 	}
 
+	return ownStat(path, fi, uid, gid, mode)
+}
+
+// ownStat is ownAs for a path the caller already Lstat'd.
+func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
 	changed := false
 
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
@@ -169,8 +173,10 @@ func (s *Supervisor) smoke(p Privilege) error {
 	}
 
 	if err != nil {
-		if blocker := unsearchable(s.tools.Anchord, p); blocker != "" {
-			return fmt.Errorf("%s cannot pass through %s to run anchord: %w", p.As, blocker, err)
+		if s.tools.Dir != "" {
+			if blocker := unsearchable(s.tools.Anchord, p); blocker != "" {
+				return fmt.Errorf("%s cannot pass through %s to run anchord: %w", p.As, blocker, err)
+			}
 		}
 
 		return fmt.Errorf("anchord -h as %s: %w\n%s", p.As, err, strings.TrimSpace(out.String()))
@@ -184,9 +190,6 @@ func (s *Supervisor) smoke(p Privilege) error {
 
 	return nil
 }
-
-// smokeTimeout bounds smoke.
-const smokeTimeout = 10 * time.Second
 
 // unsearchable is the first directory above path the account may not pass through, or "".
 func unsearchable(path string, p Privilege) string {
@@ -213,11 +216,17 @@ func unsearchable(path string, p Privilege) string {
 
 		perm := fi.Mode().Perm()
 
+		var allowed bool
 		switch {
-		case int(st.Uid) == p.UID && perm&0o100 != 0:
-		case (int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid))) && perm&0o010 != 0:
-		case perm&0o001 != 0:
+		case int(st.Uid) == p.UID:
+			allowed = perm&0o100 != 0
+		case int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid)):
+			allowed = perm&0o010 != 0
 		default:
+			allowed = perm&0o001 != 0
+		}
+
+		if !allowed {
 			return dir
 		}
 	}

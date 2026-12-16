@@ -36,9 +36,11 @@ const DefaultAlg = MLDSA87
 // Algs is every algorithm, in the order help lists them.
 var Algs = []Alg{MLDSA44, MLDSA65, MLDSA87, ECDSAP256, ECDSAP384, ECDSAP521, RSA2048, RSA3072, RSA4096, Ed25519}
 
+var algReplacer = strings.NewReplacer("-", "", "_", "")
+
 // ParseAlg reads an algorithm's name, in any case, with or without its dashes.
 func ParseAlg(s string) (Alg, error) {
-	norm := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(s))
+	norm := algReplacer.Replace(strings.ToLower(s))
 
 	for _, a := range Algs {
 		if strings.ReplaceAll(string(a), "-", "") == norm {
@@ -52,6 +54,15 @@ func ParseAlg(s string) (Alg, error) {
 	}
 
 	return "", fmt.Errorf("%q is not a key algorithm this makes: %s", s, strings.Join(names, ", "))
+}
+
+// CheckAlg reports whether alg is one of the key algorithms this toolkit generates.
+func CheckAlg(alg Alg) error {
+	if slices.Contains(Algs, alg) {
+		return nil
+	}
+
+	return fmt.Errorf("no key algorithm %q", alg)
 }
 
 // Generate makes a key, from the module's DRBG.
@@ -69,10 +80,12 @@ func (a Alg) Generate() (crypto.Signer, error) {
 		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	case ECDSAP521:
 		return ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
-	case RSA2048, RSA3072, RSA4096:
-		bits := map[Alg]int{RSA2048: 2048, RSA3072: 3072, RSA4096: 4096}[a]
-
-		return rsa.GenerateKey(rand.Reader, bits)
+	case RSA2048:
+		return rsa.GenerateKey(rand.Reader, 2048)
+	case RSA3072:
+		return rsa.GenerateKey(rand.Reader, 3072)
+	case RSA4096:
+		return rsa.GenerateKey(rand.Reader, 4096)
 	case Ed25519:
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 
@@ -111,7 +124,8 @@ func supported(pub crypto.PublicKey) error {
 	case *mldsa.PublicKey, ed25519.PublicKey:
 		return nil
 	case *ecdsa.PublicKey:
-		if slices.Contains([]string{"P-256", "P-384", "P-521"}, k.Curve.Params().Name) {
+		switch k.Curve.Params().Name {
+		case "P-256", "P-384", "P-521":
 			return nil
 		}
 	case *rsa.PublicKey:

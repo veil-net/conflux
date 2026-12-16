@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -388,6 +390,56 @@ func TestTheEphemeralTimerWaitsAfterARenewal(t *testing.T) {
 
 	if n := is.calls.Load(); n != 1 {
 		t.Errorf("the ephemeral timer renewed %d times in 500ms, want once, then minSleep", n)
+	}
+}
+
+// TestKeepEphemeralOnCancelledRenewalReturnsNilWithoutWarning: when ctx is cancelled during an
+// ephemeral renewal (even if the credential is already expired), keepEphemeral returns nil
+// cleanly without warning or reporting an expiry error.
+func TestKeepEphemeralOnCancelledRenewalReturnsNilWithoutWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expires time.Duration
+	}{
+		{name: "due", expires: 5 * 24 * time.Hour},
+		{name: "expired", expires: -time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(config.InsecureAPIEnv, "1")
+
+			var cancel context.CancelFunc
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cancel()
+				select {
+				case <-r.Context().Done():
+				case <-t.Context().Done():
+				}
+				http.Error(w, "cancelled", http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+
+			m, err := enrol.Decode(handed(t, &issuer{srv: srv}, time.Now().Add(-25*24*time.Hour), time.Now().Add(tc.expires)))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, APIBaseURL: srv.URL}
+			w := &warnings{}
+			s := &Supervisor{ctl: fakeCtl(t), tail: newRing(tailLines), Reporter: w}
+
+			var ctx context.Context
+			ctx, cancel = context.WithCancel(t.Context())
+			defer cancel()
+
+			if err := s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour); err != nil {
+				t.Errorf("keepEphemeral = %v, want nil on cancelled ctx", err)
+			}
+
+			if len(w.said) != 0 {
+				t.Errorf("keepEphemeral warned on cancelled ctx: %q", w.said)
+			}
+		})
 	}
 }
 

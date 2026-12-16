@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -80,9 +81,7 @@ func ParseName(s string) (pkix.Name, error) {
 	}
 
 	if reversed {
-		for i, j := 0, len(atvs)-1; i < j; i, j = i+1, j-1 {
-			atvs[i], atvs[j] = atvs[j], atvs[i]
-		}
+		slices.Reverse(atvs)
 	}
 
 	// ExtraNames alone, so the order given is the order written: pkix.Name's own fields
@@ -189,7 +188,8 @@ func (s *SANs) AddSAN(v string) error {
 
 		s.IP = append(s.IP, ip)
 	case "EMAIL":
-		if _, err := mail.ParseAddress(value); err != nil || strings.ContainsAny(value, "<> ") {
+		addr, err := mail.ParseAddress(value)
+		if err != nil || addr.Address != value {
 			return fmt.Errorf("%q is not an email address", value)
 		}
 
@@ -208,10 +208,11 @@ func (s *SANs) AddSAN(v string) error {
 
 // checkDNSName accepts a host name, its leftmost label alone allowed to be a wildcard.
 func checkDNSName(name string) error {
-	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
 	if name == "" || len(name) > 253 {
 		return fmt.Errorf("%q is not a DNS name", name)
 	}
+
+	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
 
 	for i, l := range labels {
 		if i == 0 && l == "*" && len(labels) > 2 {

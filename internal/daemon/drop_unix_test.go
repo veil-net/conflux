@@ -88,3 +88,88 @@ func TestAnchorDirIsKeptForTheSameIdentity(t *testing.T) {
 		t.Errorf("what the anchor kept is %q, %v; want it kept", b, err)
 	}
 }
+
+// TestUnsearchableFollowsPOSIXPrecedence: POSIX evaluates owner, then group, then other without
+// falling through to a later class when an earlier class matches and lacks execute permission.
+func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "conflux-unsearchable-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	statOwner := func(t *testing.T, dir string) (uid, gid int) {
+		t.Helper()
+
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatalf("unexpected Stat_t for %s", dir)
+		}
+
+		return int(st.Uid), int(st.Gid)
+	}
+
+	t.Run("owner denies despite group and other execute", func(t *testing.T) {
+		dir := filepath.Join(base, "owner-deny")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+		uid, gid := statOwner(t, dir)
+
+		if err := os.Chmod(dir, 0o011); err != nil {
+			t.Fatal(err)
+		}
+
+		p := Privilege{UID: uid, GID: gid}
+		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != dir {
+			t.Errorf("unsearchable = %q, want %q", got, dir)
+		}
+	})
+
+	t.Run("group denies despite other execute", func(t *testing.T) {
+		dir := filepath.Join(base, "group-deny")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		uid, gid := statOwner(t, dir)
+
+		if err := os.Chmod(dir, 0o701); err != nil {
+			t.Fatal(err)
+		}
+
+		p := Privilege{UID: uid + 1, GID: gid}
+		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != dir {
+			t.Errorf("unsearchable = %q, want %q", got, dir)
+		}
+	})
+
+	t.Run("other allowed when neither owner nor group matches", func(t *testing.T) {
+		dir := filepath.Join(base, "other-allow")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		uid, gid := statOwner(t, dir)
+
+		if err := os.Chmod(dir, 0o701); err != nil {
+			t.Fatal(err)
+		}
+
+		p := Privilege{UID: uid + 1, GID: gid + 1}
+		if got := unsearchable(filepath.Join(dir, "anchord"), p); got != "" {
+			t.Errorf("unsearchable = %q, want empty", got)
+		}
+	})
+}

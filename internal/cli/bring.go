@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -196,11 +197,6 @@ var errKeptDown = errors.New("a conflux down came after this start, and keeps th
 // already succeeds; launchd, rc and the Windows SCM give no such signal.
 func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 	since time.Time) (anchorctl.Status, error) {
-	ctl, err := runCtl(d)
-	if err != nil {
-		return anchorctl.Status{}, err
-	}
-
 	// tick is how often the marker is looked for; fallback is how often anchorctl is
 	// asked when it is not there.
 	const (
@@ -211,6 +207,7 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 	deadline := time.Now().Add(startWait)
 
 	var (
+		ctl      *anchorctl.Ctl
 		marked   bool
 		nextPoll = time.Now()
 		last     anchorctl.Status
@@ -242,17 +239,27 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 				return anchorctl.Status{}, errKeptDown
 			}
 
-			// The token is rewritten by the supervisor on every start, so re-read it
-			// rather than trusting the one runCtl picked up a moment ago.
-			ctl.Token, _ = readToken(d)
+			// No socket yet means anchord has not opened its control socket: skip extracting
+			// or forking anchorctl until there is something to talk to.
+			if _, err := os.Stat(d.Socket()); err == nil {
+				if ctl == nil {
+					if ctl, err = runCtl(d); err != nil {
+						return anchorctl.Status{}, err
+					}
+				} else {
+					// The token is rewritten by the supervisor on every start, so re-read it
+					// on subsequent polls rather than keeping an older start's token.
+					ctl.Token, _ = readToken(d)
+				}
 
-			st, err := ctl.Status(ctx)
-			if err == nil && up(cfg, st) {
-				return st, nil
-			}
+				st, err := ctl.Status(ctx)
+				if err == nil && up(cfg, st) {
+					return st, nil
+				}
 
-			if err == nil {
-				last = st
+				if err == nil {
+					last = st
+				}
 			}
 		}
 

@@ -112,6 +112,27 @@ func TestProxyRefusesAnchorctlFlags(t *testing.T) {
 	}
 }
 
+// TestHelpBeforeForeignFlagPrintsUsage: a help flag reached before any foreign flag prints
+// the verb's usage and exits 0, even when a foreign flag appears later (and for proxy, even
+// after positional port specs).
+func TestHelpBeforeForeignFlagPrintsUsage(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"proxy", "-h", "-add"}, "conflux proxy —"},
+		{[]string{"proxy", "8080=127.0.0.1:3000", "-h", "-add"}, "conflux proxy —"},
+		{[]string{"observe", "-h", "-start"}, "conflux observe —"},
+		{[]string{"renew", "-h", "-cred", "x"}, "conflux renew —"},
+		{[]string{"start", "-h", "-manifest", "x"}, "conflux start —"},
+	} {
+		out, errOut, code := capture(t, tc.args...)
+		if code != ExitOK || !strings.Contains(out, tc.want) || errOut != "" {
+			t.Errorf("%v exited %d (want %d)\nstdout:\n%s\nstderr:\n%s", tc.args, code, ExitOK, out, errOut)
+		}
+	}
+}
+
 func TestBareProxyExplainsBothMeanings(t *testing.T) {
 	_, errOut, code := capture(t, "proxy")
 

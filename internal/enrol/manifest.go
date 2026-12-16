@@ -14,6 +14,7 @@
 package enrol
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -326,7 +327,18 @@ func (m *Manifest) Holding() [3]string {
 	return [3]string{identity, realm, genesis}
 }
 
-// Export is the telemetry configuration the issuer suggested, as raw JSON.
+// Raw returns the raw JSON value of key when present and not JSON null.
+func (m *Manifest) Raw(key string) (json.RawMessage, bool) {
+	v, ok := m.raw[key]
+	if !ok || len(v) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		return nil, false
+	}
+
+	return v, true
+}
+
+// Export is the telemetry configuration the issuer suggested, as raw JSON, or nil when absent
+// or JSON null.
 //
 // **Seeded at import and never obeyed at run time**, exactly like IPv4, and this
 // is the field where that distinction was hardest to settle. The precedent cuts
@@ -357,7 +369,7 @@ func (m *Manifest) Holding() [3]string {
 // Raw rather than parsed, because enrol knows nothing about the shape -- config
 // owns it, and a second decoder here would be a second schema.
 func (m *Manifest) Export() json.RawMessage {
-	v, ok := m.raw["export"]
+	v, ok := m.Raw("export")
 	if !ok {
 		return nil
 	}
@@ -515,32 +527,32 @@ func (m *Manifest) Bootstrap() []string {
 func (m *Manifest) WithRenewal(r Renewal, issuedAt time.Time) (*Manifest, error) {
 	next := &Manifest{raw: maps.Clone(m.raw)}
 
-	fields := map[string]any{
-		"chain":    base64.StdEncoding.EncodeToString(r.Chain),
-		"notAfter": r.NotAfter.UTC().Format(ManifestTime),
-		"issuedAt": issuedAt.UTC().Format(ManifestTime),
-	}
+	next.raw["chain"] = json.RawMessage(strconv.Quote(base64.StdEncoding.EncodeToString(r.Chain)))
+	next.raw["notAfter"] = json.RawMessage(strconv.Quote(r.NotAfter.UTC().Format(ManifestTime)))
+	next.raw["issuedAt"] = json.RawMessage(strconv.Quote(issuedAt.UTC().Format(ManifestTime)))
 
 	if len(r.Bootstrap) > 0 {
-		fields["bootstrap"] = r.Bootstrap
+		b, err := json.Marshal(r.Bootstrap)
+		if err != nil {
+			return nil, err
+		}
+
+		next.raw["bootstrap"] = b
 	}
 
 	if r.FallbackPeers != nil {
 		if len(*r.FallbackPeers) > 0 {
-			fields["fallbackPeers"] = *r.FallbackPeers
+			b, err := json.Marshal(*r.FallbackPeers)
+			if err != nil {
+				return nil, err
+			}
+
+			next.raw["fallbackPeers"] = b
 		} else {
 			delete(next.raw, "fallbackPeers")
 		}
 	}
 
-	for field, v := range fields {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return nil, err
-		}
-
-		next.raw[field] = b
-	}
 	delete(next.raw, "severedAt")
 
 	return next, nil
@@ -577,7 +589,7 @@ func (m *Manifest) ChainDigest() string {
 		return ""
 	}
 
-	chain, err := base64.StdEncoding.DecodeString(s)
+	chain, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
 	if err != nil {
 		return ""
 	}
@@ -630,9 +642,10 @@ func (m *Manifest) time(key string) time.Time {
 	return t.UTC()
 }
 
-// String keeps the identity out of fmt, the way Envelope's does.
-func (m *Manifest) String() string { return "<anchor manifest, redacted>" }
+// String keeps the identity out of fmt, the way Envelope's does. Value receiver so
+// formatting *m by value redacts just as formatting m does.
+func (Manifest) String() string { return "<anchor manifest, redacted>" }
 
 // GoString covers %#v, which String does not and which would otherwise print the raw
 // document, seed and bearer included.
-func (m *Manifest) GoString() string { return "<anchor manifest, redacted>" }
+func (Manifest) GoString() string { return "<anchor manifest, redacted>" }

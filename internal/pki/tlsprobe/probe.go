@@ -21,7 +21,7 @@ type Options struct {
 	// system's.
 	Roots []*x509.Certificate
 
-	Groups     []tls.CurveID // offered in this order; none is the module's default
+	Groups     []tls.CurveID // allowed groups (crypto/tls orders them); none is the module's default
 	ALPN       []string
 	Version    uint16 // only this version; 0 is 1.2 or 1.3
 	ClientCert *tls.Certificate
@@ -156,7 +156,7 @@ func Probe(ctx context.Context, opts Options) (Report, error) {
 		Signature:      sig,
 		SignatureExact: exact,
 		SignatureClass: pki.Describe(leaf.PublicKey).Class,
-		Presented:      pki.ChainClass(st.PeerCertificates),
+		Presented:      pki.PresentedChainClass(st.PeerCertificates),
 		Leaf:           leafOf(leaf),
 	}
 

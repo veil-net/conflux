@@ -72,14 +72,32 @@ func ownDir(dir string) error {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
 
-	if st := fi.Sys().(*syscall.Stat_t); int(st.Uid) != os.Geteuid() {
+	if st := fi.Sys().(*syscall.Stat_t); int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid() {
 		if err := os.Lchown(dir, os.Geteuid(), os.Getegid()); err != nil {
 			return fmt.Errorf("take back %s, which another account owns: %w", dir, err)
 		}
 	}
 
-	if fi.Mode().Perm() != 0o755 {
+	if fi.Mode()&^fs.ModeDir != 0o755 {
 		return os.Chmod(dir, 0o755)
+	}
+
+	return nil
+}
+
+// RemoveEndpoint removes the control socket at path and its empty parent directory, ignoring
+// paths that are already gone. It never removes other entries in the directory.
+func RemoveEndpoint(path string) error {
+	if path == "" {
+		return nil
+	}
+
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	if err := os.Remove(filepath.Dir(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 
 	return nil

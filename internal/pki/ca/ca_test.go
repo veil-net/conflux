@@ -272,7 +272,7 @@ func TestTheCAIsGuarded(t *testing.T) {
 		t.Errorf("a certificate past its issuer: %v", err)
 	}
 
-	if _, err := Init(c.Dir, InitOptions{Name: "Again", RootAlg: pki.Ed25519, RootDays: 10, CRLDays: 1}, now); err == nil {
+	if _, err := Init(c.Dir, InitOptions{Name: "Again", RootAlg: pki.Ed25519, RootDays: 10, LeafDays: 1, CRLDays: 1}, now); err == nil {
 		t.Error("a CA was made over another")
 	}
 
@@ -287,5 +287,126 @@ func TestTheCAIsGuarded(t *testing.T) {
 		if !strings.Contains(string(b), "ENCRYPTED PRIVATE KEY") {
 			t.Errorf("%s is not encrypted", f)
 		}
+	}
+}
+
+// TestInitPreValidatesBeforeCreatingDir: invalid InitOptions fail before creating the CA
+// directory, leaving nothing partial on disk.
+func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
+	base := InitOptions{
+		Name: "Test", RootAlg: pki.ECDSAP256, Intermediate: true, IntermediateAlg: pki.ECDSAP256,
+		RootDays: 3650, IntermediateDays: 1825, LeafDays: 90, CRLDays: 7, Passphrase: pass,
+	}
+
+	cases := []struct {
+		name string
+		mod  func(*InitOptions)
+	}{
+		{"empty name", func(o *InitOptions) { o.Name = "" }},
+		{"LeafDays zero", func(o *InitOptions) { o.LeafDays = 0 }},
+		{"short passphrase", func(o *InitOptions) { o.Passphrase = []byte("short") }},
+		{"RootDays zero", func(o *InitOptions) { o.RootDays = 0 }},
+		{"CRLDays zero", func(o *InitOptions) { o.CRLDays = 0 }},
+		{"IntermediateDays zero", func(o *InitOptions) { o.IntermediateDays = 0 }},
+		{"IntermediateDays > RootDays", func(o *InitOptions) { o.IntermediateDays = o.RootDays + 1 }},
+		{"CRLDays past year 9999", func(o *InitOptions) { o.CRLDays = 5_000_000 }},
+		{"RootDays past year 9999", func(o *InitOptions) { o.RootDays = 5_000_000 }},
+		{"invalid RootAlg", func(o *InitOptions) { o.RootAlg = "bogus" }},
+		{"invalid IntermediateAlg", func(o *InitOptions) { o.IntermediateAlg = "bogus" }},
+	}
+
+	for _, tc := range cases {
+		o := base
+		tc.mod(&o)
+		dir := filepath.Join(t.TempDir(), "ca")
+
+		c, err := Init(dir, o, now)
+		if err == nil {
+			c.Close()
+			t.Errorf("%s: Init succeeded, want error", tc.name)
+			continue
+		}
+
+		if _, statErr := os.Stat(dir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("%s: Init failed (%v) but stat(%s) = %v, want ErrNotExist", tc.name, err, dir, statErr)
+		}
+	}
+}
+
+// TestListWithGlobMetacharsInDir: List reads issued/ directly so glob metacharacters such as
+// [ and ] in the CA directory path do not break listing.
+func TestListWithGlobMetacharsInDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca[1]")
+	c, err := Init(dir, InitOptions{
+		Name: "Glob", RootAlg: pki.ECDSAP256, RootDays: 30, LeafDays: 7, CRLDays: 7,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	tm, pub := server(t, "glob.test")
+	if _, err := c.Issue(tm, pub, nil, now); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := c.List(now)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("List returned %d entries, want 1", len(entries))
+	}
+}
+
+// TestRevokeAndOpenValidation: Revoke rejects nil/non-positive serials and invalid reasons
+// (such as certificateHold), Open returns nil on ErrBusy, and index() rejects an unknown
+// formatVersion.
+func TestRevokeAndOpenValidation(t *testing.T) {
+	c, err := Init(filepath.Join(t.TempDir(), "ca"), InitOptions{
+		Name: "Val", RootAlg: pki.ECDSAP256, RootDays: 30, LeafDays: 7, CRLDays: 7,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	if busy, err := Open(c.Dir); !errors.Is(err, ErrBusy) || busy != nil {
+		t.Errorf("Open while busy = (%v, %v), want (nil, ErrBusy)", busy, err)
+	}
+
+	tm, pub := server(t, "val.test")
+	x, err := c.Issue(tm, pub, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("Revoke(nil) panicked: %v", r)
+			}
+		}()
+		if err := c.Revoke(nil, 0, nil, now); err == nil {
+			t.Error("Revoke(nil) succeeded, want error")
+		}
+	}()
+
+	if err := c.Revoke(x.SerialNumber, 6, nil, now); err == nil {
+		t.Error("Revoke(certificateHold) succeeded, want error")
+	}
+
+	if ix, err := c.index(); err != nil || len(ix.Revoked) != 0 {
+		t.Errorf("failed Revoke(certificateHold) mutated index.json: %+v (%v)", ix, err)
+	}
+
+	// Tamper index.json formatVersion and verify index() rejects it.
+	badIndex := `{"formatVersion":99,"crlNumber":1,"revoked":[]}` + "\n"
+	if err := os.WriteFile(c.path("index.json"), []byte(badIndex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.List(now); err == nil || !strings.Contains(err.Error(), "format 99") {
+		t.Errorf("List with formatVersion 99 = %v, want format error", err)
 	}
 }

@@ -116,6 +116,27 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 	}
 }
 
+// TestEmbeddedAnchorctlIsLockdown verifies the embedded anchorctl is the lockdown build:
+// realm-root commands such as `root` must not be present.
+func TestEmbeddedAnchorctlIsLockdown(t *testing.T) {
+	anchortest.Require(t)
+
+	bin, done, _, err := libexec.ForUsage(paths.Dirs{Root: t.TempDir()})
+	if err != nil {
+		t.Fatalf("ForUsage: %v", err)
+	}
+	t.Cleanup(done)
+
+	out, err := exec.Command(bin, "root").CombinedOutput()
+	if err == nil {
+		t.Fatalf("embedded anchorctl accepted `root`; want lockdown refusal:\n%s", out)
+	}
+
+	if !strings.Contains(string(out), `unknown command "root"`) {
+		t.Errorf("embedded anchorctl `root` said:\n%s\nwant substring %q", out, `unknown command "root"`)
+	}
+}
+
 // supportedFlags scrapes `anchorctl <sub> -h`. The usage goes to stderr, and the exit
 // status is not read: anchorctl answers -h with zero, and a stray failure shows up as
 // a flag the scrape did not find.

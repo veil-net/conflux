@@ -20,6 +20,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
@@ -1083,5 +1084,176 @@ func TestAStopDuringTheExpirysReadingSaysNothing(t *testing.T) {
 				t.Errorf("warned %q, want %d", w.said, tc.warned)
 			}
 		})
+	}
+}
+
+// TestRenewNowOnCancelledContextLeavesStateClean: a cancelled context returns ctx.Err() without
+// waiting on conflux.lock, and a cancellation mid-renewal leaves state.json untouched (no
+// LastRenewalTry or LastRenewalError recorded).
+func TestRenewNowOnCancelledContextLeavesStateClean(t *testing.T) {
+	t.Run("cancelled before lock", func(t *testing.T) {
+		is := newIssuer(t)
+		d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+		unlock, err := flock.Acquire(d.LockFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		done := make(chan error, 1)
+		go func() { done <- RenewNow(ctx, d, fakeCtl(t), nopReporter{}) }()
+
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("RenewNow = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RenewNow blocked on conflux.lock despite cancelled context")
+		}
+	})
+
+	t.Run("cancelled mid-renewal", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "1")
+
+		var cancel context.CancelFunc
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cancel()
+			select {
+			case <-r.Context().Done():
+			case <-t.Context().Done():
+			}
+			http.Error(w, "cancelled", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+
+		is := &issuer{srv: srv}
+		d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(t.Context())
+		defer cancel()
+
+		err := RenewNow(ctx, d, fakeCtl(t), nopReporter{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RenewNow = %v, want context.Canceled", err)
+		}
+
+		st, err := config.LoadState(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !st.LastRenewalTry.IsZero() || st.LastRenewalError != "" {
+			t.Errorf("cancelled renewal polluted state.json: try=%v err=%q", st.LastRenewalTry, st.LastRenewalError)
+		}
+	})
+
+	t.Run("cancelled racing with HTTP error returns ctx.Err", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "1")
+
+		var (
+			armed  atomic.Bool
+			cancel context.CancelFunc
+		)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			defer armed.Store(true)
+			http.Error(w, `{"message":"down"}`, http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+
+		is := &issuer{srv: srv}
+		d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+		base, c := context.WithCancel(t.Context())
+		cancel = c
+		defer cancel()
+
+		ctx := cancelOnErrContext{Context: base, cancel: cancel, armed: &armed}
+
+		err := RenewNow(ctx, d, fakeCtl(t), nopReporter{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RenewNow = %v, want context.Canceled", err)
+		}
+
+		st, err := config.LoadState(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !st.LastRenewalTry.IsZero() || st.LastRenewalError != "" {
+			t.Errorf("cancelled renewal polluted state.json: try=%v err=%q", st.LastRenewalTry, st.LastRenewalError)
+		}
+	})
+}
+
+// cancelOnErrContext cancels its underlying context on the first Err() check after armed is set,
+// deterministically exercising the race where a request returns a non-context error just as ctx is
+// cancelled.
+type cancelOnErrContext struct {
+	context.Context
+	cancel context.CancelFunc
+	armed  *atomic.Bool
+}
+
+func (c cancelOnErrContext) Err() error {
+	if c.armed.Load() {
+		c.cancel()
+	}
+
+	return c.Context.Err()
+}
+
+// TestRenewBeforeStartOnCancelledContextReturnsErrorWithoutWarning: cancelling ctx during
+// renewBeforeStart aborts credential() with ctx.Err() without logging a warning or polluting state.
+func TestRenewBeforeStartOnCancelledContextReturnsErrorWithoutWarning(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+	cfg := configOf(t, d)
+	st, err := config.LoadState(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	w := &warnings{}
+	_, _, _, err = credential(ctx, d, st, cfg, w)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("credential = %v, want context.Canceled", err)
+	}
+
+	if len(w.said) != 0 {
+		t.Errorf("warned on cancelled renewal: %q", w.said)
+	}
+
+	if !st.LastRenewalTry.IsZero() || st.LastRenewalError != "" {
+		t.Errorf("cancelled renewal mutated state: try=%v err=%q", st.LastRenewalTry, st.LastRenewalError)
+	}
+}
+
+// TestRenewLoopOnCancelledContextReturnsSilently: renewLoop returns without warning when ctx is
+// cancelled before or during a due renewal.
+func TestRenewLoopOnCancelledContextReturnsSilently(t *testing.T) {
+	is := newIssuer(t)
+	d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	w := &warnings{}
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: w}
+	s.renewLoop(ctx)
+
+	if len(w.said) != 0 {
+		t.Errorf("renewLoop warned on cancelled context: %q", w.said)
 	}
 }

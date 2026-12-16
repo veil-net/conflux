@@ -123,3 +123,36 @@ func TestExportReadsAsAnchordDoes(t *testing.T) {
 		}
 	}
 }
+
+// TestProtoInt64ExtremeExponent: scientific notation with huge exponents must be
+// resolved or rejected without asking big.Rat to compute 10^|exp|.
+func TestProtoInt64ExtremeExponent(t *testing.T) {
+	padded := `"1e` + strings.Repeat("0", 100000) + `50000"`
+
+	for _, in := range []string{`"1e999999999"`, `"1e-999999999"`, `1e999999999`, `1e-999999999`, `"1e100000"`, `"1e-100000"`, padded} {
+		if got, err := protoInt64(json.RawMessage(in)); err == nil {
+			t.Errorf("protoInt64(%s) = %d, want an error", in, got)
+		}
+	}
+
+	for _, in := range []string{`"0e999999999"`, `"0.0e-999999999"`, `"-0e999999999"`, `0e999999999`} {
+		got, err := protoInt64(json.RawMessage(in))
+		if err != nil || got != 0 {
+			t.Errorf("protoInt64(%s) = %d, %v; want 0, nil", in, got, err)
+		}
+	}
+
+	// Verify exponents within big.Rat's own 1e6 cap (including leading-zero padded exponents)
+	// are rejected before big.Rat allocates 10^exp.
+	for name, raw := range map[string]json.RawMessage{
+		"plain":  json.RawMessage(`"1e100000"`),
+		"padded": json.RawMessage(padded),
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			_, _ = protoInt64(raw)
+		})
+		if allocs > 25 {
+			t.Errorf("protoInt64(%s) did %.0f allocs/run, want <= 25 (must reject before big.Rat)", name, allocs)
+		}
+	}
+}

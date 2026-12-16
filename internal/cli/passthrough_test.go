@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/anchortest"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
@@ -51,7 +51,7 @@ func stubAnchorctl(t *testing.T) *ranAnchorctl {
 	var ran ranAnchorctl
 
 	wasExec, wasRun := anchorctlExec, anchorctlRun
-	anchorctlExec = func(_ context.Context, bin string, _, _ []string) int { ran = ranAnchorctl{bin, true}; return ExitOK }
+	anchorctlExec = func(bin string, _, _ []string) int { ran = ranAnchorctl{bin, true}; return ExitOK }
 	anchorctlRun = func(bin string, _, _ []string) int { ran = ranAnchorctl{bin, false}; return ExitOK }
 
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
@@ -143,5 +143,45 @@ func TestRenewWithNoCredentialIsUnavailable(t *testing.T) {
 
 	if code := renewNow(t.Context(), d); code != ExitUnavailable {
 		t.Errorf("renew with no manifest exited %d, want %d", code, ExitUnavailable)
+	}
+}
+
+// TestAPassThroughToAStartingEphemeralRunSaysStarting: while an ephemeral run holds its lock
+// before marking itself ready (even before anchord creates its socket), a pass-through says the
+// ephemeral run is still starting rather than reporting "nothing is running here".
+func TestAPassThroughToAStartingEphemeralRunSaysStarting(t *testing.T) {
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+	t.Setenv("ANCHOR_SOCKET", "")
+
+	d := paths.Ephemeral()
+	if err := d.EnsureAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, ok, err := flock.TryAcquire(d.ServeLockFile())
+	if err != nil || !ok {
+		t.Fatalf("hold the ephemeral lock: %v", err)
+	}
+	t.Cleanup(unlock)
+
+	_, errOut, code := capture(t, "peers")
+	if code != ExitError || !strings.Contains(errOut, errEphemeralStarting.Error()) {
+		t.Errorf("conflux peers during ephemeral startup exited %d:\n%s\nwant exit %d with %q",
+			code, errOut, ExitError, errEphemeralStarting.Error())
+	}
+}
+
+// TestHelpReturnsVerbsExitCode: `conflux help VERB` must propagate the verb's exit code
+// rather than unconditionally returning ExitOK.
+func TestHelpReturnsVerbsExitCode(t *testing.T) {
+	anchortest.Require(t)
+
+	wasExec, wasRun := anchorctlExec, anchorctlRun
+	anchorctlExec = func(_ string, _, _ []string) int { return ExitChildFailed }
+	anchorctlRun = func(_ string, _, _ []string) int { return ExitChildFailed }
+	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+	if _, errOut, code := capture(t, "help", "anchorctl"); code != ExitChildFailed {
+		t.Errorf("conflux help anchorctl exited %d, want %d:\n%s", code, ExitChildFailed, errOut)
 	}
 }

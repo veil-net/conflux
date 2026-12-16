@@ -233,13 +233,8 @@ func TestEnrolRefusesBeforeWriting(t *testing.T) {
 // TestEnrolDerivesTheAPIFromTheManifest. The document names an absolute renewal
 // URL because a self-hosted API is wherever its operator put it, so the base is
 // already there and making somebody retype it buys a typo rather than a check.
-//
-// This replaces a test that pinned the opposite. The argument then was that a
-// stored field must not decide where a credential is POSTed -- but the same
-// document carries the identity seed and the renewal bearer, so anyone able to
-// rewrite its renewalUrl already holds everything the redirect would steal. The
-// check was defending a boundary that is not there, at the cost of a required flag
-// on every enrolment.
+// The same document carries the identity seed and the renewal bearer, so anyone
+// able to rewrite its renewalUrl already holds everything a redirect would steal.
 func TestEnrolDerivesTheAPIFromTheManifest(t *testing.T) {
 	d, path := site(t, guardianDoc)
 
@@ -823,5 +818,25 @@ func TestEnrolNextHintsForNodeShapes(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "  ipv4") {
 		t.Errorf("enrol printed unsaved ipv4 for a gateway config:\n%s", out.String())
+	}
+}
+
+// TestSeedExportIgnoresNull: an explicit JSON null for a manifest's export field means no
+// export block, so seedExport must leave cfg.Export nil rather than allocating an empty struct.
+func TestSeedExportIgnoresNull(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "export": null`, 1)
+	d, path := site(t, doc)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential with null export: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Export != nil {
+		t.Errorf("cfg.Export = %+v, want nil for manifest with \"export\": null", cfg.Export)
 	}
 }

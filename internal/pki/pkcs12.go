@@ -143,6 +143,7 @@ func EncodePKCS12(key crypto.Signer, certs []*x509.Certificate, passphrase []byt
 	if err != nil {
 		return nil, err
 	}
+	defer clear(p8)
 
 	shrouded, err := EncryptPrivateKey(p8, passphrase)
 	if err != nil {
@@ -274,6 +275,7 @@ func pbmac1With(authSafe, passphrase, salt []byte) (macDataOut, error) {
 	if err != nil {
 		return macDataOut{}, err
 	}
+	defer clear(key)
 
 	m := hmac.New(sha256.New, key)
 	m.Write(authSafe)
@@ -293,28 +295,51 @@ func (r P12Refusal) Error() string {
 		"AES-CBC) bags under a PBMAC1 MAC alone, every part of it FIPS 140-3 approved. To rewrite it so:\n  %s", r.What, p12Rewrite)
 }
 
-// DecodePKCS12 opens a bundle in the profile EncodePKCS12 writes: its MAC is checked first,
-// then its bags decrypted. It returns the key and the certificates, the key's own first.
-func DecodePKCS12(der, passphrase []byte) (crypto.Signer, []*x509.Certificate, error) {
+// parsePFX decodes the outer PFX envelope and extracts its authSafe octets, refusing
+// non-v3 bundles, signed authSafes, and bundles with no MAC.
+func parsePFX(der []byte) (pfxIn, []byte, error) {
 	var pfx pfxIn
 	if rest, err := asn1.Unmarshal(der, &pfx); err != nil || len(rest) != 0 {
-		return nil, nil, errors.New("this is not a PKCS#12 bundle")
+		return pfxIn{}, nil, errors.New("this is not a PKCS#12 bundle")
 	}
 
 	switch {
 	case pfx.Version != 3:
-		return nil, nil, fmt.Errorf("this PKCS#12 bundle is version %d, not 3", pfx.Version)
+		return pfxIn{}, nil, fmt.Errorf("this PKCS#12 bundle is version %d, not 3", pfx.Version)
 	case pfx.AuthSafe.ContentType.Equal(oidSignedData):
-		return nil, nil, P12Refusal{"public-key integrity (a signed authSafe)"}
+		return pfxIn{}, nil, P12Refusal{"public-key integrity (a signed authSafe)"}
 	case !pfx.AuthSafe.ContentType.Equal(oidData):
-		return nil, nil, errors.New("this PKCS#12 bundle's authSafe is neither data nor signed data")
+		return pfxIn{}, nil, errors.New("this PKCS#12 bundle's authSafe is neither data nor signed data")
 	case len(pfx.MacData.Mac.Digest) == 0:
-		return nil, nil, P12Refusal{"no MAC, so nothing holds it to its passphrase"}
+		return pfxIn{}, nil, P12Refusal{"no MAC, so nothing holds it to its passphrase"}
 	}
 
 	var authSafe []byte
 	if rest, err := asn1.Unmarshal(pfx.AuthSafe.Content.Bytes, &authSafe); err != nil || len(rest) != 0 {
-		return nil, nil, errors.New("this PKCS#12 bundle's authSafe is damaged")
+		return pfxIn{}, nil, errors.New("this PKCS#12 bundle's authSafe is damaged")
+	}
+
+	return pfx, authSafe, nil
+}
+
+// CheckPKCS12 validates a PKCS#12 bundle's outer envelope and PBMAC1 parameters without
+// checking the MAC, refusing unapproved bundles before a caller prompts for a passphrase.
+func CheckPKCS12(der []byte) error {
+	pfx, _, err := parsePFX(der)
+	if err != nil {
+		return err
+	}
+
+	_, err = parsePBMAC1(pfx.MacData)
+	return err
+}
+
+// DecodePKCS12 opens a bundle in the profile EncodePKCS12 writes: its MAC is checked first,
+// then its bags decrypted. It returns the key and the certificates, the key's own first.
+func DecodePKCS12(der, passphrase []byte) (crypto.Signer, []*x509.Certificate, error) {
+	pfx, authSafe, err := parsePFX(der)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if err := checkPBMAC1(pfx.MacData, authSafe, passphrase); err != nil {
@@ -387,31 +412,47 @@ func macHash(oid asn1.ObjectIdentifier) func() hash.Hash {
 	return nil
 }
 
-// checkPBMAC1 verifies a PBMAC1 MAC over authSafe, refusing any other MAC: PKCS#12's own, the
+type pbmac1Scheme struct {
+	prf, scheme func() hash.Hash
+	salt        []byte
+	iterations  int
+	keyLength   int
+	digest      []byte
+}
+
+// parsePBMAC1 validates a MacData's PBMAC1 parameters, refusing any other MAC: PKCS#12's own, the
 // one most bundles carry, derives its key with PKCS#12's KDF, which is not approved.
-func checkPBMAC1(md macDataIn, authSafe, passphrase []byte) error {
+func parsePBMAC1(md macDataIn) (pbmac1Scheme, error) {
 	if alg := md.Mac.Algorithm.Algorithm; !alg.Equal(oidPBMAC1) {
-		hash := map[string]string{"1.3.14.3.2.26": "SHA-1", "2.16.840.1.101.3.4.2.1": "SHA-256",
-			"2.16.840.1.101.3.4.2.2": "SHA-384", "2.16.840.1.101.3.4.2.3": "SHA-512"}[alg.String()]
-		if hash == "" {
-			hash = alg.String()
+		var hash string
+		switch s := alg.String(); s {
+		case "1.3.14.3.2.26":
+			hash = "SHA-1"
+		case "2.16.840.1.101.3.4.2.1":
+			hash = "SHA-256"
+		case "2.16.840.1.101.3.4.2.2":
+			hash = "SHA-384"
+		case "2.16.840.1.101.3.4.2.3":
+			hash = "SHA-512"
+		default:
+			hash = s
 		}
 
-		return P12Refusal{"PKCS#12's own MAC, its key from PKCS#12's KDF with " + hash}
+		return pbmac1Scheme{}, P12Refusal{"PKCS#12's own MAC, its key from PKCS#12's KDF with " + hash}
 	}
 
 	var params pbmac1Params
 	if rest, err := asn1.Unmarshal(md.Mac.Algorithm.Parameters.FullBytes, &params); err != nil || len(rest) != 0 {
-		return errors.New("this PKCS#12 bundle's PBMAC1 parameters are damaged")
+		return pbmac1Scheme{}, errors.New("this PKCS#12 bundle's PBMAC1 parameters are damaged")
 	}
 
 	if !params.KDF.Algorithm.Equal(oidPBKDF2) {
-		return P12Refusal{"a PBMAC1 key derivation other than PBKDF2"}
+		return pbmac1Scheme{}, P12Refusal{"a PBMAC1 key derivation other than PBKDF2"}
 	}
 
 	var kdf pbkdf2Params
 	if rest, err := asn1.Unmarshal(params.KDF.Parameters.FullBytes, &kdf); err != nil || len(rest) != 0 {
-		return errors.New("this PKCS#12 bundle's PBMAC1 PBKDF2 parameters are damaged")
+		return pbmac1Scheme{}, errors.New("this PKCS#12 bundle's PBMAC1 PBKDF2 parameters are damaged")
 	}
 
 	prf := macHash(kdf.PRF.Algorithm)
@@ -419,29 +460,46 @@ func checkPBMAC1(md macDataIn, authSafe, passphrase []byte) error {
 
 	switch {
 	case prf == nil:
-		return P12Refusal{"a PBMAC1 key derived with HMAC-SHA-1, or a PRF not SHA-2's"}
+		return pbmac1Scheme{}, P12Refusal{"a PBMAC1 key derived with HMAC-SHA-1, or a PRF not SHA-2's"}
 	case scheme == nil:
-		return P12Refusal{"a PBMAC1 MAC that is not an HMAC with SHA-2"}
+		return pbmac1Scheme{}, P12Refusal{"a PBMAC1 MAC that is not an HMAC with SHA-2"}
 	case kdf.KeyLength == 0:
 		// RFC 9579, 5: a reader MUST NOT accept PBKDF2 parameters without the key length.
-		return errors.New("this PKCS#12 bundle's PBMAC1 names no key length, which RFC 9579 requires")
+		return pbmac1Scheme{}, errors.New("this PKCS#12 bundle's PBMAC1 names no key length, which RFC 9579 requires")
 	case kdf.KeyLength < 20 || kdf.KeyLength > 64:
-		return fmt.Errorf("this PKCS#12 bundle's PBMAC1 key is %d bytes; conflux reads 20 to 64", kdf.KeyLength)
+		return pbmac1Scheme{}, fmt.Errorf("this PKCS#12 bundle's PBMAC1 key is %d bytes; conflux reads 20 to 64", kdf.KeyLength)
 	case len(kdf.Salt) < pbkdf2SaltSize:
-		return P12Refusal{fmt.Sprintf("a %d-byte PBMAC1 salt; SP 800-132 asks for 16 or more", len(kdf.Salt))}
+		return pbmac1Scheme{}, P12Refusal{fmt.Sprintf("a %d-byte PBMAC1 salt; SP 800-132 asks for 16 or more", len(kdf.Salt))}
 	case kdf.Iterations < 1 || kdf.Iterations > maxIterations:
-		return fmt.Errorf("this PKCS#12 bundle asks for %d PBKDF2 iterations; conflux reads 1 to %d", kdf.Iterations, maxIterations)
+		return pbmac1Scheme{}, fmt.Errorf("this PKCS#12 bundle asks for %d PBKDF2 iterations; conflux reads 1 to %d", kdf.Iterations, maxIterations)
 	}
 
-	key, err := pbkdf2.Key(prf, string(passphrase), kdf.Salt, kdf.Iterations, kdf.KeyLength)
+	return pbmac1Scheme{
+		prf: prf, scheme: scheme, salt: kdf.Salt, iterations: kdf.Iterations, keyLength: kdf.KeyLength, digest: md.Mac.Digest,
+	}, nil
+}
+
+// checkPBMAC1 verifies a PBMAC1 MAC over authSafe.
+func checkPBMAC1(md macDataIn, authSafe, passphrase []byte) error {
+	s, err := parsePBMAC1(md)
 	if err != nil {
 		return err
 	}
 
-	m := hmac.New(scheme, key)
+	if len(passphrase) == 0 {
+		return errors.New("the passphrase does not open this PKCS#12 bundle: it is wrong, or the file is damaged")
+	}
+
+	key, err := pbkdf2.Key(s.prf, string(passphrase), s.salt, s.iterations, s.keyLength)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+
+	m := hmac.New(s.scheme, key)
 	m.Write(authSafe)
 
-	if !hmac.Equal(m.Sum(nil), md.Mac.Digest) {
+	if !hmac.Equal(m.Sum(nil), s.digest) {
 		return errors.New("the passphrase does not open this PKCS#12 bundle: it is wrong, or the file is damaged")
 	}
 
@@ -502,6 +560,7 @@ func openBag(b safeBag, passphrase []byte) (crypto.Signer, *x509.Certificate, er
 		if err != nil {
 			return nil, nil, err
 		}
+		defer clear(p8)
 
 		k, err := ParsePrivateKey(p8)
 

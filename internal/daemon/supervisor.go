@@ -91,6 +91,9 @@ type Supervisor struct {
 	// extract is how the pair is had: libexec.Intact, but in a test.
 	extract func(paths.Dirs) (*libexec.Tools, error)
 
+	// decidePriv overrides s.privilege in tests.
+	decidePriv func(*config.Config) Privilege
+
 	// channelRetry and retry are the first waits before the channel, and a start that failed
 	// short of the anchor, are tried again: channelRetryDelay and retryDelay, but in a test.
 	channelRetry, retry time.Duration
@@ -383,19 +386,26 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 	for {
 		err := cfgErr
 
-		// Each start has the pair held to this build's digests again, as a supervisor that ended
-		// and was started again would: a binary changed on disk since is extracted again rather
-		// than run.
-		if err == nil {
-			if sweep != nil {
-				sweep()
+		// Kept down: skip extracting/verifying the pair until Start clears the down record;
+		// keptDown checks IsDown and drains any stale wake under s.mu so a concurrent Start
+		// (which clears down and wakes under s.mu) is never dropped.
+		if err == nil && s.keptDown() {
+			s.report().Step("kept down (conflux down): starting nothing until conflux start")
+		} else {
+			// Each start has the pair held to this build's digests again, as a supervisor that ended
+			// and was started again would: a binary changed on disk since is extracted again rather
+			// than run.
+			if err == nil {
+				if sweep != nil {
+					sweep()
+				}
+
+				sweep, err = s.prepareRun()
 			}
 
-			sweep, err = s.prepareRun()
-		}
-
-		if err == nil {
-			err = s.runUnlessDown(ctx)
+			if err == nil {
+				err = s.runUnlessDown(ctx)
+			}
 		}
 
 		if ctx.Err() != nil {
@@ -441,6 +451,25 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		s.started = time.Now()
 		cfgErr = s.canonical()
 	}
+}
+
+// keptDown reports whether the machine is kept down under mu and, when it is, drains any stale
+// wake so serve does not immediately spin back into the kept-down check. Checking IsDown and
+// draining wake under the same lock guarantees a concurrent Start is never dropped.
+func (s *Supervisor) keptDown() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !IsDown(s.Dirs) {
+		return false
+	}
+
+	select {
+	case <-s.wake:
+	default:
+	}
+
+	return true
 }
 
 // errStartedAgain is runUnlessDown giving way to a Start that came while its start was prepared.
@@ -540,18 +569,7 @@ func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time,
 	stop, ended := s.stopRun, s.runEnded
 	s.mu.Unlock()
 
-	if stop == nil {
-		return since, true, nil
-	}
-
-	stop()
-
-	select {
-	case <-ended:
-		return since, true, nil
-	case <-ctx.Done():
-		return since, true, ctx.Err()
-	}
+	return since, true, waitRun(ctx, stop, ended)
 }
 
 // ReplaceIdentity has the supervisor run another identity: what the control channel's
@@ -591,14 +609,8 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 		}
 	}()
 
-	if stop != nil {
-		stop()
-
-		select {
-		case <-ended:
-		case <-ctx.Done():
-			return time.Time{}, ctx.Err()
-		}
+	if err := waitRun(ctx, stop, ended); err != nil {
+		return time.Time{}, err
 	}
 
 	before := holdingOn(s.Dirs)
@@ -656,17 +668,11 @@ func (s *Supervisor) startHeld() (since time.Time, err error) {
 // holdingOn is the identity, realm and tree of the credential d holds (enrol.Manifest.Holding),
 // or nothing where it holds none it can read.
 func holdingOn(d paths.Dirs) [3]string {
-	env, err := config.LoadManifest(d)
-	if err != nil {
-		return [3]string{}
+	if m := storedManifest(d); m != nil {
+		return m.Holding()
 	}
 
-	m, err := enrol.Decode(env)
-	if err != nil {
-		return [3]string{}
-	}
-
-	return m.Holding()
+	return [3]string{}
 }
 
 // release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one, and
@@ -705,6 +711,11 @@ func (s *Supervisor) Down(ctx context.Context) error {
 	stop, ended := s.stopRun, s.runEnded
 	s.mu.Unlock()
 
+	return waitRun(ctx, stop, ended)
+}
+
+// waitRun asks an active run (if any) to stop and waits until it ends or ctx is cancelled.
+func waitRun(ctx context.Context, stop context.CancelFunc, ended <-chan struct{}) error {
 	if stop == nil {
 		return nil
 	}
@@ -831,12 +842,7 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		case <-time.After(backoff):
 		}
 
-		if backoff < maxBackoff {
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-		}
+		backoff = min(2*backoff, maxBackoff)
 	}
 }
 
@@ -886,8 +892,11 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		wg.Wait()
 	}()
 
-	// Beside an anchor and observing alone alike: both run under the credential.
-	wg.Go(func() { s.renewLoop(loops) })
+	// Beside an anchor and observing alone alike: both run under the credential, unless the app
+	// renews it itself.
+	if !cfg.AppRenewed() {
+		wg.Go(func() { s.renewLoop(loops) })
+	}
 
 	wg.Go(func() {
 		if s.watch(loops, cfg, checkInterval(cfg), anchorErr) {
@@ -1028,6 +1037,9 @@ func (c *child) gone(when string, tail *ring) error {
 	return fmt.Errorf("anchord exited %s\n%s", when, tail)
 }
 
+// revokeBPF is RevokeBPF, replaced in tests to observe BPF revocation on spawn failure paths.
+var revokeBPF = RevokeBPF
+
 // spawn starts anchord, and returns the configuration it was started for.
 //
 // Its output goes to the supervisor's reporter and to the tail kept for failure
@@ -1052,17 +1064,29 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		return nil, nil, err
 	}
 
-	p := s.privilege(cfg)
+	var p Privilege
+	if s.decidePriv != nil {
+		p = s.decidePriv(cfg)
+	} else {
+		p = s.privilege(cfg)
+	}
 	defer s.releaseDrop()
 
-	// The BPF devices the account was given for an earlier observer, given back where this
-	// anchord does not read them through its own group: one that does not observe, or runs
-	// as root. Nothing off macOS.
-	if p.BPF != BPFOwn {
-		if err := RevokeBPF(); err != nil {
+	// The BPF devices the account was given for an earlier observer, or by dropTo above before a
+	// prepare fallback or failure, given back where this anchord does not read them through its
+	// own group: one that does not observe, runs as root, or fails prepare. Nothing off macOS.
+	revokedBPF := false
+	ensureBPFRevoked := func() {
+		if revokedBPF || p.BPF == BPFOwn {
+			return
+		}
+
+		revokedBPF = true
+		if err := revokeBPF(); err != nil {
 			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
 		}
 	}
+	defer ensureBPFRevoked()
 
 	// Whatever the account's directories need that the host will not let the supervisor
 	// do, anchord runs as the supervisor instead, which loses nothing it had before.
@@ -1081,8 +1105,14 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		}
 	}
 
+	ensureBPFRevoked()
+
 	if err := writeDaemonConfig(s.Dirs, cfg, p); err != nil {
 		return nil, nil, err
+	}
+
+	if !s.ephemeral && cfg.Mode == config.ModeTUN {
+		prepareRouterRecord(p, s.report())
 	}
 
 	c, err := s.exec(p, anchordArgs(s.Dirs), cfg.Observer != nil)
@@ -1231,7 +1261,7 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 // Flush emits whatever is left of a line that ended without a newline.
 func (w *LineWriter) Flush() {
 	if len(w.buf) > 0 {
-		w.Emit(string(w.buf))
+		w.Emit(string(trimCR(w.buf)))
 	}
 
 	w.buf = w.buf[:0]
@@ -1240,7 +1270,7 @@ func (w *LineWriter) Flush() {
 // waitReady waits for the daemon to answer, and notices when it dies instead.
 func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 	deadline := time.Now().Add(readyTimeout)
-	wait := 50 * time.Millisecond
+	wait := 10 * time.Millisecond
 
 	for {
 		// The case a sleep can never catch: the child is already gone.
@@ -1271,9 +1301,7 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 		case <-time.After(wait):
 		}
 
-		if wait < 250*time.Millisecond {
-			wait *= 2
-		}
+		wait = min(2*wait, 250*time.Millisecond)
 	}
 }
 
@@ -1283,7 +1311,7 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 // proves something is listening. Only an authenticated status call proves that the
 // socket is bound, that gRPC is serving, and that the token both sides hold agree.
 func (s *Supervisor) probe(ctx context.Context) error {
-	conn, err := net.DialTimeout("unix", s.Dirs.Socket(), 500*time.Millisecond)
+	conn, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "unix", s.Dirs.Socket())
 	if err != nil {
 		return err
 	}
@@ -1396,6 +1424,10 @@ func (s *Supervisor) stop(c *child) {
 // so asking again would only say the same thing every minute.
 func (s *Supervisor) renewLoop(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+
 		wait := minSleep
 
 		switch st, err := config.LoadState(s.Dirs); {
@@ -1404,6 +1436,8 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
 			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
+				return
+			} else if ctx.Err() != nil {
 				return
 			} else if errors.Is(err, enrol.ErrDoesNotRenew) {
 				s.report().Warn("%v", err)

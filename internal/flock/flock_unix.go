@@ -42,16 +42,26 @@ func lock(path string, how int) (func(), bool, error) {
 		return nil, false, fmt.Errorf("open the lock %s: %w", path, err)
 	}
 
-	if err := unix.Flock(int(f.Fd()), how); err != nil {
+	if err := flockCall(int(f.Fd()), how); err != nil {
 		f.Close()
 
 		return nil, false, fmt.Errorf("lock %s: %w", path, err)
 	}
 
 	return func() {
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = flockCall(int(f.Fd()), unix.LOCK_UN)
 		f.Close()
 	}, true, nil
+}
+
+// flockCall wraps unix.Flock, retrying on EINTR.
+func flockCall(fd, how int) error {
+	for {
+		err := unix.Flock(fd, how)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 // Held reports whether somebody holds the lock on path, asked for by its own name in a
@@ -95,7 +105,7 @@ func held(path string, untrusted bool) (bool, error) {
 		return false, fmt.Errorf("the lock %s is not a regular file", path)
 	}
 
-	switch err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); {
+	switch err := flockCall(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); {
 	case errors.Is(err, unix.EWOULDBLOCK):
 		return true, nil
 	case err != nil:

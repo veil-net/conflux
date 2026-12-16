@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,7 +18,7 @@ import (
 // forwarder. There is no second process to keep alive, no exit code to translate,
 // no signal to relay and no pipe to pump -- the terminal is talking to anchorctl
 // directly, and conflux is gone.
-func execAnchorctl(_ context.Context, bin string, args []string, env []string) int {
+func execAnchorctl(bin string, args []string, env []string) int {
 	argv := append([]string{"anchorctl"}, args...)
 
 	if err := unix.Exec(bin, argv, env); err != nil {

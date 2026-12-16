@@ -35,12 +35,17 @@ var statusConfig = config.Load
 // user expects. A shadow that loses information is the problem; one that adds is not.
 func runStatus(ctx context.Context, args []string) int {
 	if len(args) > 0 {
-		return passthrough(ctx, append([]string{"status"}, args...))
+		return passthrough(append([]string{"status"}, args...))
 	}
 
 	// What root's prints, asked of the supervisor, for an account that may not read the root.
+	// Root's status sees root's ephemeral root, not the invoking user's, so report ours too.
 	if asMember() {
 		if code, ok := memberStatus(ctx); ok {
+			if reportEphemeralRun(ctx) && code == ExitNoConfig {
+				return ExitOK
+			}
+
 			return code
 		}
 	}
@@ -207,16 +212,15 @@ func reportPrivilege(d paths.Dirs, running bool) {
 	}
 }
 
-func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
-	var held *enrol.Manifest
-	if cfg.Mode == config.ModeSeed {
-		held, _ = heldCredential(d)
+func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *enrol.Manifest) {
+	if cfg.Mode == config.ModeObserve {
+		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
+
+		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
+		// that runs now.
+		return
 	}
 
-	reportConfigWith(d, cfg, st, held)
-}
-
-func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *enrol.Manifest) {
 	// Before the mode, because it is the medium the mode runs over.
 	if cfg.Uplink != "" {
 		ui.Field("uplink", cfg.Uplink+" — no host network under it")
@@ -236,12 +240,6 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 
 		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
-	case config.ModeObserve:
-		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
-
-		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
-		// that runs now.
-		return
 	}
 
 	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
@@ -429,8 +427,7 @@ func reportExport(cfg *config.Config, a *daemonAnswers) {
 			continue
 		}
 
-		key, value, ok := strings.Cut(line, "set by")
-		if ok && key == "" {
+		if value, ok := strings.CutPrefix(line, "set by"); ok {
 			source := strings.TrimSpace(value)
 
 			// Named rather than merely printed. The config file, read at start or

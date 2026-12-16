@@ -231,3 +231,23 @@ func TestResetNeedsRoot(t *testing.T) {
 		t.Errorf("a reset refused for privilege removed something: service %v, accounts %v", *removed, *accounts)
 	}
 }
+
+// TestResetCallsRemoveRouterRecordDir: reset and uninstall ask the daemon package to clean up an
+// empty Linux router record directory.
+func TestResetCallsRemoveRouterRecordDir(t *testing.T) {
+	installedMachine(t, alphaDoc, "anchorabc")
+
+	called := false
+	was := removeRouterRecordDir
+	removeRouterRecordDir = func() error { called = true; return nil }
+
+	t.Cleanup(func() { removeRouterRecordDir = was })
+
+	if _, errOut, code := capture(t, "reset", "--yes"); code != ExitOK {
+		t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
+	}
+
+	if !called {
+		t.Error("reset did not invoke removeRouterRecordDir")
+	}
+}

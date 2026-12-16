@@ -136,8 +136,9 @@ The part that matters most is the hardest to check: that a machine which was up 
 is up again afterwards with nothing typed. A container that boots systemd is the way,
 and restarting it is the reboot.
 
-`test/systemd/Dockerfile` builds a Debian 13 image running `systemd` as PID 1. Copy a
-built `conflux` in beside it, then:
+`test/systemd/Dockerfile` builds a Debian 13 image running `systemd` as PID 1; `make image`
+(run automatically by `make integration` and `make service-test`) builds
+`dist/conflux-linux-amd64` and copies `conflux` into `test/systemd/` for you:
 
 ```console
 $ make anchor-bins && make integration   # the whole suite, five nodes
@@ -397,8 +398,9 @@ suites run on a hosted runner instead, because the third integration node reache
 realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
 gets through to it. Every CI job refuses a fork's pull request — a machine that survives the job does not run
 a stranger's code, and the hosted jobs need the anchor credential a fork is not given —
-so a fork's pull request runs nothing but `branch-flow`, which runs the base branch's own check
-on a hosted runner, nothing of the pull request's, and holds no secret. No checkout leaves its
+so a fork's pull request runs nothing but `branch-flow`, which runs on `pull_request` on a
+hosted runner with read-only permissions and no secrets, checking the pull request's base
+and head repository from the event without building conflux or running its tests. No checkout leaves its
 token in `.git/config`,
 and every action outside this repository is pinned to its release's commit, with the
 tag beside it in a comment.

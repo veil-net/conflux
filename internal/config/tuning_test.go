@@ -294,8 +294,8 @@ func TestLANDiscoveryRoundTripsAllThree(t *testing.T) {
 	}
 }
 
-// TestTuningSurvivesTheRoundTrip: the four new fields are omitempty, so a zero value
-// is absent from the document. What must not happen is a set one being dropped.
+// TestTuningSurvivesTheRoundTrip: the tuning, gateway and fallback fields are omitempty, so a
+// zero value is absent from the document. What must not happen is a set one being dropped.
 func TestTuningSurvivesTheRoundTrip(t *testing.T) {
 	d := pathstest.Root(t)
 
@@ -312,6 +312,7 @@ func TestTuningSurvivesTheRoundTrip(t *testing.T) {
 	want.FallbackKey = "/etc/ssl/key.pem"
 	want.FallbackPath = "/veil"
 	want.FallbackAfter = "15s"
+	want.FallbackAdvertise = []string{"https://gn1.veilnet.org/veil"}
 
 	if err := Save(d, want); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -327,7 +328,8 @@ func TestTuningSurvivesTheRoundTrip(t *testing.T) {
 		len(got.FallbackPeers) != 1 || got.FallbackPeers[0] != want.FallbackPeers[0] ||
 		got.FallbackListen != want.FallbackListen || got.FallbackDomain != want.FallbackDomain ||
 		got.FallbackCert != want.FallbackCert || got.FallbackKey != want.FallbackKey ||
-		got.FallbackPath != want.FallbackPath || got.FallbackAfter != want.FallbackAfter {
+		got.FallbackPath != want.FallbackPath || got.FallbackAfter != want.FallbackAfter ||
+		len(got.FallbackAdvertise) != 1 || got.FallbackAdvertise[0] != want.FallbackAdvertise[0] {
 		t.Errorf("tuning/gateway/fallback did not survive round-trip: %+v", got)
 	}
 }
@@ -412,6 +414,18 @@ func TestGatewayAndFallbackRules(t *testing.T) {
 		"fallback malformed after beside uplink reports duration": {
 			ModeTUN, func(c *Config) { c.Uplink, c.FallbackAfter = "/dev/ttyUSB0", "bogus" }, false, "duration",
 		},
+		"installedBy app alone": {
+			ModeTUN, func(c *Config) { c.InstalledBy = InstalledByApp }, true, "",
+		},
+		"renewedBy app alone": {
+			ModeTUN, func(c *Config) { c.RenewedBy = RenewedByApp }, true, "",
+		},
+		"installedBy unknown value": {
+			ModeTUN, func(c *Config) { c.InstalledBy = "manual" }, false, "installedBy",
+		},
+		"renewedBy unknown value": {
+			ModeTUN, func(c *Config) { c.RenewedBy = "manual" }, false, "renewedBy",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := base(tc.mode)
@@ -474,5 +488,18 @@ func TestCheckRedirect(t *testing.T) {
 
 	if got := same.Header.Get("Authorization"); got != "Bearer secret" {
 		t.Errorf("same-host redirect stripped Authorization header: %q", got)
+	}
+
+	upper := req("https://API.EXAMPLE.COM/v2")
+	if err := sameHost(upper, []*http.Request{origin}); err != nil {
+		t.Errorf("same-host policy refused case-folded host redirect: %v", err)
+	}
+
+	if err := crossHost(upper, []*http.Request{origin}); err != nil {
+		t.Fatalf("cross-host policy refused case-folded host redirect: %v", err)
+	}
+
+	if got := upper.Header.Get("Authorization"); got != "Bearer secret" {
+		t.Errorf("case-folded same-host redirect stripped Authorization header: %q", got)
 	}
 }

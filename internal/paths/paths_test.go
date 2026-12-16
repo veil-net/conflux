@@ -22,6 +22,7 @@ func TestTheRootIsTheMachinesDotConflux(t *testing.T) {
 		d.ConfigFile(), d.StateFile(), d.ManifestFile(), d.DaemonConfigFile(), d.AnchorDir(), d.RootAnchorDir(),
 		d.ServiceExecutable(), d.Libexec(), d.RunDir(), d.DaemonRun(), d.Socket(), d.TokenFile(), d.PrivilegeFile(),
 		d.LockFile(), d.ServeLockFile(), d.DaemonPIDFile(), d.ReadyFile(), d.RefusedFile(), d.RCPidFile(),
+		d.DownFile(),
 	} {
 		if rel, err := filepath.Rel(r, p); err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			t.Errorf("%s is not inside %s", p, r)

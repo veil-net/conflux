@@ -10,8 +10,8 @@ import (
 )
 
 // Kill ends every process running as uid, and returns once none is left. See the Linux
-// one for why; here the base system's pkill and pgrep, which macOS, FreeBSD and OpenBSD
-// all ship, do the finding.
+// one for why; here the base system's pkill, which macOS, FreeBSD and OpenBSD all ship,
+// does the finding.
 func Kill(uid int) error {
 	id := strconv.Itoa(uid)
 

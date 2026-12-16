@@ -188,6 +188,8 @@ func TestValidateSubnet(t *testing.T) {
 	}
 
 	for in, why := range map[string]string{
+		"":                                    "empty",
+		"   ":                                 "only whitespace",
 		"192.168.1.7/24":                      "host bits set",
 		"10.0.0.0/7":                          "a private first address and public space after it",
 		"203.0.113.0/24":                      "public",

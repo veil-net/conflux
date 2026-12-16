@@ -15,6 +15,7 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/flock"
 )
 
 func TestDevicePath(t *testing.T) {
@@ -267,6 +268,14 @@ func TestLineWriter(t *testing.T) {
 	}
 
 	got = nil
+	_, _ = w.Write([]byte("trailing\r"))
+	w.Flush()
+
+	if want := []string{"trailing"}; !slices.Equal(got, want) {
+		t.Errorf("flushed CR line = %q, want %q", got, want)
+	}
+
+	got = nil
 
 	_, _ = w.Write([]byte(strings.Repeat("x", maxLine+1)))
 
@@ -501,6 +510,69 @@ func TestTheWatcherCountsTheStartsRefusal(t *testing.T) {
 
 	if got := <-watched; got {
 		t.Error("the watch reported giving up with the observer kept")
+	}
+}
+
+// TestRestartObserverSerializesOnConfluxLock: restartObserver holds conflux.lock while reading
+// manifest.b64 and starting the observer so it cannot race with a renewal or credential install.
+func TestRestartObserverSerializesOnConfluxLock(t *testing.T) {
+	s, log := supervised(t, "1")
+	credentialed(t, s.Dirs)
+
+	unlock, err := flock.Acquire(s.Dirs.LockFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}
+	done := make(chan bool, 1)
+
+	go func() {
+		done <- s.restartObserver(t.Context(), cfg, anchorctl.Observer{Note: "not observing: failed"}, newKeeper())
+	}()
+
+	select {
+	case <-done:
+		unlock()
+		t.Fatal("restartObserver ran while conflux.lock was held")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if cmds := ran(t, log); len(cmds) != 0 {
+		unlock()
+		t.Fatalf("restartObserver ran anchorctl (%v) while conflux.lock was held", cmds)
+	}
+
+	unlock()
+
+	select {
+	case gaveUp := <-done:
+		if gaveUp {
+			t.Fatal("restartObserver gave up unexpectedly")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("restartObserver did not finish after conflux.lock was released")
+	}
+
+	if !slices.Contains(ran(t, log), "observe") {
+		t.Fatalf("restartObserver did not start observer after lock release; ran %v", ran(t, log))
+	}
+}
+
+// TestRestartObserverTreatsMissingManifestAsPermanent: a deleted manifest.b64 is a permanent
+// failure so restartObserver counts it toward rebuildRefusals and gives up rather than looping.
+func TestRestartObserverTreatsMissingManifestAsPermanent(t *testing.T) {
+	s, _ := supervised(t, "1")
+	cfg := &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}
+	k := newKeeper()
+
+	var gaveUp bool
+	for range rebuildRefusals {
+		gaveUp = s.restartObserver(t.Context(), cfg, anchorctl.Observer{Note: "not observing: failed"}, k)
+	}
+
+	if !gaveUp {
+		t.Fatalf("restartObserver did not give up after %d missing-manifest tries (refusals=%d)", rebuildRefusals, k.refusals)
 	}
 }
 

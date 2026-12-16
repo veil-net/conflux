@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 	uninstallControlGroup = func() ([]string, error) { return nil, nil }
 	uninstallAccounts = func() error { return nil }
 	uninstallInstallation = func() error { return nil }
+	removeRouterRecordDir = func() error { return nil }
 
 	// A channel nothing serves, where the platform serves one, never the machine's: a pipe of this
 	// run's own name on Windows, and a socket in a directory nobody made elsewhere.

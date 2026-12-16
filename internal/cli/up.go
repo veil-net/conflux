@@ -98,7 +98,7 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseObserver(cfg, fs); err != nil {
+	if err := chooseObserver(cfg, fs, typed); err != nil {
 		return fail(err)
 	}
 
@@ -136,25 +136,45 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet)
+}
+
+// finishAnchor resolves the credential, IPv4 and taints, validates the configuration, and
+// brings the anchor up -- ephemeral or installed. Non-interactive IPv4 choices (including
+// the non-terminal refusal) and ephemeral ACME checks run before chooseTaints so a refusal
+// never prints a newly minted taint, and --no-ipv4 clears a persisted address before
+// cfg.Validate.
+func finishAnchor(
+	ctx context.Context,
+	d paths.Dirs,
+	cfg *config.Config,
+	run *ephemeralRun,
+	verb string,
+	taints []string,
+	ipv4 string,
+	noIPv4 bool,
+	subnetsSet bool,
+) int {
 	held, err := runCredential(run, d)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Non-interactive IPv4 choices and ephemeral ACME checks run before chooseTaints so a
-	// refusal never prints a newly minted taint, and --no-ipv4 clears a persisted address
-	// before chooseTaints calls cfg.Validate.
+	var preIPv4 bool
 	if run != nil {
-		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
+		if err := run.ipv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
 		}
 
 		if err := checkEphemeral(cfg); err != nil {
 			return fail(err)
 		}
-	} else if *ipv4 != "" || *noIPv4 || cfg.Gateway {
-		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
-			return fail(err)
+	} else {
+		preIPv4 = ipv4 != "" || noIPv4 || cfg.Gateway || (!atTerminal() && cfg.IPv4 == nil)
+		if preIPv4 {
+			if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
+				return fail(err)
+			}
 		}
 	}
 
@@ -172,13 +192,13 @@ func runUp(ctx context.Context, args []string) int {
 		return runEphemeral(ctx, cfg, run)
 	}
 
-	if *ipv4 == "" && !*noIPv4 && !cfg.Gateway {
-		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
+	if !preIPv4 {
+		if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
 		}
 	}
 
-	return bring(ctx, d, cfg, "up", len(subnets) > 0 || *noSubnet)
+	return bring(ctx, d, cfg, verb, subnetsSet)
 }
 
 // sayLeavingObserveMode tells a machine that only observed that it now runs an anchor too,
@@ -608,6 +628,29 @@ func chooseSubnets(cfg *config.Config, values []string, none bool) error {
 	return nil
 }
 
+// checkTaints deduplicates and validates given taints and checks them (or cfg.Taints when
+// given is empty) against a held credential without mutating cfg or minting a taint.
+func checkTaints(cfg *config.Config, given []string, held *enrol.Manifest) ([]string, error) {
+	given = unique(given)
+
+	if err := config.ValidateTaints(given); err != nil {
+		return nil, err
+	}
+
+	if held != nil {
+		want := given
+		if len(want) == 0 {
+			want = cfg.Taints
+		}
+
+		if err := held.CheckTaints(want); err != nil {
+			return nil, err
+		}
+	}
+
+	return given, nil
+}
+
 // chooseTaints decides which compartments this machine asks to be enrolled in, or
 // checks the ones its credential already grants.
 //
@@ -620,22 +663,12 @@ func chooseSubnets(cfg *config.Config, values []string, none bool) error {
 // realm's shared compartment with every other untainted device, and conflux never asks
 // the alpha realm for that.
 func chooseTaints(cfg *config.Config, given []string, held *enrol.Manifest) error {
-	given = unique(given)
-
-	if err := config.ValidateTaints(given); err != nil {
+	given, err := checkTaints(cfg, given, held)
+	if err != nil {
 		return err
 	}
 
 	if held != nil {
-		want := given
-		if len(want) == 0 {
-			want = cfg.Taints
-		}
-
-		if err := held.CheckTaints(want); err != nil {
-			return err
-		}
-
 		// The grant, whatever conflux.json said: it is the one place the names are, and a
 		// configuration that lost them gets them back.
 		cfg.Taints = unique(held.Taints())

@@ -30,7 +30,7 @@ import (
 // nothing left in `ps` pretending to be a wrapper. Usage and a socket the user named take an
 // anchorctl that makes nothing of conflux's (anchorctlAside), which is replaced by too, unless
 // it is a temporary copy.
-func passthrough(ctx context.Context, args []string) int {
+func passthrough(args []string) int {
 	// Usage reaches no daemon, and a daemon the user named themselves is not conflux's:
 	// nothing of conflux's is needed for either, so nothing is made, and none of
 	// connectionDetails' checks apply. Usage alone of anchorctl's commands needs nothing
@@ -38,10 +38,14 @@ func passthrough(ctx context.Context, args []string) int {
 	// *anchor*, but are still RPCs to the daemon, which mints the identity and derives the
 	// id; help is answered by Go's flag package before anything dials.
 	if wantsUsage(args) || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
-		return anchorctlAside(ctx, args)
+		return anchorctlAside(args)
 	}
 
 	d := activeDirs()
+
+	if d.Root == paths.EphemeralRoot() && !daemon.IsLiveReady(d) {
+		return fail(errEphemeralStarting)
+	}
 
 	token, code := connectionDetails(d, args)
 	if code != ExitOK {
@@ -58,7 +62,7 @@ func passthrough(ctx context.Context, args []string) int {
 
 	env := (&anchorctl.Ctl{Socket: d.Socket(), Token: token}).PassthroughEnv()
 
-	return anchorctlExec(ctx, tools.Anchorctl, args, env)
+	return anchorctlExec(tools.Anchorctl, args, env)
 }
 
 // anchorctlAside hands over to anchorctl for what needs nothing of conflux's -- usage, and a
@@ -66,7 +70,7 @@ func passthrough(ctx context.Context, args []string) int {
 // In place of conflux, as every pass-through is, where that anchorctl outlasts this process: a
 // whole extraction, or one in memory. A temporary copy is removed once anchorctl has finished
 // with it, so that one alone runs as a child, which is passed what conflux is sent.
-func anchorctlAside(ctx context.Context, args []string) int {
+func anchorctlAside(args []string) int {
 	bin, done, temporary, err := libexec.ForUsage(paths.Default())
 	if err != nil {
 		return fail(err)
@@ -74,7 +78,7 @@ func anchorctlAside(ctx context.Context, args []string) int {
 	defer done()
 
 	if !temporary {
-		return anchorctlExec(ctx, bin, args, os.Environ())
+		return anchorctlExec(bin, args, os.Environ())
 	}
 
 	return anchorctlRun(bin, args, os.Environ())
@@ -129,14 +133,14 @@ func namesSocket(args []string) bool {
 
 // runEscapeHatch is `conflux anchorctl ...`: the always-unambiguous way to reach a
 // command conflux shadows, or one it refuses to pass through.
-func runEscapeHatch(ctx context.Context, args []string) int {
+func runEscapeHatch(_ context.Context, args []string) int {
 	args = afterDashes(args)
 
 	if len(args) == 0 {
 		args = []string{"help"}
 	}
 
-	return passthrough(ctx, args)
+	return passthrough(args)
 }
 
 // afterDashes is the words given to help or to the escape hatch, its only callers, each of which

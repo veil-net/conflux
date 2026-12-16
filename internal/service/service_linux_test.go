@@ -52,6 +52,43 @@ func TestTheUnitsFourDropinDirectoriesAreRemoved(t *testing.T) {
 	}
 }
 
+// TestRemoveDropinsReportsLstatErrors: a missing drop-in directory is ignored,
+// while any other Lstat failure (such as ENOTDIR when a parent path component is
+// a regular file) is reported rather than silently skipped.
+func TestRemoveDropinsReportsLstatErrors(t *testing.T) {
+	root := t.TempDir()
+
+	parent := filepath.Join(root, "etc/systemd")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// A regular file where a parent directory belongs forces Lstat of
+	// etc/systemd/system/conflux.service.d to fail with ENOTDIR, even as root.
+	if err := os.WriteFile(filepath.Join(parent, "system"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second drop-in directory under /run must still be found and removed.
+	runDropin := filepath.Join(root, "run/systemd/system/conflux.service.d")
+	if err := os.MkdirAll(runDropin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := removeDropins(root)
+	if err == nil || !strings.Contains(err.Error(), "etc/systemd/system/conflux.service.d") {
+		t.Errorf("removeDropins = (%v, %v); want Lstat error naming the blocked drop-in path", found, err)
+	}
+
+	if !found {
+		t.Error("removeDropins reported found=false; want true for the /run drop-in it removed")
+	}
+
+	if _, statErr := os.Lstat(runDropin); !os.IsNotExist(statErr) {
+		t.Errorf("%s is still there (%v)", runDropin, statErr)
+	}
+}
+
 // TestRemoveSaysWhatItCouldNotRemove: what systemctl says is forgiven once the unit's file is
 // gone -- a disable fails for a unit whose file went first -- but a file Remove could not remove
 // is a trace of conflux left on the machine, said whatever became of the unit file.

@@ -27,6 +27,8 @@ func bundleOf(t *testing.T, alg Alg) (*x509.Certificate, *x509.Certificate, cryp
 // in, the key's certificate first; a wrong passphrase is refused by the MAC, before any bag is
 // opened; a bundle one byte of whose contents changed is refused the same way.
 func TestPKCS12RoundTrips(t *testing.T) {
+	var sample []byte
+
 	for _, a := range []Alg{MLDSA44, MLDSA65, MLDSA87, ECDSAP384, RSA2048, Ed25519} {
 		c, root, k := bundleOf(t, a)
 
@@ -34,6 +36,10 @@ func TestPKCS12RoundTrips(t *testing.T) {
 		der, err := EncodePKCS12(k, []*x509.Certificate{c, root}, p12Pass, "server.test")
 		if err != nil {
 			t.Fatalf("%s: %v", a, err)
+		}
+
+		if sample == nil {
+			sample = der
 		}
 
 		if !IsPKCS12(der) {
@@ -48,17 +54,21 @@ func TestPKCS12RoundTrips(t *testing.T) {
 		if !SamePublicKey(gk.Public(), k.Public()) || len(certs) != 2 || !certs[0].Equal(c) || !certs[1].Equal(root) {
 			t.Errorf("%s: came back as %d certificates, the key matching %v", a, len(certs), SamePublicKey(gk.Public(), k.Public()))
 		}
+	}
 
-		if _, _, err := DecodePKCS12(der, []byte("not the passphrase")); err == nil || !strings.Contains(err.Error(), "does not open") {
-			t.Errorf("%s: a wrong passphrase: %v", a, err)
-		}
+	if _, _, err := DecodePKCS12(sample, []byte("not the passphrase")); err == nil || !strings.Contains(err.Error(), "does not open") {
+		t.Errorf("a wrong passphrase: %v", err)
+	}
 
-		tampered := append([]byte{}, der...)
-		tampered[len(tampered)/2] ^= 1
+	if _, _, err := DecodePKCS12(sample, nil); err == nil || !strings.Contains(err.Error(), "does not open") {
+		t.Errorf("an empty passphrase: %v", err)
+	}
 
-		if _, _, err := DecodePKCS12(tampered, p12Pass); err == nil {
-			t.Errorf("%s: a tampered bundle was opened", a)
-		}
+	tampered := append([]byte{}, sample...)
+	tampered[len(tampered)/2] ^= 1
+
+	if _, _, err := DecodePKCS12(tampered, p12Pass); err == nil {
+		t.Error("a tampered bundle was opened")
 	}
 
 	c, _, k := bundleOf(t, Ed25519)

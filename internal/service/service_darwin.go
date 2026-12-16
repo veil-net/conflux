@@ -88,14 +88,14 @@ func enableIfDisabled() {
 }
 
 // printJob is launchd's view of the job, and whether there is one in the domain at all.
-// One spelling of the command, because loaded and Running ask it the same question and
+// One spelling of the command, because loaded and running ask it the same question and
 // read different halves of the answer.
 func printJob() (string, bool) { return query("launchctl", "print", target) }
 
 // loaded reports whether the job is bootstrapped into the system domain.
 //
-// Not "is it running": a job that has been stopped by `conflux down` is still loaded,
-// and the two need different starts.
+// Not "is it running": a loaded job whose process exited cleanly or was stopped by Stop
+// stays in the domain, and a loaded job is started with kickstart -k rather than bootstrap.
 func (l launchd) loaded() bool {
 	_, ok := printJob()
 
@@ -141,18 +141,20 @@ func bootstrapHint() string {
 //
 // Each step tolerates its own failure, so a half-removed service can always be finished off.
 func (l launchd) Remove() error {
-	errs := []error{run("launchctl", "bootout", target)}
+	return l.remove(plistPath)
+}
+
+func (l launchd) remove(plist string) error {
+	bootout := run("launchctl", "bootout", target)
 	l.waitUnloaded()
 
-	if err := config.RemoveIfThere(plistPath); err != nil {
-		errs = append(errs, err)
+	rmErr := config.RemoveIfThere(plist)
+
+	if installed, _ := exists(plist); installed {
+		return errors.Join(bootout, rmErr)
 	}
 
-	if installed, _ := l.Installed(); installed {
-		return errors.Join(errs...)
-	}
-
-	return nil
+	return rmErr
 }
 
 // waitUnloaded waits for launchd to finish unloading the job after bootout, which returns
@@ -184,8 +186,8 @@ func (l launchd) Restart() error {
 //
 // A job that is not running -- not loaded at all, or loaded and stopped already -- is in
 // the state Stop is asked for, and saying so beats the refusal launchctl would give: "Could
-// not find service" for one, and no process to signal for the other. Both are real:
-// `conflux install` registers without loading, and `conflux down` twice is a stopped job.
+// not find service" for one, and no process to signal for the other. Both occur when the
+// plist is registered without loading or when Stop is called on a job already stopped.
 //
 // launchctl kill returns at once, so Stop waits for the job to go, as systemctl stop does,
 // within the plist's ExitTimeOut and a little more.

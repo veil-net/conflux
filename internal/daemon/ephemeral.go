@@ -397,6 +397,10 @@ func (s *Supervisor) keepEphemeral(
 			}
 
 			if err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+
 				if !m.NotAfter().IsZero() && !time.Now().Before(m.NotAfter()) {
 					return fmt.Errorf("the credential ran out before it could be renewed: %w", err)
 				}

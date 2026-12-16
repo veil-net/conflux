@@ -178,7 +178,10 @@ func stopService(s *mgr.Service) error {
 		return nil
 	}
 
-	var proc windows.Handle
+	var (
+		proc    windows.Handle
+		procPID uint32
+	)
 	defer func() {
 		if proc != 0 {
 			_ = windows.CloseHandle(proc)
@@ -186,13 +189,20 @@ func stopService(s *mgr.Service) error {
 	}()
 
 	openProc := func(pid uint32) {
-		if proc != 0 || pid == 0 {
+		if pid == 0 || pid == procPID {
 			return
+		}
+
+		if proc != 0 {
+			_ = windows.CloseHandle(proc)
+			proc = 0
+			procPID = 0
 		}
 
 		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
 			if again, err := s.Query(); err == nil && again.ProcessId == pid {
 				proc = h
+				procPID = pid
 			} else {
 				_ = windows.CloseHandle(h)
 			}

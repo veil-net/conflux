@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -702,5 +703,63 @@ func TestSameFileIsWhatAPathNames(t *testing.T) {
 
 	if sameFile(filepath.Dir(self), dir) {
 		t.Errorf("sameFile(%s, %s), two directories, is true", filepath.Dir(self), dir)
+	}
+}
+
+// TestMoveServiceHandsRunningAnchorToNewConfluxStart: when an anchor is running during an
+// update, moveService hands restarting off to the newly installed conflux's own `start`
+// command via runChild rather than calling the service manager directly, and propagates the
+// child's exit code.
+func TestMoveServiceHandsRunningAnchorToNewConfluxStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in conflux is a shell script")
+	}
+
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+
+	var steps []string
+	withServices(t, lifecycleService{d: paths.Default(), steps: &steps})
+
+	wasAsk := askRunningDaemon
+	askRunningDaemon = func(context.Context, paths.Dirs, bool) *daemonAnswers {
+		return &daemonAnswers{asked: true}
+	}
+	t.Cleanup(func() { askRunningDaemon = wasAsk })
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "args.txt")
+	exe := filepath.Join(dir, "conflux")
+
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$*\" > %q\nexit 0\n", record)
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _ := captureUI(t)
+
+	if code := moveService(t.Context(), exe); code != ExitOK {
+		t.Fatalf("moveService with running anchor exited %d, want %d", code, ExitOK)
+	}
+
+	if !strings.Contains(out.String(), "restarting it on this one") {
+		t.Errorf("moveService output missing restart notice:\n%s", out.String())
+	}
+
+	if got, err := os.ReadFile(record); err != nil || string(got) != "start" {
+		t.Errorf("new conflux received args %q (err %v), want %q", got, err, "start")
+	}
+
+	if len(steps) != 0 {
+		t.Errorf("moveService called service manager %q directly instead of delegating to new conflux start", steps)
+	}
+
+	// Non-zero exit from the new conflux's `start` is propagated.
+	failing := fmt.Sprintf("#!/bin/sh\nexit %d\n", ExitNoConfig)
+	if err := os.WriteFile(exe, []byte(failing), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := moveService(t.Context(), exe); code != ExitNoConfig {
+		t.Errorf("moveService with failing child start exited %d, want %d", code, ExitNoConfig)
 	}
 }

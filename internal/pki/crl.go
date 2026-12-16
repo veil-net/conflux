@@ -48,6 +48,18 @@ func ParseReason(s string) (int, error) {
 	return 0, fmt.Errorf("%q is not a revocation reason: %s", s, strings.Join(names, ", "))
 }
 
+// ValidReason reports whether code is one of the revocation reasons accepted here
+// (excluding certificateHold and removeFromCRL).
+func ValidReason(code int) bool {
+	for _, r := range reasons {
+		if r.code == code {
+			return true
+		}
+	}
+
+	return false
+}
+
 // ReasonName is a reason code's name.
 func ReasonName(code int) string {
 	for _, r := range reasons {
@@ -58,6 +70,10 @@ func ReasonName(code int) string {
 
 	if code == 6 {
 		return "certificateHold"
+	}
+
+	if code == 8 {
+		return "removeFromCRL"
 	}
 
 	return strconv.Itoa(code)
@@ -99,6 +115,11 @@ func CRL(issuer *x509.Certificate, key crypto.Signer, revoked []Revoked, number 
 		return nil, errors.New("a revocation list's number is zero or more")
 	}
 
+	nextUpdate, err := addDays(now, days)
+	if err != nil {
+		return nil, err
+	}
+
 	alg, err := SignatureAlgorithm(key.Public(), pss)
 	if err != nil {
 		return nil, err
@@ -106,6 +127,18 @@ func CRL(issuer *x509.Certificate, key crypto.Signer, revoked []Revoked, number 
 
 	entries := make([]x509.RevocationListEntry, len(revoked))
 	for i, r := range revoked {
+		if r.Serial == nil || r.Serial.Sign() <= 0 {
+			return nil, errors.New("a revoked certificate's serial number must be positive")
+		}
+
+		if !ValidReason(r.Reason) {
+			if r.Reason == 6 || r.Reason == 8 {
+				return nil, fmt.Errorf("%s is not a reason here: a revocation is final", ReasonName(r.Reason))
+			}
+
+			return nil, fmt.Errorf("%d is not a valid revocation reason code", r.Reason)
+		}
+
 		entries[i] = x509.RevocationListEntry{SerialNumber: r.Serial, RevocationTime: r.At.UTC(), ReasonCode: r.Reason}
 	}
 
@@ -114,6 +147,6 @@ func CRL(issuer *x509.Certificate, key crypto.Signer, revoked []Revoked, number 
 		RevokedCertificateEntries: entries,
 		Number:                    number,
 		ThisUpdate:                now.UTC().Truncate(time.Second),
-		NextUpdate:                now.Add(time.Duration(days) * 24 * time.Hour).UTC().Truncate(time.Second),
+		NextUpdate:                nextUpdate,
 	}, issuer, key)
 }

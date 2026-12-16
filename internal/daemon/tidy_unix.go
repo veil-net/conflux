@@ -17,11 +17,12 @@ func (s *Supervisor) restoreModes() error {
 	var errs []error
 
 	for _, f := range rootFiles(s.Dirs) {
-		if fi, err := os.Lstat(f.path); err != nil || !fi.Mode().IsRegular() {
+		fi, err := os.Lstat(f.path)
+		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
 
-		if _, err := ownAs(f.path, uid, gid, f.mode); err != nil {
+		if _, err := ownStat(f.path, fi, uid, gid, f.mode); err != nil {
 			errs = append(errs, err)
 		}
 	}

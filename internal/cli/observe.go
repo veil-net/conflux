@@ -70,6 +70,25 @@ func runObserve(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if *f.api != "" {
+		if err := config.CheckAPIURL(*f.api); err != nil {
+			return fail(fmt.Errorf("apiBaseUrl (--api): %w", err))
+		}
+	}
+
+	// The credential the observer runs under is the machine's, decided as up decides it: the
+	// taints of the one held, or for a machine with none the --taint asked for or one minted.
+	// Validate --taint (and check against a held credential) before confirming or announcing
+	// dropped proxies, without minting a taint yet.
+	held, err := heldCredential(d)
+	if err != nil {
+		return fail(err)
+	}
+
+	if _, err := checkTaints(cfg, f.taints, held); err != nil {
+		return fail(err)
+	}
+
 	if cfg.Anchor() && cfg.Mode != "" && !confirmObserving(cfg, *f.yes) {
 		return ExitUsage
 	}
@@ -88,13 +107,6 @@ func runObserve(ctx context.Context, args []string) int {
 
 	if *f.api != "" {
 		cfg.APIBaseURL = *f.api
-	}
-
-	// The credential the observer runs under is the machine's, decided as up decides it: the
-	// taints of the one held, or for a machine with none the --taint asked for or one minted.
-	held, err := heldCredential(d)
-	if err != nil {
-		return fail(err)
 	}
 
 	if err := chooseTaints(cfg, f.taints, held); err != nil {
@@ -189,6 +201,10 @@ func newObserveFlags() *observeFlags {
 // and the "--" that is none ends the flags. What is no flag's spelling (flagName), and every
 // word after "--", is left to the flag set: bad syntax, or an argument observe does not take.
 func (f *observeFlags) anchorctls(args []string) string {
+	if helpFirst(f.fs, args) {
+		return ""
+	}
+
 	_, _, a := splitFlags(f.fs, args)
 	if a == "" {
 		return ""
@@ -235,8 +251,7 @@ func registerObserver(fs *flag.FlagSet) {
 // as anchorctl's observe -start does: an option not given is off. Naming nothing keeps what
 // is configured, which is how every re-run keeps its settings, and --no-observe is the way
 // back.
-func chooseObserver(cfg *config.Config, fs *flag.FlagSet) error {
-	typed := typedFlags(fs)
+func chooseObserver(cfg *config.Config, fs *flag.FlagSet, typed map[string]bool) error {
 	on := func(name string) bool { return typed[name] && fs.Lookup(name).Value.String() == "true" }
 
 	named := typed["observe"] || typed["observe-loopback"] || typed["observe-hide-names"]

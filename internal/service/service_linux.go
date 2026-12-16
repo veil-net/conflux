@@ -5,6 +5,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,10 @@ func removeDropins(root string) (bool, error) {
 	for _, dir := range dropinDirs {
 		path := filepath.Join(root, dir)
 		if _, err := os.Lstat(path); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+
 			continue
 		}
 

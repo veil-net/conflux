@@ -7,7 +7,7 @@
 //	ca.json                  the CA's settings
 //	root.pem, root.key       the root, its key encrypted unless made with none
 //	intermediate.pem, .key   the issuing CA, when there is one
-//	chain.pem                the issuing CA and what is above it, as a server presents them
+//	chain.pem                the issuing CA and the root above it, issuer first
 //	issued/SERIAL.pem        one file per certificate issued: the record of what was
 //	index.json               what was revoked, and the last CRL numbers used
 //	crl.pem                  the issuing CA's latest CRL; root.crl the root's, with an intermediate
@@ -28,7 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -109,8 +108,41 @@ var ErrBusy = errors.New("another conflux cert ca command is working in this CA;
 
 // Init makes a CA in dir, which must not exist or be empty, and returns it opened.
 func Init(dir string, o InitOptions, now time.Time) (*CA, error) {
-	if o.Name == "" {
+	switch {
+	case o.Name == "":
 		return nil, errors.New("a CA needs a name: --name")
+	case o.RootDays < 1:
+		return nil, errors.New("a root CA is valid for a day or more")
+	case o.LeafDays < 1:
+		return nil, errors.New("a leaf certificate is valid for a day or more")
+	case o.CRLDays < 1:
+		return nil, errors.New("a revocation list is valid for a day or more")
+	case o.Intermediate && o.IntermediateDays < 1:
+		return nil, errors.New("an intermediate CA is valid for a day or more")
+	case o.Intermediate && o.IntermediateDays > o.RootDays:
+		return nil, fmt.Errorf("an intermediate CA (%d days) cannot outlive its root (%d days)", o.IntermediateDays, o.RootDays)
+	case o.Passphrase != nil && len(o.Passphrase) < pki.MinPassphrase:
+		return nil, fmt.Errorf("a passphrase is %d characters or more", pki.MinPassphrase)
+	}
+
+	if err := pki.CheckAlg(o.RootAlg); err != nil {
+		return nil, err
+	}
+	if o.Intermediate {
+		if err := pki.CheckAlg(o.IntermediateAlg); err != nil {
+			return nil, err
+		}
+	}
+	if err := pki.CheckDays(o.RootDays, now); err != nil {
+		return nil, err
+	}
+	if o.Intermediate {
+		if err := pki.CheckDays(o.IntermediateDays, now); err != nil {
+			return nil, err
+		}
+	}
+	if err := pki.CheckDays(o.CRLDays, now); err != nil {
+		return nil, err
 	}
 
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
@@ -230,23 +262,20 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 		return nil, nil, err
 	}
 
-	p8, err := pki.MarshalPrivateKey(k)
+	key, err := pki.KeyObject(k, pass)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	key := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-
-	if pass != nil {
-		enc, err := pki.EncryptPrivateKey(p8, pass)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		key = pki.Object{Kind: pki.KindEncryptedKey, DER: enc}
+	if key.Secret() {
+		defer clear(key.DER)
 	}
 
-	if err := pki.WriteFile(c.path(file+".key"), key.PEM(), 0o600, true); err != nil {
+	keyPEM := key.PEM()
+	if key.Secret() {
+		defer clear(keyPEM)
+	}
+
+	if err := pki.WriteFile(c.path(file+".key"), keyPEM, 0o600, true); err != nil {
 		return nil, nil, err
 	}
 
@@ -257,9 +286,11 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 	return cert, k, nil
 }
 
+var dnEscaper = strings.NewReplacer(`\`, `\\`, `,`, `\,`, `=`, `\=`, `+`, `\+`)
+
 // escape makes a name's value safe inside the RFC 4514 subject ParseName reads.
 func escape(v string) string {
-	return strings.NewReplacer(`\`, `\\`, `,`, `\,`, `=`, `\=`, `+`, `\+`).Replace(v)
+	return dnEscaper.Replace(v)
 }
 
 // Open opens the CA in dir, holding its lock until Close; a CA another command holds is
@@ -288,7 +319,11 @@ func Open(dir string) (*CA, error) {
 		return nil, fmt.Errorf("%s is format %d, and this conflux reads %d", c.path("ca.json"), c.Settings.FormatVersion, formatVersion)
 	}
 
-	return c, c.lock()
+	if err := c.lock(); err != nil {
+		return nil, err
+	}
+
+	return c, nil
 }
 
 func (c *CA) lock() error {
@@ -332,6 +367,10 @@ func (c *CA) index() (*Index, error) {
 	var ix Index
 	if err := json.Unmarshal(b, &ix); err != nil {
 		return nil, fmt.Errorf("%s: %w", c.path("index.json"), err)
+	}
+
+	if ix.FormatVersion != formatVersion {
+		return nil, fmt.Errorf("%s is format %d, and this conflux reads %d", c.path("index.json"), ix.FormatVersion, formatVersion)
 	}
 
 	return &ix, nil
@@ -393,6 +432,9 @@ func (c *CA) key(file string, pass []byte) (crypto.Signer, error) {
 		if der, err = pki.DecryptPrivateKey(der, pass); err != nil {
 			return nil, err
 		}
+		defer clear(der)
+	} else if objs[0].Secret() {
+		defer clear(der)
 	}
 
 	k, err := pki.ParsePrivateKey(der)
@@ -471,6 +513,14 @@ func (c *CA) Issue(t pki.Template, pub crypto.PublicKey, pass []byte, now time.T
 // Revoke revokes the certificate of serial, which this CA must have issued and not revoked,
 // and publishes a new CRL.
 func (c *CA) Revoke(serial *big.Int, reason int, pass []byte, now time.Time) error {
+	if serial == nil || serial.Sign() <= 0 {
+		return errors.New("a certificate's serial number must be positive")
+	}
+
+	if !pki.ValidReason(reason) {
+		return fmt.Errorf("%s is not a valid revocation reason", pki.ReasonName(reason))
+	}
+
 	if _, err := os.Stat(c.serialFile(serial)); err != nil {
 		return fmt.Errorf("this CA issued no certificate with serial %s", pki.FormatSerial(serial))
 	}
@@ -486,19 +536,9 @@ func (c *CA) Revoke(serial *big.Int, reason int, pass []byte, now time.Time) err
 		return fmt.Errorf("%s was revoked already, %s", s, ix.Revoked[i].At.Format(time.DateTime))
 	}
 
-	// Checked before anything is recorded: a revocation with no list to publish it in would
-	// be recorded and not said.
-	if _, err := c.key(c.issuerName(), pass); err != nil {
-		return err
-	}
-
 	ix.Revoked = append(ix.Revoked, Revocation{Serial: s, Reason: pki.ReasonName(reason), At: now.UTC().Truncate(time.Second)})
 
-	if err := c.saveIndex(ix); err != nil {
-		return err
-	}
-
-	return c.CRL(pass, now)
+	return c.publishCRL(ix, pass, now)
 }
 
 // CRL publishes the issuing CA's revocation list, and with an intermediate the root's,
@@ -510,6 +550,12 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		return err
 	}
 
+	return c.publishCRL(ix, pass, now)
+}
+
+// publishCRL opens every key needed, validates index entries, increments CRL numbers and
+// persists index.json in one atomic write, then writes the CRL file(s).
+func (c *CA) publishCRL(ix *Index, pass []byte, now time.Time) error {
 	chain, err := c.Chain()
 	if err != nil {
 		return err
@@ -525,14 +571,6 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		if rootKey, err = c.key("root", pass); err != nil {
 			return err
 		}
-
-		ix.RootCRLNumber++
-	}
-
-	ix.CRLNumber++
-
-	if err := c.saveIndex(ix); err != nil {
-		return err
 	}
 
 	var entries []pki.Revoked
@@ -549,6 +587,16 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		}
 
 		entries = append(entries, pki.Revoked{Serial: serial, Reason: reason, At: r.At})
+	}
+
+	if c.Settings.Intermediate {
+		ix.RootCRLNumber++
+	}
+
+	ix.CRLNumber++
+
+	if err := c.saveIndex(ix); err != nil {
+		return err
 	}
 
 	if err := c.writeCRL("crl.pem", chain[0], k, entries, ix.CRLNumber, now); err != nil {
@@ -594,14 +642,20 @@ func (c *CA) List(now time.Time) ([]Entry, error) {
 		revoked[r.Serial] = r
 	}
 
-	files, err := filepath.Glob(c.path("issued", "*.pem"))
+	dirEntries, err := os.ReadDir(c.path("issued"))
 	if err != nil {
 		return nil, err
 	}
 
 	out := []Entry{}
 
-	for _, f := range files {
+	for _, de := range dirEntries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".pem") {
+			continue
+		}
+
+		f := c.path("issued", de.Name())
+
 		objs, err := pki.ReadFile(f)
 		if err != nil {
 			return nil, err
@@ -635,7 +689,7 @@ func (c *CA) List(now time.Time) ([]Entry, error) {
 		out = append(out, e)
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].NotAfter.Before(out[j].NotAfter) })
+	slices.SortFunc(out, func(a, b Entry) int { return a.NotAfter.Compare(b.NotAfter) })
 
 	return out, nil
 }

@@ -107,7 +107,7 @@ func runSeed(ctx context.Context, args []string) int {
 		return ExitUsage
 	}
 
-	if err := chooseObserver(cfg, fs); err != nil {
+	if err := chooseObserver(cfg, fs, typed); err != nil {
 		return fail(err)
 	}
 
@@ -192,38 +192,6 @@ func refuseServing(fs *flag.FlagSet, args []string) (ok bool) {
 	}
 
 	usageMistake(fs)
-
-	return false
-}
-
-// helpFirst reports whether fs, parsing args, reaches a help flag before anything it stops at:
-// a flag it does not define, an argument, or the "--" that ends its flags. A flag's value is
-// read as fs reads it, so a help flag given as one is no help flag.
-func helpFirst(fs *flag.FlagSet, args []string) bool {
-	value := false
-
-	for _, a := range args {
-		switch {
-		case value:
-			value = false
-		case a == "--" || a == "-" || !strings.HasPrefix(a, "-"):
-			return false
-		case helpFlag(a):
-			return true
-		default:
-			name, ok := flagName(a)
-			if !ok {
-				return false
-			}
-
-			fl := fs.Lookup(name)
-			if fl == nil {
-				return false
-			}
-
-			value = !strings.Contains(a, "=") && !isBoolFlag(fl)
-		}
-	}
 
 	return false
 }

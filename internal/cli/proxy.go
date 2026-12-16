@@ -26,7 +26,7 @@ func runProxy(ctx context.Context, args []string) int {
 	// `conflux proxy --lan-discovery no 8080=127.0.0.1:3000` has one spec and not two.
 	flags, specs, foreign := splitFlags(f.fs, args)
 
-	if foreign != "" {
+	if foreign != "" && !helpFirst(f.fs, flags) {
 		ui.Errf("%q is not one of conflux proxy's flags.\n\n"+
 			"  conflux proxy takes port specs and the flags in conflux proxy -h:\n\n"+
 			"    conflux proxy 8080=127.0.0.1:3000 --taint mynet\n\n"+
@@ -93,7 +93,7 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseObserver(cfg, f.fs); err != nil {
+	if err := chooseObserver(cfg, f.fs, typed); err != nil {
 		return fail(err)
 	}
 
@@ -152,45 +152,7 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	held, err := runCredential(run, d)
-	if err != nil {
-		return fail(err)
-	}
-
-	if run != nil {
-		if err := run.ipv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
-			return fail(err)
-		}
-
-		if err := checkEphemeral(cfg); err != nil {
-			return fail(err)
-		}
-	} else if *f.ipv4 != "" || *f.noIPv4 || cfg.Gateway {
-		if err := chooseIPv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
-			return fail(err)
-		}
-	}
-
-	if err := chooseTaints(cfg, f.taints, held); err != nil {
-		return fail(err)
-	}
-
-	// Last, as in up: the one step that may ask a question.
-	if err := cfg.Validate(); err != nil {
-		return fail(err)
-	}
-
-	if run != nil {
-		return runEphemeral(ctx, cfg, run)
-	}
-
-	if *f.ipv4 == "" && !*f.noIPv4 && !cfg.Gateway {
-		if err := chooseIPv4(cfg, *f.ipv4, *f.noIPv4); err != nil {
-			return fail(err)
-		}
-	}
-
-	return bring(ctx, d, cfg, "proxy", len(f.subnets) > 0 || *f.noSubnet)
+	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet)
 }
 
 // proxyFlags is conflux proxy's flag set, and the one list of what it takes, which

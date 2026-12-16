@@ -21,6 +21,35 @@ import (
 // little behind the issuer's.
 const Backdate = 5 * time.Minute
 
+// CheckDays reports whether now plus days stays within X.509 GeneralizedTime's year 9999
+// limit (with days >= 1).
+func CheckDays(days int, now time.Time) error {
+	if days < 1 {
+		return errors.New("validity must be a day or more")
+	}
+
+	_, err := addDays(now, days)
+
+	return err
+}
+
+// addDays returns now (in UTC, truncated to whole seconds) plus days, refusing a validity
+// past X.509 GeneralizedTime's year 9999 limit without overflowing time.Duration.
+func addDays(now time.Time, days int) (time.Time, error) {
+	// 10,000 years is under 3,660,000 days; bound days before AddDate so int64 seconds cannot wrap.
+	const maxDays = 4_000_000
+	if days > maxDays {
+		return time.Time{}, fmt.Errorf("%d days exceeds the X.509 year 9999 limit", days)
+	}
+
+	end := now.UTC().Truncate(time.Second).AddDate(0, 0, days)
+	if end.Year() > 9999 {
+		return time.Time{}, fmt.Errorf("%d days reaches year %d, past the X.509 year 9999 limit", days, end.Year())
+	}
+
+	return end, nil
+}
+
 // Template is what a certificate is issued from, beyond the key it certifies.
 type Template struct {
 	Subject pkix.Name
@@ -104,6 +133,11 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 		return nil, errors.New("a certificate is valid for a day or more")
 	}
 
+	notAfter, err := addDays(now, t.Days)
+	if err != nil {
+		return nil, err
+	}
+
 	if t.Profile.NeedsName() && t.SANs.Empty() {
 		return nil, fmt.Errorf("a %s certificate needs a name a client checks: --san", t.Profile)
 	}
@@ -131,7 +165,7 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 		Subject:               t.Subject,
 		RawSubject:            t.RawSubject,
 		NotBefore:             now.Add(-Backdate).UTC().Truncate(time.Second),
-		NotAfter:              now.Add(time.Duration(t.Days) * 24 * time.Hour).UTC().Truncate(time.Second),
+		NotAfter:              notAfter,
 		SubjectKeyId:          ski,
 		DNSNames:              t.SANs.DNS,
 		IPAddresses:           t.SANs.IP,
@@ -150,13 +184,17 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 			return nil, err
 		}
 
+		if t.Profile == ProfileCA && issuer.MaxPathLenZero {
+			return nil, fmt.Errorf("%q has pathLenConstraint 0 and cannot issue a CA certificate", issuer.Subject)
+		}
+
 		if tmpl.NotAfter.After(issuer.NotAfter) {
 			if !issuer.NotAfter.After(now) {
 				return nil, fmt.Errorf("the issuer expired %s and cannot sign new certificates",
 					issuer.NotAfter.UTC().Format(time.DateTime))
 			}
 
-			days := int(issuer.NotAfter.Sub(now).Hours() / 24)
+			days := (issuer.NotAfter.Unix() - now.Unix()) / 86400
 			if days < 1 {
 				return nil, fmt.Errorf("the issuer expires %s (less than a day left) and cannot issue a certificate for %d day(s)",
 					issuer.NotAfter.UTC().Format(time.DateTime), t.Days)
@@ -188,12 +226,12 @@ func CanIssue(issuer *x509.Certificate, key crypto.Signer) error {
 	return nil
 }
 
+var serialLimit = new(big.Int).Lsh(big.NewInt(1), 128)
+
 // Serial is a fresh serial number: 128 random bits, positive, and short of RFC 5280's 20 bytes.
 func Serial() (*big.Int, error) {
-	limit := new(big.Int).Lsh(big.NewInt(1), 128)
-
 	for {
-		n, err := rand.Int(rand.Reader, limit)
+		n, err := rand.Int(rand.Reader, serialLimit)
 		if err != nil {
 			return nil, err
 		}

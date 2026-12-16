@@ -259,6 +259,20 @@ func BenchmarkDaemonLifecycle(b *testing.B) {
 	reportGoroutines(b, before)
 }
 
+// BenchmarkTidyRoot measures the per-start root sweep and mode repair on a configured root.
+func BenchmarkTidyRoot(b *testing.B) {
+	d := benchSite(b)
+	s := &Supervisor{Dirs: d}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		if err := s.tidyRoot(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // benchSite is a machine with a configuration, a state that names its anchor and a
 // credential nowhere near due: what a start with a credential in hand reads.
 func benchSite(tb testing.TB) paths.Dirs {

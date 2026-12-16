@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/subtle"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
@@ -164,6 +163,7 @@ func pbes2Seal(plain, passphrase, salt, iv []byte) (pkix.AlgorithmIdentifier, []
 	if err != nil {
 		return none, nil, err
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -171,7 +171,13 @@ func pbes2Seal(plain, passphrase, salt, iv []byte) (pkix.AlgorithmIdentifier, []
 	}
 
 	pad := aes.BlockSize - len(plain)%aes.BlockSize
-	data := append(append([]byte{}, plain...), bytesOf(byte(pad), pad)...)
+	data := make([]byte, len(plain)+pad)
+	copy(data, plain)
+
+	for i := len(plain); i < len(data); i++ {
+		data[i] = byte(pad)
+	}
+
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(data, data)
 
 	return pkix.AlgorithmIdentifier{Algorithm: oidPBES2, Parameters: asn1.RawValue{FullBytes: params}}, data, nil
@@ -257,6 +263,8 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 		for _, p := range prfs {
 			if prf.Equal(p.oid) {
 				s.prf, s.newHash = p.name, p.new
+
+				break
 			}
 		}
 
@@ -277,6 +285,8 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 	for _, c := range ciphers {
 		if params.Enc.Algorithm.Equal(c.oid) {
 			s.cipher, s.keySize = c.name, c.size
+
+			break
 		}
 	}
 
@@ -304,6 +314,13 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 	return s, nil
 }
 
+// CheckEncryptedKey validates an EncryptedPrivateKeyInfo's scheme without decrypting it,
+// refusing unapproved encryption before a caller prompts for a passphrase.
+func CheckEncryptedKey(der []byte) error {
+	_, err := parseEncrypted(der)
+	return err
+}
+
 // DecryptPrivateKey opens an EncryptedPrivateKeyInfo, returning the PKCS#8 key inside.
 func DecryptPrivateKey(der, passphrase []byte) ([]byte, error) {
 	s, err := parseEncrypted(der)
@@ -318,13 +335,11 @@ func DecryptPrivateKey(der, passphrase []byte) ([]byte, error) {
 
 	// What a wrong passphrase decrypts is not PKCS#8. What the right one decrypts is, and a
 	// key inside it this does not read is refused by name where the key is parsed.
-	var p8 struct {
-		Version    int
-		Algo       pkix.AlgorithmIdentifier
-		PrivateKey []byte
-	}
+	var p8 pkcs8Info
 
 	if rest, err := asn1.Unmarshal(out, &p8); err != nil || len(rest) != 0 {
+		clear(out)
+
 		return nil, ErrPassphrase
 	}
 
@@ -341,6 +356,7 @@ func pbes2Open(s pbes2Scheme, passphrase []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -350,11 +366,24 @@ func pbes2Open(s pbes2Scheme, passphrase []byte) ([]byte, error) {
 	out := make([]byte, len(s.data))
 	cipher.NewCBCDecrypter(block, s.iv).CryptBlocks(out, s.data)
 
-	// The padding, checked whole: a wrong passphrase leaves noise that ends in a plausible
-	// pad byte about one time in 256, and the structure below catches what this misses.
+	// The padding, checked whole in constant time: a wrong passphrase leaves noise that ends
+	// in a plausible pad byte about one time in 256, and the structure below catches what this
+	// misses.
 	pad := int(out[len(out)-1])
-	if pad == 0 || pad > aes.BlockSize ||
-		subtle.ConstantTimeCompare(out[len(out)-pad:], bytesOf(byte(pad), pad)) != 1 {
+	if pad == 0 || pad > aes.BlockSize {
+		clear(out)
+
+		return nil, ErrPassphrase
+	}
+
+	var diff byte
+	for _, b := range out[len(out)-pad:] {
+		diff |= b ^ byte(pad)
+	}
+
+	if diff != 0 {
+		clear(out)
+
 		return nil, ErrPassphrase
 	}
 
@@ -374,13 +403,4 @@ func refuseScheme(what string) error { return SchemeRefusal{what} }
 
 func hasPrefix(oid, arc asn1.ObjectIdentifier) bool {
 	return len(oid) > len(arc) && oid[:len(arc)].Equal(arc)
-}
-
-func bytesOf(b byte, n int) []byte {
-	out := make([]byte, n)
-	for i := range out {
-		out[i] = b
-	}
-
-	return out
 }

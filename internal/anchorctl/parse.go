@@ -103,27 +103,22 @@ func ParseStatus(stdout string) Status {
 			continue
 		}
 
-		switch {
-		case strings.HasPrefix(trimmed, "overlay"):
-			if v, ok := cutTrimmed(trimmed, "overlay"); ok && singleToken(v) {
+		if v, ok := cutTrimmed(trimmed, "overlay"); ok {
+			if singleToken(v) {
 				st.Overlay = append(st.Overlay, v)
 			}
-		case strings.HasPrefix(trimmed, "interface"):
-			if v, ok := cutTrimmed(trimmed, "interface"); ok && v != "" {
-				st.Interface = v
-			}
-		case strings.HasPrefix(trimmed, "fallback"):
-			if v, ok := cutTrimmed(trimmed, "fallback"); ok && singleToken(v) {
+		} else if v, ok := cutTrimmed(trimmed, "interface"); ok {
+			st.Interface = v
+		} else if v, ok := cutTrimmed(trimmed, "fallback"); ok {
+			if singleToken(v) {
 				st.FallbackListen = v
 			}
-		case strings.HasPrefix(trimmed, "works until"):
-			if v, ok := cutTrimmed(trimmed, "works until"); ok && singleToken(v) {
+		} else if v, ok := cutTrimmed(trimmed, "works until"); ok {
+			if singleToken(v) {
 				st.WorksUntil, _ = time.Parse(time.RFC3339, v)
 			}
-		case strings.HasPrefix(trimmed, "observer"):
-			if note, ok := cutTrimmed(trimmed, "observer"); ok && note != "" {
-				st.Observer = Observer{Running: !strings.HasPrefix(note, notObserving), Note: note}
-			}
+		} else if note, ok := cutTrimmed(trimmed, "observer"); ok {
+			st.Observer = Observer{Running: !strings.HasPrefix(note, notObserving), Note: note}
 		}
 	}
 

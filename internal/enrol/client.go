@@ -201,8 +201,13 @@ func (c *Client) Enrol(ctx context.Context, taints []string) (config.Envelope, e
 	// Auth{}, named rather than omitted. Enrolment is what draws a credential, so
 	// there is nothing to present, and a client configured for a renewal must not
 	// leak that configuration into the one call that happens before it exists.
-	if err := c.do(ctx, http.MethodPost, u, body, Auth{}, &out); err != nil {
+	b, err := c.do(ctx, http.MethodPost, u, body, Auth{})
+	if err != nil {
 		return nil, fmt.Errorf("enrol: %w", err)
+	}
+
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("enrol: the response is not the JSON expected: %w", err)
 	}
 
 	env := config.Envelope(strings.TrimSpace(out.Credentials))
@@ -260,16 +265,15 @@ func (c *Client) Renew(ctx context.Context, renewalURL, anchorID string, taints 
 		return Renewal{}, err
 	}
 
-	var out json.RawMessage
-
-	if err := c.do(ctx, http.MethodPost, renewalURL, body, c.Auth, &out); err != nil {
+	b, err := c.do(ctx, http.MethodPost, renewalURL, body, c.Auth)
+	if err != nil {
 		return Renewal{}, fmt.Errorf("renew: %w", err)
 	}
 
 	// Now is taken as the issuer's clock had it, as far as this one was measured off it, so a
 	// clock running ahead of the issuer's is not refused a fresh chain, and one running behind
 	// it does not take a chain the issuer's clock has seen expire.
-	r, err := DecodeRenewal(out, c.now().Add(c.offset))
+	r, err := DecodeRenewal(b, c.now().Add(c.offset))
 	if err != nil {
 		return Renewal{}, fmt.Errorf("renew: %w", err)
 	}
@@ -345,7 +349,9 @@ func usableFallbackPeers(list *[]string) *[]string {
 	return list
 }
 
-func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Auth, out any) error {
+func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Auth) ([]byte, error) {
+	c.offset, c.measured = 0, false
+
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)
@@ -353,7 +359,7 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Aut
 
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -367,7 +373,7 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Aut
 
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -375,22 +381,18 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte, auth Aut
 
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return fmt.Errorf("read the response: %w", err)
+		return nil, fmt.Errorf("read the response: %w", err)
 	}
 
 	if len(b) > maxBody {
-		return fmt.Errorf("the response exceeded %d bytes", maxBody)
+		return nil, fmt.Errorf("the response exceeded %d bytes", maxBody)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &HTTPError{Status: resp.StatusCode, Body: string(b[:min(len(b), 4096)])}
+		return nil, &HTTPError{Status: resp.StatusCode, Body: string(b[:min(len(b), 4096)])}
 	}
 
-	if err := json.Unmarshal(b, out); err != nil {
-		return fmt.Errorf("the response is not the JSON expected: %w", err)
-	}
-
-	return nil
+	return b, nil
 }
 
 // recordSkew notes how far off the local clock is. It does not fail the call -- the

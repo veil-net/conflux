@@ -59,6 +59,12 @@ An exit with an interface forwards out of the host, which anchor sets up on Linu
 which has the same requirement for the same reason. In userspace `--use-exit` covers only
 the anchor's own traffic, since nothing else on the host sees the overlay.
 
+`--gateway` puts an exit or subnet router into forward-only gateway mode (available on both
+`up` and `proxy`): the anchor forwards traffic for peers without answering on an overlay
+address of its own. It requires `--serve-exit` or `--subnet`, refuses `--ipv4`,
+`--use-exit` and reverse proxies, and like the exit flags is passed explicitly rather than
+taken from the manifest (`--no-gateway` turns it off).
+
 ## Userspace — `conflux proxy`
 
 The overlay lives entirely inside the daemon, in a userspace network stack. Nothing on
@@ -98,7 +104,7 @@ the published ports at it as well as at the overlay IPv6 address.
 ## Seed — `conflux seed`
 
 An anchor in userspace that serves nothing of this machine's: no interface, no proxied
-service, no subnet, no exit and no IPv4. What it gives the realm is itself — an entry other
+service, no subnet, no exit, no gateway and no IPv4. What it gives the realm is itself — an entry other
 machines bootstrap from, and a relay for them — which is what a node that only seeds a realm,
 or a realm's first node, needs to be. Nothing on the host changes, and `anchord` runs as it
 does for `proxy`: its own account and no privilege.
@@ -216,7 +222,7 @@ peers, stream fallback, the port and low latency. `--no-subnet`, `--no-serve-exi
 
 Switching to `conflux seed` keeps the identity too, and asks nothing, since the anchor stays:
 it clears the proxy specs and serves none of what it keeps. `up` or `proxy` after it serve
-the kept IPv4, subnets and exits again.
+the kept IPv4, subnets, exits and gateway mode again.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,

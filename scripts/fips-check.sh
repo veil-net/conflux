@@ -3,18 +3,31 @@
 # built with, asking nothing but the build itself: no Go.
 #
 #   scripts/fips-check.sh EXE
+#   scripts/fips-check.sh --module      # print the Makefile's GOFIPS140 pin
 #
 # Three answers, each read whole before it is searched: `version` names the module, the module's
 # integrity check passes as it starts (GODEBUG=fips140=debug says so), and with the mode switched
 # off it refuses, exit 70, rather than run without it. The module is $GOFIPS140, which make
 # exports, else the Makefile's own line, the one place it is named: a VM handed the tree runs
-# this with no make. Run by make buildcheck, after its digest check, on the build make made for
+# this with no make, and CI's setup action calls `--module` so the Makefile is parsed in one
+# place alone. Run by make buildcheck, after its digest check, on the build make made for
 # this machine, and by test/service-bsd.sh on FreeBSD's, in a VM with no Go. Not for OpenBSD's
 # build, which carries no module. POSIX sh.
 set -eu
 
+fips_pin() {
+  v=$(sed -n 's/^GOFIPS140 ?= *\([^[:space:]]*\).*/\1/p' "$(dirname "$0")/../Makefile")
+  [ -n "$v" ] || { echo "the Makefile names no GOFIPS140" >&2; exit 1; }
+  printf '%s\n' "$v"
+}
+
+if [ "${1:-}" = "--module" ]; then
+  fips_pin
+  exit 0
+fi
+
 exe=${1:?usage: scripts/fips-check.sh EXE}
-module=${GOFIPS140:-$(sed -n 's/^GOFIPS140 ?= *\([^[:space:]]*\).*/\1/p' "$(dirname "$0")/../Makefile")}
+module=${GOFIPS140:-$(fips_pin)}
 
 fail() { echo "  FAIL $*"; exit 1; }
 

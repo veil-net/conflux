@@ -130,7 +130,7 @@ func Main(argv []string) int {
 		return refuseLifecycle(name, replacement)
 	}
 
-	return passthrough(ctx, argv[1:])
+	return passthrough(argv[1:])
 }
 
 // fipsRefusal refuses a conflux built to run in FIPS 140-3 mode whose mode has been switched
@@ -295,6 +295,38 @@ func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string, fo
 	}
 
 	return flags, positional, foreign
+}
+
+// helpFirst reports whether fs, parsing args, reaches a help flag before anything it stops at:
+// a flag it does not define, an argument, or the "--" that ends its flags. A flag's value is
+// read as fs reads it, so a help flag given as one is no help flag.
+func helpFirst(fs *flag.FlagSet, args []string) bool {
+	value := false
+
+	for _, a := range args {
+		switch {
+		case value:
+			value = false
+		case a == "--" || a == "-" || !strings.HasPrefix(a, "-"):
+			return false
+		case helpFlag(a):
+			return true
+		default:
+			name, ok := flagName(a)
+			if !ok {
+				return false
+			}
+
+			fl := fs.Lookup(name)
+			if fl == nil {
+				return false
+			}
+
+			value = !strings.Contains(a, "=") && !isBoolFlag(fl)
+		}
+	}
+
+	return false
 }
 
 // isBoolFlag is how the flag package itself tells a flag that takes no value.

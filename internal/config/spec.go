@@ -357,7 +357,10 @@ func ValidatePeers(peers []string) error {
 
 // anchorIDPrefix and anchorIDEncoding are how anchor spells an AnchorID
 // (internal/id): the prefix, then 32 bytes in unpadded lower-case base32.
-const anchorIDPrefix = "anchor"
+const (
+	anchorIDPrefix     = "anchor"
+	anchorIDPayloadLen = 52 // base32.NoPadding encoded length of 32 bytes
+)
 
 var anchorIDEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
@@ -365,14 +368,31 @@ var anchorIDEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").Wi
 // spelling per identifier, so a last character setting bits past the 256 the payload
 // holds -- which the decoder alone ignores -- is refused.
 func ValidateAnchorID(s string) error {
-	if len(s) != len(anchorIDPrefix)+anchorIDEncoding.EncodedLen(32) ||
+	if len(s) != len(anchorIDPrefix)+anchorIDPayloadLen ||
 		!strings.EqualFold(s[:len(anchorIDPrefix)], anchorIDPrefix) {
 		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
 	}
 
-	payload := strings.ToLower(s[len(anchorIDPrefix):])
+	var payload [anchorIDPayloadLen]byte
+	for i := range anchorIDPayloadLen {
+		c := s[len(anchorIDPrefix)+i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
 
-	if b, err := anchorIDEncoding.DecodeString(payload); err != nil || len(b) != 32 || anchorIDEncoding.EncodeToString(b) != payload {
+		payload[i] = c
+	}
+
+	var decoded [32]byte
+	n, err := anchorIDEncoding.Decode(decoded[:], payload[:])
+	if err != nil || n != 32 {
+		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
+	}
+
+	var reencoded [anchorIDPayloadLen]byte
+	anchorIDEncoding.Encode(reencoded[:], decoded[:])
+
+	if reencoded != payload {
 		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
 	}
 
@@ -448,9 +468,10 @@ func validateSubnet(entry string) ([]string, error) {
 	}
 
 	spec, names := splitBinding(entry)
+	spec = strings.TrimSpace(spec)
 
 	if names != nil {
-		if strings.TrimSpace(spec) == "" {
+		if spec == "" {
 			return nil, fmt.Errorf("subnet %q binds nothing: write the network or interface before the @", entry)
 		}
 		// Counted as written, repeats included, as anchor counts a binding before it
@@ -466,7 +487,10 @@ func validateSubnet(entry string) ([]string, error) {
 		}
 	}
 
-	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, fmt.Errorf("subnet %q is empty", entry)
+	}
+
 	if spec == AllSubnets {
 		return names, nil
 	}

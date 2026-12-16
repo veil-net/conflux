@@ -59,29 +59,39 @@ func (o Object) Secret() bool { return o.Kind == KindPrivateKey }
 // path to a disk image does not fill memory.
 const maxInput = 16 << 20
 
-// ReadFile reads every object path holds, PEM or DER; - is stdin.
-func ReadFile(path string) ([]Object, error) {
-	var (
-		b   []byte
-		err error
-	)
+// ReadRaw reads path (or stdin when path is "-") up to 16 MiB. what names the kind of input
+// expected in the size-limit error.
+func ReadRaw(path, what string) ([]byte, error) {
+	r := io.Reader(os.Stdin)
 
-	if path == "-" {
-		b, err = io.ReadAll(io.LimitReader(os.Stdin, maxInput+1))
-	} else {
-		var f *os.File
-		if f, err = os.Open(path); err == nil {
-			b, err = io.ReadAll(io.LimitReader(f, maxInput+1))
-			f.Close()
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
 		}
+
+		defer f.Close()
+
+		r = f
 	}
 
+	b, err := io.ReadAll(io.LimitReader(r, maxInput+1))
 	if err != nil {
 		return nil, err
 	}
 
 	if len(b) > maxInput {
-		return nil, fmt.Errorf("%s is larger than %d MiB, which no certificate, request, list or key is", path, maxInput>>20)
+		return nil, fmt.Errorf("%s is larger than %d MiB, which no %s is", path, maxInput>>20, what)
+	}
+
+	return b, nil
+}
+
+// ReadFile reads every object path holds, PEM or DER; - is stdin.
+func ReadFile(path string) ([]Object, error) {
+	b, err := ReadRaw(path, "certificate, request, list or key")
+	if err != nil {
+		return nil, err
 	}
 
 	objs, err := Parse(b)
@@ -230,15 +240,37 @@ func Write(path string, objs []Object, der, force bool) error {
 
 	isKey := false
 
-	for _, o := range objs {
-		secret = secret || o.Secret()
-		isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
+	if len(objs) == 1 {
+		o := objs[0]
+		secret = o.Secret()
+		isKey = secret || o.Kind == KindEncryptedKey
 
 		if der {
 			data = o.DER
 		} else {
-			data = append(data, o.PEM()...)
+			data = o.PEM()
 		}
+	} else {
+		pems := make([][]byte, len(objs))
+		total := 0
+		for i, o := range objs {
+			secret = secret || o.Secret()
+			isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
+			pems[i] = o.PEM()
+			total += len(pems[i])
+		}
+
+		data = make([]byte, 0, total)
+		for i, p := range pems {
+			data = append(data, p...)
+			if objs[i].Secret() {
+				clear(p)
+			}
+		}
+	}
+
+	if secret && !der {
+		defer clear(data)
 	}
 
 	if path == "-" {
@@ -321,10 +353,14 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 		return err
 	}
 
-	defer syncDir(dir)
-
 	if !keep {
-		return os.Rename(tmpName, path)
+		if err := os.Rename(tmpName, path); err != nil {
+			return err
+		}
+
+		syncDir(dir)
+
+		return nil
 	}
 
 	// A link refuses a name already taken, where a rename would replace it, so a key
@@ -335,8 +371,12 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 			return fmt.Errorf("%s: %w", path, ErrExists)
 		}
 
-		return os.Rename(tmpName, path)
+		if err := os.Rename(tmpName, path); err != nil {
+			return err
+		}
 	}
+
+	syncDir(dir)
 
 	return nil
 }

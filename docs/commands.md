@@ -10,8 +10,8 @@ conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`
 escape hatch and a hidden `serve` the boot service runs.
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
-`events`, `metrics`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`, `taints`,
-`subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
+`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
+`taints`, `subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
 `install-link`, `id`, `inspect`, `config`, `mint-realm`, `mint-anchor`. The two `mint-*`
 verbs exist only in the lockdown build, which is the one conflux embeds; `root`, which
 mints a realm root, is not in that build at all, and answers as an unknown command.
@@ -451,11 +451,11 @@ its enrolment asked for, and little else.
 | `--api URL` | the API base read out of `renewalUrl` | the guardian is reached at a different name from here — a split-horizon DNS, a bastion |
 | `--ipv4 ADDRESS` | the address the issuer allocated | you are rebuilding a machine onto an address something else already hardcodes |
 
-`--api` is also an assertion when given: the document must renew against the same host,
-and a mismatch is refused naming both rather than discovered at the first renewal weeks
-later. It stopped being *required* because the argument for requiring it does not hold —
-the same document carries the identity seed and the renewal bearer, so anybody able to
-rewrite its `renewalUrl` already holds everything a redirect would steal.
+`--api` is optional, and acts as an assertion when given: the document must renew against
+the same host, and a mismatch is refused naming both rather than discovered at the first
+renewal weeks later. Requiring it would add no boundary — the same document carries the
+identity seed and the renewal bearer, so anybody able to rewrite its `renewalUrl` already
+holds everything a redirect would steal.
 
 **Taints are the credential's, and are validated rather than copied through.** The
 credential commits to the set its issuer granted, anchor starts the identity under no
@@ -613,7 +613,8 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 
 ## `conflux status`
 
-conflux's state — service, mode, exit, taint, AnchorID, credential expiry, API, the
+conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
+`fallback peers`, `fallback after`) where configured, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
 configuration and no ephemeral run is live; with one live, it reports the run and exits 0. The
@@ -645,9 +646,13 @@ the credential grants — `none: the realm's default compartment` for an issued
 credential granting none. A member's Taints order may have moved the running anchor
 since, and that does not show here: anchor reports no live set locally.
 
-The `exit` line appears only when this machine is an exit one way or the other.
-conflux goes to some trouble not to become one by accident, so a machine that *is*
-one should not need a config file read to find out.
+The `exit` line appears only when this machine is an exit one way or the other (noting
+gateway mode when `--gateway` is also set), and a `gateway` line (`forward-only`) appears
+for a subnet-only gateway. conflux goes to some trouble not to become an exit by accident,
+so a machine that *is* one should not need a config file read to find out. Where stream
+fallback is configured, `fallback` names the listener address and certificate source,
+`fallback peers` appears when overriding the enrolled list, and `fallback after` shows the
+dial timeout.
 
 A `refused` line appears when the machine is configured for taints its credential does
 not grant, which every start refuses for good. It names the set granted and the set
@@ -731,8 +736,8 @@ is a new identity in the other tree, with a new AnchorID and a new overlay addre
 release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
 
 "Up to date" is a digest rather than a version string. The installed file is the release's
-binary, byte for byte, or it is not, so a rebuild of the same version (which a merge
-that leaves `VERSION` alone publishes) is an update too. `--check` says which, names
+binary, byte for byte, or it is not, so a rebuild of the same version (when a release is
+republished without moving `VERSION`) is an update too. `--check` says which, names
 the release, or with `--dev` the dev build, and the commit it was built from, and changes
 nothing, so it asks nothing.
 

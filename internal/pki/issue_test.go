@@ -2,7 +2,12 @@ package pki
 
 import (
 	"crypto"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
@@ -190,6 +195,19 @@ func TestIssuingRefuses(t *testing.T) {
 	if _, err := Issue(tm, other.Public(), nil, rk, now); err == nil {
 		t.Error("a self-signed certificate of another key than the signer's was made")
 	}
+
+	// An issuer with pathLenConstraint 0 cannot issue another CA.
+	ik := mustKey(t, ECDSAP256)
+	itm := mustName(t, "CN=PathLenZero")
+	itm.Profile, itm.Days, itm.PathLen = ProfileCA, 50, 0
+	ider, err := Issue(itm, ik.Public(), root, rk, now)
+	pathZero := mustParse(t, ider, err)
+
+	subTM := mustName(t, "CN=SubCA")
+	subTM.Profile, subTM.Days, subTM.PathLen = ProfileCA, 10, -1
+	if _, err := Issue(subTM, mustKey(t, ECDSAP256).Public(), pathZero, ik, now); err == nil || !strings.Contains(err.Error(), "pathLen") {
+		t.Errorf("CA issued under pathLen 0 issuer = %v, want pathLen refusal", err)
+	}
 }
 
 // TestRevocation: a revoked leaf fails verification, naming its reason; a list out of date
@@ -292,6 +310,42 @@ func TestRequests(t *testing.T) {
 			t.Error("a request with a broken signature was accepted")
 		}
 	}
+
+	// Extra extensions in a CSR (e.g. BasicConstraints CA=true or a custom OID) are dropped:
+	// a request contributes only its subject and SANs.
+	customOID := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 99}
+	bcVal, _ := asn1.Marshal(struct {
+		IsCA bool `asn1:"optional"`
+	}{IsCA: true})
+	extCSRDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  name,
+		DNSNames: []string{"svc.example"},
+		ExtraExtensions: []pkix.Extension{
+			{Id: asn1.ObjectIdentifier{2, 5, 29, 19}, Critical: true, Value: bcVal},
+			{Id: customOID, Value: []byte("drop-me")},
+		},
+	}, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extCSR, err := x509.ParseCertificateRequest(extCSRDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSub, gotSANs, err := FromRequest(extCSR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cder2, err := Issue(Template{RawSubject: rawSub, SANs: gotSANs, Profile: ProfileServer, Days: 30, PathLen: -1}, extCSR.PublicKey, root, rk, now)
+	c2 := mustParse(t, cder2, err)
+	if c2.IsCA {
+		t.Error("CSR BasicConstraints CA=true leaked into issued server certificate")
+	}
+	for _, ext := range c2.Extensions {
+		if ext.Id.Equal(customOID) {
+			t.Error("CSR custom ExtraExtension leaked into issued certificate")
+		}
+	}
 }
 
 // TestNames: both ways of writing a subject encode the same, most general first; escapes
@@ -323,7 +377,7 @@ func TestNames(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 
-	for _, bad := range []string{"*.example", "a..b", "-a.b", "IP:300.1.1.1", "a_b.example"} {
+	for _, bad := range []string{"*.example", "a..b", "-a.b", "IP:300.1.1.1", "a_b.example", "me@example.com(comment)", "me@example.com\t", "<me@example.com>"} {
 		if err := s.AddSAN(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
@@ -331,3 +385,92 @@ func TestNames(t *testing.T) {
 }
 
 func bigOne() *big.Int { return big.NewInt(1) }
+
+// TestValidityDaysOverflow: validity periods beyond 106,751 days (int64 time.Duration limit)
+// compute NotAfter and NextUpdate accurately without wrapping, while days past X.509's year
+// 9999 GeneralizedTime limit are rejected.
+func TestValidityDaysOverflow(t *testing.T) {
+	k := mustKey(t, ECDSAP256)
+	base := now.UTC().Truncate(time.Second)
+
+	for _, days := range []int{150000, 220000} {
+		want := base.AddDate(0, 0, days)
+
+		tm := mustName(t, "CN=LongCA")
+		tm.Profile, tm.Days = ProfileCA, days
+		der, err := Issue(tm, k.Public(), nil, k, now)
+		if err != nil {
+			t.Fatalf("Issue(%d days): %v", days, err)
+		}
+		c := mustParse(t, der, nil)
+		if !c.NotAfter.Equal(want) {
+			t.Errorf("Issue(%d days): NotAfter = %s, want %s", days, c.NotAfter, want)
+		}
+
+		shown, err := Show(Object{KindCertificate, der}, now)
+		if err != nil {
+			t.Fatalf("Show(%d days): %v", days, err)
+		}
+		wantStatus := fmt.Sprintf("valid, %dd left", days)
+		if shown.Status != wantStatus {
+			t.Errorf("Show(%d days): Status = %q, want %q", days, shown.Status, wantStatus)
+		}
+
+		leaf := mustName(t, "CN=too-long.test")
+		leaf.Profile, leaf.Days = ProfileServer, days+1
+		_ = leaf.SANs.AddSAN("too-long.test")
+		wantErr := fmt.Sprintf("issue it for %d days or fewer", days)
+		if _, err := Issue(leaf, k.Public(), c, k, now); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("Issue(%d+1 days under %d-day issuer): err = %v, want substring %q", days, days, err, wantErr)
+		}
+
+		cder, err := CRL(c, k, nil, bigOne(), now, days, false)
+		if err != nil {
+			t.Fatalf("CRL(%d days): %v", days, err)
+		}
+		l, err := x509.ParseRevocationList(cder)
+		if err != nil {
+			t.Fatalf("ParseRevocationList(%d days): %v", days, err)
+		}
+		if !l.NextUpdate.Equal(want) {
+			t.Errorf("CRL(%d days): NextUpdate = %s, want %s", days, l.NextUpdate, want)
+		}
+	}
+
+	root, rk := ca(t, ECDSAP256, "CN=Root", 3650)
+	for _, days := range []int{3_000_000, math.MaxInt} {
+		tm := mustName(t, "CN=TooFar")
+		tm.Profile, tm.Days = ProfileCA, days
+		if _, err := Issue(tm, rk.Public(), nil, rk, now); err == nil {
+			t.Errorf("Issue(%d days) succeeded past year 9999", days)
+		}
+		if _, err := CRL(root, rk, nil, bigOne(), now, days, false); err == nil {
+			t.Errorf("CRL(%d days) succeeded past year 9999", days)
+		}
+	}
+}
+
+// TestCRLValidation: CRL refuses nil/non-positive serials and unapproved or unknown
+// revocation reason codes (including certificateHold and removeFromCRL).
+func TestCRLValidation(t *testing.T) {
+	root, rk := ca(t, ECDSAP256, "CN=Root", 3650)
+
+	cases := []struct {
+		name  string
+		entry Revoked
+	}{
+		{"nil serial", Revoked{Serial: nil, Reason: 0, At: now}},
+		{"zero serial", Revoked{Serial: big.NewInt(0), Reason: 0, At: now}},
+		{"negative serial", Revoked{Serial: big.NewInt(-5), Reason: 0, At: now}},
+		{"certificateHold", Revoked{Serial: bigOne(), Reason: 6, At: now}},
+		{"removeFromCRL", Revoked{Serial: bigOne(), Reason: 8, At: now}},
+		{"unknown reason 7", Revoked{Serial: bigOne(), Reason: 7, At: now}},
+		{"negative reason", Revoked{Serial: bigOne(), Reason: -1, At: now}},
+	}
+
+	for _, tc := range cases {
+		if _, err := CRL(root, rk, []Revoked{tc.entry}, bigOne(), now, 7, false); err == nil {
+			t.Errorf("%s: CRL succeeded, want error", tc.name)
+		}
+	}
+}

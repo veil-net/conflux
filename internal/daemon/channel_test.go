@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -757,5 +759,74 @@ func TestARestartLeavesAMachineKeptDown(t *testing.T) {
 
 	if IsReady(s.Dirs) || !IsDown(s.Dirs) {
 		t.Errorf("a restart of a machine kept down: the anchor up %v, kept down %v", IsReady(s.Dirs), IsDown(s.Dirs))
+	}
+}
+
+type stepCounter struct {
+	substr string
+	count  atomic.Int32
+}
+
+func (c *stepCounter) Step(format string, a ...any) {
+	if strings.Contains(fmt.Sprintf(format, a...), c.substr) {
+		c.count.Add(1)
+	}
+}
+
+func (*stepCounter) Warn(string, ...any) {}
+
+// TestKeptDownSkipsExtractAndDrainsStaleWake: a supervisor started while kept down skips
+// extracting/verifying the pair until Start clears the down record, and drains any stale wake
+// under s.mu so it does not immediately spin back into the kept-down branch.
+func TestKeptDownSkipsExtractAndDrainsStaleWake(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+
+	s, _ := serving(t)
+	configured(t, s)
+
+	var extracts atomic.Int32
+
+	s.extract = func(paths.Dirs) (*libexec.Tools, error) {
+		extracts.Add(1)
+
+		return &libexec.Tools{Anchord: os.Args[0], Anchorctl: os.Args[0]}, nil
+	}
+
+	steps := &stepCounter{substr: "kept down"}
+	s.Reporter = steps
+
+	// Simulate a stale wake left by a Start that raced with Down before serve enters its loop.
+	s.wake = make(chan struct{}, 1)
+	s.wake <- struct{}{}
+
+	if err := MarkDown(s.Dirs); err != nil {
+		t.Fatal(err)
+	}
+
+	runServing(t, s)
+
+	time.Sleep(200 * time.Millisecond)
+
+	if n := extracts.Load(); n != 0 {
+		t.Fatalf("extract called %d times while kept down, want 0", n)
+	}
+
+	if n := steps.count.Load(); n != 1 {
+		t.Fatalf("kept-down branch ran %d times (stale wake not drained), want 1", n)
+	}
+
+	if _, err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the anchor up once started", func() bool { return IsReady(s.Dirs) })
+
+	if n := extracts.Load(); n != 1 {
+		t.Fatalf("extract called %d times after Start, want 1", n)
 	}
 }

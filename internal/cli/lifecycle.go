@@ -31,6 +31,7 @@ var (
 	uninstallControlGroup = account.RemoveControlGroup
 	uninstallAccounts     = removeAccount
 	uninstallInstallation = removeInstallation
+	removeRouterRecordDir = daemon.RemoveRouterRecordDir
 )
 
 // services is the platform's boot manager, and a variable only so the tests can stand in
@@ -623,6 +624,14 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 	// Whatever anchord a supervisor that died left running out of the root,
 	// once the service's own supervisor has let go of it.
 	daemon.Reap(d, 35*time.Second)
+
+	// Any stale Unix control socket and its empty parent directory, and an empty Linux router
+	// record directory (a non-empty router record dir is preserved for host crash recovery).
+	if p := controlPath(); p != "" {
+		errs = append(errs, control.RemoveEndpoint(p))
+	}
+
+	errs = append(errs, removeRouterRecordDir())
 
 	// And what an ephemeral run that was killed left: its anchord, where nothing ended it with
 	// the run (macOS and the BSDs), and its root -- the token, and the pair where it could not

@@ -101,13 +101,9 @@ func TestSpawnRecordsTheDaemon(t *testing.T) {
 		t.Errorf("the record says pid %d, %q (ok %v); want %d, %q", pid, exe, ok, c.cmd.Process.Pid, os.Args[0])
 	}
 
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.tail.String(), "anchord listening"); {
-		if time.Now().After(deadline) {
-			t.Fatalf("the stand-in anchord never said it was listening:\n%s", s.tail)
-		}
-
-		time.Sleep(5 * time.Millisecond)
-	}
+	eventually(t, "the stand-in anchord listening", func() bool {
+		return strings.Contains(s.tail.String(), "anchord listening")
+	})
 
 	returns(t, "shutdown", func() { s.shutdown(c) })
 	recordGone(t, s.Dirs)

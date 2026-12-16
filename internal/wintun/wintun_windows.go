@@ -89,9 +89,9 @@ func Ready(d paths.Dirs) bool {
 // path -- the archive digest is what was verified -- but it must be conflux's: a
 // library another account put here first would be loaded by anchord as SYSTEM.
 func present(path string) bool {
-	fi, err := os.Stat(path)
+	fi, err := os.Lstat(path)
 
-	return err == nil && fi.Size() > 0 && paths.Trusted(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.Trusted(path)
 }
 
 func download(ctx context.Context) ([]byte, error) {

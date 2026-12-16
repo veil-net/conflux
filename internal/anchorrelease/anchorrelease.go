@@ -1,6 +1,6 @@
 // Package anchorrelease fetches the anchor binaries from a release of the anchor repository.
 //
-// The binaries are not in git -- fourteen release builds are about 370 MB -- so a machine
+// The binaries are not in git -- fourteen release builds are ~386 MiB -- so a machine
 // with no anchor checkout, which is every CI runner, fetches them from here.
 //
 // What is fetched is the *pinned* build. An anchor pinned to the genesis realm refuses to
@@ -46,6 +46,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/veil-net/conflux/internal/config"
 )
@@ -161,8 +162,9 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		return fmt.Errorf("no token: set %s to a GitHub token with Contents: read on %s", TokenEnv, src.Repo)
 	}
 
-	if !strings.Contains(strings.Trim(src.Repo, "/"), "/") {
-		return fmt.Errorf("%q is not an owner/name repository", src.Repo)
+	repoPath, err := parseRepo(src.Repo)
+	if err != nil {
+		return err
 	}
 
 	// Deduplicate want so repeated names never download into two staged temp files
@@ -177,7 +179,7 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	}
 	want = dedup
 
-	rel, err := lookup(ctx, src)
+	rel, err := lookup(ctx, src, repoPath)
 	if err != nil {
 		return err
 	}
@@ -201,7 +203,7 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		assets[a.Name] = a
 	}
 
-	m, err := manifest(ctx, src, assets)
+	m, err := manifest(ctx, src, repoPath, assets)
 	if err != nil {
 		return err
 	}
@@ -251,6 +253,17 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 			len(want)-len(missing), len(want), strings.Join(missing, "\n  "))
 	}
 
+	for _, name := range want {
+		b := byName[name]
+		if !validSHA256(b.SHA256) {
+			return fmt.Errorf("the manifest gives a malformed SHA-256 for %s (%q)", name, b.SHA256)
+		}
+
+		if b.Bytes < 0 || b.Bytes > maxBinary {
+			return fmt.Errorf("the manifest lists %s as %d bytes, outside the %d-byte limit", name, b.Bytes, maxBinary)
+		}
+	}
+
 	// Every binary at once. Each is its own file, its own download and its own digest,
 	// and taken one after another the fetch waits for the slowest part of the path
 	// fourteen times over. The first failure stops the rest, and is the one reported.
@@ -286,7 +299,7 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 
 			if !matches(dest, b) {
 				how = "fetched"
-				tmp, err = download(ctx, src, assets[name], b, dest)
+				tmp, err = download(ctx, src, repoPath, assets[name], b, dest)
 			}
 
 			mu.Lock()
@@ -318,6 +331,10 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		_ = os.Remove(tmp) // gone once moved; what is left of a failed fetch otherwise
 	}
 
+	if first == nil {
+		log("%d/%d in place, digests verified", len(want), len(want))
+	}
+
 	return first
 }
 
@@ -341,16 +358,56 @@ func matches(path string, b Binary) bool {
 	return strings.EqualFold(hex.EncodeToString(sum.Sum(nil)), b.SHA256)
 }
 
+func parseRepo(raw string) (string, error) {
+	owner, name, ok := strings.Cut(raw, "/")
+	if !ok || strings.Contains(name, "/") {
+		return "", fmt.Errorf("%q is not an owner/name repository", raw)
+	}
+
+	for _, seg := range [2]string{owner, name} {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, "?#") {
+			return "", fmt.Errorf("%q is not an owner/name repository", raw)
+		}
+
+		for _, r := range seg {
+			if unicode.IsSpace(r) {
+				return "", fmt.Errorf("%q is not an owner/name repository", raw)
+			}
+		}
+	}
+
+	return url.PathEscape(owner) + "/" + url.PathEscape(name), nil
+}
+
+func validSHA256(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+
+	_, err := hex.DecodeString(s)
+
+	return err == nil
+}
+
+func assetDigest(a asset) (string, bool) {
+	sum, ok := strings.CutPrefix(a.Digest, "sha256:")
+	if !ok || !validSHA256(sum) {
+		return "", false
+	}
+
+	return sum, true
+}
+
 // lookup reads the release at the configured tag.
 //
 // By tag rather than by "latest": latest is a heuristic over publication dates that a
 // real product release cut in anchor would win, and conflux would then embed something
 // that was never meant for it. A tag is exact.
-func lookup(ctx context.Context, src Source) (*release, error) {
+func lookup(ctx context.Context, src Source, repoPath string) (*release, error) {
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
 
-	u := fmt.Sprintf("%s/repos/%s/releases/tags/%s", src.API, strings.Trim(src.Repo, "/"), url.PathEscape(src.Tag))
+	u := fmt.Sprintf("%s/repos/%s/releases/tags/%s", src.API, repoPath, url.PathEscape(src.Tag))
 
 	resp, err := do(ctx, src, u, "application/vnd.github+json")
 	if err != nil {
@@ -362,15 +419,24 @@ func lookup(ctx context.Context, src Source) (*release, error) {
 		return nil, err
 	}
 
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest+1))
+	if err != nil {
+		return nil, fmt.Errorf("looking up the release: %w", err)
+	}
+
+	if len(body) > maxManifest {
+		return nil, fmt.Errorf("the release document exceeded %d bytes", maxManifest)
+	}
+
 	var rel release
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxManifest)).Decode(&rel); err != nil {
+	if err := json.Unmarshal(body, &rel); err != nil {
 		return nil, fmt.Errorf("the release is not the JSON this expects: %w", err)
 	}
 
 	return &rel, nil
 }
 
-func manifest(ctx context.Context, src Source, assets map[string]asset) (*Manifest, error) {
+func manifest(ctx context.Context, src Source, repoPath string, assets map[string]asset) (*Manifest, error) {
 	a, ok := assets[manifestName]
 	if !ok {
 		names := make([]string, 0, len(assets))
@@ -384,10 +450,18 @@ func manifest(ctx context.Context, src Source, assets map[string]asset) (*Manife
 			src.Tag, manifestName, len(names), strings.Join(names, ", "))
 	}
 
+	// The digests every binary is checked against are only as good as this one: it came
+	// through the same redirect as the binaries, so it is held to the digest the release
+	// document gives, which did not.
+	want, ok := assetDigest(a)
+	if !ok {
+		return nil, fmt.Errorf("the release gives no SHA-256 for %s, so nothing vouches for the digests in it", manifestName)
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
 
-	resp, err := do(ctx, src, assetURL(src, a), "application/octet-stream")
+	resp, err := do(ctx, src, assetURL(src, repoPath, a), "application/octet-stream")
 	if err != nil {
 		return nil, fmt.Errorf("fetching %s: %w", manifestName, err)
 	}
@@ -397,17 +471,13 @@ func manifest(ctx context.Context, src Source, assets map[string]asset) (*Manife
 		return nil, err
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest+1))
 	if err != nil {
 		return nil, fmt.Errorf("fetching %s: %w", manifestName, err)
 	}
 
-	// The digests every binary is checked against are only as good as this one: it came
-	// through the same redirect as the binaries, so it is held to the digest the release
-	// document gives, which did not.
-	want, ok := strings.CutPrefix(a.Digest, "sha256:")
-	if !ok {
-		return nil, fmt.Errorf("the release gives no SHA-256 for %s, so nothing vouches for the digests in it", manifestName)
+	if len(body) > maxManifest {
+		return nil, fmt.Errorf("%s exceeded %d bytes", manifestName, maxManifest)
 	}
 
 	if sum := sha256.Sum256(body); !strings.EqualFold(hex.EncodeToString(sum[:]), want) {
@@ -428,11 +498,11 @@ func manifest(ctx context.Context, src Source, assets map[string]asset) (*Manife
 // leave a half-written file that is a real binary of nearly the right size -- which is
 // exactly the shape neither the size gate in `make dist` nor the header check in
 // anchor.TestPairIsRealExecutables would catch.
-func download(ctx context.Context, src Source, a asset, b Binary, dest string) (staged string, err error) {
+func download(ctx context.Context, src Source, repoPath string, a asset, b Binary, dest string) (staged string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, binaryTimeout)
 	defer cancel()
 
-	resp, err := do(ctx, src, assetURL(src, a), "application/octet-stream")
+	resp, err := do(ctx, src, assetURL(src, repoPath, a), "application/octet-stream")
 	if err != nil {
 		return "", err
 	}
@@ -457,9 +527,13 @@ func download(ctx context.Context, src Source, a asset, b Binary, dest string) (
 
 	sum := sha256.New()
 
-	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(resp.Body, maxBinary))
+	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(resp.Body, maxBinary+1))
 	if err != nil {
 		return "", err
+	}
+
+	if n > maxBinary {
+		return "", fmt.Errorf("response exceeded %d bytes", maxBinary)
 	}
 
 	if b.Bytes != 0 && n != b.Bytes {
@@ -481,8 +555,8 @@ func download(ctx context.Context, src Source, a asset, b Binary, dest string) (
 	return tmp.Name(), nil
 }
 
-func assetURL(src Source, a asset) string {
-	return fmt.Sprintf("%s/repos/%s/releases/assets/%d", src.API, strings.Trim(src.Repo, "/"), a.ID)
+func assetURL(src Source, repoPath string, a asset) string {
+	return fmt.Sprintf("%s/repos/%s/releases/assets/%d", src.API, repoPath, a.ID)
 }
 
 func do(ctx context.Context, src Source, u, accept string) (*http.Response, error) {

@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/veil-net/conflux/internal/paths"
@@ -112,21 +113,37 @@ func ParseAPIURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("%q is not a URL: %w", raw, err)
 	}
 
+	if err := checkParsedAPIURL(u, raw); err != nil {
+		return nil, err
+	}
+
+	return u, nil
+}
+
+func checkParsedAPIURL(u *url.URL, raw string) error {
+	label := func() string {
+		if raw != "" {
+			return raw
+		}
+
+		return u.String()
+	}
+
 	if u.Scheme == "" || u.Hostname() == "" {
-		return nil, fmt.Errorf("%q is not an absolute URL with a host, such as %s", raw, DefaultAPIBaseURL)
+		return fmt.Errorf("%q is not an absolute URL with a host, such as %s", label(), DefaultAPIBaseURL)
 	}
 
 	switch u.Scheme {
 	case "https":
-		return u, nil
+		return nil
 	case "http":
 		if os.Getenv(InsecureAPIEnv) == "1" {
-			return u, nil
+			return nil
 		}
 
-		return nil, fmt.Errorf("%s is plain http (set %s=1 to override, for tests)", raw, InsecureAPIEnv)
+		return fmt.Errorf("%s is plain http (set %s=1 to override, for tests)", label(), InsecureAPIEnv)
 	default:
-		return nil, fmt.Errorf("%s has scheme %q, want https", raw, u.Scheme)
+		return fmt.Errorf("%s has scheme %q, want https", label(), u.Scheme)
 	}
 }
 
@@ -137,11 +154,12 @@ func ParseAPIURL(raw string) (*url.URL, error) {
 // to a subdomain or different port.
 func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
-		if sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		differentHost := len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host)
+		if sameHost && differentHost {
 			return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, req.URL.Host)
 		}
 
-		if err := CheckAPIURL(req.URL.String()); err != nil {
+		if err := checkParsedAPIURL(req.URL, ""); err != nil {
 			return fmt.Errorf("redirect to %s: %w", req.URL, err)
 		}
 
@@ -149,7 +167,7 @@ func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) 
 			return errors.New("too many redirects")
 		}
 
-		if !sameHost && len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		if !sameHost && differentHost {
 			req.Header.Del("Authorization")
 		}
 
@@ -468,6 +486,14 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("mode is %q, want %q, %q, %q or %q", c.Mode, ModeTUN, ModeProxy, ModeSeed, ModeObserve)
 	}
 
+	if c.InstalledBy != "" && c.InstalledBy != InstalledByApp {
+		return fmt.Errorf("installedBy is %q, want %q or empty", c.InstalledBy, InstalledByApp)
+	}
+
+	if c.RenewedBy != "" && c.RenewedBy != RenewedByApp {
+		return fmt.Errorf("renewedBy is %q, want %q or empty", c.RenewedBy, RenewedByApp)
+	}
+
 	if c.Observer != nil {
 		if err := ObserverSupported(runtime.GOOS); err != nil {
 			return err
@@ -571,9 +597,9 @@ func (c *Config) Validate() error {
 				c.Uplink)
 		}
 
-		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || c.FallbackDomain != "" ||
-			c.FallbackCert != "" || c.FallbackKey != "" || c.FallbackPath != "" ||
-			len(c.FallbackAdvertise) > 0 || fallbackAfter > 0 {
+		// validateFallback already requires FallbackListen whenever Domain, Cert, Key,
+		// Path or Advertise is set, so checking Listen, Peers and After covers all of them.
+		if c.FallbackListen != "" || len(c.FallbackPeers) > 0 || fallbackAfter > 0 {
 			return fmt.Errorf(
 				"stream fallback and an uplink are set together: an uplink carries layer 1 over %s "+
 					"and binds no host network socket; clear fallback settings (--no-fallback-listen, --no-fallback-peers, --no-fallback-after) before moving onto a link",

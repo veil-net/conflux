@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -39,7 +40,7 @@ func certCommands() map[string]certCommand {
 		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "issue a certificate for a request"},
 		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "check a certificate's chain, names, purpose and revocation"},
 		"show":        {runCertShow, "show FILE... [--json]", "describe a certificate, request, revocation list or key"},
-		"convert":     {runCertConvert, "convert IN --out FILE [--to pem|der] [--encrypt | --decrypt] [--pubout]", "re-encode, encrypt or decrypt"},
+		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "re-encode, encrypt or decrypt"},
 		"match":       {runCertMatch, "match A B", "check two files hold the same key: a key and its certificate, say"},
 		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "a certificate's, request's, list's or key's digest"},
 		"p12":         {runCertP12, "p12 export|import ...", "PKCS#12 bundles, PBES2 and PBMAC1 throughout, every part FIPS 140-3 approved"},
@@ -201,13 +202,15 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 		if err != nil {
 			return nil, err
 		}
+		defer clear(b)
 
-		line, _, _ := strings.Cut(string(b), "\n")
-		if line = strings.TrimSuffix(line, "\r"); line == "" {
+		line, _, _ := bytes.Cut(b, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 {
 			return nil, fmt.Errorf("%s begins with an empty line, which is no passphrase", *p.file)
 		}
 
-		return []byte(line), nil
+		return bytes.Clone(line), nil
 	case *p.env != "":
 		v := os.Getenv(*p.env)
 		if v == "" {
@@ -229,15 +232,22 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 
 	if confirm {
 		if len(pass) < pki.MinPassphrase {
+			clear(pass)
+
 			return nil, fmt.Errorf("a passphrase is %d characters or more", pki.MinPassphrase)
 		}
 
 		again, err := ui.AskSecret(ctx, "Again, to be sure: ")
 		if err != nil {
+			clear(pass)
+
 			return nil, err
 		}
+		defer clear(again)
 
-		if string(again) != string(pass) {
+		if !bytes.Equal(again, pass) {
+			clear(pass)
+
 			return nil, errors.New("the two passphrases differ")
 		}
 	}
@@ -248,6 +258,10 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 // decryptKey decrypts a PKCS#8 encrypted private key DER block using pass and returns
 // its plaintext PKCS#8 DER bytes.
 func decryptKey(ctx context.Context, der []byte, prompt string, pass passFlags) ([]byte, error) {
+	if err := pki.CheckEncryptedKey(der); err != nil {
+		return nil, err
+	}
+
 	p, err := pass.get(ctx, prompt, false)
 	if err != nil {
 		return nil, err
@@ -273,6 +287,7 @@ func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, e
 			if err != nil {
 				return nil, err
 			}
+			defer clear(p8)
 
 			return pki.ParsePrivateKey(p8)
 		}
@@ -431,25 +446,20 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	p8, err := pki.MarshalPrivateKey(k)
+	var p []byte
+	if *encrypt {
+		if p, err = pass.get(ctx, "Passphrase for the new key: ", true); err != nil {
+			return fail(err)
+		}
+		defer clear(p)
+	}
+
+	obj, err := pki.KeyObject(k, p)
 	if err != nil {
 		return fail(err)
 	}
-
-	obj := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-
-	if *encrypt {
-		p, err := pass.get(ctx, "Passphrase for the new key: ", true)
-		if err != nil {
-			return fail(err)
-		}
-
-		enc, err := pki.EncryptPrivateKey(p8, p)
-		if err != nil {
-			return fail(err)
-		}
-
-		obj = pki.Object{Kind: pki.KindEncryptedKey, DER: enc}
+	if obj.Secret() {
+		defer clear(obj.DER)
 	}
 
 	if err := out.write(obj); err != nil {
@@ -979,15 +989,27 @@ func runCertConvert(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer func() {
+		for _, o := range objs {
+			if o.Secret() {
+				clear(o.DER)
+			}
+		}
+	}()
 
 	if *pubout != "" {
 		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
 	}
 
 	for i, o := range objs {
-		if objs[i], err = convertOne(ctx, o, pos[0], *encrypt, *decrypt, pass, newPass); err != nil {
+		next, err := convertOne(ctx, o, pos[0], *encrypt, *decrypt, pass, newPass)
+		if o.Secret() && len(o.DER) > 0 && (len(next.DER) == 0 || &o.DER[0] != &next.DER[0]) {
+			clear(o.DER)
+		}
+		if err != nil {
 			return fail(fmt.Errorf("%s: %w", pos[0], err))
 		}
+		objs[i] = next
 	}
 
 	if err := out.write(objs...); err != nil {
@@ -1020,6 +1042,7 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 		if p8, err = decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass); err != nil {
 			return o, err
 		}
+		defer clear(p8)
 	} else if decrypt {
 		return o, fmt.Errorf("%s is not encrypted", path)
 	}
@@ -1035,22 +1058,15 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 		return o, err
 	}
 
-	if p8, err = pki.MarshalPrivateKey(k); err != nil {
-		return o, err
+	var np []byte
+	if encrypt {
+		if np, err = newPass.get(ctx, "New passphrase: ", true); err != nil {
+			return o, err
+		}
+		defer clear(np)
 	}
 
-	if !encrypt {
-		return pki.Object{Kind: pki.KindPrivateKey, DER: p8}, nil
-	}
-
-	np, err := newPass.get(ctx, "New passphrase: ", true)
-	if err != nil {
-		return o, err
-	}
-
-	enc, err := pki.EncryptPrivateKey(p8, np)
-
-	return pki.Object{Kind: pki.KindEncryptedKey, DER: enc}, err
+	return pki.KeyObject(k, np)
 }
 
 func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {
@@ -1114,6 +1130,7 @@ func publicKeyOf(ctx context.Context, o pki.Object, path string, pass passFlags)
 		if err != nil {
 			return nil, err
 		}
+		defer clear(p8)
 
 		k, err := pki.ParsePrivateKey(p8)
 		if err != nil {
@@ -1225,6 +1242,16 @@ func runCertCRL(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	seen := make(map[string]struct{}, len(entries)+len(revoke))
+	for _, e := range entries {
+		key := pki.FormatSerial(e.Serial)
+		if _, dup := seen[key]; dup {
+			return fail(fmt.Errorf("serial %s appears more than once in %s", key, *from))
+		}
+
+		seen[key] = struct{}{}
+	}
+
 	for _, r := range revoke {
 		serial, reason := revokeEntry(r)
 
@@ -1233,6 +1260,13 @@ func runCertCRL(ctx context.Context, args []string) int {
 		if e.Serial, err = pki.ParseSerial(serial); err != nil {
 			return fail(err)
 		}
+
+		key := pki.FormatSerial(e.Serial)
+		if _, dup := seen[key]; dup {
+			return fail(fmt.Errorf("serial %s is already in the revocation list", key))
+		}
+
+		seen[key] = struct{}{}
 
 		if reason != "" {
 			if e.Reason, err = pki.ParseReason(reason); err != nil {

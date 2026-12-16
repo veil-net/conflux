@@ -72,10 +72,27 @@ func TestConfluxsOwnCallsReachConfluxsDaemon(t *testing.T) {
 	}
 
 	t.Setenv(SocketEnv, "")
-	os.Unsetenv(SocketEnv)
+	t.Setenv(TokenEnv, "")
 
-	if got := values(c.PassthroughEnv(), SocketEnv); !slices.Equal(got, []string{c.Socket}) {
+	emptyEnv := c.PassthroughEnv()
+	if got := values(emptyEnv, SocketEnv); !slices.Equal(got, []string{c.Socket}) {
+		t.Errorf("pass-through with empty %s: got %q, want only %q", SocketEnv, got, c.Socket)
+	}
+
+	if got := values(emptyEnv, TokenEnv); !slices.Equal(got, []string{c.Token}) {
+		t.Errorf("pass-through with empty %s: got %q, want only %q", TokenEnv, got, c.Token)
+	}
+
+	os.Unsetenv(SocketEnv)
+	os.Unsetenv(TokenEnv)
+
+	unsetEnv := c.PassthroughEnv()
+	if got := values(unsetEnv, SocketEnv); !slices.Equal(got, []string{c.Socket}) {
 		t.Errorf("pass-through with nothing set: %s = %q, want conflux's", SocketEnv, got)
+	}
+
+	if got := values(unsetEnv, TokenEnv); !slices.Equal(got, []string{c.Token}) {
+		t.Errorf("pass-through with nothing set: %s = %q, want conflux's", TokenEnv, got)
 	}
 }
 

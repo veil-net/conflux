@@ -71,7 +71,9 @@ func caUsage(w io.Writer, cmds map[string]caCommand) {
 
 // caFlags is a cert ca subcommand's flag set.
 func caFlags(name string) *flag.FlagSet {
-	return certFlagsNamed("ca "+name, caCommands()[name].summary, "ca "+caCommands()[name].usage)
+	c := caCommands()[name]
+
+	return certFlagsNamed("ca "+name, c.summary, "ca "+c.usage)
 }
 
 // caPass is the passphrase of the CA's keys, asked only where they are encrypted.
@@ -131,6 +133,7 @@ func runCAInit(ctx context.Context, args []string) int {
 		if o.Passphrase, err = pass.get(ctx, "Passphrase for the CA's keys: ", true); err != nil {
 			return fail(err)
 		}
+		defer clear(o.Passphrase)
 	}
 
 	c, err := ca.Init(pos[0], o, time.Now())
@@ -152,7 +155,7 @@ func runCAInit(ctx context.Context, args []string) int {
 		note("  %s: %s (%s), until %s UTC", x.Subject, info.Name, info.Class, x.NotAfter.UTC().Format(time.DateTime))
 	}
 
-	note("Trust root.pem; a server presents its certificate with chain.pem (conflux cert ca issue --bundle).")
+	note("Trust root.pem; chain.pem holds the CA chain, and conflux cert ca issue --bundle writes a server's certificate with any intermediate.")
 
 	return ExitOK
 }
@@ -199,6 +202,7 @@ func runCAIssue(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	x, err := c.Issue(t, csr.PublicKey, pw, time.Now())
 	if err != nil {
@@ -258,6 +262,7 @@ func runCARevoke(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	if err := c.Revoke(serial, r, pw, time.Now()); err != nil {
 		return fail(err)
@@ -335,6 +340,7 @@ func runCACRL(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	if err := c.CRL(pw, time.Now()); err != nil {
 		return fail(err)

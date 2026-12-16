@@ -245,7 +245,7 @@ func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
 	const out = `renewed in realm 7be1a0c4
   renew by     2027-01-05T00:00:00Z  (in 523h0m0s)
   works until  2027-01-12T00:00:00Z
-  cut depth 0  the tree above is whole
+  cut depth 0  joined to the whole tree
   sent to every peer connected now; a connection that has not taken it by the old expiry is cut then
 `
 

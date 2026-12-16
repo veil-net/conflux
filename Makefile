@@ -235,10 +235,10 @@ golden:
 XLOG := $(DIST)/.cross
 cross:
 	@rm -rf $(XLOG) && mkdir -p $(XLOG)
-	@trap 'rm -rf $(XLOG)' EXIT; \
+	@$(FIPS); trap 'rm -rf $(XLOG)' EXIT; \
 	for t in $(TARGETS); do \
 		os=$${t%/*}; arch=$${t#*/}; \
-		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) vet ./... > $(XLOG)/$$os-$$arch 2>&1; \
+		( CGO_ENABLED=0 GOFIPS140=$$(fips $$os) GOOS=$$os GOARCH=$$arch $(GO) vet ./... > $(XLOG)/$$os-$$arch 2>&1; \
 		  echo $$? > $(XLOG)/$$os-$$arch.rc ) & \
 	done; wait; \
 	fail=0; \
@@ -291,7 +291,8 @@ dist:
 		fi; \
 		want=$$(fips $$os); got=$$($(GO) version -m $$out | awk '$$1 == "build" && $$2 ~ /^GOFIPS140=/ { sub(/^GOFIPS140=/, "", $$2); print $$2 }'); \
 		got=$${got:-off}; \
-		if [ "$$got" != "$$want" ]; then \
+		norm=$$got; [ "$$want" != off ] && [ "$$got" != "$$want" ] && norm=$$(printf '%s\n' "$$got" | sed 's/-[0-9a-f]\{8,\}$$//'); \
+		if [ "$$norm" != "$$want" ]; then \
 			echo "  FAIL $$out was built with GOFIPS140=$$got, and $$t ships with $$want"; \
 			exit 1; \
 		fi; \

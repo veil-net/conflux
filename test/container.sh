@@ -74,12 +74,12 @@ stopped() {
 say "the image carries the build"
 arch=$(docker version --format '{{.Server.Arch}}')
 want=$("$DIST/conflux-linux-$arch" version | sed -n 1p)
-got=$(docker run --rm "${EXTRA[@]}" "$IMAGE" version | sed -n 1p)
+got=$(docker run --rm ${EXTRA[@]+"${EXTRA[@]}"} "$IMAGE" version | sed -n 1p)
 echo "  $got"
 [ "$got" = "$want" ] || { echo "the image runs $got, and $DIST holds $want" >&2; exit 1; }
 
 say "proxy --ephemeral: an ordinary user, no capabilities, a read-only root"
-docker run -d --name conflux-container-proxy "${EXTRA[@]}" \
+docker run -d --name conflux-container-proxy ${EXTRA[@]+"${EXTRA[@]}"} \
   --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
   "$IMAGE" proxy --ephemeral --api "$API" --taint "$(taint)" 8080=127.0.0.1:3000 >/dev/null
 up conflux-container-proxy
@@ -89,7 +89,7 @@ grep -q 'proxy 8080/tcp' <<< "$status" || { echo "the proxy run serves nothing" 
 stopped conflux-container-proxy
 
 say "up --ephemeral: a TUN, with CAP_NET_ADMIN and /dev/net/tun alone"
-docker run -d --name conflux-container-tun "${EXTRA[@]}" \
+docker run -d --name conflux-container-tun ${EXTRA[@]+"${EXTRA[@]}"} \
   --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
   "$IMAGE" up --ephemeral --api "$API" --taint "$(taint)" --ipv4 10.128.0.9/24 >/dev/null
 up conflux-container-tun

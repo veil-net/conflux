@@ -115,3 +115,103 @@ func TestASocketTheGroupCannotBeGivenIsRefused(t *testing.T) {
 		t.Fatalf("the refused socket was left at %s: %v", path, err)
 	}
 }
+
+// TestOwnDirClearsSpecialModeBitsAndRepairsGID: ownDir strips special mode bits (sticky/setgid)
+// even when Perm() is already 0755, and repairs a directory's group when it differs from egid.
+func TestOwnDirClearsSpecialModeBitsAndRepairsGID(t *testing.T) {
+	dir := filepath.Join(reachable(t), "conflux-own")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(dir, 0o755|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+
+	var changedGID bool
+	if gids, err := os.Getgroups(); err == nil {
+		for _, g := range gids {
+			if g != os.Getegid() {
+				if err := os.Lchown(dir, -1, g); err == nil {
+					changedGID = true
+					break
+				}
+			}
+		}
+	}
+
+	if err := ownDir(dir); err != nil {
+		t.Fatalf("ownDir: %v", err)
+	}
+
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fi.Mode() &^ fs.ModeDir; got != 0o755 {
+		t.Errorf("ownDir left mode %v (%#o), want 0755 with no special bits", fi.Mode(), got)
+	}
+
+	if changedGID {
+		st := fi.Sys().(*syscall.Stat_t)
+		if int(st.Gid) != os.Getegid() {
+			t.Errorf("ownDir left gid %d, want %d", st.Gid, os.Getegid())
+		}
+	}
+}
+
+// TestRemoveEndpointRemovesSocketAndEmptyDirOnly: RemoveEndpoint deletes the socket and its
+// parent directory when empty, is idempotent when either is already gone, and refuses to delete
+// a directory that holds other entries.
+func TestRemoveEndpointRemovesSocketAndEmptyDirOnly(t *testing.T) {
+	dir := filepath.Join(reachable(t), "conflux-rm")
+	sock := filepath.Join(dir, "control.sock")
+
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(sock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveEndpoint(sock); err != nil {
+		t.Fatalf("RemoveEndpoint: %v", err)
+	}
+
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("empty parent directory remained: %v", err)
+	}
+
+	// Idempotent when already gone.
+	if err := RemoveEndpoint(sock); err != nil {
+		t.Fatalf("second RemoveEndpoint: %v", err)
+	}
+
+	// Non-empty directory: removes socket, preserves sibling file and returns an error.
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sibling := filepath.Join(dir, "keep")
+	if err := os.WriteFile(sock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(sibling, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveEndpoint(sock); err == nil {
+		t.Fatal("RemoveEndpoint succeeded on a non-empty directory")
+	}
+
+	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("socket was not removed: %v", err)
+	}
+
+	if _, err := os.Lstat(sibling); err != nil {
+		t.Errorf("sibling file was removed: %v", err)
+	}
+}

@@ -5,10 +5,8 @@ import (
 	"crypto"
 	"crypto/x509"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/veil-net/conflux/internal/pki"
 	"github.com/veil-net/conflux/internal/ui"
@@ -42,15 +40,6 @@ func p12Usage(w io.Writer) {
 		"conflux cert p12 COMMAND -h says more of each; docs/cert.md, \"PKCS#12\", has which readers open them.\n")
 }
 
-func registerP12Pass(fs *flag.FlagSet, what string) passFlags {
-	return passFlags{
-		file:   fs.String("p12-passphrase-file", "", "read the bundle's passphrase, "+what+", from the first line of this file"),
-		env:    fs.String("p12-passphrase-env", "", "read the bundle's passphrase, "+what+", from this environment variable"),
-		prefix: "p12-",
-		what:   what,
-	}
-}
-
 func runP12Export(ctx context.Context, args []string) int {
 	fs := certFlagsNamed("p12 export", "bundle a key, its certificate and its chain",
 		"p12 export (--key KEY --cert CERT [--chain CHAIN] | --in PEM) --out FILE [--name NAME]")
@@ -62,7 +51,7 @@ func runP12Export(ctx context.Context, args []string) int {
 	out := fs.String("out", "", "where to write the bundle; - is stdout")
 	force := fs.Bool("force", false, "replace a bundle already at --out")
 	pass := registerPass(fs, "", "to open --key")
-	p12 := registerP12Pass(fs, "to protect it with")
+	p12 := registerPass(fs, "p12-", "to protect the bundle with")
 
 	if _, code, ok := certParse(fs, args, none); !ok {
 		return code
@@ -187,6 +176,7 @@ func exportInputs(ctx context.Context, in, keyPath, certPath, chainPath string, 
 				if p8, err = decryptKey(ctx, o.DER, "Passphrase for the key in "+in+": ", pass); err != nil {
 					return nil, nil, err
 				}
+				defer clear(p8)
 			}
 
 			if key, err = pki.ParsePrivateKey(p8); err != nil {
@@ -217,7 +207,7 @@ func runP12Import(ctx context.Context, args []string) int {
 	chainOut := fs.String("chain-out", "", "where to write the rest of the chain; with none, it follows the certificate in --cert-out")
 	encrypt := fs.Bool("encrypt", false, "write the key encrypted under the bundle's passphrase, rather than in the clear")
 	force := fs.Bool("force", false, "replace a key already at --key-out")
-	p12 := registerP12Pass(fs, "to open it")
+	p12 := registerPass(fs, "p12-", "to open the bundle")
 
 	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
 	if !ok {
@@ -228,39 +218,37 @@ func runP12Import(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	der, err := readAll(pos[0])
+	der, err := pki.ReadRaw(pos[0], "bundle")
 	if err != nil {
 		return fail(err)
 	}
 
-	if !pki.IsPKCS12(der) {
-		return fail(fmt.Errorf("%s is not a PKCS#12 bundle", pos[0]))
+	if err := pki.CheckPKCS12(der); err != nil {
+		return fail(fmt.Errorf("%s: %w", pos[0], err))
 	}
 
 	pw, err := p12.get(ctx, "Passphrase for "+pos[0]+": ", false)
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	key, certs, err := pki.DecodePKCS12(der, pw)
 	if err != nil {
 		return fail(fmt.Errorf("%s: %w", pos[0], err))
 	}
 
-	p8, err := pki.MarshalPrivateKey(key)
+	var keyPass []byte
+	if *encrypt {
+		keyPass = pw
+	}
+
+	keyObj, err := pki.KeyObject(key, keyPass)
 	if err != nil {
 		return fail(err)
 	}
-
-	keyObj := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
-
-	if *encrypt {
-		enc, err := pki.EncryptPrivateKey(p8, pw)
-		if err != nil {
-			return fail(err)
-		}
-
-		keyObj = pki.Object{Kind: pki.KindEncryptedKey, DER: enc}
+	if keyObj.Secret() {
+		defer clear(keyObj.DER)
 	}
 
 	if err := pki.Write(*keyOut, []pki.Object{keyObj}, false, *force); err != nil {
@@ -295,27 +283,4 @@ func runP12Import(ctx context.Context, args []string) int {
 		*keyOut, how, len(certs))
 
 	return ExitOK
-}
-
-// readAll reads a whole file, - being stdin, up to 16 MiB: no bundle comes near it.
-func readAll(path string) ([]byte, error) {
-	r := io.Reader(os.Stdin)
-
-	if path != "-" {
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-
-		defer f.Close()
-
-		r = f
-	}
-
-	b, err := io.ReadAll(io.LimitReader(r, 16<<20+1))
-	if err == nil && len(b) > 16<<20 {
-		return nil, fmt.Errorf("%s is larger than 16 MiB, which no bundle is", path)
-	}
-
-	return b, err
 }

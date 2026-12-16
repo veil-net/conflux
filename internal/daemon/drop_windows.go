@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -263,7 +262,7 @@ func (s *Supervisor) smoke(p Privilege) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), smokeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, s.tools.Anchord, "-h")
@@ -406,7 +405,7 @@ func grantsServiceSID(path string) bool {
 		return false
 	}
 
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := paths.SecurityInfo(path, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false
 	}
@@ -439,7 +438,7 @@ func hasACE(dacl *windows.ACL, sid *windows.SID) bool {
 // SYSTEM and Administrators alone can write -- the set directory, anchord.exe, the
 // daemon's configuration -- so nothing is propagated over anything the account wrote.
 func grantSID(path string, sid *windows.SID, access windows.ACCESS_MASK) error {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := paths.SecurityInfo(path, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}

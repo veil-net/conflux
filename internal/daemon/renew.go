@@ -9,7 +9,6 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
-	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -34,9 +33,14 @@ type renewal struct {
 func renewStored(
 	ctx context.Context, d paths.Dirs, st *config.State, client *enrol.Client, m *enrol.Manifest,
 ) (renewal, error) {
-	st.LastRenewalTry = time.Now().UTC()
+	now := time.Now().UTC()
 
 	fail := func(err error) (renewal, error) {
+		if ctx.Err() != nil {
+			return renewal{}, err
+		}
+
+		st.LastRenewalTry = now
 		st.LastRenewalError = err.Error()
 
 		return renewal{}, err
@@ -65,6 +69,7 @@ func renewStored(
 		return fail(fmt.Errorf("save the renewed credential: %w", err))
 	}
 
+	st.LastRenewalTry = now
 	st.LastRenewalError = ""
 	st.IssuedAt, st.NotAfter = next.IssuedAt(), next.NotAfter()
 
@@ -165,11 +170,10 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	// Against the supervisor's own timer and a bring-up, either of which may be doing
 	// exactly this. Two renewals cost a credential each and can install them out of
 	// order, which shows up later as an expiry moving backwards.
-	unlock, err := flock.Acquire(dirs.LockFile())
+	unlock, err := acquireLock(ctx, dirs.LockFile())
 	if err != nil {
 		return err
 	}
-
 	defer unlock()
 
 	if rep == nil {
@@ -218,6 +222,10 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	got, err := renewStored(ctx, dirs, st, &enrol.Client{BaseURL: cfg.APIBase()}, m)
 	if err == nil {
 		if err = installRenewal(ctx, ctl, cfg, got.chain); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+
 			// The renewed chain is on disk, so the next start runs on it, but the running
 			// anchor still holds the old one. The state keeps describing that one, so a
 			// renewal that was due is due again in a minute rather than three weeks after
@@ -226,6 +234,8 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 			st.IssuedAt, st.NotAfter = held, heldUntil
 			st.LastRenewalError = err.Error()
 		}
+	} else if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	if serr := config.SaveState(dirs, st); serr != nil {

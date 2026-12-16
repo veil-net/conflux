@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +61,106 @@ func TestUntil(t *testing.T) {
 		if got := Until(time.Now().Add(left)); got != want {
 			t.Errorf("Until(now + %v) = %q, want %q", left, got, want)
 		}
+	}
+}
+
+// TestAskSecret: returns ErrNoTerminal when no terminal can be opened, preserves spaces
+// while trimming CR/LF endings, and restores echo and exits promptly on ctx cancellation.
+func TestAskSecret(t *testing.T) {
+	origOpen, origNoEcho, origErrw := OpenTerminal, setNoEcho, Errw
+	Errw = io.Discard
+	t.Cleanup(func() {
+		OpenTerminal, setNoEcho, Errw = origOpen, origNoEcho, origErrw
+	})
+
+	// 1. ErrNoTerminal
+	OpenTerminal = func() (*os.File, error) { return nil, os.ErrNotExist }
+	if _, err := AskSecret(t.Context(), "Pass: "); !errors.Is(err, ErrNoTerminal) {
+		t.Errorf("AskSecret with no terminal = %v, want ErrNoTerminal", err)
+	}
+
+	// 2. trimEnding preserves leading and trailing spaces
+	for in, want := range map[string]string{
+		"  secret  \r\n": "  secret  ",
+		" leading\n":     " leading",
+		"trailing \r\n":  "trailing ",
+		"plain":          "plain",
+		"\r\n":           "",
+	} {
+		if got := string(trimEnding([]byte(in))); got != want {
+			t.Errorf("trimEnding(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// 3. Reading a secret preserves spaces and restores echo.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("  pass with spaces  \r\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	restored := false
+	OpenTerminal = func() (*os.File, error) { return r, nil }
+	setNoEcho = func(uintptr) (func(), error) {
+		return func() { restored = true }, nil
+	}
+
+	got, err := AskSecret(t.Context(), "Pass: ")
+	if err != nil {
+		t.Fatalf("AskSecret: %v", err)
+	}
+	if string(got) != "  pass with spaces  " {
+		t.Errorf("AskSecret = %q, want %q", string(got), "  pass with spaces  ")
+	}
+	if !restored {
+		t.Error("AskSecret did not restore echo")
+	}
+
+	// 4. Context cancellation returns ctx.Err() and restores echo.
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w2.Close()
+
+	restored = false
+	OpenTerminal = func() (*os.File, error) { return r2, nil }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := AskSecret(ctx, "Pass: "); !errors.Is(err, context.Canceled) {
+		t.Errorf("AskSecret cancelled = %v, want context.Canceled", err)
+	}
+	if !restored {
+		t.Error("cancelled AskSecret did not restore echo")
+	}
+
+	// 5. Passphrases longer than the 512-byte stack buffer flush across multiple chunks.
+	longPass := strings.Repeat("aB3$", 300) + "  " // 1202 bytes, > 2x 512
+	r3, w3, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w3.WriteString(longPass + "\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	w3.Close()
+
+	restored = false
+	OpenTerminal = func() (*os.File, error) { return r3, nil }
+
+	gotLong, err := AskSecret(t.Context(), "Pass: ")
+	if err != nil {
+		t.Fatalf("AskSecret(>512 bytes): %v", err)
+	}
+	if string(gotLong) != longPass {
+		t.Errorf("AskSecret(>512 bytes) len = %d, want %d (matches=%v)", len(gotLong), len(longPass), string(gotLong) == longPass)
+	}
+	if !restored {
+		t.Error("AskSecret(>512 bytes) did not restore echo")
 	}
 }

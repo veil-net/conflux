@@ -9,10 +9,12 @@ import (
 	"os/user"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // Starting anchord with what decide gave it, and nothing else.
@@ -31,6 +33,9 @@ var errRespawn = errors.New("anchord needs different privilege now, so it is sta
 // copyFileMax bounds one file copied between the two anchor directories. anchor's caches
 // are kilobytes; anything near this is not one of them.
 const copyFileMax = 16 << 20
+
+// smokeTimeout bounds the anchord -h privilege smoke check.
+const smokeTimeout = 10 * time.Second
 
 // privilege decides who anchord runs as, and settles what the supervisor can give.
 func (s *Supervisor) privilege(cfg *config.Config) Privilege {
@@ -80,19 +85,28 @@ func (s *Supervisor) decision(cfg *config.Config, port int) Privilege {
 	return p
 }
 
-// manifestPort is the port the stored credential names, or 0 before there is one.
-func manifestPort(s *Supervisor) int {
-	env, err := config.LoadManifest(s.Dirs)
+// storedManifest decodes the credential d holds, or nil where none is stored or readable.
+func storedManifest(d paths.Dirs) *enrol.Manifest {
+	env, err := config.LoadManifest(d)
 	if err != nil {
-		return 0
+		return nil
 	}
 
 	m, err := enrol.Decode(env)
 	if err != nil {
-		return 0
+		return nil
 	}
 
-	return m.ListenPort()
+	return m
+}
+
+// manifestPort is the port the stored credential names, or 0 before there is one.
+func manifestPort(s *Supervisor) int {
+	if m := storedManifest(s.Dirs); m != nil {
+		return m.ListenPort()
+	}
+
+	return 0
 }
 
 // supervisorName is who this process runs as, for a person.
@@ -267,6 +281,10 @@ func copyFile(src, dst *os.Root, name string, p Privilege) error {
 
 // ownName gives what dst names to p's identity, through a descriptor of it.
 func ownName(dst *os.Root, name string, p Privilege) error {
+	if !p.Account {
+		return nil
+	}
+
 	f, err := dst.Open(name)
 	if err != nil {
 		return err

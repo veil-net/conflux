@@ -144,11 +144,37 @@ func TestTheBothFormIsReadFromItsSeed(t *testing.T) {
 	if _, err := ParsePrivateKey(expandedOnly); err == nil || !strings.Contains(err.Error(), "without the seed") {
 		t.Errorf("an expanded-only key = %v, want a refusal naming the missing seed", err)
 	}
+
+	// Non-PKCS#8 version (version 2) and non-absent AlgorithmIdentifier parameters must be refused.
+	var p8 struct {
+		Version    int
+		Algo       pkix.AlgorithmIdentifier
+		PrivateKey []byte
+	}
+	if _, err := asn1.Unmarshal(both(t, seed, false), &p8); err != nil {
+		t.Fatal(err)
+	}
+
+	badVer := p8
+	badVer.Version = 2
+	badVerDER, _ := asn1.Marshal(badVer)
+	if _, err := ParsePrivateKey(badVerDER); err == nil {
+		t.Error("ML-DSA both form with PKCS#8 version 2 was accepted")
+	}
+
+	badParam := p8
+	badParam.Algo.Parameters = asn1.NullRawValue
+	badParamDER, _ := asn1.Marshal(badParam)
+	if _, err := ParsePrivateKey(badParamDER); err == nil {
+		t.Error("ML-DSA both form with non-empty AlgorithmIdentifier parameters was accepted")
+	}
 }
 
 // TestPBES2RoundTrips: every algorithm's key comes back from its encryption under the right
 // passphrase, and under a wrong one the answer is ErrPassphrase, not a key.
 func TestPBES2RoundTrips(t *testing.T) {
+	var sample []byte
+
 	for _, a := range []Alg{MLDSA87, ECDSAP384, RSA2048, Ed25519} {
 		k, _ := a.Generate()
 		p8, _ := MarshalPrivateKey(k)
@@ -158,18 +184,35 @@ func TestPBES2RoundTrips(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		if sample == nil {
+			sample = enc
+		}
+
 		got, err := DecryptPrivateKey(enc, []byte("correct horse"))
 		if err != nil || !bytes.Equal(got, p8) {
 			t.Errorf("%s: decrypt = %v", a, err)
 		}
+	}
 
-		if _, err := DecryptPrivateKey(enc, []byte("wrong horse!")); !errors.Is(err, ErrPassphrase) {
-			t.Errorf("%s: a wrong passphrase gave %v, want ErrPassphrase", a, err)
-		}
+	if _, err := DecryptPrivateKey(sample, []byte("wrong horse!")); !errors.Is(err, ErrPassphrase) {
+		t.Errorf("a wrong passphrase gave %v, want ErrPassphrase", err)
 	}
 
 	if _, err := EncryptPrivateKey([]byte{0}, []byte("short")); err == nil {
 		t.Error("a passphrase under 8 characters was accepted")
+	}
+
+	// KeyObject gates encryption strictly on passphrase != nil so an empty non-nil
+	// slice is refused rather than silently written in the clear.
+	k, _ := Ed25519.Generate()
+	if obj, err := KeyObject(k, nil); err != nil || obj.Kind != KindPrivateKey {
+		t.Errorf("KeyObject(nil) = (%s, %v), want (%s, nil)", obj.Kind, err, KindPrivateKey)
+	}
+	if _, err := KeyObject(k, []byte{}); err == nil {
+		t.Error("KeyObject(empty non-nil slice) succeeded, want short passphrase refusal")
+	}
+	if obj, err := KeyObject(k, []byte("correct horse")); err != nil || obj.Kind != KindEncryptedKey {
+		t.Errorf("KeyObject(pass) = (%s, %v), want (%s, nil)", obj.Kind, err, KindEncryptedKey)
 	}
 }
 

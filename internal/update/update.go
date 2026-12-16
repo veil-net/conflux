@@ -161,6 +161,14 @@ func Latest(ctx context.Context, src Source, tag, goos, goarch string) (*Release
 			return nil, fmt.Errorf("the %s release gives no SHA-256 for %s, so nothing would vouch for what arrives", tag, a.Name)
 		}
 
+		if _, err := hex.DecodeString(sum); err != nil {
+			return nil, fmt.Errorf("the %s release gives a malformed SHA-256 for %s: %w", tag, a.Name, err)
+		}
+
+		if a.Size < 0 || a.Size > maxBinary {
+			return nil, fmt.Errorf("the %s release lists %s as %d bytes, outside the %d-byte limit", tag, a.Name, a.Size, maxBinary)
+		}
+
 		return &Release{
 			Name:   doc.Name,
 			Commit: doc.TargetCommitish,
@@ -229,9 +237,13 @@ func (r *Release) Download(ctx context.Context, dir string) (string, error) {
 
 	sum := sha256.New()
 
-	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(resp.Body, maxBinary))
+	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(resp.Body, maxBinary+1))
 	if err != nil {
 		return "", fmt.Errorf("downloading %s: %w", r.Asset, err)
+	}
+
+	if n > maxBinary {
+		return "", fmt.Errorf("downloading %s: response exceeded %d bytes", r.Asset, maxBinary)
 	}
 
 	if r.Bytes != 0 && n != r.Bytes {

@@ -28,26 +28,34 @@ func TestTheUsageCopyIsTheCallersOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sd, err := windows.GetNamedSecurityInfo(bin, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil {
-		t.Fatalf("%s has no DACL: %v", bin, err)
-	}
-
-	for i := range uint32(dacl.AceCount) {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if windows.GetAce(dacl, i, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			continue
+	for _, target := range []string{filepath.Dir(bin), bin} {
+		sd, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
 		}
 
-		if (*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
-			return
+		dacl, _, err := sd.DACL()
+		if err != nil || dacl == nil {
+			t.Fatalf("%s has no DACL: %v", target, err)
+		}
+
+		var found bool
+
+		for i := range uint32(dacl.AceCount) {
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if windows.GetAce(dacl, i, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+				continue
+			}
+
+			if (*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
+				found = true
+
+				break
+			}
+		}
+
+		if !found {
+			t.Errorf("%s grants %s nothing: %s", target, user.User.Sid, sd)
 		}
 	}
-
-	t.Errorf("%s grants %s nothing: %s", bin, user.User.Sid, sd)
 }

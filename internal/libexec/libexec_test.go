@@ -323,3 +323,61 @@ func TestUsageMakesNothing(t *testing.T) {
 		t.Errorf("done removed the extracted anchorctl: %v", err)
 	}
 }
+
+// TestForUsageSkipsUnexecutableExtraction: an extracted anchorctl the caller cannot execute
+// (e.g. a root-owned 0700 binary reached by an unprivileged user, or a mode lacking execute
+// bits) must not be returned by ForUsage; it falls through to memory or a temporary copy.
+func TestForUsageSkipsUnexecutableExtraction(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	anchortest.Require(t)
+
+	d := pathstest.Root(t)
+	tools, err := Ensure(d)
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	if err := os.Chmod(tools.Anchorctl, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bin, done, _, err := ForUsage(d)
+	if err != nil {
+		t.Fatalf("ForUsage: %v", err)
+	}
+	defer done()
+
+	if bin == tools.Anchorctl {
+		t.Fatalf("ForUsage returned unexecutable extracted binary %s", bin)
+	}
+
+	if out, err := exec.Command(bin, "help").CombinedOutput(); err != nil || !strings.Contains(string(out), "anchorctl") {
+		t.Fatalf("fallback anchorctl %s did not answer help: %v\n%s", bin, err, out)
+	}
+}
+
+// TestOursRejectsSymlink: ours() must inspect the path itself with Lstat and require a
+// regular file, never trusting a symlink pointing to another file of the expected size.
+func TestOursRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("abcd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if ours(link, 4) {
+		t.Errorf("ours(%s, 4) accepted a symlink", link)
+	}
+}

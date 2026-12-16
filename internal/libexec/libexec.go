@@ -101,16 +101,28 @@ func Ensure(d paths.Dirs) (*Tools, error) {
 		return t, nil
 	}
 
-	if err := extract(root, t.Dir, t); err != nil {
+	already, err := extract(root, t.Dir, t)
+	if err != nil {
 		return nil, err
 	}
 
-	// A set that will not run is not kept: left whole, the next conflux would take it as done
-	// and fail with a bare "permission denied" at every start, where this says why.
-	if err := smoke(t); err != nil {
-		_ = os.RemoveAll(t.Dir)
+	if !already {
+		// A set that will not run is not kept: left whole, the next conflux would take it as done
+		// and fail with a bare "permission denied" at every start, where this says why.
+		if err := smoke(t); err != nil {
+			_ = os.RemoveAll(t.Dir)
 
-		return nil, err
+			return nil, err
+		}
+
+		// Written only after smoke succeeds (while still holding the extraction lock), so
+		// lock-free readers never see an unverified extraction.
+		marker := fmt.Sprintf("setID %s\nplatform %s/%s\n", t.SetID, runtime.GOOS, runtime.GOARCH)
+		if err := os.WriteFile(filepath.Join(t.Dir, completeMarker), []byte(marker), 0o600); err != nil {
+			_ = os.RemoveAll(t.Dir)
+
+			return nil, fmt.Errorf("write the completion marker: %w", err)
+		}
 	}
 
 	return t, nil
@@ -171,7 +183,7 @@ func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error)
 		return "", nil, false, unsupportedErr()
 	}
 
-	if t, err := Extracted(d); err == nil {
+	if t, err := Extracted(d); err == nil && canExec(t.Anchorctl) {
 		return t.Anchorctl, func() {}, false, nil
 	}
 
@@ -181,6 +193,12 @@ func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error)
 
 	dir, err := os.MkdirTemp("", "conflux-usage-")
 	if err != nil {
+		return "", nil, false, err
+	}
+
+	if err := paths.RestrictToOwner(dir, true); err != nil {
+		_ = os.RemoveAll(dir)
+
 		return "", nil, false, err
 	}
 
@@ -211,21 +229,21 @@ func (t *Tools) complete() bool {
 }
 
 func ours(path string, size int) bool {
-	fi, err := os.Stat(path)
+	fi, err := os.Lstat(path)
 
-	return err == nil && fi.Size() == int64(size) && paths.Trusted(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == int64(size) && trustedOwner(path, fi)
 }
 
-func extract(root, target string, t *Tools) error {
+func extract(root, target string, t *Tools) (bool, error) {
 	staging, err := os.MkdirTemp(root, ".staging-*")
 	if err != nil {
-		return fmt.Errorf("create a staging directory in %s: %w", root, err)
+		return false, fmt.Errorf("create a staging directory in %s: %w", root, err)
 	}
 
 	defer os.RemoveAll(staging) // no-op once the rename has moved it
 
 	if err := paths.Restrict(staging, true); err != nil {
-		return fmt.Errorf("restrict %s: %w", staging, err)
+		return false, fmt.Errorf("restrict %s: %w", staging, err)
 	}
 
 	staged := toolsAt(staging, t.SetID)
@@ -244,7 +262,7 @@ func extract(root, target string, t *Tools) error {
 	wg.Wait()
 
 	if err := errors.Join(err, ctlErr); err != nil {
-		return err
+		return false, err
 	}
 
 	// Held to this build's bytes already, which are what was just written from it: recorded as
@@ -252,38 +270,33 @@ func extract(root, target string, t *Tools) error {
 	// supervisor's Intact takes the set on a stat rather than reading back what it wrote.
 	staged.Reverified()
 
-	marker := fmt.Sprintf("setID %s\nplatform %s/%s\n", t.SetID, runtime.GOOS, runtime.GOARCH)
-	if err := os.WriteFile(filepath.Join(staging, completeMarker), []byte(marker), 0o600); err != nil {
-		return fmt.Errorf("write the completion marker: %w", err)
-	}
-
 	if err := os.Rename(staging, target); err != nil {
 		// Another conflux won the race between our lock check and here, which is
 		// possible across a network filesystem where the lock is advisory only.
 		if t.complete() {
-			return nil
+			return true, nil
 		}
 
 		// Or the target exists and is incomplete -- a power cut mid-write, or a
 		// truncated binary. Rename will not replace a non-empty directory, so the
 		// debris has to go first. Safe here because we hold the lock, and because
 		// an incomplete set is by definition one nothing is running from.
-		if _, statErr := os.Stat(target); statErr == nil {
+		if _, statErr := os.Lstat(target); statErr == nil {
 			if rmErr := os.RemoveAll(target); rmErr != nil {
-				return fmt.Errorf("replace the incomplete extraction at %s: %w", target, rmErr)
+				return false, fmt.Errorf("replace the incomplete extraction at %s: %w", target, rmErr)
 			}
 
 			if err := os.Rename(staging, target); err != nil {
-				return fmt.Errorf("install %s: %w", target, err)
+				return false, fmt.Errorf("install %s: %w", target, err)
 			}
 
-			return nil
+			return false, nil
 		}
 
-		return fmt.Errorf("install %s: %w", target, err)
+		return false, fmt.Errorf("install %s: %w", target, err)
 	}
 
-	return nil
+	return false, nil
 }
 
 // writeExecutable writes one binary and closes it before anyone can exec it, and gives it
@@ -464,9 +477,11 @@ func tidySet(t *Tools) {
 		return
 	}
 
+	anchord, anchorctl := filepath.Base(t.Anchord), filepath.Base(t.Anchorctl)
+
 	for _, e := range entries {
 		switch name := e.Name(); {
-		case name == filepath.Base(t.Anchord), name == filepath.Base(t.Anchorctl), name == completeMarker,
+		case name == anchord, name == anchorctl, name == completeMarker,
 			name == verifiedMarker, name == WintunDLL:
 		case strings.HasPrefix(name, config.TempPrefix) && Transient(e):
 		default:

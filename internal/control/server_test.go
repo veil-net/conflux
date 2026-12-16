@@ -5,14 +5,16 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // memListener hands Serve the server's end of in-memory connections.
 type memListener struct {
-	conns  chan net.Conn
-	closed chan struct{}
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 func (l *memListener) Accept() (Conn, error) {
@@ -25,11 +27,7 @@ func (l *memListener) Accept() (Conn, error) {
 }
 
 func (l *memListener) Close() error {
-	select {
-	case <-l.closed:
-	default:
-		close(l.closed)
-	}
+	l.closeOnce.Do(func() { close(l.closed) })
 
 	return nil
 }
@@ -161,5 +159,60 @@ func TestServeClosesListenerBeforeReturning(t *testing.T) {
 
 	if !ln.isClosed() {
 		t.Fatal("Serve returned before ln.Close completed")
+	}
+}
+
+// onceCloseListener panics if Close is called more than once, and holds Close open briefly after
+// unblocking Accept so a concurrent second Close races directly against the first.
+type onceCloseListener struct {
+	accepted chan struct{}
+	closed   chan struct{}
+	closes   atomic.Int32
+	delay    time.Duration
+}
+
+func (l *onceCloseListener) Accept() (Conn, error) {
+	select {
+	case l.accepted <- struct{}{}:
+	default:
+	}
+
+	<-l.closed
+
+	return nil, net.ErrClosed
+}
+
+func (l *onceCloseListener) Close() error {
+	if l.closes.Add(1) > 1 {
+		panic("Listener.Close called more than once")
+	}
+
+	close(l.closed)
+	time.Sleep(l.delay)
+
+	return nil
+}
+
+// TestServeClosesListenerAtMostOnce: Serve serializes closing ln across AfterFunc and its
+// post-loop cleanup so ln.Close is invoked at most once even under concurrent cancellation.
+func TestServeClosesListenerAtMostOnce(t *testing.T) {
+	ln := &onceCloseListener{
+		accepted: make(chan struct{}, 1),
+		closed:   make(chan struct{}),
+		delay:    20 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		<-ln.accepted
+		cancel()
+	}()
+
+	Serve(ctx, ln, "conflux-control", answers{})
+
+	if got := ln.closes.Load(); got != 1 {
+		t.Fatalf("Listener.Close called %d times, want 1", got)
 	}
 }

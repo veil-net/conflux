@@ -119,9 +119,14 @@ func refused(reason string) Answer { return Answer{Reason: reason} }
 // it took has been answered. Each is read (Decode), held to who the kernel says it is -- root,
 // SYSTEM, or a member of group -- and only then handed to h.
 func Serve(ctx context.Context, ln Listener, group string, h Handler) {
-	var wg sync.WaitGroup
+	var (
+		wg        sync.WaitGroup
+		closeOnce sync.Once
+	)
 
-	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	closeLn := func() { closeOnce.Do(func() { _ = ln.Close() }) }
+
+	stop := context.AfterFunc(ctx, closeLn)
 	defer stop()
 
 	clients, busy := make(chan struct{}, maxClients), make(chan struct{}, maxBusy)
@@ -161,7 +166,7 @@ func Serve(ctx context.Context, ln Listener, group string, h Handler) {
 		})
 	}
 
-	_ = ln.Close()
+	closeLn()
 
 	wg.Wait()
 }

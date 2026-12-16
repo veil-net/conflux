@@ -141,18 +141,16 @@ func bootstrapHint() string {
 //
 // Each step tolerates its own failure, so a half-removed service can always be finished off.
 func (l launchd) Remove() error {
-	errs := []error{run("launchctl", "bootout", target)}
+	bootout := run("launchctl", "bootout", target)
 	l.waitUnloaded()
 
-	if err := config.RemoveIfThere(plistPath); err != nil {
-		errs = append(errs, err)
-	}
+	rmErr := config.RemoveIfThere(plistPath)
 
 	if installed, _ := l.Installed(); installed {
-		return errors.Join(errs...)
+		return errors.Join(bootout, rmErr)
 	}
 
-	return nil
+	return rmErr
 }
 
 // waitUnloaded waits for launchd to finish unloading the job after bootout, which returns

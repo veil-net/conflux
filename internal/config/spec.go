@@ -448,9 +448,10 @@ func validateSubnet(entry string) ([]string, error) {
 	}
 
 	spec, names := splitBinding(entry)
+	spec = strings.TrimSpace(spec)
 
 	if names != nil {
-		if strings.TrimSpace(spec) == "" {
+		if spec == "" {
 			return nil, fmt.Errorf("subnet %q binds nothing: write the network or interface before the @", entry)
 		}
 		// Counted as written, repeats included, as anchor counts a binding before it
@@ -466,7 +467,10 @@ func validateSubnet(entry string) ([]string, error) {
 		}
 	}
 
-	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, fmt.Errorf("subnet %q is empty", entry)
+	}
+
 	if spec == AllSubnets {
 		return names, nil
 	}

@@ -16,27 +16,36 @@ import (
 // a TUN, which is the only mode that changes one; each is a command anchor itself runs,
 // asked the way anchor asks it.
 func probeHost(cfg *config.Config) hostFacts {
-	rmem, _ := sysctlInt("/proc/sys/net/core/rmem_max")
-	wmem, _ := sysctlInt("/proc/sys/net/core/wmem_max")
-
 	h := hostFacts{
 		ambient:          ambientSupported(),
-		rmemMax:          rmem,
-		wmemMax:          wmem,
 		unprivilegedPort: 1024,
-		device:           deviceFacts(cfg.Uplink),
 	}
 
-	if n, ok := sysctlInt("/proc/sys/net/ipv4/ip_unprivileged_port_start"); ok && n >= 0 {
-		h.unprivilegedPort = n
+	if cfg.Anchor() {
+		if cfg.Uplink != "" {
+			h.device = deviceFacts(cfg.Uplink)
+		} else {
+			if n, ok := sysctlInt("/proc/sys/net/ipv4/ip_unprivileged_port_start"); ok && n >= 0 {
+				h.unprivilegedPort = n
+			}
+
+			if cfg.Mode != config.ModeTUN {
+				h.rmemMax, _ = sysctlInt("/proc/sys/net/core/rmem_max")
+				h.wmemMax, _ = sysctlInt("/proc/sys/net/core/wmem_max")
+			}
+		}
 	}
 
 	if cfg.Mode != config.ModeTUN {
 		return h
 	}
 
-	h.tun = fileAt("/dev/net/tun")
 	h.firewalld = firewalldRuns()
+	if h.firewalld {
+		return h
+	}
+
+	h.tun = fileAt("/dev/net/tun")
 	_, err := exec.LookPath("nft")
 	h.nft = err == nil
 
@@ -46,9 +55,9 @@ func probeHost(cfg *config.Config) hostFacts {
 		case "nf_tables":
 			h.iptables = true
 		default:
-			if h.legacy == "" {
-				h.legacy = tool
-			}
+			h.legacy = tool
+
+			return h
 		}
 	}
 

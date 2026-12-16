@@ -145,19 +145,34 @@ type Request struct {
 func (r Request) MarshalJSON() ([]byte, error) {
 	fields, _ := takes(r.Op)
 
-	m := map[string]any{"op": r.Op}
+	m := make(map[string]any, 1+len(fields))
+	m["op"] = r.Op
 
 	for _, f := range fields {
-		var renewal any = r.Renewal
-		if r.Renewal != "" {
-			renewal = json.RawMessage(r.Renewal)
+		var v any
+
+		switch f {
+		case "report":
+			v = r.Report
+		case "manifest":
+			v = r.Manifest
+		case "useExit":
+			v = r.UseExit
+		case "ipv4":
+			v = r.IPv4
+		case "appRenewed":
+			v = r.AppRenewed
+		case "on":
+			v = r.On
+		case "renewal":
+			if r.Renewal != "" {
+				v = json.RawMessage(r.Renewal)
+			} else {
+				v = ""
+			}
 		}
 
-		switch v := map[string]any{
-			"report": r.Report, "manifest": r.Manifest, "useExit": r.UseExit, "ipv4": r.IPv4,
-			"appRenewed": r.AppRenewed, "on": r.On, "renewal": renewal,
-		}[f]; {
-		case slices.Contains(required[r.Op], f), v != false && v != "":
+		if slices.Contains(required[r.Op], f) || (v != false && v != "") {
 			m[f] = v
 		}
 	}

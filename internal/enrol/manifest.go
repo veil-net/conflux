@@ -515,32 +515,32 @@ func (m *Manifest) Bootstrap() []string {
 func (m *Manifest) WithRenewal(r Renewal, issuedAt time.Time) (*Manifest, error) {
 	next := &Manifest{raw: maps.Clone(m.raw)}
 
-	fields := map[string]any{
-		"chain":    base64.StdEncoding.EncodeToString(r.Chain),
-		"notAfter": r.NotAfter.UTC().Format(ManifestTime),
-		"issuedAt": issuedAt.UTC().Format(ManifestTime),
-	}
+	next.raw["chain"] = json.RawMessage(strconv.Quote(base64.StdEncoding.EncodeToString(r.Chain)))
+	next.raw["notAfter"] = json.RawMessage(strconv.Quote(r.NotAfter.UTC().Format(ManifestTime)))
+	next.raw["issuedAt"] = json.RawMessage(strconv.Quote(issuedAt.UTC().Format(ManifestTime)))
 
 	if len(r.Bootstrap) > 0 {
-		fields["bootstrap"] = r.Bootstrap
+		b, err := json.Marshal(r.Bootstrap)
+		if err != nil {
+			return nil, err
+		}
+
+		next.raw["bootstrap"] = b
 	}
 
 	if r.FallbackPeers != nil {
 		if len(*r.FallbackPeers) > 0 {
-			fields["fallbackPeers"] = *r.FallbackPeers
+			b, err := json.Marshal(*r.FallbackPeers)
+			if err != nil {
+				return nil, err
+			}
+
+			next.raw["fallbackPeers"] = b
 		} else {
 			delete(next.raw, "fallbackPeers")
 		}
 	}
 
-	for field, v := range fields {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return nil, err
-		}
-
-		next.raw[field] = b
-	}
 	delete(next.raw, "severedAt")
 
 	return next, nil
@@ -577,7 +577,7 @@ func (m *Manifest) ChainDigest() string {
 		return ""
 	}
 
-	chain, err := base64.StdEncoding.DecodeString(s)
+	chain, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
 	if err != nil {
 		return ""
 	}
@@ -630,9 +630,10 @@ func (m *Manifest) time(key string) time.Time {
 	return t.UTC()
 }
 
-// String keeps the identity out of fmt, the way Envelope's does.
-func (m *Manifest) String() string { return "<anchor manifest, redacted>" }
+// String keeps the identity out of fmt, the way Envelope's does. Value receiver so
+// formatting *m by value redacts just as formatting m does.
+func (Manifest) String() string { return "<anchor manifest, redacted>" }
 
 // GoString covers %#v, which String does not and which would otherwise print the raw
 // document, seed and bearer included.
-func (m *Manifest) GoString() string { return "<anchor manifest, redacted>" }
+func (Manifest) GoString() string { return "<anchor manifest, redacted>" }

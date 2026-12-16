@@ -424,6 +424,35 @@ func TestSkewIsMeasured(t *testing.T) {
 	}
 }
 
+func TestSkewResetsOnReuse(t *testing.T) {
+	var omitDate bool
+	c, s := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		if omitDate {
+			w.Header()["Date"] = nil
+		} else {
+			w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		}
+		fmt.Fprint(w, `{"chain":"YQ==","notAfter":"2126-09-20T04:12:00.000Z"}`)
+	})
+	c.Now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+
+	const aid = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+	if _, err := c.Renew(t.Context(), s.URL+alphaRenewPath, aid, asked); err != nil {
+		t.Fatalf("first Renew: %v", err)
+	}
+	if _, measured := c.Skew(); !measured {
+		t.Fatal("first Renew did not measure skew")
+	}
+
+	omitDate = true
+	if _, err := c.Renew(t.Context(), s.URL+alphaRenewPath, aid, asked); err != nil {
+		t.Fatalf("second Renew: %v", err)
+	}
+	if skew, measured := c.Skew(); measured || skew != 0 {
+		t.Errorf("Skew() after response with no Date = %v, %v; want 0, false", skew, measured)
+	}
+}
+
 // TestRenewNeedsAURL: a credential that names nowhere to renew is refused rather
 // than sent to a route of conflux's choosing.
 func TestRenewNeedsAURL(t *testing.T) {

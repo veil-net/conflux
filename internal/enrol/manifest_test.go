@@ -354,6 +354,19 @@ func TestEnvelopeRedacts(t *testing.T) {
 	}
 }
 
+func TestChainDigestTrimsWhitespace(t *testing.T) {
+	padded := strings.Replace(alphaDocument, `"chain": "Y2hhaW4tdmVyc2lvbi1vbmU="`, `"chain": " Y2hhaW4tdmVyc2lvbi1vbmU=\n"`, 1)
+	m := manifest(t, padded)
+
+	want := ChainDigest([]byte("chain-version-one"))
+	if got := m.ChainDigest(); got != want {
+		t.Errorf("ChainDigest() = %q, want %q", got, want)
+	}
+	if !m.Holds([]byte("chain-version-one")) {
+		t.Error("Holds() = false for a chain with surrounding whitespace")
+	}
+}
+
 func TestManifestGatewayAndFallbackFields(t *testing.T) {
 	const peer1 = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed1.example:443"
 	const peer2 = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@https://seed2.example/anchor"

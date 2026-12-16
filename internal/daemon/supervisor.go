@@ -1242,7 +1242,7 @@ func (w *LineWriter) Flush() {
 // waitReady waits for the daemon to answer, and notices when it dies instead.
 func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 	deadline := time.Now().Add(readyTimeout)
-	wait := 50 * time.Millisecond
+	wait := 10 * time.Millisecond
 
 	for {
 		// The case a sleep can never catch: the child is already gone.
@@ -1273,9 +1273,7 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 		case <-time.After(wait):
 		}
 
-		if wait < 250*time.Millisecond {
-			wait *= 2
-		}
+		wait = min(2*wait, 250*time.Millisecond)
 	}
 }
 
@@ -1285,7 +1283,7 @@ func (s *Supervisor) waitReady(ctx context.Context, c *child) error {
 // proves something is listening. Only an authenticated status call proves that the
 // socket is bound, that gRPC is serving, and that the token both sides hold agree.
 func (s *Supervisor) probe(ctx context.Context) error {
-	conn, err := net.DialTimeout("unix", s.Dirs.Socket(), 500*time.Millisecond)
+	conn, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "unix", s.Dirs.Socket())
 	if err != nil {
 		return err
 	}

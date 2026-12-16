@@ -34,15 +34,7 @@ func main() {
 
 	flag.Parse()
 
-	rawNames := strings.FieldsFunc(*want, func(r rune) bool { return r == ',' })
-	names := make([]string, 0, len(rawNames))
-	seen := make(map[string]struct{}, len(rawNames))
-	for _, n := range rawNames {
-		if _, ok := seen[n]; !ok {
-			seen[n] = struct{}{}
-			names = append(names, n)
-		}
-	}
+	names := strings.FieldsFunc(*want, func(r rune) bool { return r == ',' })
 	if len(names) == 0 {
 		fmt.Fprintln(os.Stderr, "anchor-fetch: -want is required and names the files to fetch")
 		os.Exit(2)
@@ -58,7 +50,7 @@ func main() {
 		Token: os.Getenv(anchorrelease.TokenEnv),
 	}
 
-	// Interruptible, because this moves some 370 megabytes and the first
+	// Interruptible, because this moves ~386 MiB and the first
 	// thing anybody does to a fetch that is taking too long is press ^C.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -69,6 +61,4 @@ func main() {
 		fmt.Fprintf(os.Stderr, "anchor-fetch: %v\n", err)
 		os.Exit(1)
 	}
-
-	log("%d/%d in place, digests verified", len(names), len(names))
 }

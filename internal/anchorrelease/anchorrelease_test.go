@@ -671,9 +671,17 @@ func TestFetchDeduplicatesWant(t *testing.T) {
 	f := newRelease(pair())
 	_, src := f.serve(t, testPin, 1)
 
+	var out strings.Builder
+
+	log := func(format string, a ...any) { fmt.Fprintf(&out, format+"\n", a...) }
+
 	dir := t.TempDir()
-	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64", "anchord-linux-amd64"}, dir, quiet); err != nil {
+	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64", "anchord-linux-amd64"}, dir, log); err != nil {
 		t.Fatalf("Fetch with duplicate want: %v", err)
+	}
+
+	if !strings.Contains(out.String(), "1/1 in place, digests verified") {
+		t.Errorf("summary log did not report deduplicated count 1/1:\n%s", out.String())
 	}
 
 	entries, err := os.ReadDir(dir)

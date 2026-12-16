@@ -1,6 +1,6 @@
 // Package anchorrelease fetches the anchor binaries from a release of the anchor repository.
 //
-// The binaries are not in git -- fourteen release builds are about 370 MB -- so a machine
+// The binaries are not in git -- fourteen release builds are ~386 MiB -- so a machine
 // with no anchor checkout, which is every CI runner, fetches them from here.
 //
 // What is fetched is the *pinned* build. An anchor pinned to the genesis realm refuses to
@@ -329,6 +329,10 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		}
 
 		_ = os.Remove(tmp) // gone once moved; what is left of a failed fetch otherwise
+	}
+
+	if first == nil {
+		log("%d/%d in place, digests verified", len(want), len(want))
 	}
 
 	return first

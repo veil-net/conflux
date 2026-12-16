@@ -237,6 +237,10 @@ func (l *pipeListener) Close() error {
 	return err
 }
 
+// RemoveEndpoint has nothing to remove for a named pipe, which the kernel removes once its last
+// handle is closed.
+func RemoveEndpoint(string) error { return nil }
+
 // pipeConn is a connected instance. Its handle stays open as long as the file does, for the
 // impersonation that reads who the client is; group is the control group's SID, where the
 // listener handed it over, and closed how the listener closes it.

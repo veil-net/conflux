@@ -3,13 +3,11 @@
 package libexec
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -27,26 +25,38 @@ import (
 // ErrNoMemoryExec where the kernel will not run one: vm.memfd_noexec=2, or a policy --
 // SELinux's among them -- that refuses it, or no /proc.
 func InMemory() (*Tools, error) {
-	ctl, err := ranInMemory()
+	if _, err := memAnchorctlFile(); err != nil {
+		return nil, err
+	}
+
+	var (
+		wg   sync.WaitGroup
+		d    memFile
+		dErr error
+	)
+
+	wg.Go(func() { d, dErr = memAnchordFile() })
+
+	ctl, err := startedInMemory()
+
+	wg.Wait()
+
 	if err != nil {
 		return nil, err
 	}
 
-	d, err := memAnchord()
-	if err != nil {
-		return nil, err
+	if dErr != nil {
+		return nil, dErr
 	}
 
-	return &Tools{Anchord: d, Anchorctl: ctl, SetID: anchor.SetID()}, nil
+	return &Tools{Anchord: d.path, Anchorctl: ctl, SetID: anchor.SetID()}, nil
 }
 
 // AnchorctlInMemory is InMemory's anchorctl alone, for what only asks: a reader of an
-// ephemeral run, help, and a pass-through to a socket the user names. It is started once and
-// ended at once, not run as InMemory's is: starting it is where a kernel that will not run a
-// program from memory says so -- execve's EACCES, ENOEXEC or ENOENT -- and then this is
-// ErrNoMemoryExec and the caller takes its next source. What only asks runs anchorctl to an
-// end anyway, and running it to an end once before that cost `conflux help` a quarter of its
-// time.
+// ephemeral run, help, and a pass-through to a socket the user names. Both start anchorctl
+// once and end it at once: starting it is where a kernel that will not run a program from
+// memory says so -- execve's EACCES, ENOEXEC or ENOENT -- and then this is ErrNoMemoryExec
+// and the caller takes its next source.
 func AnchorctlInMemory() (*Tools, error) {
 	ctl, err := startedInMemory()
 	if err != nil {
@@ -67,47 +77,19 @@ var (
 	memAnchorctlFile = sync.OnceValues(func() (memFile, error) { return memfd("anchorctl", anchor.Anchorctl()) })
 	memAnchordFile   = sync.OnceValues(func() (memFile, error) { return memfd("anchord", anchor.Anchord()) })
 
-	memAnchorctl = func() (string, error) {
-		m, err := memAnchorctlFile()
-		return m.path, err
-	}
-
-	memAnchord = func() (string, error) {
-		m, err := memAnchordFile()
-		return m.path, err
-	}
-
-	// ranInMemory is memAnchorctl run once, as an extraction is: what refuses to run it says
-	// so here, and an ephemeral run puts the pair on disk instead, rather than finding out at
-	// anchord's start.
-	ranInMemory = sync.OnceValues(func() (string, error) {
-		path, err := memAnchorctl()
-		if err != nil {
-			return "", err
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), smokeTimeout)
-		defer cancel()
-
-		if out, err := exec.CommandContext(ctx, path, "help").CombinedOutput(); err != nil {
-			return "", fmt.Errorf("%w: anchorctl from memory: %v %s", ErrNoMemoryExec, err, strings.TrimSpace(string(out)))
-		}
-
-		return path, nil
-	})
-
-	// startedInMemory is memAnchorctl once it has been started (starts).
+	// startedInMemory is anchorctl's memfd once it has been started (starts): what refuses to
+	// run a program from memory says so here, and the caller takes its next source.
 	startedInMemory = sync.OnceValues(func() (string, error) {
-		path, err := memAnchorctl()
+		m, err := memAnchorctlFile()
 		if err != nil {
 			return "", err
 		}
 
-		if err := starts(path); err != nil {
+		if err := starts(m.path); err != nil {
 			return "", err
 		}
 
-		return path, nil
+		return m.path, nil
 	})
 )
 
@@ -152,14 +134,14 @@ func memfd(name string, content []byte) (memFile, error) {
 	if _, err := f.Write(content); err != nil {
 		_ = f.Close()
 
-		return memFile{}, fmt.Errorf("write %s into memory: %w", name, err)
+		return memFile{}, fmt.Errorf("%w: write %s into memory: %w", ErrNoMemoryExec, name, err)
 	}
 
 	const seals = unix.F_SEAL_SEAL | unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_WRITE
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals); err != nil {
 		_ = f.Close()
 
-		return memFile{}, fmt.Errorf("seal %s in memory: %w", name, err)
+		return memFile{}, fmt.Errorf("%w: seal %s in memory: %w", ErrNoMemoryExec, name, err)
 	}
 
 	return memFile{path: "/proc/self/fd/" + strconv.Itoa(fd), file: f}, nil

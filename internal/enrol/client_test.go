@@ -244,8 +244,8 @@ func TestRenew(t *testing.T) {
 	}
 }
 
-// The renewal route's bootstrap list: its nodes as AnchorID@host:port, then every
-// instance of the API as host:port.
+// Bootstrap entries in both forms anchor accepts: AnchorID@host:port (as the live API
+// returns) and plain host:port.
 const (
 	bootNode = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@genesis.veilnet.com.au:4700"
 	bootAPI  = "api.veilnet.com.au:4700"

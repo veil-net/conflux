@@ -64,13 +64,9 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
   "taints": ["brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"],
   "ipv4": "10.128.0.1/24",
   "subnets": ["192.168.1.0/24"],
-  "uplink": "/dev/ttyUSB0:115200",
   "peers": ["genesis.veilnet.com.au:4700"],
   "port": 4711,
-  "lowLatency": false,
   "lanDiscovery": false,
-  "serveExit": false,
-  "useExit": false,
   "apiBaseUrl": "https://api.veilnet.com.au",
   "createdAt": "2026-09-06T06:35:41Z",
   "updatedAt": "2026-09-06T06:35:41Z"

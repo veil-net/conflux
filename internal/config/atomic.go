@@ -74,7 +74,7 @@ func writeAtomicAs(path string, perm fs.FileMode, uid, gid int, chunks ...[]byte
 	}
 
 	// On Windows the chmod above is a no-op. Restrict by ownership and DACL instead,
-	// and do it while the file is still empty and unnamed.
+	// and do it while the file is still empty and under its temporary name.
 	if perm&0o077 == 0 {
 		if err = paths.Restrict(tmpName, false); err != nil {
 			return fmt.Errorf("restrict %s: %w", tmpName, err)

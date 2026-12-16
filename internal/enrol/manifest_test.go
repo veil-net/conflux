@@ -28,7 +28,8 @@ const alphaDocument = `{
   "notAfter": "2026-10-06T04:12:00.000Z",
   "taints": ["brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"],
   "useExit": false,
-  "bootstrap": ["genesis.veilnet.com.au:4700"],
+  "bootstrap": ["anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@genesis.veilnet.com.au:4700"],
+  "fallbackPeers": ["anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://genesis.veilnet.com.au:443"],
   "renewalUrl": "https://api.veilnet.com.au/ghosts/alpha/renew",
   "renewalAuth": "anchor-id",
   "issuedAt": "2026-09-06T04:12:00.000Z"
@@ -181,7 +182,7 @@ func TestWithRenewalKeepsTheBootstrapWhenNoneCame(t *testing.T) {
 		t.Fatalf("WithRenewal: %v", err)
 	}
 
-	if got := next.Bootstrap(); len(got) != 1 || got[0] != "genesis.veilnet.com.au:4700" {
+	if got := next.Bootstrap(); len(got) != 1 || got[0] != bootNode {
 		t.Errorf("Bootstrap() = %v, want the document's own list kept", got)
 	}
 }

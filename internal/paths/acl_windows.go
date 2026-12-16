@@ -41,10 +41,9 @@ func wellKnown(t windows.WELL_KNOWN_SID_TYPE) *windows.SID {
 // anything. A directory's grant is inherited by what it holds.
 //
 // The owner is set rather than left to the creating token, so that everything conflux
-// writes passes Trusted whatever the machine's default-owner policy says. A token that
-// cannot name Administrators as an owner -- one that is not elevated -- keeps its own
-// ownership and still gets the DACL. Protected is the half that matters for the DACL:
-// without it the parent's ACEs are merged back in and the restriction is cosmetic.
+// writes passes Trusted whatever the machine's default-owner policy says. Protected is
+// the half that matters for the DACL: without it the parent's ACEs are merged back in
+// and the restriction is cosmetic.
 func Restrict(path string, dir bool) error {
 	return restrictTo(path, dir, sidAdmins,
 		trustee{sidSystem, windows.TRUSTEE_IS_USER},
@@ -102,16 +101,55 @@ func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) 
 	}
 
 	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
-	if owner == nil {
-		return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, nil, nil, acl, nil)
+	if owner != nil {
+		info |= windows.OWNER_SECURITY_INFORMATION
 	}
 
-	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info|windows.OWNER_SECURITY_INFORMATION, owner, nil, acl, nil)
-	if errors.Is(err, windows.ERROR_INVALID_OWNER) {
-		err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, nil, nil, acl, nil)
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, owner, nil, acl, nil)
+}
+
+// SecurityInfo reads path's security descriptor through a handle opened without following
+// reparse points, refusing any reparse point (NTFS junction or symbolic link) so a check
+// cannot be pointed at an Administrators-owned target elsewhere on the machine.
+func SecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
 	}
 
-	return err
+	h, err := windows.CreateFile(
+		p,
+		windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS,
+		0,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
+		return nil, err
+	}
+
+	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return nil, fmt.Errorf("%s is a reparse point", path)
+	}
+
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, info)
+	if err != nil {
+		return nil, err
+	}
+
+	if sd == nil {
+		return nil, fmt.Errorf("no security descriptor on %s", path)
+	}
+
+	return sd, nil
 }
 
 // Trusted reports whether path is owned by SYSTEM, Administrators or the account
@@ -120,7 +158,12 @@ func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) 
 // account's file, and whoever owns a file can grant themselves the right to change it:
 // a binary about to run as SYSTEM, found with such an owner, is not run.
 func Trusted(path string) bool {
-	_, owner, err := ownership(path)
+	sd, err := SecurityInfo(path, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+
+	owner, _, err := sd.Owner()
 
 	return err == nil && (isAdmin(owner) || isCurrentUser(owner))
 }
@@ -128,8 +171,7 @@ func Trusted(path string) bool {
 // ownership is path's security descriptor, its owner and its DACL read in one call, and the
 // owner in it.
 func ownership(path string) (*windows.SECURITY_DESCRIPTOR, *windows.SID, error) {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := SecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -137,6 +179,10 @@ func ownership(path string) (*windows.SECURITY_DESCRIPTOR, *windows.SID, error) 
 	owner, _, err := sd.Owner()
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if owner == nil {
+		return nil, nil, fmt.Errorf("no owner on %s", path)
 	}
 
 	return sd, owner, nil
@@ -225,7 +271,9 @@ func OnlyAdmins(path string) bool {
 	return err == nil && control&windows.SE_DACL_PROTECTED != 0 && grantsAdminsAlone(sd)
 }
 
-func isAdmin(sid *windows.SID) bool { return sid.Equals(sidSystem) || sid.Equals(sidAdmins) }
+func isAdmin(sid *windows.SID) bool {
+	return sid != nil && (sid.Equals(sidSystem) || sid.Equals(sidAdmins))
+}
 
 // grantsAdminsAlone reports whether the DACL in sd grants SYSTEM and the Administrators and
 // nobody else: what Restrict gave it, rather than a grant somebody added beside theirs since,
@@ -254,7 +302,7 @@ func grantsAdminsAlone(sd *windows.SECURITY_DESCRIPTOR) bool {
 func isCurrentUser(sid *windows.SID) bool {
 	user := currentUser()
 
-	return user != nil && user.Equals(sid)
+	return user != nil && sid != nil && user.Equals(sid)
 }
 
 // currentUser is the account this process runs as, read from its token once: Trusted asks

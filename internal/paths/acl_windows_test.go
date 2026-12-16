@@ -2,6 +2,7 @@ package paths
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -209,5 +210,57 @@ func TestRestrictedFilesAreTrusted(t *testing.T) {
 
 	if !Trusted(f) {
 		t.Error("a file Restrict has just made Administrators' is not trusted")
+	}
+}
+
+// TestJunctionsAreRefused: an NTFS directory junction pointing to an Administrators-owned,
+// protected directory is a reparse point and must not pass Trusted, OnlyAdmins, or EnsureAll --
+// neither as the root itself nor planted inside a root being secured.
+func TestJunctionsAreRefused(t *testing.T) {
+	base := t.TempDir()
+
+	target := filepath.Join(base, "target")
+	if err := (Dirs{Root: target}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll target: %v", err)
+	}
+
+	if !OnlyAdmins(target) || !Trusted(target) {
+		t.Fatal("target is not Administrators-owned and protected")
+	}
+
+	junction := filepath.Join(base, "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = os.Remove(junction) })
+
+	if Trusted(junction) {
+		t.Error("Trusted accepted an NTFS directory junction")
+	}
+
+	if OnlyAdmins(junction) {
+		t.Error("OnlyAdmins accepted an NTFS directory junction")
+	}
+
+	if err := (Dirs{Root: junction}).EnsureAll(); err == nil {
+		t.Error("EnsureAll accepted an NTFS directory junction as root")
+	}
+
+	// A junction planted inside a widened root is refused during EnsureAll's walk too.
+	root := filepath.Join(base, ".conflux")
+	if err := (Dirs{Root: root}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll root: %v", err)
+	}
+
+	planted := filepath.Join(root, "sub")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", planted, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J inside root: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = os.Remove(planted) })
+
+	widen(t, root)
+
+	if err := (Dirs{Root: root}).EnsureAll(); err == nil {
+		t.Error("EnsureAll accepted a widened root containing an NTFS directory junction")
 	}
 }

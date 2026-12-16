@@ -1055,15 +1055,6 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	p := s.privilege(cfg)
 	defer s.releaseDrop()
 
-	// The BPF devices the account was given for an earlier observer, given back where this
-	// anchord does not read them through its own group: one that does not observe, or runs
-	// as root. Nothing off macOS.
-	if p.BPF != BPFOwn {
-		if err := RevokeBPF(); err != nil {
-			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
-		}
-	}
-
 	// Whatever the account's directories need that the host will not let the supervisor
 	// do, anchord runs as the supervisor instead, which loses nothing it had before.
 	if err := s.prepare(&p); err != nil {
@@ -1078,6 +1069,15 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 
 		if err := s.prepare(&p); err != nil {
 			return nil, nil, err
+		}
+	}
+
+	// The BPF devices the account was given for an earlier observer, or by dropTo above before a
+	// prepare fallback, given back where this anchord does not read them through its own group:
+	// one that does not observe, or runs as root. Nothing off macOS.
+	if p.BPF != BPFOwn {
+		if err := RevokeBPF(); err != nil {
+			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
 		}
 	}
 

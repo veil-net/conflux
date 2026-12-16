@@ -2,7 +2,10 @@ package pki
 
 import (
 	"crypto"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"math"
 	"math/big"
 	"strings"
@@ -191,6 +194,19 @@ func TestIssuingRefuses(t *testing.T) {
 	if _, err := Issue(tm, other.Public(), nil, rk, now); err == nil {
 		t.Error("a self-signed certificate of another key than the signer's was made")
 	}
+
+	// An issuer with pathLenConstraint 0 cannot issue another CA.
+	ik := mustKey(t, ECDSAP256)
+	itm := mustName(t, "CN=PathLenZero")
+	itm.Profile, itm.Days, itm.PathLen = ProfileCA, 50, 0
+	ider, err := Issue(itm, ik.Public(), root, rk, now)
+	pathZero := mustParse(t, ider, err)
+
+	subTM := mustName(t, "CN=SubCA")
+	subTM.Profile, subTM.Days, subTM.PathLen = ProfileCA, 10, -1
+	if _, err := Issue(subTM, mustKey(t, ECDSAP256).Public(), pathZero, ik, now); err == nil || !strings.Contains(err.Error(), "pathLen") {
+		t.Errorf("CA issued under pathLen 0 issuer = %v, want pathLen refusal", err)
+	}
 }
 
 // TestRevocation: a revoked leaf fails verification, naming its reason; a list out of date
@@ -293,6 +309,42 @@ func TestRequests(t *testing.T) {
 			t.Error("a request with a broken signature was accepted")
 		}
 	}
+
+	// Extra extensions in a CSR (e.g. BasicConstraints CA=true or a custom OID) are dropped:
+	// a request contributes only its subject and SANs.
+	customOID := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 99}
+	bcVal, _ := asn1.Marshal(struct {
+		IsCA bool `asn1:"optional"`
+	}{IsCA: true})
+	extCSRDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  name,
+		DNSNames: []string{"svc.example"},
+		ExtraExtensions: []pkix.Extension{
+			{Id: asn1.ObjectIdentifier{2, 5, 29, 19}, Critical: true, Value: bcVal},
+			{Id: customOID, Value: []byte("drop-me")},
+		},
+	}, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extCSR, err := x509.ParseCertificateRequest(extCSRDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSub, gotSANs, err := FromRequest(extCSR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cder2, err := Issue(Template{RawSubject: rawSub, SANs: gotSANs, Profile: ProfileServer, Days: 30, PathLen: -1}, extCSR.PublicKey, root, rk, now)
+	c2 := mustParse(t, cder2, err)
+	if c2.IsCA {
+		t.Error("CSR BasicConstraints CA=true leaked into issued server certificate")
+	}
+	for _, ext := range c2.Extensions {
+		if ext.Id.Equal(customOID) {
+			t.Error("CSR custom ExtraExtension leaked into issued certificate")
+		}
+	}
 }
 
 // TestNames: both ways of writing a subject encode the same, most general first; escapes
@@ -324,7 +376,7 @@ func TestNames(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 
-	for _, bad := range []string{"*.example", "a..b", "-a.b", "IP:300.1.1.1", "a_b.example"} {
+	for _, bad := range []string{"*.example", "a..b", "-a.b", "IP:300.1.1.1", "a_b.example", "me@example.com(comment)", "me@example.com\t", "<me@example.com>"} {
 		if err := s.AddSAN(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}

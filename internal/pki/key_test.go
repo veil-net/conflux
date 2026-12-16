@@ -144,6 +144,30 @@ func TestTheBothFormIsReadFromItsSeed(t *testing.T) {
 	if _, err := ParsePrivateKey(expandedOnly); err == nil || !strings.Contains(err.Error(), "without the seed") {
 		t.Errorf("an expanded-only key = %v, want a refusal naming the missing seed", err)
 	}
+
+	// Non-PKCS#8 version (version 2) and non-absent AlgorithmIdentifier parameters must be refused.
+	var p8 struct {
+		Version    int
+		Algo       pkix.AlgorithmIdentifier
+		PrivateKey []byte
+	}
+	if _, err := asn1.Unmarshal(both(t, seed, false), &p8); err != nil {
+		t.Fatal(err)
+	}
+
+	badVer := p8
+	badVer.Version = 2
+	badVerDER, _ := asn1.Marshal(badVer)
+	if _, err := ParsePrivateKey(badVerDER); err == nil {
+		t.Error("ML-DSA both form with PKCS#8 version 2 was accepted")
+	}
+
+	badParam := p8
+	badParam.Algo.Parameters = asn1.NullRawValue
+	badParamDER, _ := asn1.Marshal(badParam)
+	if _, err := ParsePrivateKey(badParamDER); err == nil {
+		t.Error("ML-DSA both form with non-empty AlgorithmIdentifier parameters was accepted")
+	}
 }
 
 // TestPBES2RoundTrips: every algorithm's key comes back from its encryption under the right

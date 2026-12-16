@@ -172,6 +172,10 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 			return nil, err
 		}
 
+		if t.Profile == ProfileCA && issuer.MaxPathLenZero {
+			return nil, fmt.Errorf("%q has pathLenConstraint 0 and cannot issue a CA certificate", issuer.Subject)
+		}
+
 		if tmpl.NotAfter.After(issuer.NotAfter) {
 			if !issuer.NotAfter.After(now) {
 				return nil, fmt.Errorf("the issuer expired %s and cannot sign new certificates",

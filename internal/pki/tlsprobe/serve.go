@@ -130,6 +130,10 @@ func Serve(ctx context.Context, opts ServeOptions, seen func(Seen)) error {
 
 	leaf := opts.Cert.Leaf
 	if leaf == nil {
+		if len(opts.Cert.Certificate) == 0 {
+			return errors.New("serve requires a certificate")
+		}
+
 		var err error
 		if leaf, err = x509.ParseCertificate(opts.Cert.Certificate[0]); err != nil {
 			return err
@@ -242,8 +246,8 @@ func reply(conn *tls.Conn, s Seen) {
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 
-	first := make([]byte, 8)
-	n, _ := io.ReadAtLeast(conn, first, 4)
+	var first [4096]byte
+	n, _ := io.ReadAtLeast(conn, first[:], 4)
 
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 

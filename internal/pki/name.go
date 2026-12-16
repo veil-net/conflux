@@ -189,7 +189,8 @@ func (s *SANs) AddSAN(v string) error {
 
 		s.IP = append(s.IP, ip)
 	case "EMAIL":
-		if _, err := mail.ParseAddress(value); err != nil || strings.ContainsAny(value, "<> ") {
+		addr, err := mail.ParseAddress(value)
+		if err != nil || addr.Address != value {
 			return fmt.Errorf("%q is not an email address", value)
 		}
 

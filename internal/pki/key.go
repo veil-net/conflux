@@ -57,6 +57,10 @@ func ParsePrivateKey(der []byte) (crypto.Signer, error) {
 		return nil, err
 	}
 
+	if (p8.Version != 0 && p8.Version != 1) || len(p8.Algo.Parameters.FullBytes) != 0 {
+		return nil, err
+	}
+
 	params, ok := mldsaParams(p8.Algo.Algorithm)
 	if !ok || len(p8.PrivateKey) == 0 {
 		return nil, err

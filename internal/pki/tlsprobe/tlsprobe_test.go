@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -121,8 +122,17 @@ func TestAPostQuantumHandshake(t *testing.T) {
 		t.Errorf("the server saw %+v", s)
 	}
 
-	if strings.Contains(strings.Join(s.Offered.Groups, ","), "x25519,") {
+	if slices.Contains(s.Offered.Groups, "x25519") {
 		t.Errorf("a FIPS 140-3 mode client offered X25519 alone: %v", s.Offered.Groups)
+	}
+
+	// With default Groups: nil, a FIPS 140-3 mode client still never offers X25519 alone.
+	if _, err := Probe(t.Context(), Options{Address: addr, ServerName: "server.test", Roots: []*x509.Certificate{root}}); err != nil {
+		t.Fatal(err)
+	}
+	defSeen := <-seen
+	if slices.Contains(defSeen.Offered.Groups, "x25519") {
+		t.Errorf("default FIPS 140-3 Probe offered X25519 alone: %v", defSeen.Offered.Groups)
 	}
 
 	// A server that prefers ML-KEM-1024 with P-384 gets it.
@@ -335,5 +345,23 @@ func TestServeSerializesSeenCallback(t *testing.T) {
 
 	if count != 8 {
 		t.Errorf("seen called %d times, want 8", count)
+	}
+}
+
+func TestServeRejectsEmptyCert(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Serve with empty Cert panicked: %v", r)
+		}
+	}()
+
+	if err := Serve(t.Context(), ServeOptions{Listener: l}, func(Seen) {}); err == nil {
+		t.Error("Serve with empty Cert succeeded, want error")
 	}
 }

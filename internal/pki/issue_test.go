@@ -3,6 +3,7 @@ package pki
 import (
 	"crypto"
 	"crypto/x509"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
@@ -331,3 +332,50 @@ func TestNames(t *testing.T) {
 }
 
 func bigOne() *big.Int { return big.NewInt(1) }
+
+// TestValidityDaysOverflow: validity periods beyond 106,751 days (int64 time.Duration limit)
+// compute NotAfter and NextUpdate accurately without wrapping, while days past X.509's year
+// 9999 GeneralizedTime limit are rejected.
+func TestValidityDaysOverflow(t *testing.T) {
+	k := mustKey(t, ECDSAP256)
+	base := now.UTC().Truncate(time.Second)
+
+	for _, days := range []int{150000, 220000} {
+		want := base.AddDate(0, 0, days)
+
+		tm := mustName(t, "CN=LongCA")
+		tm.Profile, tm.Days = ProfileCA, days
+		der, err := Issue(tm, k.Public(), nil, k, now)
+		if err != nil {
+			t.Fatalf("Issue(%d days): %v", days, err)
+		}
+		c := mustParse(t, der, nil)
+		if !c.NotAfter.Equal(want) {
+			t.Errorf("Issue(%d days): NotAfter = %s, want %s", days, c.NotAfter, want)
+		}
+
+		cder, err := CRL(c, k, nil, bigOne(), now, days, false)
+		if err != nil {
+			t.Fatalf("CRL(%d days): %v", days, err)
+		}
+		l, err := x509.ParseRevocationList(cder)
+		if err != nil {
+			t.Fatalf("ParseRevocationList(%d days): %v", days, err)
+		}
+		if !l.NextUpdate.Equal(want) {
+			t.Errorf("CRL(%d days): NextUpdate = %s, want %s", days, l.NextUpdate, want)
+		}
+	}
+
+	root, rk := ca(t, ECDSAP256, "CN=Root", 3650)
+	for _, days := range []int{3_000_000, math.MaxInt} {
+		tm := mustName(t, "CN=TooFar")
+		tm.Profile, tm.Days = ProfileCA, days
+		if _, err := Issue(tm, rk.Public(), nil, rk, now); err == nil {
+			t.Errorf("Issue(%d days) succeeded past year 9999", days)
+		}
+		if _, err := CRL(root, rk, nil, bigOne(), now, days, false); err == nil {
+			t.Errorf("CRL(%d days) succeeded past year 9999", days)
+		}
+	}
+}

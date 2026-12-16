@@ -99,6 +99,11 @@ func CRL(issuer *x509.Certificate, key crypto.Signer, revoked []Revoked, number 
 		return nil, errors.New("a revocation list's number is zero or more")
 	}
 
+	nextUpdate, err := addDays(now, days)
+	if err != nil {
+		return nil, err
+	}
+
 	alg, err := SignatureAlgorithm(key.Public(), pss)
 	if err != nil {
 		return nil, err
@@ -114,6 +119,6 @@ func CRL(issuer *x509.Certificate, key crypto.Signer, revoked []Revoked, number 
 		RevokedCertificateEntries: entries,
 		Number:                    number,
 		ThisUpdate:                now.UTC().Truncate(time.Second),
-		NextUpdate:                now.Add(time.Duration(days) * 24 * time.Hour).UTC().Truncate(time.Second),
+		NextUpdate:                nextUpdate,
 	}, issuer, key)
 }

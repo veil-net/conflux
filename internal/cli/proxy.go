@@ -26,7 +26,7 @@ func runProxy(ctx context.Context, args []string) int {
 	// `conflux proxy --lan-discovery no 8080=127.0.0.1:3000` has one spec and not two.
 	flags, specs, foreign := splitFlags(f.fs, args)
 
-	if foreign != "" {
+	if foreign != "" && !helpFirst(f.fs, flags) {
 		ui.Errf("%q is not one of conflux proxy's flags.\n\n"+
 			"  conflux proxy takes port specs and the flags in conflux proxy -h:\n\n"+
 			"    conflux proxy 8080=127.0.0.1:3000 --taint mynet\n\n"+

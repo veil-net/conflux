@@ -213,6 +213,10 @@ func newObserveFlags() *observeFlags {
 // and the "--" that is none ends the flags. What is no flag's spelling (flagName), and every
 // word after "--", is left to the flag set: bad syntax, or an argument observe does not take.
 func (f *observeFlags) anchorctls(args []string) string {
+	if helpFirst(f.fs, args) {
+		return ""
+	}
+
 	_, _, a := splitFlags(f.fs, args)
 	if a == "" {
 		return ""

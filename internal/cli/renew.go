@@ -168,6 +168,10 @@ func neverEnrolled() int {
 // the "--" that ends the flags, is anchorctl's: what is no flag's spelling (flagName), and
 // every word after "--", is the flag set's, an argument flagsAlone names or bad syntax.
 func anchorctlFlag(fs *flag.FlagSet, args []string) string {
+	if helpFirst(fs, args) {
+		return ""
+	}
+
 	_, _, foreign := splitFlags(fs, args)
 	name, _, _ := strings.Cut(foreign, "=")
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -114,5 +115,51 @@ func TestEachOperationReachesItsHandler(t *testing.T) {
 		if op == OpPushRenewal && got != req {
 			t.Errorf("push-renewal was handed %+v, want %+v", got, req)
 		}
+	}
+}
+
+// slowCloseListener models a listener whose Close takes non-zero time (like unlinking a socket),
+// serialised by mu as real listeners are.
+type slowCloseListener struct {
+	mu     sync.Mutex
+	closed bool
+	delay  time.Duration
+}
+
+func (l *slowCloseListener) Accept() (Conn, error) { return nil, net.ErrClosed }
+
+func (l *slowCloseListener) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.closed {
+		return nil
+	}
+
+	time.Sleep(l.delay)
+	l.closed = true
+
+	return nil
+}
+
+func (l *slowCloseListener) isClosed() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.closed
+}
+
+// TestServeClosesListenerBeforeReturning: Serve closes ln synchronously before returning, even
+// when ctx is cancelled outside Accept (so AfterFunc runs in its own goroutine).
+func TestServeClosesListenerBeforeReturning(t *testing.T) {
+	ln := &slowCloseListener{delay: 50 * time.Millisecond}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	Serve(ctx, ln, "conflux-control", answers{})
+
+	if !ln.isClosed() {
+		t.Fatal("Serve returned before ln.Close completed")
 	}
 }

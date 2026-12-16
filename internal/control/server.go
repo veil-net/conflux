@@ -161,6 +161,8 @@ func Serve(ctx context.Context, ln Listener, group string, h Handler) {
 		})
 	}
 
+	_ = ln.Close()
+
 	wg.Wait()
 }
 

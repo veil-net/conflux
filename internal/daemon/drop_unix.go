@@ -169,8 +169,10 @@ func (s *Supervisor) smoke(p Privilege) error {
 	}
 
 	if err != nil {
-		if blocker := unsearchable(s.tools.Anchord, p); blocker != "" {
-			return fmt.Errorf("%s cannot pass through %s to run anchord: %w", p.As, blocker, err)
+		if s.tools.Dir != "" {
+			if blocker := unsearchable(s.tools.Anchord, p); blocker != "" {
+				return fmt.Errorf("%s cannot pass through %s to run anchord: %w", p.As, blocker, err)
+			}
 		}
 
 		return fmt.Errorf("anchord -h as %s: %w\n%s", p.As, err, strings.TrimSpace(out.String()))
@@ -213,11 +215,17 @@ func unsearchable(path string, p Privilege) string {
 
 		perm := fi.Mode().Perm()
 
+		var allowed bool
 		switch {
-		case int(st.Uid) == p.UID && perm&0o100 != 0:
-		case (int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid))) && perm&0o010 != 0:
-		case perm&0o001 != 0:
+		case int(st.Uid) == p.UID:
+			allowed = perm&0o100 != 0
+		case int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid)):
+			allowed = perm&0o010 != 0
 		default:
+			allowed = perm&0o001 != 0
+		}
+
+		if !allowed {
 			return dir
 		}
 	}

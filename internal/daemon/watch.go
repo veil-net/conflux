@@ -12,6 +12,7 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/flock"
 )
 
 // The watcher, and why it has to exist.
@@ -214,19 +215,7 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, was anchorctl.Observer, k *keeper) bool {
 	s.report().Warn("the observer stopped (%s); starting it again", strings.TrimPrefix(was.Note, "not observing: "))
 
-	env, err := config.LoadManifest(s.Dirs)
-	if err != nil {
-		err = fileErr(err)
-	} else {
-		var m *enrol.Manifest
-		m, err = enrol.Decode(env)
-		if err != nil {
-			err = &permanentError{path: s.Dirs.ManifestFile(), err: err}
-		} else if env, err = m.WithoutExport(env); err == nil {
-			_, err = s.startObserver(ctx, cfg, env)
-		}
-	}
-
+	err := s.reloadObserver(ctx, cfg)
 	if err == nil {
 		s.report().Step("the observer is back")
 		k.ok()
@@ -253,6 +242,47 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 	s.report().Warn("could not start the observer again: %v", err)
 
 	return false
+}
+
+// reloadObserver reads the stored manifest and starts the observer under conflux.lock, serialised
+// against renewals and credential writes just as bringUp is.
+func (s *Supervisor) reloadObserver(ctx context.Context, cfg *config.Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	unlock, err := flock.Acquire(s.Dirs.LockFile())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	env, err := config.LoadManifest(s.Dirs)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return &permanentError{path: s.Dirs.ManifestFile(), err: err}
+		}
+
+		return fileErr(err)
+	}
+
+	m, err := enrol.Decode(env)
+	if err != nil {
+		return &permanentError{path: s.Dirs.ManifestFile(), err: err}
+	}
+
+	env, err = m.WithoutExport(env)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.startObserver(ctx, cfg, env)
+
+	return err
 }
 
 // keeper is what the watcher holds for one thing it keeps running: how long to wait before

@@ -1233,7 +1233,7 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 // Flush emits whatever is left of a line that ended without a newline.
 func (w *LineWriter) Flush() {
 	if len(w.buf) > 0 {
-		w.Emit(string(w.buf))
+		w.Emit(string(trimCR(w.buf)))
 	}
 
 	w.buf = w.buf[:0]

@@ -268,6 +268,14 @@ func TestLineWriter(t *testing.T) {
 	}
 
 	got = nil
+	_, _ = w.Write([]byte("trailing\r"))
+	w.Flush()
+
+	if want := []string{"trailing"}; !slices.Equal(got, want) {
+		t.Errorf("flushed CR line = %q, want %q", got, want)
+	}
+
+	got = nil
 
 	_, _ = w.Write([]byte(strings.Repeat("x", maxLine+1)))
 

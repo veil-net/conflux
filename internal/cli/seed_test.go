@@ -215,7 +215,7 @@ func TestASeedKeepsWhatItDoesNotServe(t *testing.T) {
 
 	sameIdentity("proxy")
 
-	// up on Windows fetches the Wintun driver before it saves, which a test does not reach for.
+	// up on Windows fetches the Wintun driver from the network after saving, which a unit test does not reach for.
 	if runtime.GOOS == "windows" {
 		return
 	}

@@ -61,8 +61,9 @@ type Export struct {
 
 	// Flows exports a log record for each interval of each IP flow the daemon's observer
 	// records (anchor.observed_flow) -- from the host's interfaces and from a running
-	// anchor's overlay -- and of each circuit the anchor relays (anchor.circuit). Without
-	// the observer it sends circuits alone: the anchor counts no IP flow of its own.
+	// anchor's overlay -- of each circuit the anchor relays (anchor.circuit), and of
+	// per-minute refusal roll-ups (anchor.refused). Without the observer it sends circuits
+	// and refusal roll-ups: the anchor counts no IP flow of its own.
 	Flows bool `json:"flows,omitempty"`
 
 	// MetricIntervalNanos is how often accumulated metrics are sent. Zero is 60s.
@@ -413,7 +414,7 @@ func protoInt64(raw json.RawMessage) (int64, error) {
 		}
 
 		exp, err := strconv.ParseInt(text[i+1:], 10, 64)
-		limit := int64(20 + len(text))
+		limit := int64(20 + i)
 		if err != nil || exp > limit || exp < -limit {
 			return 0, fmt.Errorf("%s is not a whole number that fits in 64 bits", raw)
 		}

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,10 @@ func TestReadUntrusted(t *testing.T) {
 
 	if b, err := ReadUntrusted(ok, int64(len(content))); err != nil || string(b) != content {
 		t.Errorf("ReadUntrusted at exact bound = %q, %v", b, err)
+	}
+
+	if b, err := ReadUntrusted(ok, math.MaxInt64); err != nil || string(b) != content {
+		t.Errorf("ReadUntrusted at math.MaxInt64 = %q, %v", b, err)
 	}
 
 	if _, err := ReadUntrusted(ok, int64(len(content))-1); err == nil {

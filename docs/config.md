@@ -158,7 +158,7 @@ The full field list is `enabled`, `endpoint` (host:port, not a URL — the schem
 `logLevel` and `cardinalityLimit`. `flows` exports a log record per interval of each IP flow the observer records, from the host's
 interfaces and, beside an anchor, from the overlay, as an `anchor.observed_flow` event as it is
 made, of each circuit the anchor relays, as an `anchor.circuit` event, and of per-minute refusal
-roll-ups, as `anchor.refused.*` events (also shown by `conflux refusals`). Without the observer it
+roll-ups, as `anchor.refused` events (also shown by `conflux refusals`). Without the observer it
 sends circuits and refusal roll-ups: the anchor counts no IP flow of its own
 ([observe.md](observe.md#beside-an-anchor)). The three TLS fields take
 `{"path": "…"}` or `{"inline": "<base64 PEM>"}`.

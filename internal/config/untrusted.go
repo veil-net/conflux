@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 )
 
@@ -27,7 +28,12 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s is not a file conflux reads", path)
 	}
 
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	var r io.Reader = f
+	if max < math.MaxInt64 {
+		r = io.LimitReader(f, max+1)
+	}
+
+	b, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}

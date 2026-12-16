@@ -318,7 +318,7 @@ func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
 	for _, tc := range cases {
 		o := base
 		tc.mod(&o)
-		dir := filepath.Join(t.TempDir(), "ca-"+strings.ReplaceAll(tc.name, " ", "-"))
+		dir := filepath.Join(t.TempDir(), "ca")
 
 		c, err := Init(dir, o, now)
 		if err == nil {
@@ -328,7 +328,7 @@ func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
 		}
 
 		if _, statErr := os.Stat(dir); !errors.Is(statErr, os.ErrNotExist) {
-			t.Errorf("%s: Init failed (%v) but left directory %s behind", tc.name, err, dir)
+			t.Errorf("%s: Init failed (%v) but stat(%s) = %v, want ErrNotExist", tc.name, err, dir, statErr)
 		}
 	}
 }

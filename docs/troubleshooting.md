@@ -228,8 +228,9 @@ root, or a container that gave it too few capabilities to hand `anchord` over, r
 The supervisor gives `anchord` what capturing needs at every start
 ([observe.md](observe.md#what-it-is-given)), so a refusal is the host's: anchorctl's
 `capturing needs CAP_NET_RAW for the daemon on Linux, read access to /dev/bpf* on macOS, …`,
-which no retry changes. Observing alone, the supervisor gives up after three, and the unit
-fails; beside an anchor the anchor runs on without it, and `conflux status` shows the
+which no retry changes. Observing alone, the supervisor gives up after three: the boot service
+stays up, serving the control channel, until `conflux start` (`conflux serve --foreground`
+exits 70); beside an anchor the anchor runs on without it, and `conflux status` shows the
 observer `not observing`.
 
 - **Linux.** The `anchord` line in `conflux status` names `CAP_NET_RAW`, or says why

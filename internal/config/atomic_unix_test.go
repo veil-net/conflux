@@ -5,6 +5,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -125,5 +126,78 @@ func TestWriteFileIfChangedPutsTheModeBack(t *testing.T) {
 		if !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
 			t.Errorf("a file made %o was written again rather than given its mode back", widened)
 		}
+	}
+}
+
+// TestWriteFileIfChangedReplacesSymlink: a symlink at the destination holding the same
+// bytes is never followed or chmodded through; it is replaced with a regular file of our
+// own, leaving the symlink's target untouched.
+func TestWriteFileIfChangedReplacesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("unit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o664); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "conflux.service")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	wrote, err := WriteFileIfChanged(link, []byte("unit"), 0o644)
+	if err != nil || !wrote {
+		t.Fatalf("WriteFileIfChanged over symlink = %v, %v; want true, nil", wrote, err)
+	}
+
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.Mode().IsRegular() {
+		t.Errorf("destination is %v after WriteFileIfChanged, want regular file", fi.Mode())
+	}
+
+	tfi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tfi.Mode().Perm(); got != 0o664 {
+		t.Errorf("symlink target mode changed to %o, want 664 untouched", got)
+	}
+
+	// A FIFO at the destination must neither block nor be kept.
+	fifo := filepath.Join(dir, "fifo.service")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if wrote, err := WriteFileIfChanged(fifo, []byte("unit"), 0o644); err != nil || !wrote {
+		t.Fatalf("WriteFileIfChanged over FIFO = %v, %v; want true, nil", wrote, err)
+	}
+
+	ffi, err := os.Lstat(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ffi.Mode().IsRegular() {
+		t.Errorf("FIFO destination is %v after WriteFileIfChanged, want regular file", ffi.Mode())
+	}
+}
+
+// TestEnsureOwnedModeRejectsNonRegular: EnsureOwnedMode only accepts regular files.
+func TestEnsureOwnedModeRejectsNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	ok, err := EnsureOwnedMode(f, dir, 0o700)
+	if err != nil || ok {
+		t.Errorf("EnsureOwnedMode on directory = %v, %v; want false, nil", ok, err)
 	}
 }

@@ -41,48 +41,73 @@ func WriteFileIfChanged(path string, data []byte, perm fs.FileMode) (bool, error
 	return true, nil
 }
 
-// holds reports whether path holds data already, in a file that can stay: only a file of the
-// writer's own, since another account owning it can make it writable or write it whenever it
-// likes. One of ours is given perm back where its mode is another, through the descriptor its
-// bytes were read from, so the file compared is the one whose mode changes. A file that cannot
-// be opened or read holds nothing, and is written.
+// holds reports whether path holds data already, in a file that can stay: only a regular
+// file of the writer's own, since another account owning it can make it writable or write
+// it whenever it likes, and a symlink or FIFO is never followed or blocked on. One of ours
+// is given perm back where its mode is another, through the descriptor its bytes were read
+// from, so the file compared is the one whose mode changes. A file that cannot be opened or
+// read holds nothing, and is written.
 func holds(path string, data []byte, perm fs.FileMode) (bool, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, OpenUntrusted, 0)
 	if err != nil {
 		return false, nil
 	}
 	defer f.Close()
 
-	// One byte past data is enough to know a longer file differs.
-	cur, err := io.ReadAll(io.LimitReader(f, int64(len(data))+1))
-	if err != nil || !bytes.Equal(cur, data) {
+	fi, err := f.Stat()
+	if err != nil || !ownedRegular(fi) || fi.Size() != int64(len(data)) {
 		return false, nil
 	}
 
-	return EnsureOwnedMode(f, path, perm)
+	// One byte past data is enough to catch a file that grew after Stat.
+	buf := make([]byte, len(data)+1)
+	n, err := io.ReadFull(f, buf)
+	if (err != io.EOF && err != io.ErrUnexpectedEOF) || !bytes.Equal(buf[:n], data) {
+		return false, nil
+	}
+
+	if err := repairMode(f, fi, path, perm); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
-// EnsureOwnedMode reports whether the open file f is owned by conflux's effective
+// EnsureOwnedMode reports whether the open regular file f is owned by conflux's effective
 // account and held to perm (including setuid/setgid/sticky bits). One of ours whose
 // mode differs is given perm back through f, so the file inspected is the one whose
 // mode changes.
 func EnsureOwnedMode(f *os.File, path string, perm fs.FileMode) (bool, error) {
 	fi, err := f.Stat()
-	if err != nil {
+	if err != nil || !ownedRegular(fi) {
 		return false, nil
 	}
 
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != euid() {
-		return false, nil
-	}
-
-	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == perm {
-		return true, nil
-	}
-
-	if err := f.Chmod(perm); err != nil {
-		return false, fmt.Errorf("chmod %s: %w", path, err)
+	if err := repairMode(f, fi, path, perm); err != nil {
+		return false, err
 	}
 
 	return true, nil
+}
+
+func ownedRegular(fi os.FileInfo) bool {
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+
+	st, ok := fi.Sys().(*syscall.Stat_t)
+
+	return ok && int(st.Uid) == euid()
+}
+
+func repairMode(f *os.File, fi os.FileInfo, path string, perm fs.FileMode) error {
+	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == perm {
+		return nil
+	}
+
+	if err := f.Chmod(perm); err != nil {
+		return fmt.Errorf("chmod %s: %w", path, err)
+	}
+
+	return nil
 }

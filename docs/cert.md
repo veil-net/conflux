@@ -147,10 +147,10 @@ records where the issuer's revocation list is published.
 | `genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]` | A new private key, and its public key if asked. |
 | `req --key KEY --subject DN [--san NAME]... [--out FILE]` | A certificate signing request, signed by the key it is for. |
 | `selfsign --key KEY --subject DN [--profile ca] [--days N]` | A certificate signed by the key it certifies: a root, or a lone server's. |
-| `sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--bundle]` | A certificate for a request whose signature verifies. `--subject` and `--san` replace the request's. `--bundle` writes the issuer's chain (the rest of `--ca`'s file) after the new certificate, as a server presents it. |
+| `sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--bundle]` | A certificate for a request whose signature verifies. `--subject` and `--san` replace the request's. `--bundle` writes all certificates in `--ca`'s file after the new certificate. |
 | `verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]...` | See [Verifying](#verifying). |
 | `show FILE... [--json]` | Describes each certificate, request, revocation list or key, like `openssl x509 -text`. A private key is shown by its public half alone, and an encrypted one by its encryption. |
-| `convert IN --out FILE [--to pem\|der] [--encrypt \| --decrypt] [--pubout FILE]` | Re-encodes, encrypts, decrypts, or extracts a public key. A key goes through the parser on the way, so it comes out as the PKCS#8 this writes. |
+| `convert IN (--out FILE [--encrypt \| --decrypt] \| --pubout FILE) [--to pem\|der]` | Re-encodes, encrypts, decrypts, or extracts a public key. A key goes through the parser on the way, so it comes out as the PKCS#8 this writes. |
 | `match A B` | Whether two files hold the same key, such as a key and its certificate. Each may be a key, a certificate, a request or a public key. |
 | `fingerprint FILE... [--alg sha256] [--spki]` | A digest: SHA-256, -384 or -512, or SHA3-256, -384 or -512. `--spki` takes the public key's, the form a pin takes. A key's fingerprint is always its public key's. There is no SHA-1 or MD5. |
 | `crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL]` | See [Revocation lists](#revocation-lists). |

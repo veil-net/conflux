@@ -155,7 +155,7 @@ func runCAInit(ctx context.Context, args []string) int {
 		note("  %s: %s (%s), until %s UTC", x.Subject, info.Name, info.Class, x.NotAfter.UTC().Format(time.DateTime))
 	}
 
-	note("Trust root.pem; a server presents its certificate with chain.pem (conflux cert ca issue --bundle).")
+	note("Trust root.pem; chain.pem holds the CA chain, and conflux cert ca issue --bundle writes a server's certificate with any intermediate.")
 
 	return ExitOK
 }

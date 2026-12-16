@@ -7,7 +7,7 @@
 //	ca.json                  the CA's settings
 //	root.pem, root.key       the root, its key encrypted unless made with none
 //	intermediate.pem, .key   the issuing CA, when there is one
-//	chain.pem                the issuing CA and what is above it, as a server presents them
+//	chain.pem                the issuing CA and the root above it, issuer first
 //	issued/SERIAL.pem        one file per certificate issued: the record of what was
 //	index.json               what was revoked, and the last CRL numbers used
 //	crl.pem                  the issuing CA's latest CRL; root.crl the root's, with an intermediate

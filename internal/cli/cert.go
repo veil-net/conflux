@@ -40,7 +40,7 @@ func certCommands() map[string]certCommand {
 		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "issue a certificate for a request"},
 		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "check a certificate's chain, names, purpose and revocation"},
 		"show":        {runCertShow, "show FILE... [--json]", "describe a certificate, request, revocation list or key"},
-		"convert":     {runCertConvert, "convert IN --out FILE [--to pem|der] [--encrypt | --decrypt] [--pubout]", "re-encode, encrypt or decrypt"},
+		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "re-encode, encrypt or decrypt"},
 		"match":       {runCertMatch, "match A B", "check two files hold the same key: a key and its certificate, say"},
 		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "a certificate's, request's, list's or key's digest"},
 		"p12":         {runCertP12, "p12 export|import ...", "PKCS#12 bundles, PBES2 and PBMAC1 throughout, every part FIPS 140-3 approved"},

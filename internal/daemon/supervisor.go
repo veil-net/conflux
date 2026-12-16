@@ -1096,6 +1096,8 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 // exec starts anchord with args as p says, records it, and returns it running: the part of
 // a spawn that does not depend on where its configuration came from.
 func (s *Supervisor) exec(p Privilege, args []string, observing bool) (*child, error) {
+	prepareRouterRecord(p, s.report())
+
 	s.report().Step("starting anchord as %s", p)
 
 	// Each anchord's last words are its own: the one before it has gone, its output drained.

@@ -156,7 +156,7 @@ func Probe(ctx context.Context, opts Options) (Report, error) {
 		Signature:      sig,
 		SignatureExact: exact,
 		SignatureClass: pki.Describe(leaf.PublicKey).Class,
-		Presented:      pki.ChainClass(st.PeerCertificates),
+		Presented:      pki.PresentedChainClass(st.PeerCertificates),
 		Leaf:           leafOf(leaf),
 	}
 

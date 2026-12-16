@@ -155,9 +155,25 @@ func Verify(leaf *x509.Certificate, opts VerifyOptions) Result {
 	return r
 }
 
-// ChainClass is pqc when the leaf's key and every signature but the root's on itself are
-// ML-DSA: a chain leaf first, its root (or its last certificate) last.
+// ChainClass is pqc when the leaf's key and every signature below the trust anchor (the
+// chain's last certificate) are ML-DSA.
 func ChainClass(chain []*x509.Certificate) string {
+	return chainClass(chain, true)
+}
+
+// PresentedChainClass is ChainClass for an unverified chain a peer sent, which may omit its
+// root: the last certificate's signature is omitted only when it is self-signed.
+func PresentedChainClass(chain []*x509.Certificate) string {
+	if len(chain) == 0 {
+		return ClassClassical
+	}
+
+	last := chain[len(chain)-1]
+
+	return chainClass(chain, bytes.Equal(last.RawIssuer, last.RawSubject))
+}
+
+func chainClass(chain []*x509.Certificate, skipLast bool) string {
 	if len(chain) == 0 {
 		return ClassClassical
 	}
@@ -166,7 +182,12 @@ func ChainClass(chain []*x509.Certificate) string {
 		return ClassClassical
 	}
 
-	for _, c := range chain[:len(chain)-1] {
+	check := chain
+	if skipLast {
+		check = chain[:len(chain)-1]
+	}
+
+	for _, c := range check {
 		if SignatureClass(c.SignatureAlgorithm) != ClassPQC {
 			return ClassClassical
 		}

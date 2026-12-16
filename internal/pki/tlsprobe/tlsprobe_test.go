@@ -194,6 +194,22 @@ func TestAChainThatDoesNotVerifyIsReported(t *testing.T) {
 	if r.Chain.Valid {
 		t.Error("a chain for another name verified")
 	}
+
+	// An ML-DSA leaf signed by a classical CA, with the root omitted from the wire chain,
+	// must be classed classical rather than skipping the leaf's own signature.
+	_, mixed := chain(t, pki.ECDSAP256, pki.MLDSA65, pki.ProfileServer)
+	mixed.Certificate = mixed.Certificate[:1]
+	mixedAddr, _ := serve(t, ServeOptions{Cert: mixed})
+
+	r, err = Probe(t.Context(), Options{Address: mixedAddr, ServerName: "server.test", Roots: []*x509.Certificate{other}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if r.Chain.Valid || r.Presented != pki.ClassClassical {
+		t.Errorf("root-omitted ML-DSA leaf under ECDSA root: valid=%v presented=%s, want false and %s",
+			r.Chain.Valid, r.Presented, pki.ClassClassical)
+	}
 }
 
 // TestAnExpiredCertificateIsDated: a leaf whose time has passed fails its chain, and the report

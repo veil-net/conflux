@@ -267,6 +267,10 @@ func copyFile(src, dst *os.Root, name string, p Privilege) error {
 
 // ownName gives what dst names to p's identity, through a descriptor of it.
 func ownName(dst *os.Root, name string, p Privilege) error {
+	if !p.Account {
+		return nil
+	}
+
 	f, err := dst.Open(name)
 	if err != nil {
 		return err

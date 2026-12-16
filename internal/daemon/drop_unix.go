@@ -125,6 +125,11 @@ func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 		return false, err
 	}
 
+	return ownStat(path, fi, uid, gid, mode)
+}
+
+// ownStat is ownAs for a path the caller already Lstat'd.
+func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
 	changed := false
 
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {

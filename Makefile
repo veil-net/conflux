@@ -235,10 +235,10 @@ golden:
 XLOG := $(DIST)/.cross
 cross:
 	@rm -rf $(XLOG) && mkdir -p $(XLOG)
-	@trap 'rm -rf $(XLOG)' EXIT; \
+	@$(FIPS); trap 'rm -rf $(XLOG)' EXIT; \
 	for t in $(TARGETS); do \
 		os=$${t%/*}; arch=$${t#*/}; \
-		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) vet ./... > $(XLOG)/$$os-$$arch 2>&1; \
+		( CGO_ENABLED=0 GOFIPS140=$$(fips $$os) GOOS=$$os GOARCH=$$arch $(GO) vet ./... > $(XLOG)/$$os-$$arch 2>&1; \
 		  echo $$? > $(XLOG)/$$os-$$arch.rc ) & \
 	done; wait; \
 	fail=0; \

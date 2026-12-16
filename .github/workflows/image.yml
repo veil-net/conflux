@@ -130,7 +130,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # arm64 is built under emulation: its layer runs apt-get, which has to run as arm64. The
-      # emulator (binfmt e29e7d7, qemu v10.2.3) and BuildKit (v0.35.1) are pinned by digest.
+      # emulator (binfmt e29e7d7, qemu v10.2.3) and BuildKit (v0.35.2) are pinned by digest.
       - name: the arm64 emulator and a builder
         run: |
           set -euo pipefail

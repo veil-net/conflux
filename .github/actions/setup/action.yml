@@ -61,8 +61,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        v=$(sed -n 's/^GOFIPS140 ?= *\([^[:space:]]*\).*/\1/p' Makefile)
-        [ -n "$v" ] || { echo "::error::the Makefile names no GOFIPS140" >&2; exit 1; }
+        v=$(sh ./scripts/fips-check.sh --module) || { echo "::error::the Makefile names no GOFIPS140" >&2; exit 1; }
         echo "GOFIPS140=$v" >> "$GITHUB_ENV"
         echo "GOFIPS140=$v"
     - id: where

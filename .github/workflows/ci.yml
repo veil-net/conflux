@@ -344,23 +344,7 @@ jobs:
       - name: install.sh installs the ${{ env.CONFLUX_VERSION || 'latest' }} release
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          set -euo pipefail
-          # Asked again while it says it could not download the release, which is being
-          # published (CONFLUX_VERSION, above): twenty tries at most, fifteen seconds apart.
-          # Any other refusal is the step's, at once.
-          tries=0
-          until out=$(sh < install.sh 2>&1); do
-            printf '%s\n' "$out" >&2
-            tries=$((tries + 1))
-            if [ "$tries" -ge 20 ] || ! grep -q 'could not download' <<< "$out"; then exit 1; fi
-            sleep 15
-          done
-          printf '%s\n' "$out"
-          [ "$(command -v conflux)" = /usr/local/bin/conflux ]
-          conflux version
-          again=$(sh < install.sh)
-          grep "is already the ${CONFLUX_VERSION:-latest} release" <<< "$again"
+        run: sh ./test/install-check.sh ./install.sh
 
       # 32-bit Windows PowerShell, which 64-bit Windows has beside its own: its Program Files is
       # the x86 one, where conflux never looks for itself, so install.ps1 refuses there, saying to

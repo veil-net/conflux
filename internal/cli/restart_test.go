@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,10 @@ func TestWaitForEndsOnARecordedRefusal(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), why) || !strings.Contains(err.Error(), againUp) {
 		t.Errorf("waitFor = %v, want it to fail at once with %q and %q", err, why, againUp)
 	}
+
+	if entries, err := os.ReadDir(d.Libexec()); err == nil && len(entries) > 0 {
+		t.Errorf("waitFor extracted %d entries into %s despite no socket", len(entries), d.Libexec())
+	}
 }
 
 // TestWaitForEndsOnADownThatCameAfter: a down that comes while a start waits keeps the machine
@@ -229,6 +234,10 @@ func TestWaitForEndsOnADownThatCameAfter(t *testing.T) {
 	_, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, time.Now())
 	if !errors.Is(err, errKeptDown) {
 		t.Errorf("waitFor = %v, want %v", err, errKeptDown)
+	}
+
+	if entries, err := os.ReadDir(d.Libexec()); err == nil && len(entries) > 0 {
+		t.Errorf("waitFor extracted %d entries into %s despite no socket", len(entries), d.Libexec())
 	}
 }
 
@@ -292,5 +301,9 @@ func TestARefusalFromBeforeTheRestartIsNotThisStarts(t *testing.T) {
 
 	if _, err := waitFor(ctx, d, &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}}, since); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("waitFor = %v, want it still waiting for this start's supervisor", err)
+	}
+
+	if entries, err := os.ReadDir(d.Libexec()); err == nil && len(entries) > 0 {
+		t.Errorf("waitFor extracted %d entries into %s despite no socket", len(entries), d.Libexec())
 	}
 }

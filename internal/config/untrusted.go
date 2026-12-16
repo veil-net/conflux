@@ -27,5 +27,14 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s is not a file conflux reads", path)
 	}
 
-	return io.ReadAll(io.LimitReader(f, max))
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, max)
+	}
+
+	return b, nil
 }

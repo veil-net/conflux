@@ -15,43 +15,45 @@ import (
 // file it names neither made nor locked, and a FIFO is refused rather than blocked on.
 func TestHeldRefusesWhatIsNotALockFile(t *testing.T) {
 	for name, held := range askers {
-		dir := t.TempDir()
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
 
-		target := filepath.Join(dir, "nologin")
-		link := filepath.Join(dir, "link.lock")
+			target := filepath.Join(dir, "nologin")
+			link := filepath.Join(dir, "link.lock")
 
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := held(link); err == nil {
-			t.Errorf("%s asked through a symlinked lock", name)
-		}
-
-		if _, err := os.Lstat(target); !os.IsNotExist(err) {
-			t.Errorf("%s, asking through a symlink, made %s (%v)", name, target, err)
-		}
-
-		fifo := filepath.Join(dir, "fifo.lock")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		done := make(chan error, 1)
-
-		go func() {
-			_, err := held(fifo)
-			done <- err
-		}()
-
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Errorf("%s took a FIFO for a lock", name)
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s, asking about a FIFO, blocked", name)
-		}
+
+			if _, err := held(link); err == nil {
+				t.Errorf("%s asked through a symlinked lock", name)
+			}
+
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Errorf("%s, asking through a symlink, made %s (%v)", name, target, err)
+			}
+
+			fifo := filepath.Join(dir, "fifo.lock")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+
+			go func() {
+				_, err := held(fifo)
+				done <- err
+			}()
+
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Errorf("%s took a FIFO for a lock", name)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s, asking about a FIFO, blocked", name)
+			}
+		})
 	}
 }
 

@@ -348,7 +348,8 @@ Job at `/Library/LaunchDaemons/org.veilnet.conflux.plist`, label `org.veilnet.co
 `KeepAlive` is `{SuccessfulExit: false}` rather than `true`, so a deliberate clean exit
 stays exited. launchd has no way to name the exit codes that should not restart, so a
 supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would exit 78 or 70 —
-one that serves no control channel, since the one that serves it waits instead — writes why to
+such as a socket path too long for the kernel, or a supervisor serving no control channel —
+writes why to
 the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
 SCM is told; `conflux up`, `proxy`, `seed`, `observe` or `start` starts it again. `ProcessType`
 is `Interactive` rather than the `Background` daemons default to, because `Background`
@@ -383,11 +384,10 @@ shows disabled, because an enable is itself an entry in that database, outliving
 where `reset` and `uninstall` cannot reach it.
 
 `conflux down` keeps the job running, serving the control channel, as on Linux and Windows: it
-records the down and restarts the job with `launchctl kickstart -k`. `reset` and `uninstall`
-stop it with `launchctl kill SIGTERM`, which leaves the job loaded, and wait for it to go, as
-`systemctl stop` does; a job that is not running, loaded or not, is already in the state they ask
-for, and says so rather than passing on launchd's "Could not find service" or its refusal to
-signal a job with no process.
+re-registers the job (unloading any running instance with `launchctl bootout` and waiting for it
+to unload), records the down, and loads it again with `launchctl bootstrap`. `reset` and
+`uninstall` deregister it with `launchctl bootout`, wait for launchd to finish unloading it, and
+delete the plist.
 
 macOS needs no driver: `utun` is in the kernel and a root LaunchDaemon can open it.
 
@@ -395,7 +395,7 @@ Logs are the system's: the unified log, which keeps and trims them. launchd keep
 output, so the supervisor launchd starts hands its standard output and error to a
 `logger -t conflux` of its own, in a process group of its own so it reads to the end of
 what conflux wrote when the job is stopped, and a crash's trace goes the same way. The plist
-names no file. `log show --last 1h --predicate 'process == "logger"' | grep conflux` reads them.
+names no file. `log show --last 1h --style compact --predicate 'process == "logger"' | grep conflux` reads them.
 
 ## The Windows service
 
@@ -424,8 +424,9 @@ The service's supervisor serves the control channel, so nothing to start and a
 configuration no restart changes do not stop it: it writes why to the log and waits, serving,
 for `conflux start` (above). A supervisor that stops on what the next start may not meet —
 exit 1, its root not made, another supervisor holding it — reports a service-specific error,
-which the recovery actions restart; a 78 or a 70, which only a supervisor that serves no
-channel exits with, would report a clean stop, so that they do not restart it into the same
+which the recovery actions restart; a 78 or a 70 — such as a socket path too long for the
+kernel, or a supervisor serving no channel — reports a clean stop, so that they do not restart
+it into the same
 answer. A service that cannot make its root at all stops as exit 1 does, and writes why to
 the log too. The SCM is told once,
 with that exit, when the handler returns. The service accepts Stop from the moment it

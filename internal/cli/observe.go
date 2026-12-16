@@ -235,8 +235,7 @@ func registerObserver(fs *flag.FlagSet) {
 // as anchorctl's observe -start does: an option not given is off. Naming nothing keeps what
 // is configured, which is how every re-run keeps its settings, and --no-observe is the way
 // back.
-func chooseObserver(cfg *config.Config, fs *flag.FlagSet) error {
-	typed := typedFlags(fs)
+func chooseObserver(cfg *config.Config, fs *flag.FlagSet, typed map[string]bool) error {
 	on := func(name string) bool { return typed[name] && fs.Lookup(name).Value.String() == "true" }
 
 	named := typed["observe"] || typed["observe-loopback"] || typed["observe-hide-names"]

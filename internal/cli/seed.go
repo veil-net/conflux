@@ -107,7 +107,7 @@ func runSeed(ctx context.Context, args []string) int {
 		return ExitUsage
 	}
 
-	if err := chooseObserver(cfg, fs); err != nil {
+	if err := chooseObserver(cfg, fs, typed); err != nil {
 		return fail(err)
 	}
 

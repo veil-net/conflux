@@ -411,3 +411,31 @@ func TestGatewayCLIOrderingAndProxyAndReporting(t *testing.T) {
 		t.Errorf("report should show bound fallback address from status for :0:\n%s", s)
 	}
 }
+
+// TestNonInteractiveWithoutIPv4RefusesBeforeMintingTaint: off a terminal on a fresh machine,
+// omitting --ipv4 and --no-ipv4 must fail before chooseTaints mints and prints a taint.
+func TestNonInteractiveWithoutIPv4RefusesBeforeMintingTaint(t *testing.T) {
+	asRoot(t, true)
+
+	was := atTerminal
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { atTerminal = was })
+
+	for _, args := range [][]string{
+		{"up"},
+		{"proxy", "8080=127.0.0.1:3000"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			seedRoot(t)
+
+			out, errOut, code := capture(t, args...)
+			if code == ExitOK || !strings.Contains(errOut, "--ipv4") {
+				t.Fatalf("%v exited %d, want non-zero refusing missing --ipv4:\n%s", args, code, errOut)
+			}
+
+			if strings.Contains(out, "Minted a taint") {
+				t.Errorf("%v printed a minted taint before refusing missing --ipv4:\n%s", args, out)
+			}
+		})
+	}
+}

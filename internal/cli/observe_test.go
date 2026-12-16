@@ -87,7 +87,7 @@ func TestObserveIsRefusedWhereThereIsNoCapture(t *testing.T) {
 				t.Errorf("conflux observe on %s exited %d, saying: %s; want the privilege check reached, exit %d", goos, code, errOut, ExitDenied)
 			}
 
-			err := chooseObserver(&config.Config{}, observerFlags(t, "--observe"))
+			err := applyObserver(t, &config.Config{}, "--observe")
 			if got := err != nil && strings.Contains(err.Error(), "no capture"); got != refused {
 				t.Errorf("--observe on %s: refused for no capture %v, want %v (%v)", goos, got, refused, err)
 			}
@@ -95,8 +95,8 @@ func TestObserveIsRefusedWhereThereIsNoCapture(t *testing.T) {
 	}
 }
 
-// observerFlags parses args as up's and proxy's observer flags would be.
-func observerFlags(t *testing.T, args ...string) *flag.FlagSet {
+// applyObserver parses args as up's and proxy's observer flags and applies them to cfg.
+func applyObserver(t *testing.T, cfg *config.Config, args ...string) error {
 	t.Helper()
 
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
@@ -107,7 +107,7 @@ func observerFlags(t *testing.T, args ...string) *flag.FlagSet {
 		t.Fatalf("parse %v: %v", args, err)
 	}
 
-	return fs
+	return chooseObserver(cfg, fs, typedFlags(fs))
 }
 
 // TestTheObserverIsKeptOrReplaced: up and proxy keep the observer they are not told
@@ -146,7 +146,7 @@ func TestTheObserverIsKeptOrReplaced(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := &config.Config{Observer: tc.have}
 
-			err := chooseObserver(cfg, observerFlags(t, tc.args...))
+			err := applyObserver(t, cfg, tc.args...)
 
 			switch {
 			case tc.refused:
@@ -173,7 +173,7 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 	}
 
 	cfg := &config.Config{Export: have}
-	if err := chooseObserver(cfg, observerFlags(t, "--export", "collector.example:4317")); err != nil {
+	if err := applyObserver(t, cfg, "--export", "collector.example:4317"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,7 +191,7 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 	}
 
 	cfg = &config.Config{}
-	if err := chooseObserver(cfg, observerFlags(t, "--export", "127.0.0.1:4317", "--export-insecure")); err != nil {
+	if err := applyObserver(t, cfg, "--export", "127.0.0.1:4317", "--export-insecure"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,12 +199,12 @@ func TestExportPointsTheCollectorAndKeepsTheRest(t *testing.T) {
 		t.Errorf("--export-insecure: %+v", cfg.Export)
 	}
 
-	if err := chooseObserver(&config.Config{}, observerFlags(t, "--export-insecure")); err == nil {
+	if err := applyObserver(t, &config.Config{}, "--export-insecure"); err == nil {
 		t.Error("--export-insecure with no --export was accepted")
 	}
 
 	cfg = &config.Config{}
-	if err := chooseObserver(cfg, observerFlags(t)); err != nil || cfg.Export != nil {
+	if err := applyObserver(t, cfg); err != nil || cfg.Export != nil {
 		t.Errorf("no --export, and the export became %+v (%v)", cfg.Export, err)
 	}
 }

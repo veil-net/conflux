@@ -98,7 +98,7 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseObserver(cfg, fs); err != nil {
+	if err := chooseObserver(cfg, fs, typed); err != nil {
 		return fail(err)
 	}
 
@@ -136,24 +136,42 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet)
+}
+
+// finishAnchor resolves the credential, IPv4 and taints, validates the configuration, and
+// brings the anchor up -- ephemeral or installed. Non-interactive IPv4 choices (including
+// the non-terminal refusal) and ephemeral ACME checks run before chooseTaints so a refusal
+// never prints a newly minted taint, and --no-ipv4 clears a persisted address before
+// cfg.Validate.
+func finishAnchor(
+	ctx context.Context,
+	d paths.Dirs,
+	cfg *config.Config,
+	run *ephemeralRun,
+	verb string,
+	taints []string,
+	ipv4 string,
+	noIPv4 bool,
+	subnetsSet bool,
+) int {
 	held, err := runCredential(run, d)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Non-interactive IPv4 choices and ephemeral ACME checks run before chooseTaints so a
-	// refusal never prints a newly minted taint, and --no-ipv4 clears a persisted address
-	// before chooseTaints calls cfg.Validate.
+	preIPv4 := ipv4 != "" || noIPv4 || cfg.Gateway || (!atTerminal() && cfg.IPv4 == nil)
+
 	if run != nil {
-		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
+		if err := run.ipv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
 		}
 
 		if err := checkEphemeral(cfg); err != nil {
 			return fail(err)
 		}
-	} else if *ipv4 != "" || *noIPv4 || cfg.Gateway {
-		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
+	} else if preIPv4 {
+		if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
 		}
 	}
@@ -172,13 +190,13 @@ func runUp(ctx context.Context, args []string) int {
 		return runEphemeral(ctx, cfg, run)
 	}
 
-	if *ipv4 == "" && !*noIPv4 && !cfg.Gateway {
-		if err := chooseIPv4(cfg, *ipv4, *noIPv4); err != nil {
+	if !preIPv4 {
+		if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
 		}
 	}
 
-	return bring(ctx, d, cfg, "up", len(subnets) > 0 || *noSubnet)
+	return bring(ctx, d, cfg, verb, subnetsSet)
 }
 
 // sayLeavingObserveMode tells a machine that only observed that it now runs an anchor too,

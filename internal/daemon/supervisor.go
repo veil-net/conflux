@@ -1396,6 +1396,10 @@ func (s *Supervisor) stop(c *child) {
 // so asking again would only say the same thing every minute.
 func (s *Supervisor) renewLoop(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+
 		wait := minSleep
 
 		switch st, err := config.LoadState(s.Dirs); {
@@ -1404,6 +1408,8 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
 			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
+				return
+			} else if ctx.Err() != nil {
 				return
 			} else if errors.Is(err, enrol.ErrDoesNotRenew) {
 				s.report().Warn("%v", err)

@@ -34,9 +34,14 @@ type renewal struct {
 func renewStored(
 	ctx context.Context, d paths.Dirs, st *config.State, client *enrol.Client, m *enrol.Manifest,
 ) (renewal, error) {
-	st.LastRenewalTry = time.Now().UTC()
+	now := time.Now().UTC()
 
 	fail := func(err error) (renewal, error) {
+		if ctx.Err() != nil {
+			return renewal{}, err
+		}
+
+		st.LastRenewalTry = now
 		st.LastRenewalError = err.Error()
 
 		return renewal{}, err
@@ -65,6 +70,7 @@ func renewStored(
 		return fail(fmt.Errorf("save the renewed credential: %w", err))
 	}
 
+	st.LastRenewalTry = now
 	st.LastRenewalError = ""
 	st.IssuedAt, st.NotAfter = next.IssuedAt(), next.NotAfter()
 
@@ -162,6 +168,10 @@ func InstallPushed(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, 
 // only one of them is a supervisor: the timer inside `conflux serve`, and `conflux
 // renew`, which is a separate process that only needs the socket of the one running.
 func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Reporter) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	// Against the supervisor's own timer and a bring-up, either of which may be doing
 	// exactly this. Two renewals cost a credential each and can install them out of
 	// order, which shows up later as an expiry moving backwards.
@@ -171,6 +181,10 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	}
 
 	defer unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if rep == nil {
 		rep = nopReporter{}
@@ -218,6 +232,10 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	got, err := renewStored(ctx, dirs, st, &enrol.Client{BaseURL: cfg.APIBase()}, m)
 	if err == nil {
 		if err = installRenewal(ctx, ctl, cfg, got.chain); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+
 			// The renewed chain is on disk, so the next start runs on it, but the running
 			// anchor still holds the old one. The state keeps describing that one, so a
 			// renewal that was due is due again in a minute rather than three weeks after
@@ -226,6 +244,8 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 			st.IssuedAt, st.NotAfter = held, heldUntil
 			st.LastRenewalError = err.Error()
 		}
+	} else if ctx.Err() != nil {
+		return err
 	}
 
 	if serr := config.SaveState(dirs, st); serr != nil {

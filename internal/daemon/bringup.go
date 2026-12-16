@@ -440,7 +440,10 @@ func credential(
 				"the anchor never started on it, or %s was lost -- so it has to be replaced",
 			time.Since(m.NotAfter()).Round(time.Minute), d.StateFile())}
 	case st.AnchorID != "" && (dueAt(m.IssuedAt(), m.NotAfter(), time.Now()) || st.ClockSkew > MaxSkew):
-		env, renewed = renewBeforeStart(ctx, d, st, client, m, env, r)
+		env, renewed, err = renewBeforeStart(ctx, d, st, client, m, env, r)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 
 	if skew, measured := client.Skew(); measured {
@@ -473,14 +476,22 @@ func renewBeforeStart(
 	m *enrol.Manifest,
 	env config.Envelope,
 	r Reporter,
-) (config.Envelope, []byte) {
+) (config.Envelope, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	r.Step("renewing the credential")
 
 	got, err := renewStored(ctx, d, st, client, m)
 	if err == nil {
 		*m = *got.m
 
-		return got.env, got.chain
+		return got.env, got.chain, nil
+	}
+
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
 
 	if left := time.Until(m.NotAfter()); left > 0 {
@@ -492,5 +503,5 @@ func renewBeforeStart(
 			time.Since(m.NotAfter()).Round(time.Minute), err)
 	}
 
-	return env, nil
+	return env, nil, nil
 }

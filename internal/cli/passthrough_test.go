@@ -12,6 +12,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/anchortest"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
@@ -143,5 +144,30 @@ func TestRenewWithNoCredentialIsUnavailable(t *testing.T) {
 
 	if code := renewNow(t.Context(), d); code != ExitUnavailable {
 		t.Errorf("renew with no manifest exited %d, want %d", code, ExitUnavailable)
+	}
+}
+
+// TestAPassThroughToAStartingEphemeralRunSaysStarting: while an ephemeral run holds its lock
+// before marking itself ready (even before anchord creates its socket), a pass-through says the
+// ephemeral run is still starting rather than reporting "nothing is running here".
+func TestAPassThroughToAStartingEphemeralRunSaysStarting(t *testing.T) {
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+	t.Setenv("ANCHOR_SOCKET", "")
+
+	d := paths.Ephemeral()
+	if err := d.EnsureAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, ok, err := flock.TryAcquire(d.ServeLockFile())
+	if err != nil || !ok {
+		t.Fatalf("hold the ephemeral lock: %v", err)
+	}
+	t.Cleanup(unlock)
+
+	_, errOut, code := capture(t, "peers")
+	if code != ExitError || !strings.Contains(errOut, errEphemeralStarting.Error()) {
+		t.Errorf("conflux peers during ephemeral startup exited %d:\n%s\nwant exit %d with %q",
+			code, errOut, ExitError, errEphemeralStarting.Error())
 	}
 }

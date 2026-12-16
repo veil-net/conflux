@@ -43,6 +43,10 @@ func passthrough(ctx context.Context, args []string) int {
 
 	d := activeDirs()
 
+	if d.Root == paths.EphemeralRoot() && !daemon.IsLiveReady(d) {
+		return fail(errEphemeralStarting)
+	}
+
 	token, code := connectionDetails(d, args)
 	if code != ExitOK {
 		return code

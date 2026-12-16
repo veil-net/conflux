@@ -399,12 +399,44 @@ func protoInt64(raw json.RawMessage) (int64, error) {
 		return 0, err
 	}
 
+	if v, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return v, nil
+	}
+
+	if !strings.ContainsAny(text, ".eE") {
+		return 0, fmt.Errorf("%s is not a whole number that fits in 64 bits", raw)
+	}
+
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		if zeroMantissa(text[:i]) {
+			return 0, nil
+		}
+
+		exp, err := strconv.ParseInt(text[i+1:], 10, 64)
+		limit := int64(20 + len(text))
+		if err != nil || exp > limit || exp < -limit {
+			return 0, fmt.Errorf("%s is not a whole number that fits in 64 bits", raw)
+		}
+	}
+
 	r, ok := new(big.Rat).SetString(text)
 	if !ok || !r.IsInt() || !r.Num().IsInt64() {
 		return 0, fmt.Errorf("%s is not a whole number that fits in 64 bits", raw)
 	}
 
 	return r.Num().Int64(), nil
+}
+
+func zeroMantissa(s string) bool {
+	for i := range len(s) {
+		switch s[i] {
+		case '0', '-', '+', '.':
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // protoFloat reads a double the same way. protojson also takes "NaN" and the

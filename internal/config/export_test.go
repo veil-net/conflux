@@ -123,3 +123,31 @@ func TestExportReadsAsAnchordDoes(t *testing.T) {
 		}
 	}
 }
+
+// TestProtoInt64ExtremeExponent: scientific notation with huge exponents must be
+// resolved or rejected without asking big.Rat to compute 10^|exp|.
+func TestProtoInt64ExtremeExponent(t *testing.T) {
+	for _, in := range []string{`"1e999999999"`, `"1e-999999999"`, `1e999999999`, `1e-999999999`, `"1e100000"`, `"1e-100000"`} {
+		if got, err := protoInt64(json.RawMessage(in)); err == nil {
+			t.Errorf("protoInt64(%s) = %d, want an error", in, got)
+		}
+	}
+
+	for _, in := range []string{`"0e999999999"`, `"0.0e-999999999"`, `"-0e999999999"`, `0e999999999`} {
+		got, err := protoInt64(json.RawMessage(in))
+		if err != nil || got != 0 {
+			t.Errorf("protoInt64(%s) = %d, %v; want 0, nil", in, got, err)
+		}
+	}
+
+	// Verify an exponent within big.Rat's own 1e6 cap does not allocate 10^exp.
+	raw := json.RawMessage(`"1e100000"`)
+	res := testing.Benchmark(func(b *testing.B) {
+		for range b.N {
+			_, _ = protoInt64(raw)
+		}
+	})
+	if got := res.AllocedBytesPerOp(); got > 4096 {
+		t.Errorf("protoInt64(%s) allocated %d bytes/op, want <= 4096 (must reject before big.Rat)", raw, got)
+	}
+}

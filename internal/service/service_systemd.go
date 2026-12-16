@@ -91,21 +91,23 @@ func systemdUnit(exe string, args []string) string {
 	return fmt.Sprintf(unitTemplate, execLine(append([]string{exe}, args...)), openFiles)
 }
 
+var (
+	systemdLiteral = strings.NewReplacer("%", "%%", "$", "$$")
+	systemdQuoted  = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
+)
+
 // execLine renders an ExecStart= command line, each word quoted where systemd would
 // otherwise split it or read it: whitespace, quotes and backslashes are quoted and
 // escaped, and a % or a $ -- a specifier or a variable to systemd, quoted or not -- is
 // doubled. The root conflux runs from is fixed, but a path may hold any of them, and macOS's
 // holds a space.
 func execLine(words []string) string {
-	literal := strings.NewReplacer("%", "%%", "$", "$$")
-	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
-
 	out := make([]string, len(words))
 
 	for i, w := range words {
-		w = literal.Replace(w)
+		w = systemdLiteral.Replace(w)
 		if w == "" || strings.ContainsAny(w, " \t\n\r\"'\\;") {
-			w = `"` + quoted.Replace(w) + `"`
+			w = `"` + systemdQuoted.Replace(w) + `"`
 		}
 
 		out[i] = w

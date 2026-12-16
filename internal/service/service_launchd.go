@@ -51,6 +51,8 @@ func launchdPlist(label string, argv []string) string {
 	return fmt.Sprintf(plistTemplate, escapeXML(label), args.String())
 }
 
+var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func escapeXML(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+	return xmlEscaper.Replace(s)
 }

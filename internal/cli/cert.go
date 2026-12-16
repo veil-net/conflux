@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -201,13 +202,15 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 		if err != nil {
 			return nil, err
 		}
+		defer clear(b)
 
-		line, _, _ := strings.Cut(string(b), "\n")
-		if line = strings.TrimSuffix(line, "\r"); line == "" {
+		line, _, _ := bytes.Cut(b, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 {
 			return nil, fmt.Errorf("%s begins with an empty line, which is no passphrase", *p.file)
 		}
 
-		return []byte(line), nil
+		return bytes.Clone(line), nil
 	case *p.env != "":
 		v := os.Getenv(*p.env)
 		if v == "" {
@@ -229,15 +232,22 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 
 	if confirm {
 		if len(pass) < pki.MinPassphrase {
+			clear(pass)
+
 			return nil, fmt.Errorf("a passphrase is %d characters or more", pki.MinPassphrase)
 		}
 
 		again, err := ui.AskSecret(ctx, "Again, to be sure: ")
 		if err != nil {
+			clear(pass)
+
 			return nil, err
 		}
+		defer clear(again)
 
-		if string(again) != string(pass) {
+		if !bytes.Equal(again, pass) {
+			clear(pass)
+
 			return nil, errors.New("the two passphrases differ")
 		}
 	}
@@ -277,6 +287,7 @@ func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, e
 			if err != nil {
 				return nil, err
 			}
+			defer clear(p8)
 
 			return pki.ParsePrivateKey(p8)
 		}
@@ -439,6 +450,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(p8)
 
 	obj := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
 
@@ -447,6 +459,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		defer clear(p)
 
 		enc, err := pki.EncryptPrivateKey(p8, p)
 		if err != nil {
@@ -1024,6 +1037,7 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 		if p8, err = decryptKey(ctx, o.DER, "Passphrase for "+path+": ", pass); err != nil {
 			return o, err
 		}
+		defer clear(p8)
 	} else if decrypt {
 		return o, fmt.Errorf("%s is not encrypted", path)
 	}
@@ -1046,11 +1060,13 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 	if !encrypt {
 		return pki.Object{Kind: pki.KindPrivateKey, DER: p8}, nil
 	}
+	defer clear(p8)
 
 	np, err := newPass.get(ctx, "New passphrase: ", true)
 	if err != nil {
 		return o, err
 	}
+	defer clear(np)
 
 	enc, err := pki.EncryptPrivateKey(p8, np)
 

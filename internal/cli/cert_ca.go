@@ -131,6 +131,7 @@ func runCAInit(ctx context.Context, args []string) int {
 		if o.Passphrase, err = pass.get(ctx, "Passphrase for the CA's keys: ", true); err != nil {
 			return fail(err)
 		}
+		defer clear(o.Passphrase)
 	}
 
 	c, err := ca.Init(pos[0], o, time.Now())
@@ -199,6 +200,7 @@ func runCAIssue(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	x, err := c.Issue(t, csr.PublicKey, pw, time.Now())
 	if err != nil {
@@ -258,6 +260,7 @@ func runCARevoke(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	if err := c.Revoke(serial, r, pw, time.Now()); err != nil {
 		return fail(err)
@@ -335,6 +338,7 @@ func runCACRL(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	if err := c.CRL(pw, time.Now()); err != nil {
 		return fail(err)

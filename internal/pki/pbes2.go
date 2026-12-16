@@ -164,6 +164,7 @@ func pbes2Seal(plain, passphrase, salt, iv []byte) (pkix.AlgorithmIdentifier, []
 	if err != nil {
 		return none, nil, err
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -332,6 +333,8 @@ func DecryptPrivateKey(der, passphrase []byte) ([]byte, error) {
 	}
 
 	if rest, err := asn1.Unmarshal(out, &p8); err != nil || len(rest) != 0 {
+		clear(out)
+
 		return nil, ErrPassphrase
 	}
 
@@ -348,6 +351,7 @@ func pbes2Open(s pbes2Scheme, passphrase []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -362,6 +366,8 @@ func pbes2Open(s pbes2Scheme, passphrase []byte) ([]byte, error) {
 	pad := int(out[len(out)-1])
 	if pad == 0 || pad > aes.BlockSize ||
 		subtle.ConstantTimeCompare(out[len(out)-pad:], bytesOf(byte(pad), pad)) != 1 {
+		clear(out)
+
 		return nil, ErrPassphrase
 	}
 

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +12,9 @@ var ErrNoTerminal = errors.New("there is no terminal to type a passphrase at")
 
 // OpenTerminal opens the terminal a secret is read from; a test replaces it.
 var OpenTerminal = openTerminal
+
+// setNoEcho turns the terminal's echo off; a test replaces it when reading from a pipe.
+var setNoEcho = noEcho
 
 // AskSecret prints a prompt to stderr and reads one line from the controlling terminal
 // without echoing it.
@@ -32,7 +34,7 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 
 	defer tty.Close()
 
-	restore, err := noEcho(tty.Fd())
+	restore, err := setNoEcho(tty.Fd())
 	if err != nil {
 		return nil, fmt.Errorf("turning the terminal's echo off: %w", err)
 	}
@@ -49,8 +51,8 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 	got := make(chan answer, 1)
 
 	go func() {
-		line, err := bufio.NewReader(tty).ReadBytes('\n')
-		got <- answer{trimEnding(line), err}
+		line, err := readSecretLine(tty)
+		got <- answer{line, err}
 	}()
 
 	select {
@@ -72,6 +74,67 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 
 		return nil, ctx.Err()
 	}
+}
+
+// readSecretLine reads one line directly into a cleared stack buffer without bufio's
+// unzeroed internal buffer.
+func readSecretLine(r io.Reader) ([]byte, error) {
+	var (
+		b   [1]byte
+		buf [512]byte
+		n   int
+		out []byte
+	)
+	defer clear(b[:])
+	defer clear(buf[:])
+
+	flush := func() {
+		if n > 0 {
+			out = append(out, buf[:n]...)
+			clear(buf[:n])
+			n = 0
+		}
+	}
+
+	for {
+		k, err := r.Read(b[:])
+		if k > 0 {
+			if b[0] == '\n' {
+				break
+			}
+
+			if n == len(buf) {
+				flush()
+			}
+
+			buf[n] = b[0]
+			n++
+		}
+
+		if err != nil {
+			if out == nil {
+				res := make([]byte, n)
+				copy(res, buf[:n])
+
+				return trimEnding(res), err
+			}
+
+			flush()
+
+			return trimEnding(out), err
+		}
+	}
+
+	if out == nil {
+		res := make([]byte, n)
+		copy(res, buf[:n])
+
+		return trimEnding(res), nil
+	}
+
+	flush()
+
+	return trimEnding(out), nil
 }
 
 func trimEnding(b []byte) []byte {

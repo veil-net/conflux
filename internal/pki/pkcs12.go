@@ -143,6 +143,7 @@ func EncodePKCS12(key crypto.Signer, certs []*x509.Certificate, passphrase []byt
 	if err != nil {
 		return nil, err
 	}
+	defer clear(p8)
 
 	shrouded, err := EncryptPrivateKey(p8, passphrase)
 	if err != nil {
@@ -274,6 +275,7 @@ func pbmac1With(authSafe, passphrase, salt []byte) (macDataOut, error) {
 	if err != nil {
 		return macDataOut{}, err
 	}
+	defer clear(key)
 
 	m := hmac.New(sha256.New, key)
 	m.Write(authSafe)
@@ -480,6 +482,7 @@ func checkPBMAC1(md macDataIn, authSafe, passphrase []byte) error {
 	if err != nil {
 		return err
 	}
+	defer clear(key)
 
 	m := hmac.New(s.scheme, key)
 	m.Write(authSafe)
@@ -545,6 +548,7 @@ func openBag(b safeBag, passphrase []byte) (crypto.Signer, *x509.Certificate, er
 		if err != nil {
 			return nil, nil, err
 		}
+		defer clear(p8)
 
 		k, err := ParsePrivateKey(p8)
 

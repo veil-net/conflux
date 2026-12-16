@@ -187,6 +187,7 @@ func exportInputs(ctx context.Context, in, keyPath, certPath, chainPath string, 
 				if p8, err = decryptKey(ctx, o.DER, "Passphrase for the key in "+in+": ", pass); err != nil {
 					return nil, nil, err
 				}
+				defer clear(p8)
 			}
 
 			if key, err = pki.ParsePrivateKey(p8); err != nil {
@@ -245,6 +246,7 @@ func runP12Import(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(pw)
 
 	key, certs, err := pki.DecodePKCS12(der, pw)
 	if err != nil {
@@ -255,6 +257,7 @@ func runP12Import(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer clear(p8)
 
 	keyObj := pki.Object{Kind: pki.KindPrivateKey, DER: p8}
 

@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -425,37 +424,11 @@ func fakeCtl(tb testing.TB) *anchorctl.Ctl {
 	return &anchorctl.Ctl{Bin: os.Args[0], Socket: "unused", Token: "unused"}
 }
 
-// dirs roots a test's every path in a directory of its own, and makes the roots.
-//
-// Under /tmp on macOS rather than the test's own directory: a Unix socket's path is 104 bytes
-// at most there, and TMPDIR is long enough that a stand-in anchord could not listen on the
-// socket the supervisor probes.
+// dirs roots a test's every path in a short directory of its own, and makes the roots.
 func dirs(tb testing.TB) paths.Dirs {
 	tb.Helper()
 
-	// A short root of its own rather than TempDir's, which is named after the test: the
-	// control socket lies four levels below it, and a unix socket's path has room for 103
-	// bytes on macOS and 107 on Linux and Windows. A test named at length under Windows's
-	// %TEMP% would otherwise pass that, and be refused for it. macOS's %TMPDIR% is long
-	// enough by itself, so there it is /tmp.
-	base := ""
-	if runtime.GOOS == "darwin" {
-		base = "/tmp"
-	}
-
-	root, err := os.MkdirTemp(base, "cfx")
-	if err != nil {
-		tb.Fatal(err)
-	}
-
-	tb.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	tb.Cleanup(paths.UseRoot(root))
-
-	d := paths.Default()
-	if err := d.EnsureAll(); err != nil {
-		tb.Fatalf("EnsureAll: %v", err)
-	}
+	d := pathstest.ShortRoot(tb)
 
 	// anchord's own, which the supervisor makes afresh before each start and a test that
 	// stands in for a daemon writes its socket into.

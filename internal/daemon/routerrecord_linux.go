@@ -63,8 +63,8 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 	}
 
 	// Hand over a pre-existing regular record file (e.g. from a crashed root run) through an
-	// os.Root handle and an O_RDONLY|O_NONBLOCK|O_NOFOLLOW descriptor verified with Lstat +
-	// SameFile so symlinks and FIFOs are never followed or blocked on.
+	// os.Root handle and an O_RDONLY|O_NONBLOCK descriptor verified with Lstat + SameFile so
+	// symlinks and FIFOs are never followed or blocked on.
 	root, err := os.OpenRoot(routerRecordDir)
 	if err != nil {
 		report.Warn("could not open %s: %v", routerRecordDir, err)
@@ -72,6 +72,12 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 	defer root.Close()
+
+	if rfi, err := root.Stat("."); err != nil || !os.SameFile(fi, rfi) {
+		report.Warn("%s changed while opening; leaving it untouched", routerRecordDir)
+
+		return
+	}
 
 	lfi, err := root.Lstat(routerRecordName)
 	if err != nil {
@@ -88,7 +94,7 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 
-	f, err := root.OpenFile(routerRecordName, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	f, err := root.OpenFile(routerRecordName, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			report.Warn("could not open %s/%s: %v", routerRecordDir, routerRecordName, err)

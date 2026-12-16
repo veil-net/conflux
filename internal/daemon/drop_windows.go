@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -263,7 +262,7 @@ func (s *Supervisor) smoke(p Privilege) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), smokeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, s.tools.Anchord, "-h")

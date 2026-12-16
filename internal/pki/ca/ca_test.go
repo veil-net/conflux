@@ -272,7 +272,7 @@ func TestTheCAIsGuarded(t *testing.T) {
 		t.Errorf("a certificate past its issuer: %v", err)
 	}
 
-	if _, err := Init(c.Dir, InitOptions{Name: "Again", RootAlg: pki.Ed25519, RootDays: 10, CRLDays: 1}, now); err == nil {
+	if _, err := Init(c.Dir, InitOptions{Name: "Again", RootAlg: pki.Ed25519, RootDays: 10, LeafDays: 1, CRLDays: 1}, now); err == nil {
 		t.Error("a CA was made over another")
 	}
 
@@ -286,6 +286,45 @@ func TestTheCAIsGuarded(t *testing.T) {
 		b, _ := os.ReadFile(c.path(f))
 		if !strings.Contains(string(b), "ENCRYPTED PRIVATE KEY") {
 			t.Errorf("%s is not encrypted", f)
+		}
+	}
+}
+
+// TestInitPreValidatesBeforeCreatingDir: invalid InitOptions fail before creating the CA
+// directory, leaving nothing partial on disk.
+func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
+	base := InitOptions{
+		Name: "Test", RootAlg: pki.ECDSAP256, Intermediate: true, IntermediateAlg: pki.ECDSAP256,
+		RootDays: 3650, IntermediateDays: 1825, LeafDays: 90, CRLDays: 7, Passphrase: pass,
+	}
+
+	cases := []struct {
+		name string
+		mod  func(*InitOptions)
+	}{
+		{"empty name", func(o *InitOptions) { o.Name = "" }},
+		{"LeafDays zero", func(o *InitOptions) { o.LeafDays = 0 }},
+		{"short passphrase", func(o *InitOptions) { o.Passphrase = []byte("short") }},
+		{"RootDays zero", func(o *InitOptions) { o.RootDays = 0 }},
+		{"CRLDays zero", func(o *InitOptions) { o.CRLDays = 0 }},
+		{"IntermediateDays zero", func(o *InitOptions) { o.IntermediateDays = 0 }},
+		{"IntermediateDays > RootDays", func(o *InitOptions) { o.IntermediateDays = o.RootDays + 1 }},
+	}
+
+	for _, tc := range cases {
+		o := base
+		tc.mod(&o)
+		dir := filepath.Join(t.TempDir(), "ca-"+strings.ReplaceAll(tc.name, " ", "-"))
+
+		c, err := Init(dir, o, now)
+		if err == nil {
+			c.Close()
+			t.Errorf("%s: Init succeeded, want error", tc.name)
+			continue
+		}
+
+		if _, statErr := os.Stat(dir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("%s: Init failed (%v) but left directory %s behind", tc.name, err, dir)
 		}
 	}
 }

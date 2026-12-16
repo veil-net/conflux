@@ -109,8 +109,21 @@ var ErrBusy = errors.New("another conflux cert ca command is working in this CA;
 
 // Init makes a CA in dir, which must not exist or be empty, and returns it opened.
 func Init(dir string, o InitOptions, now time.Time) (*CA, error) {
-	if o.Name == "" {
+	switch {
+	case o.Name == "":
 		return nil, errors.New("a CA needs a name: --name")
+	case o.RootDays < 1:
+		return nil, errors.New("a root CA is valid for a day or more")
+	case o.LeafDays < 1:
+		return nil, errors.New("a leaf certificate is valid for a day or more")
+	case o.CRLDays < 1:
+		return nil, errors.New("a revocation list is valid for a day or more")
+	case o.Intermediate && o.IntermediateDays < 1:
+		return nil, errors.New("an intermediate CA is valid for a day or more")
+	case o.Intermediate && o.IntermediateDays > o.RootDays:
+		return nil, fmt.Errorf("an intermediate CA (%d days) cannot outlive its root (%d days)", o.IntermediateDays, o.RootDays)
+	case o.Passphrase != nil && len(o.Passphrase) < pki.MinPassphrase:
+		return nil, fmt.Errorf("a passphrase is %d characters or more", pki.MinPassphrase)
 	}
 
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {

@@ -25,28 +25,14 @@ import (
 // ErrNoMemoryExec where the kernel will not run one: vm.memfd_noexec=2, or a policy --
 // SELinux's among them -- that refuses it, or no /proc.
 func InMemory() (*Tools, error) {
-	if _, err := memAnchorctlFile(); err != nil {
-		return nil, err
-	}
-
-	var (
-		wg   sync.WaitGroup
-		d    memFile
-		dErr error
-	)
-
-	wg.Go(func() { d, dErr = memAnchordFile() })
-
 	ctl, err := startedInMemory()
-
-	wg.Wait()
-
 	if err != nil {
 		return nil, err
 	}
 
-	if dErr != nil {
-		return nil, dErr
+	d, err := memAnchordFile()
+	if err != nil {
+		return nil, err
 	}
 
 	return &Tools{Anchord: d.path, Anchorctl: ctl, SetID: anchor.SetID()}, nil

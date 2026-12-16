@@ -125,3 +125,35 @@ func TestStartsIsExecvesAnswer(t *testing.T) {
 		t.Errorf("a program that starts: %v", err)
 	}
 }
+
+// TestInMemorySkipsAnchordWhenExecRefused: when the kernel refuses to run anchorctl from
+// memory, InMemory must return ErrNoMemoryExec without creating the anchord memfd.
+func TestInMemorySkipsAnchordWhenExecRefused(t *testing.T) {
+	origCtl, origD, origStarted := memAnchorctlFile, memAnchordFile, startedInMemory
+	t.Cleanup(func() {
+		memAnchorctlFile, memAnchordFile, startedInMemory = origCtl, origD, origStarted
+	})
+
+	memAnchorctlFile = func() (memFile, error) {
+		return memFile{path: "/proc/self/fd/0"}, nil
+	}
+
+	var anchordCalled bool
+	memAnchordFile = func() (memFile, error) {
+		anchordCalled = true
+
+		return memFile{path: "/proc/self/fd/0"}, nil
+	}
+
+	startedInMemory = func() (string, error) {
+		return "", ErrNoMemoryExec
+	}
+
+	if _, err := InMemory(); !errors.Is(err, ErrNoMemoryExec) {
+		t.Fatalf("InMemory() = %v, want ErrNoMemoryExec", err)
+	}
+
+	if anchordCalled {
+		t.Error("InMemory() created anchord memfd even though startedInMemory failed")
+	}
+}

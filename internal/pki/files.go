@@ -240,13 +240,20 @@ func Write(path string, objs []Object, der, force bool) error {
 
 	isKey := false
 
-	for _, o := range objs {
-		secret = secret || o.Secret()
-		isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
+	if len(objs) == 1 {
+		o := objs[0]
+		secret = o.Secret()
+		isKey = secret || o.Kind == KindEncryptedKey
 
 		if der {
 			data = o.DER
 		} else {
+			data = o.PEM()
+		}
+	} else {
+		for _, o := range objs {
+			secret = secret || o.Secret()
+			isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
 			data = append(data, o.PEM()...)
 		}
 	}
@@ -331,10 +338,14 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 		return err
 	}
 
-	defer syncDir(dir)
-
 	if !keep {
-		return os.Rename(tmpName, path)
+		if err := os.Rename(tmpName, path); err != nil {
+			return err
+		}
+
+		syncDir(dir)
+
+		return nil
 	}
 
 	// A link refuses a name already taken, where a rename would replace it, so a key
@@ -345,8 +356,12 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 			return fmt.Errorf("%s: %w", path, ErrExists)
 		}
 
-		return os.Rename(tmpName, path)
+		if err := os.Rename(tmpName, path); err != nil {
+			return err
+		}
 	}
+
+	syncDir(dir)
 
 	return nil
 }

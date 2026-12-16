@@ -424,10 +424,18 @@ type pbmac1Scheme struct {
 // one most bundles carry, derives its key with PKCS#12's KDF, which is not approved.
 func parsePBMAC1(md macDataIn) (pbmac1Scheme, error) {
 	if alg := md.Mac.Algorithm.Algorithm; !alg.Equal(oidPBMAC1) {
-		hash := map[string]string{"1.3.14.3.2.26": "SHA-1", "2.16.840.1.101.3.4.2.1": "SHA-256",
-			"2.16.840.1.101.3.4.2.2": "SHA-384", "2.16.840.1.101.3.4.2.3": "SHA-512"}[alg.String()]
-		if hash == "" {
-			hash = alg.String()
+		var hash string
+		switch s := alg.String(); s {
+		case "1.3.14.3.2.26":
+			hash = "SHA-1"
+		case "2.16.840.1.101.3.4.2.1":
+			hash = "SHA-256"
+		case "2.16.840.1.101.3.4.2.2":
+			hash = "SHA-384"
+		case "2.16.840.1.101.3.4.2.3":
+			hash = "SHA-512"
+		default:
+			hash = s
 		}
 
 		return pbmac1Scheme{}, P12Refusal{"PKCS#12's own MAC, its key from PKCS#12's KDF with " + hash}
@@ -476,6 +484,10 @@ func checkPBMAC1(md macDataIn, authSafe, passphrase []byte) error {
 	s, err := parsePBMAC1(md)
 	if err != nil {
 		return err
+	}
+
+	if len(passphrase) == 0 {
+		return errors.New("the passphrase does not open this PKCS#12 bundle: it is wrong, or the file is damaged")
 	}
 
 	key, err := pbkdf2.Key(s.prf, string(passphrase), s.salt, s.iterations, s.keyLength)

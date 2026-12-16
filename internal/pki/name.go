@@ -208,10 +208,11 @@ func (s *SANs) AddSAN(v string) error {
 
 // checkDNSName accepts a host name, its leftmost label alone allowed to be a wildcard.
 func checkDNSName(name string) error {
-	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
 	if name == "" || len(name) > 253 {
 		return fmt.Errorf("%q is not a DNS name", name)
 	}
+
+	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
 
 	for i, l := range labels {
 		if i == 0 && l == "*" && len(labels) > 2 {

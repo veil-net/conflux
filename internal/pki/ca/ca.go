@@ -261,9 +261,11 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 	return cert, k, nil
 }
 
+var dnEscaper = strings.NewReplacer(`\`, `\\`, `,`, `\,`, `=`, `\=`, `+`, `\+`)
+
 // escape makes a name's value safe inside the RFC 4514 subject ParseName reads.
 func escape(v string) string {
-	return strings.NewReplacer(`\`, `\\`, `,`, `\,`, `=`, `\=`, `+`, `\+`).Replace(v)
+	return dnEscaper.Replace(v)
 }
 
 // Open opens the CA in dir, holding its lock until Close; a CA another command holds is

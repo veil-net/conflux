@@ -134,7 +134,15 @@ func Signature(version uint16, leaf *x509.Certificate) (name string, exact bool)
 		curve := k.Curve.Params().Name
 
 		if version == tls.VersionTLS13 {
-			hash := map[string]string{"P-256": "SHA256", "P-384": "SHA384", "P-521": "SHA512"}[curve]
+			var hash string
+			switch curve {
+			case "P-256":
+				hash = "SHA256"
+			case "P-384":
+				hash = "SHA384"
+			case "P-521":
+				hash = "SHA512"
+			}
 
 			return "ECDSA " + curve + " with " + hash, true
 		}

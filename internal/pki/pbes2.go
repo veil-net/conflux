@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/subtle"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
@@ -172,7 +171,13 @@ func pbes2Seal(plain, passphrase, salt, iv []byte) (pkix.AlgorithmIdentifier, []
 	}
 
 	pad := aes.BlockSize - len(plain)%aes.BlockSize
-	data := append(append([]byte{}, plain...), bytesOf(byte(pad), pad)...)
+	data := make([]byte, len(plain)+pad)
+	copy(data, plain)
+
+	for i := len(plain); i < len(data); i++ {
+		data[i] = byte(pad)
+	}
+
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(data, data)
 
 	return pkix.AlgorithmIdentifier{Algorithm: oidPBES2, Parameters: asn1.RawValue{FullBytes: params}}, data, nil
@@ -361,11 +366,22 @@ func pbes2Open(s pbes2Scheme, passphrase []byte) ([]byte, error) {
 	out := make([]byte, len(s.data))
 	cipher.NewCBCDecrypter(block, s.iv).CryptBlocks(out, s.data)
 
-	// The padding, checked whole: a wrong passphrase leaves noise that ends in a plausible
-	// pad byte about one time in 256, and the structure below catches what this misses.
+	// The padding, checked whole in constant time: a wrong passphrase leaves noise that ends
+	// in a plausible pad byte about one time in 256, and the structure below catches what this
+	// misses.
 	pad := int(out[len(out)-1])
-	if pad == 0 || pad > aes.BlockSize ||
-		subtle.ConstantTimeCompare(out[len(out)-pad:], bytesOf(byte(pad), pad)) != 1 {
+	if pad == 0 || pad > aes.BlockSize {
+		clear(out)
+
+		return nil, ErrPassphrase
+	}
+
+	var diff byte
+	for _, b := range out[len(out)-pad:] {
+		diff |= b ^ byte(pad)
+	}
+
+	if diff != 0 {
 		clear(out)
 
 		return nil, ErrPassphrase
@@ -387,13 +403,4 @@ func refuseScheme(what string) error { return SchemeRefusal{what} }
 
 func hasPrefix(oid, arc asn1.ObjectIdentifier) bool {
 	return len(oid) > len(arc) && oid[:len(arc)].Equal(arc)
-}
-
-func bytesOf(b byte, n int) []byte {
-	out := make([]byte, n)
-	for i := range out {
-		out[i] = b
-	}
-
-	return out
 }

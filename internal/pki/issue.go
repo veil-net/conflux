@@ -214,12 +214,12 @@ func CanIssue(issuer *x509.Certificate, key crypto.Signer) error {
 	return nil
 }
 
+var serialLimit = new(big.Int).Lsh(big.NewInt(1), 128)
+
 // Serial is a fresh serial number: 128 random bits, positive, and short of RFC 5280's 20 bytes.
 func Serial() (*big.Int, error) {
-	limit := new(big.Int).Lsh(big.NewInt(1), 128)
-
 	for {
-		n, err := rand.Int(rand.Reader, limit)
+		n, err := rand.Int(rand.Reader, serialLimit)
 		if err != nil {
 			return nil, err
 		}

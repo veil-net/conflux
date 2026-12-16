@@ -91,21 +91,45 @@ func FingerprintOf(o Object, d Digest, spki bool) (Fingerprint, error) {
 	)
 
 	switch o.Kind {
-	case KindCertificate, KindRequest, KindPublicKey, KindPrivateKey:
-		pub, err := PublicKeyOf(o)
+	case KindCertificate:
+		c, err := x509.ParseCertificate(o.DER)
 		if err != nil {
 			return Fingerprint{}, err
 		}
 
-		if spki || o.Kind == KindPublicKey || o.Kind == KindPrivateKey {
-			if b, err = x509.MarshalPKIXPublicKey(pub); err != nil {
-				return Fingerprint{}, err
-			}
-
-			of = "public key"
+		if spki {
+			b, of = c.RawSubjectPublicKeyInfo, "public key"
 		} else {
 			b, of = o.DER, o.Kind.Name()
 		}
+	case KindRequest:
+		r, err := x509.ParseCertificateRequest(o.DER)
+		if err != nil {
+			return Fingerprint{}, err
+		}
+
+		if spki {
+			b, of = r.RawSubjectPublicKeyInfo, "public key"
+		} else {
+			b, of = o.DER, o.Kind.Name()
+		}
+	case KindPublicKey:
+		if _, err := ParsePublicKey(o.DER); err != nil {
+			return Fingerprint{}, err
+		}
+
+		b, of = o.DER, "public key"
+	case KindPrivateKey:
+		k, err := ParsePrivateKey(o.DER)
+		if err != nil {
+			return Fingerprint{}, err
+		}
+
+		if b, err = x509.MarshalPKIXPublicKey(k.Public()); err != nil {
+			return Fingerprint{}, err
+		}
+
+		of = "public key"
 	case KindCRL:
 		if spki {
 			return Fingerprint{}, errors.New("a revocation list has no public key to take the fingerprint of")

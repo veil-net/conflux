@@ -81,7 +81,7 @@ func Show(o Object, now time.Time) (Shown, error) {
 
 		s.Subject = r.Subject.String()
 		s.signature(r.SignatureAlgorithm)
-		s.key(r.PublicKey)
+		s.key(r.PublicKey, r.RawSubjectPublicKeyInfo)
 		s.sans(r.DNSNames, r.IPAddresses, r.EmailAddresses, r.URIs)
 
 		if err := r.CheckSignature(); err != nil {
@@ -118,13 +118,20 @@ func Show(o Object, now time.Time) (Shown, error) {
 		}
 
 		s.SHA256 = colonHex(SHA256.Sum(o.DER))
-	case KindPrivateKey, KindPublicKey:
-		pub, err := PublicKeyOf(o)
+	case KindPublicKey:
+		pub, err := ParsePublicKey(o.DER)
 		if err != nil {
 			return s, err
 		}
 
-		s.key(pub)
+		s.key(pub, o.DER)
+	case KindPrivateKey:
+		k, err := ParsePrivateKey(o.DER)
+		if err != nil {
+			return s, err
+		}
+
+		s.key(k.Public(), nil)
 	case KindEncryptedKey:
 		sch, err := parseEncrypted(o.DER)
 		if err != nil {
@@ -150,7 +157,7 @@ func (s *Shown) certificate(c *x509.Certificate, now time.Time) {
 		s.Status = "valid, " + left(c.NotAfter.Sub(now)) + " left"
 	}
 
-	s.key(c.PublicKey)
+	s.key(c.PublicKey, c.RawSubjectPublicKeyInfo)
 	s.signature(c.SignatureAlgorithm)
 
 	if c.BasicConstraintsValid {
@@ -211,12 +218,16 @@ func knownExtension(id asn1.ObjectIdentifier) bool {
 	return false
 }
 
-func (s *Shown) key(pub any) {
+func (s *Shown) key(pub any, spkiDER []byte) {
 	info := Describe(pub)
 	s.Key = &info
 
-	if der, err := x509.MarshalPKIXPublicKey(pub); err == nil {
-		s.KeySHA256 = colonHex(SHA256.Sum(der))
+	if len(spkiDER) == 0 {
+		spkiDER, _ = x509.MarshalPKIXPublicKey(pub)
+	}
+
+	if len(spkiDER) > 0 {
+		s.KeySHA256 = colonHex(SHA256.Sum(spkiDER))
 	}
 }
 

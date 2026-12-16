@@ -8,7 +8,7 @@ import (
 	"github.com/veil-net/conflux/internal/paths"
 )
 
-func canExec(path string) bool {
+func canExec(path string, _ os.FileInfo) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false

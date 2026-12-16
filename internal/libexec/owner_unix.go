@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func canExec(path string) bool {
-	return unix.Access(path, unix.X_OK) == nil
+func canExec(path string, fi os.FileInfo) bool {
+	return fi.Mode().Perm()&0o111 != 0 && unix.Access(path, unix.X_OK) == nil
 }
 
 func trustedOwner(_ string, fi os.FileInfo) bool {

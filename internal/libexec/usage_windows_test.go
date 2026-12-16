@@ -29,13 +29,22 @@ func TestTheUsageCopyIsTheCallersOwn(t *testing.T) {
 	}
 
 	for _, target := range []string{filepath.Dir(bin), bin} {
-		sd, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		sd, err := paths.SecurityInfo(target, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			t.Fatal(err)
 		}
 
+		control, _, err := sd.Control()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if control&windows.SE_DACL_PROTECTED == 0 {
+			t.Errorf("%s DACL is not protected: %s", target, sd)
+		}
+
 		dacl, _, err := sd.DACL()
-		if err != nil || dacl == nil {
+		if err != nil || dacl == nil || dacl.AceCount == 0 {
 			t.Fatalf("%s has no DACL: %v", target, err)
 		}
 
@@ -43,14 +52,23 @@ func TestTheUsageCopyIsTheCallersOwn(t *testing.T) {
 
 		for i := range uint32(dacl.AceCount) {
 			var ace *windows.ACCESS_ALLOWED_ACE
-			if windows.GetAce(dacl, i, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			if err := windows.GetAce(dacl, i, &ace); err != nil {
+				t.Fatalf("GetAce(%s, %d): %v", target, i, err)
+			}
+
+			if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+				t.Errorf("%s has unexpected ACE type %d: %s", target, ace.Header.AceType, sd)
+
 				continue
 			}
 
-			if (*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			switch {
+			case sid.Equals(user.User.Sid):
 				found = true
-
-				break
+			case sid.Equals(paths.SystemSID()), sid.Equals(paths.AdministratorsSID()):
+			default:
+				t.Errorf("%s grants unexpected SID %s: %s", target, sid, sd)
 			}
 		}
 

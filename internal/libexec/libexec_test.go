@@ -359,7 +359,7 @@ func TestForUsageSkipsUnexecutableExtraction(t *testing.T) {
 	}
 }
 
-// TestOursRejectsSymlink: ours() must inspect the path itself with Lstat and require a
+// TestOursRejectsSymlink: oursInfo() must inspect the path itself with Lstat and require a
 // regular file, never trusting a symlink pointing to another file of the expected size.
 func TestOursRejectsSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -377,7 +377,51 @@ func TestOursRejectsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if ours(link, 4) {
-		t.Errorf("ours(%s, 4) accepted a symlink", link)
+	if _, ok := oursInfo(link, 4); ok {
+		t.Errorf("oursInfo(%s, 4) accepted a symlink", link)
+	}
+}
+
+// TestCanExecRequiresExecuteBit: on Unix, canExec must require at least one execute
+// permission bit in the file's mode in addition to access(X_OK), because macOS root
+// access(X_OK) returns 0 on a 0600 file.
+func TestCanExecRequiresExecuteBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	dir := t.TempDir()
+
+	plain := filepath.Join(dir, "plain")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	plainFI, err := os.Lstat(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	execFile := filepath.Join(dir, "exec")
+	if err := os.WriteFile(execFile, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	execFI, err := os.Lstat(execFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !canExec(execFile, execFI) {
+		t.Errorf("canExec(%s, 0700) = false, want true", execFile)
+	}
+
+	if canExec(plain, plainFI) {
+		t.Errorf("canExec(%s, 0600) = true, want false", plain)
+	}
+
+	// Simulate macOS root where access(X_OK) succeeds even though the mode is 0600.
+	if canExec(execFile, plainFI) {
+		t.Errorf("canExec(%s, 0600) = true, want false", execFile)
 	}
 }

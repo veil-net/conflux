@@ -92,7 +92,7 @@ func TestAnchorDirIsKeptForTheSameIdentity(t *testing.T) {
 // TestUnsearchableFollowsPOSIXPrecedence: POSIX evaluates owner, then group, then other without
 // falling through to a later class when an earlier class matches and lacks execute permission.
 func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
-	base, err := os.MkdirTemp("", "conflux-unsearchable-*")
+	base, err := os.MkdirTemp("/tmp", "conflux-unsearchable-*")
 	if err != nil {
 		t.Fatal(err)
 	}

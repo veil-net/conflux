@@ -21,6 +21,18 @@ import (
 // little behind the issuer's.
 const Backdate = 5 * time.Minute
 
+// CheckDays reports whether now plus days stays within X.509 GeneralizedTime's year 9999
+// limit (with days >= 1).
+func CheckDays(days int, now time.Time) error {
+	if days < 1 {
+		return errors.New("validity must be a day or more")
+	}
+
+	_, err := addDays(now, days)
+
+	return err
+}
+
 // addDays returns now (in UTC, truncated to whole seconds) plus days, refusing a validity
 // past X.509 GeneralizedTime's year 9999 limit without overflowing time.Duration.
 func addDays(now time.Time, days int) (time.Time, error) {
@@ -182,7 +194,7 @@ func Issue(t Template, pub crypto.PublicKey, issuer *x509.Certificate, issuerKey
 					issuer.NotAfter.UTC().Format(time.DateTime))
 			}
 
-			days := int(issuer.NotAfter.Sub(now).Hours() / 24)
+			days := (issuer.NotAfter.Unix() - now.Unix()) / 86400
 			if days < 1 {
 				return nil, fmt.Errorf("the issuer expires %s (less than a day left) and cannot issue a certificate for %d day(s)",
 					issuer.NotAfter.UTC().Format(time.DateTime), t.Days)

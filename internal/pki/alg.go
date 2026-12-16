@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -53,6 +54,15 @@ func ParseAlg(s string) (Alg, error) {
 	}
 
 	return "", fmt.Errorf("%q is not a key algorithm this makes: %s", s, strings.Join(names, ", "))
+}
+
+// CheckAlg reports whether alg is one of the key algorithms this toolkit generates.
+func CheckAlg(alg Alg) error {
+	if slices.Contains(Algs, alg) {
+		return nil
+	}
+
+	return fmt.Errorf("no key algorithm %q", alg)
 }
 
 // Generate makes a key, from the module's DRBG.

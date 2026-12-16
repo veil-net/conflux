@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"fmt"
 	"math"
 	"math/big"
 	"strings"
@@ -404,6 +405,23 @@ func TestValidityDaysOverflow(t *testing.T) {
 		c := mustParse(t, der, nil)
 		if !c.NotAfter.Equal(want) {
 			t.Errorf("Issue(%d days): NotAfter = %s, want %s", days, c.NotAfter, want)
+		}
+
+		shown, err := Show(Object{KindCertificate, der}, now)
+		if err != nil {
+			t.Fatalf("Show(%d days): %v", days, err)
+		}
+		wantStatus := fmt.Sprintf("valid, %dd left", days)
+		if shown.Status != wantStatus {
+			t.Errorf("Show(%d days): Status = %q, want %q", days, shown.Status, wantStatus)
+		}
+
+		leaf := mustName(t, "CN=too-long.test")
+		leaf.Profile, leaf.Days = ProfileServer, days+1
+		_ = leaf.SANs.AddSAN("too-long.test")
+		wantErr := fmt.Sprintf("issue it for %d days or fewer", days)
+		if _, err := Issue(leaf, k.Public(), c, k, now); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("Issue(%d+1 days under %d-day issuer): err = %v, want substring %q", days, days, err, wantErr)
 		}
 
 		cder, err := CRL(c, k, nil, bigOne(), now, days, false)

@@ -125,6 +125,26 @@ func Init(dir string, o InitOptions, now time.Time) (*CA, error) {
 		return nil, fmt.Errorf("a passphrase is %d characters or more", pki.MinPassphrase)
 	}
 
+	if err := pki.CheckAlg(o.RootAlg); err != nil {
+		return nil, err
+	}
+	if o.Intermediate {
+		if err := pki.CheckAlg(o.IntermediateAlg); err != nil {
+			return nil, err
+		}
+	}
+	if err := pki.CheckDays(o.RootDays, now); err != nil {
+		return nil, err
+	}
+	if o.Intermediate {
+		if err := pki.CheckDays(o.IntermediateDays, now); err != nil {
+			return nil, err
+		}
+	}
+	if err := pki.CheckDays(o.CRLDays, now); err != nil {
+		return nil, err
+	}
+
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s is not empty: a CA is made in a directory of its own", dir)
 	}

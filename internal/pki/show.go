@@ -154,7 +154,7 @@ func (s *Shown) certificate(c *x509.Certificate, now time.Time) {
 	case now.After(c.NotAfter):
 		s.Status = "expired"
 	default:
-		s.Status = "valid, " + left(c.NotAfter.Sub(now)) + " left"
+		s.Status = "valid, " + left(c.NotAfter, now) + " left"
 	}
 
 	s.key(c.PublicKey, c.RawSubjectPublicKeyInfo)
@@ -247,16 +247,22 @@ func (s *Shown) sans(dns []string, ips []net.IP, email []string, uris []*url.URL
 	}
 }
 
-// left is a duration as show prints what remains of a validity: days, else hours, else
-// minutes.
-func left(d time.Duration) string {
+// left is what remains from now until target as show prints it: days, else hours, else
+// minutes. Uses Unix seconds so validity periods past time.Duration's ~106,751-day cap do
+// not saturate.
+func left(target, now time.Time) string {
+	secs := target.Unix() - now.Unix()
+	if target.Nanosecond() < now.Nanosecond() {
+		secs--
+	}
+
 	switch {
-	case d >= 48*time.Hour:
-		return fmt.Sprintf("%dd", int(d.Hours())/24)
-	case d >= 2*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
+	case secs >= 48*3600:
+		return fmt.Sprintf("%dd", secs/86400)
+	case secs >= 2*3600:
+		return fmt.Sprintf("%dh", secs/3600)
 	default:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
+		return fmt.Sprintf("%dm", max(secs/60, 0))
 	}
 }
 

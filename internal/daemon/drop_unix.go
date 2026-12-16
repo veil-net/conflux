@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
@@ -191,9 +190,6 @@ func (s *Supervisor) smoke(p Privilege) error {
 
 	return nil
 }
-
-// smokeTimeout bounds smoke.
-const smokeTimeout = 10 * time.Second
 
 // unsearchable is the first directory above path the account may not pass through, or "".
 func unsearchable(path string, p Privilege) string {

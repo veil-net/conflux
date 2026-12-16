@@ -546,18 +546,7 @@ func (s *Supervisor) start(ctx context.Context, withdraw bool) (since time.Time,
 	stop, ended := s.stopRun, s.runEnded
 	s.mu.Unlock()
 
-	if stop == nil {
-		return since, true, nil
-	}
-
-	stop()
-
-	select {
-	case <-ended:
-		return since, true, nil
-	case <-ctx.Done():
-		return since, true, ctx.Err()
-	}
+	return since, true, waitRun(ctx, stop, ended)
 }
 
 // ReplaceIdentity has the supervisor run another identity: what the control channel's
@@ -597,14 +586,8 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 		}
 	}()
 
-	if stop != nil {
-		stop()
-
-		select {
-		case <-ended:
-		case <-ctx.Done():
-			return time.Time{}, ctx.Err()
-		}
+	if err := waitRun(ctx, stop, ended); err != nil {
+		return time.Time{}, err
 	}
 
 	before := holdingOn(s.Dirs)
@@ -662,17 +645,11 @@ func (s *Supervisor) startHeld() (since time.Time, err error) {
 // holdingOn is the identity, realm and tree of the credential d holds (enrol.Manifest.Holding),
 // or nothing where it holds none it can read.
 func holdingOn(d paths.Dirs) [3]string {
-	env, err := config.LoadManifest(d)
-	if err != nil {
-		return [3]string{}
+	if m := storedManifest(d); m != nil {
+		return m.Holding()
 	}
 
-	m, err := enrol.Decode(env)
-	if err != nil {
-		return [3]string{}
-	}
-
-	return m.Holding()
+	return [3]string{}
 }
 
 // release ends ReplaceIdentity's hold, starting again the run it ended, where it ended one, and
@@ -711,6 +688,11 @@ func (s *Supervisor) Down(ctx context.Context) error {
 	stop, ended := s.stopRun, s.runEnded
 	s.mu.Unlock()
 
+	return waitRun(ctx, stop, ended)
+}
+
+// waitRun asks an active run (if any) to stop and waits until it ends or ctx is cancelled.
+func waitRun(ctx context.Context, stop context.CancelFunc, ended <-chan struct{}) error {
 	if stop == nil {
 		return nil
 	}
@@ -837,12 +819,7 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		case <-time.After(backoff):
 		}
 
-		if backoff < maxBackoff {
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-		}
+		backoff = min(2*backoff, maxBackoff)
 	}
 }
 

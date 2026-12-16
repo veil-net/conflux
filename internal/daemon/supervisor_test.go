@@ -106,13 +106,9 @@ func TestShutdownSignalsARunningDaemon(t *testing.T) {
 
 	// Once it is listening, as a daemon the supervisor has probed is: a signal that
 	// arrives before the handler is installed is the default one, and kills.
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.tail.String(), "anchord listening"); {
-		if time.Now().After(deadline) {
-			t.Fatalf("the stand-in anchord never said it was listening:\n%s", s.tail)
-		}
-
-		time.Sleep(5 * time.Millisecond)
-	}
+	eventually(t, "the stand-in anchord listening", func() bool {
+		return strings.Contains(s.tail.String(), "anchord listening")
+	})
 
 	returns(t, "shutdown of a running daemon", func() { s.shutdown(c) })
 

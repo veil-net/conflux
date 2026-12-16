@@ -91,6 +91,9 @@ type Supervisor struct {
 	// extract is how the pair is had: libexec.Intact, but in a test.
 	extract func(paths.Dirs) (*libexec.Tools, error)
 
+	// decidePriv overrides s.privilege in tests.
+	decidePriv func(*config.Config) Privilege
+
 	// channelRetry and retry are the first waits before the channel, and a start that failed
 	// short of the anchor, are tried again: channelRetryDelay and retryDelay, but in a test.
 	channelRetry, retry time.Duration
@@ -1039,6 +1042,9 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	}
 
 	p := s.privilege(cfg)
+	if s.decidePriv != nil {
+		p = s.decidePriv(cfg)
+	}
 	defer s.releaseDrop()
 
 	// Whatever the account's directories need that the host will not let the supervisor
@@ -1071,6 +1077,10 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		return nil, nil, err
 	}
 
+	if !s.ephemeral && cfg.Mode == config.ModeTUN {
+		prepareRouterRecord(p, s.report())
+	}
+
 	c, err := s.exec(p, anchordArgs(s.Dirs), cfg.Observer != nil)
 	if err != nil {
 		return nil, nil, err
@@ -1082,8 +1092,6 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 // exec starts anchord with args as p says, records it, and returns it running: the part of
 // a spawn that does not depend on where its configuration came from.
 func (s *Supervisor) exec(p Privilege, args []string, observing bool) (*child, error) {
-	prepareRouterRecord(p, s.report())
-
 	s.report().Step("starting anchord as %s", p)
 
 	// Each anchord's last words are its own: the one before it has gone, its output drained.

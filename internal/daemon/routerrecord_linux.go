@@ -9,6 +9,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/veil-net/conflux/internal/config"
 	"golang.org/x/sys/unix"
 )
 
@@ -16,55 +17,92 @@ import (
 // (/run/anchor-router/record). Overridden only in tests.
 var routerRecordDir = "/run/anchor-router"
 
+// routerRecordRootUID is the UID treated as root when deciding whether an existing
+// routerRecordDir and its record file came from an earlier root run. Always 0 in
+// production; overridden only in tests running as a non-root user.
+var routerRecordRootUID uint32
+
 const routerRecordName = "record"
 
-// prepareRouterRecord ensures routerRecordDir exists and belongs to p's account whenever a
-// dropped Linux anchord holds CAP_NET_ADMIN (installed or ephemeral), so anchor can persist and
-// clean up its crash-recovery router record without root. If a regular record file from an
-// earlier root run already sits inside it, its ownership and mode are handed over too, without
-// following symlinks. Best-effort: failures warn and never block starting anchord (for instance
-// on a read-only /run).
+// prepareRouterRecord ensures routerRecordDir exists and belongs to p's account for an
+// installed Linux TUN anchord that holds CAP_NET_ADMIN, so anchor can persist and clean up its
+// crash-recovery router record without root. If routerRecordDir was owned by root (e.g. from an
+// earlier root run) and holds a root-owned, single-link regular record file, its ownership and
+// mode are handed over too, without following symlinks or re-owning files inside an already
+// account-owned directory. Best-effort: failures warn and never block starting anchord (for
+// instance on a read-only /run).
 func prepareRouterRecord(p Privilege, report Reporter) {
 	if !p.Account || !slices.Contains(p.Caps, capNetAdmin) {
 		return
 	}
 
-	fi, err := os.Lstat(routerRecordDir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := os.Mkdir(routerRecordDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			report.Warn("could not create %s for %s: %v", routerRecordDir, p.As, err)
+	dirFD, err := os.OpenFile(routerRecordDir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		if mkErr := os.Mkdir(routerRecordDir, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+			report.Warn("could not create %s for %s: %v", routerRecordDir, p.As, mkErr)
 
 			return
 		}
 
-		fi, err = os.Lstat(routerRecordDir)
-		if err != nil {
-			report.Warn("could not inspect %s: %v", routerRecordDir, err)
-
-			return
+		dirFD, err = os.OpenFile(routerRecordDir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	}
+	if err != nil {
+		if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+			report.Warn("%s is not a directory; leaving it untouched", routerRecordDir)
+		} else {
+			report.Warn("could not open %s: %v", routerRecordDir, err)
 		}
-	case err != nil:
+
+		return
+	}
+	defer dirFD.Close()
+
+	dirFI, err := dirFD.Stat()
+	if err != nil {
 		report.Warn("could not inspect %s: %v", routerRecordDir, err)
 
 		return
 	}
 
-	if !fi.IsDir() {
-		report.Warn("%s is not a directory; leaving it untouched", routerRecordDir)
+	st, ok := dirFI.Sys().(*syscall.Stat_t)
+	if !ok {
+		report.Warn("could not inspect owner of %s; leaving it untouched", routerRecordDir)
 
 		return
 	}
 
-	if _, err := ownAs(routerRecordDir, p.UID, p.GID, 0o700); err != nil {
-		report.Warn("could not give %s to %s: %v", routerRecordDir, p.As, err)
+	if st.Uid != routerRecordRootUID && int(st.Uid) != p.UID {
+		report.Warn("%s is owned by uid %d (not root or %s); leaving it untouched", routerRecordDir, st.Uid, p.As)
 
 		return
 	}
 
-	// Hand over a pre-existing regular record file (e.g. from a crashed root run) through an
-	// os.Root handle and an O_RDONLY|O_NONBLOCK descriptor verified with Lstat + SameFile so
-	// symlinks and FIFOs are never followed or blocked on.
+	wasRoot := st.Uid == routerRecordRootUID
+
+	if int(st.Uid) != p.UID || int(st.Gid) != p.GID {
+		if err := dirFD.Chown(p.UID, p.GID); err != nil {
+			report.Warn("could not give %s to %s: %v", routerRecordDir, p.As, err)
+
+			return
+		}
+	}
+
+	if dirFI.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o700 {
+		if err := dirFD.Chmod(0o700); err != nil {
+			report.Warn("could not set mode on %s: %v", routerRecordDir, err)
+
+			return
+		}
+	}
+
+	if !wasRoot {
+		return
+	}
+
+	// Hand over a pre-existing root-owned regular record file (e.g. from a crashed root run)
+	// through an os.Root handle and a config.OpenUntrusted descriptor verified with Lstat +
+	// SameFile + single link + root ownership so symlinks, hard links, FIFOs, and non-root
+	// files are never followed, blocked on, or re-owned.
 	root, err := os.OpenRoot(routerRecordDir)
 	if err != nil {
 		report.Warn("could not open %s: %v", routerRecordDir, err)
@@ -73,7 +111,7 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 	}
 	defer root.Close()
 
-	if rfi, err := root.Stat("."); err != nil || !os.SameFile(fi, rfi) {
+	if rfi, err := root.Stat("."); err != nil || !os.SameFile(dirFI, rfi) {
 		report.Warn("%s changed while opening; leaving it untouched", routerRecordDir)
 
 		return
@@ -94,7 +132,7 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 
-	f, err := root.OpenFile(routerRecordName, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	f, err := root.OpenFile(routerRecordName, config.OpenUntrusted, 0)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			report.Warn("could not open %s/%s: %v", routerRecordDir, routerRecordName, err)
@@ -117,7 +155,14 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 
-	if st, ok := ffi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != p.UID || int(st.Gid) != p.GID {
+	rst, ok := ffi.Sys().(*syscall.Stat_t)
+	if !ok || rst.Nlink != 1 || rst.Uid != routerRecordRootUID {
+		report.Warn("%s/%s is not a single-link root-owned file; leaving it untouched", routerRecordDir, routerRecordName)
+
+		return
+	}
+
+	if int(rst.Uid) != p.UID || int(rst.Gid) != p.GID {
 		if err := f.Chown(p.UID, p.GID); err != nil {
 			report.Warn("could not give %s/%s to %s: %v", routerRecordDir, routerRecordName, p.As, err)
 
@@ -132,11 +177,12 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 	}
 }
 
-// RemoveRouterRecordDir removes routerRecordDir only if it is empty, ignoring a missing
-// directory or a non-empty one (so a crashed router's record is preserved).
+// RemoveRouterRecordDir removes routerRecordDir only if it is an empty directory, ignoring a
+// missing directory or a non-empty one (so a crashed router's record is preserved). Uses rmdir(2)
+// directly so a regular file or symlink at routerRecordDir is never unlinked.
 func RemoveRouterRecordDir() error {
-	err := os.Remove(routerRecordDir)
-	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+	err := unix.Rmdir(routerRecordDir)
+	if err == nil || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
 		return nil
 	}
 

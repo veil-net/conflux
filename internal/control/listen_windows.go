@@ -94,9 +94,14 @@ func (l *pipeListener) instance(first bool) (windows.Handle, error) {
 		flags |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
 	}
 
-	return windows.CreateNamedPipe(name, flags,
+	h, err := windows.CreateNamedPipe(name, flags,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
 		windows.PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, l.sa)
+	if err != nil {
+		return 0, err
+	}
+
+	return h, nil
 }
 
 func (l *pipeListener) Accept() (Conn, error) {

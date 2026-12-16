@@ -88,6 +88,30 @@ func TestTheControlPipeGrantsTheGroupAlone(t *testing.T) {
 	}
 }
 
+// TestPipeInstanceErrorReturnsZeroHandle: CreateNamedPipe returns InvalidHandle on error; instance
+// normalises that to 0 so Accept's l.next == 0 recovery and Close's l.next != 0 guard never see a
+// sentinel handle.
+func TestPipeInstanceErrorReturnsZeroHandle(t *testing.T) {
+	path := testPipe(t)
+
+	ln, err := Listen(path, "Users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h, err := ln.(*pipeListener).instance(true)
+	if err == nil {
+		_ = windows.CloseHandle(h)
+
+		t.Fatal("instance(true) succeeded for an already-served pipe")
+	}
+
+	if h != 0 {
+		t.Fatalf("instance error returned handle %#x, want 0", h)
+	}
+}
+
 // testPipe is a pipe name of the test's own.
 func testPipe(t *testing.T) string {
 	t.Helper()

@@ -383,19 +383,25 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 	for {
 		err := cfgErr
 
-		// Each start has the pair held to this build's digests again, as a supervisor that ended
-		// and was started again would: a binary changed on disk since is extracted again rather
-		// than run.
-		if err == nil {
-			if sweep != nil {
-				sweep()
+		// Kept down: skip extracting/verifying the pair until Start clears the down record;
+		// runUnlessDown still makes the authoritative check under s.mu.
+		if err == nil && IsDown(s.Dirs) {
+			s.report().Step("kept down (conflux down): starting nothing until conflux start")
+		} else {
+			// Each start has the pair held to this build's digests again, as a supervisor that ended
+			// and was started again would: a binary changed on disk since is extracted again rather
+			// than run.
+			if err == nil {
+				if sweep != nil {
+					sweep()
+				}
+
+				sweep, err = s.prepareRun()
 			}
 
-			sweep, err = s.prepareRun()
-		}
-
-		if err == nil {
-			err = s.runUnlessDown(ctx)
+			if err == nil {
+				err = s.runUnlessDown(ctx)
+			}
 		}
 
 		if ctx.Err() != nil {
@@ -886,8 +892,11 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		wg.Wait()
 	}()
 
-	// Beside an anchor and observing alone alike: both run under the credential.
-	wg.Go(func() { s.renewLoop(loops) })
+	// Beside an anchor and observing alone alike: both run under the credential, unless the app
+	// renews it itself.
+	if !cfg.AppRenewed() {
+		wg.Go(func() { s.renewLoop(loops) })
+	}
 
 	wg.Go(func() {
 		if s.watch(loops, cfg, checkInterval(cfg), anchorErr) {

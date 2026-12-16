@@ -119,7 +119,7 @@ func SecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECU
 
 	h, err := windows.CreateFile(
 		p,
-		windows.READ_CONTROL,
+		windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil,
 		windows.OPEN_EXISTING,

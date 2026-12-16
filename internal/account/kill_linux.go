@@ -58,6 +58,10 @@ func processesOf(uid int) ([]int, error) {
 	)
 
 	for _, name := range names {
+		if len(name) == 0 || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+
 		pid, err := strconv.Atoi(name)
 		if err != nil {
 			continue

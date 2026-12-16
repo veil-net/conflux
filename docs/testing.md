@@ -400,7 +400,7 @@ gets through to it. Every CI job refuses a fork's pull request — a machine tha
 a stranger's code, and the hosted jobs need the anchor credential a fork is not given —
 so a fork's pull request runs nothing but `branch-flow`, which runs on `pull_request` on a
 hosted runner with read-only permissions and no secrets, checking the pull request's base
-and head repository from the event without building or running any code from it. No checkout leaves its
+and head repository from the event without building conflux or running its tests. No checkout leaves its
 token in `.git/config`,
 and every action outside this repository is pinned to its release's commit, with the
 tag beside it in a comment.

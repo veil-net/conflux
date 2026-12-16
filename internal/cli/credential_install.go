@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -102,7 +105,7 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		return refuse(control.ReasonTaints, err)
 	}
 
-	if err := beyondTheIdentity(m); err != nil {
+	if err := beyondTheIdentity(env); err != nil {
 		return refuse(control.ReasonManifest, err)
 	}
 
@@ -149,26 +152,59 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 // beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, which
 // enrol installs from root's hand but install-credential, a member's, does not: telemetry sent to
 // a collector of the issuer's (export, the files its TLS names read by root), a stream-fallback
-// listener on any TCP port and the name it answers for, and a UDP port only root may bind. What
-// it leaves the member's, as the owner chose -- the peers dialled (bootstrap, fallbackPeers,
-// fallbackAfter), a port of 1024 or above, and relay and LAN discovery, which anchorctl reads from
-// the manifest -- opens no privilege.
-func beyondTheIdentity(m *enrol.Manifest) error {
-	if raw := m.Export(); len(raw) > 0 && string(raw) != "null" {
+// listener on any TCP port and the name it answers for, and a UDP port only root may bind (or a
+// malformed value for any of those fields). What it leaves the member's, as the owner chose --
+// the peers dialled (bootstrap, fallbackPeers, fallbackAfter), a port of 1024 or above, and relay
+// and LAN discovery, which anchorctl reads from the manifest -- opens no privilege.
+func beyondTheIdentity(env config.Envelope) error {
+	b, err := base64.StdEncoding.DecodeString(string(env))
+	if err != nil {
+		return fmt.Errorf("the stored credential is not base64: %w", err)
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return fmt.Errorf("the stored credential is not a JSON document: %w", err)
+	}
+
+	isNull := func(raw json.RawMessage) bool {
+		return len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+	}
+
+	if raw, ok := fields["export"]; ok && !isNull(raw) {
 		return errors.New("the manifest carries an export block, which only conflux enrol installs: " +
 			"a credential an app installs sends no telemetry")
 	}
 
-	for _, f := range []struct{ field, value string }{
-		{"fallbackListen", m.FallbackListen()}, {"fallbackDomain", m.FallbackDomain()}, {"fallbackPath", m.FallbackPath()},
-	} {
-		if f.value != "" {
-			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", f.field)
+	for _, field := range []string{"fallbackListen", "fallbackDomain", "fallbackPath"} {
+		raw, ok := fields[field]
+		if !ok || isNull(raw) {
+			continue
+		}
+
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fmt.Errorf("the manifest's %s is malformed: %w", field, err)
+		}
+
+		if value != "" {
+			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", field)
 		}
 	}
 
-	if port := m.ListenPort(); port > 0 && port < 1024 {
-		return fmt.Errorf("the manifest's listenPort, %d, is one only root may bind: an app's credential takes 1024 or above", port)
+	if raw, ok := fields["listenPort"]; ok && !isNull(raw) {
+		var port int64
+		if err := json.Unmarshal(raw, &port); err != nil {
+			return fmt.Errorf("the manifest's listenPort is not a valid port number: %w", err)
+		}
+
+		if port < 0 || port > 65535 {
+			return fmt.Errorf("the manifest's listenPort, %d, is out of range (0 or 1024..65535)", port)
+		}
+
+		if port > 0 && port < 1024 {
+			return fmt.Errorf("the manifest's listenPort, %d, is one only root may bind: an app's credential takes 1024 or above", port)
+		}
 	}
 
 	return nil
@@ -260,7 +296,7 @@ func (k kept) restore() error {
 
 	for name, b := range k {
 		if b == nil {
-			if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := config.RemoveIfThere(name); err != nil {
 				errs = append(errs, err)
 			}
 

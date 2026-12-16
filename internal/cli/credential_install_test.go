@@ -197,7 +197,11 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 	names := map[string]string{
 		"an export block": "export", "a stream-fallback listener": "fallbackListen",
 		"a stream-fallback domain": "fallbackDomain", "a stream-fallback path": "fallbackPath",
-		"a privileged listenPort": "listenPort", "the last privileged listenPort": "listenPort",
+		"a malformed fallbackListen": "fallbackListen", "a malformed fallbackDomain": "fallbackDomain",
+		"a malformed fallbackPath": "fallbackPath",
+		"a privileged listenPort":  "listenPort", "the last privileged listenPort": "listenPort",
+		"a negative listenPort": "listenPort", "an out-of-range listenPort": "listenPort",
+		"a string listenPort": "listenPort", "a fractional listenPort": "listenPort",
 		"an IPv4 prefix of the issuer's": "the manifest's ipv4", "a bad issuer IPv4": "the manifest's ipv4",
 		"an IPv6 of the issuer's": "the manifest's ipv4", "a loopback of the issuer's": "the manifest's ipv4",
 	}
@@ -228,8 +232,15 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
 		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackDomain": "evil.example"}), control.ReasonManifest},
 		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackPath": "/tunnel"}), control.ReasonManifest},
+		{"a malformed fallbackListen", edit(alphaDoc, map[string]any{"fallbackListen": 443}), control.ReasonManifest},
+		{"a malformed fallbackDomain", edit(alphaDoc, map[string]any{"fallbackDomain": true}), control.ReasonManifest},
+		{"a malformed fallbackPath", edit(alphaDoc, map[string]any{"fallbackPath": []string{"/veil"}}), control.ReasonManifest},
 		{"a privileged listenPort", edit(alphaDoc, map[string]any{"listenPort": 53}), control.ReasonManifest},
 		{"the last privileged listenPort", edit(alphaDoc, map[string]any{"listenPort": 1023}), control.ReasonManifest},
+		{"a negative listenPort", edit(alphaDoc, map[string]any{"listenPort": -1}), control.ReasonManifest},
+		{"an out-of-range listenPort", edit(alphaDoc, map[string]any{"listenPort": 65536}), control.ReasonManifest},
+		{"a string listenPort", edit(alphaDoc, map[string]any{"listenPort": "4700"}), control.ReasonManifest},
+		{"a fractional listenPort", edit(alphaDoc, map[string]any{"listenPort": 1024.5}), control.ReasonManifest},
 		// A field anchorctl reads under another spelling -- encoding/json matches keys without
 		// regard to case, and folds ſ to s -- is not one conflux reads past.
 		{"an export block by another case", edit(alphaDoc, map[string]any{"Export": map[string]any{
@@ -286,9 +297,21 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 	// app's to have, as the owner chose.
 	if a := h.InstallCredential(t.Context(), control.Request{
 		Op: control.OpInstallCredential, IPv4: "10.0.0.9/32",
-		Manifest: edit(alphaDoc, map[string]any{"listenPort": 1024, "relay": true, "lanDiscovery": true}),
+		Manifest: edit(alphaDoc, map[string]any{
+			"listenPort": 1024, "relay": true, "lanDiscovery": true,
+			"fallbackListen": "", "fallbackDomain": nil, "fallbackPath": nil, "export": nil,
+		}),
 	}); !a.OK {
 		t.Errorf("an unprivileged listenPort, relay and discovery on, and a /32 answered %+v", a)
+	}
+
+	for _, port := range []int{0, 65535} {
+		if a := h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: edit(alphaDoc, map[string]any{"listenPort": port}),
+		}); !a.OK {
+			t.Errorf("listenPort %d answered %+v, want ok", port, a)
+		}
 	}
 }
 

@@ -39,8 +39,13 @@ func runStatus(ctx context.Context, args []string) int {
 	}
 
 	// What root's prints, asked of the supervisor, for an account that may not read the root.
+	// Root's status sees root's ephemeral root, not the invoking user's, so report ours too.
 	if asMember() {
 		if code, ok := memberStatus(ctx); ok {
+			if reportEphemeralRun(ctx) && code == ExitNoConfig {
+				return ExitOK
+			}
+
 			return code
 		}
 	}

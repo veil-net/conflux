@@ -228,3 +228,28 @@ func TestAMembersStatusGoesThroughTheChannel(t *testing.T) {
 		t.Error("a member's status with no channel printed a report nobody answered")
 	}
 }
+
+// TestAMembersStatusReportsTheUsersEphemeralRun: root's status, asked over the control channel,
+// sees root's ephemeral root rather than the invoking member's, so a member's status reports its
+// own ephemeral run beside root's report and exits 0 when the installed service has no config
+// while the user's ephemeral run is live.
+func TestAMembersStatusReportsTheUsersEphemeralRun(t *testing.T) {
+	asRoot(t, false)
+	withServices(t, noService{})
+	servedAt(t, answering{})
+
+	d := startingEphemeral(t)
+
+	out, errOut, code := capture(t, "status")
+	if code != ExitOK {
+		t.Fatalf("member status with live ephemeral run exited %d, want %d:\n%s%s", code, ExitOK, out, errOut)
+	}
+
+	if !strings.Contains(out, rootsReport) {
+		t.Errorf("member status omitted root's report:\n%s", out)
+	}
+
+	if !strings.Contains(out, "ephemeral:") || !strings.Contains(out, d.Root) {
+		t.Errorf("member status omitted the user's ephemeral run (%s):\n%s", d.Root, out)
+	}
+}

@@ -12,7 +12,6 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
-	"github.com/veil-net/conflux/internal/flock"
 )
 
 // The watcher, and why it has to exist.
@@ -247,19 +246,11 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 // reloadObserver reads the stored manifest and starts the observer under conflux.lock, serialised
 // against renewals and credential writes just as bringUp is.
 func (s *Supervisor) reloadObserver(ctx context.Context, cfg *config.Config) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	unlock, err := flock.Acquire(s.Dirs.LockFile())
+	unlock, err := acquireLock(ctx, s.Dirs.LockFile())
 	if err != nil {
 		return err
 	}
 	defer unlock()
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 
 	env, err := config.LoadManifest(s.Dirs)
 	if err != nil {

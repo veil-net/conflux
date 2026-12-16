@@ -387,8 +387,9 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		err := cfgErr
 
 		// Kept down: skip extracting/verifying the pair until Start clears the down record;
-		// runUnlessDown still makes the authoritative check under s.mu.
-		if err == nil && IsDown(s.Dirs) {
+		// keptDown checks IsDown and drains any stale wake under s.mu so a concurrent Start
+		// (which clears down and wakes under s.mu) is never dropped.
+		if err == nil && s.keptDown() {
 			s.report().Step("kept down (conflux down): starting nothing until conflux start")
 		} else {
 			// Each start has the pair held to this build's digests again, as a supervisor that ended
@@ -450,6 +451,25 @@ func (s *Supervisor) serve(ctx context.Context, cfgErr error) error {
 		s.started = time.Now()
 		cfgErr = s.canonical()
 	}
+}
+
+// keptDown reports whether the machine is kept down under mu and, when it is, drains any stale
+// wake so serve does not immediately spin back into the kept-down check. Checking IsDown and
+// draining wake under the same lock guarantees a concurrent Start is never dropped.
+func (s *Supervisor) keptDown() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !IsDown(s.Dirs) {
+		return false
+	}
+
+	select {
+	case <-s.wake:
+	default:
+	}
+
+	return true
 }
 
 // errStartedAgain is runUnlessDown giving way to a Start that came while its start was prepared.
@@ -1017,6 +1037,9 @@ func (c *child) gone(when string, tail *ring) error {
 	return fmt.Errorf("anchord exited %s\n%s", when, tail)
 }
 
+// revokeBPF is RevokeBPF, replaced in tests to observe BPF revocation on spawn failure paths.
+var revokeBPF = RevokeBPF
+
 // spawn starts anchord, and returns the configuration it was started for.
 //
 // Its output goes to the supervisor's reporter and to the tail kept for failure
@@ -1047,6 +1070,22 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	}
 	defer s.releaseDrop()
 
+	// The BPF devices the account was given for an earlier observer, or by dropTo above before a
+	// prepare fallback or failure, given back where this anchord does not read them through its
+	// own group: one that does not observe, runs as root, or fails prepare. Nothing off macOS.
+	revokedBPF := false
+	ensureBPFRevoked := func() {
+		if revokedBPF || p.BPF == BPFOwn {
+			return
+		}
+
+		revokedBPF = true
+		if err := revokeBPF(); err != nil {
+			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
+		}
+	}
+	defer ensureBPFRevoked()
+
 	// Whatever the account's directories need that the host will not let the supervisor
 	// do, anchord runs as the supervisor instead, which loses nothing it had before.
 	if err := s.prepare(&p); err != nil {
@@ -1064,14 +1103,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		}
 	}
 
-	// The BPF devices the account was given for an earlier observer, or by dropTo above before a
-	// prepare fallback, given back where this anchord does not read them through its own group:
-	// one that does not observe, or runs as root. Nothing off macOS.
-	if p.BPF != BPFOwn {
-		if err := RevokeBPF(); err != nil {
-			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
-		}
-	}
+	ensureBPFRevoked()
 
 	if err := writeDaemonConfig(s.Dirs, cfg, p); err != nil {
 		return nil, nil, err

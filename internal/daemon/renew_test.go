@@ -1126,7 +1126,7 @@ func TestRenewNowOnCancelledContextLeavesStateClean(t *testing.T) {
 			cancel()
 			select {
 			case <-r.Context().Done():
-			case <-time.After(50 * time.Millisecond):
+			case <-t.Context().Done():
 			}
 			http.Error(w, "cancelled", http.StatusServiceUnavailable)
 		}))
@@ -1153,6 +1153,61 @@ func TestRenewNowOnCancelledContextLeavesStateClean(t *testing.T) {
 			t.Errorf("cancelled renewal polluted state.json: try=%v err=%q", st.LastRenewalTry, st.LastRenewalError)
 		}
 	})
+
+	t.Run("cancelled racing with HTTP error returns ctx.Err", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "1")
+
+		var (
+			armed  atomic.Bool
+			cancel context.CancelFunc
+		)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			defer armed.Store(true)
+			http.Error(w, `{"message":"down"}`, http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+
+		is := &issuer{srv: srv}
+		d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+		base, c := context.WithCancel(t.Context())
+		cancel = c
+		defer cancel()
+
+		ctx := cancelOnErrContext{Context: base, cancel: cancel, armed: &armed}
+
+		err := RenewNow(ctx, d, fakeCtl(t), nopReporter{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RenewNow = %v, want context.Canceled", err)
+		}
+
+		st, err := config.LoadState(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !st.LastRenewalTry.IsZero() || st.LastRenewalError != "" {
+			t.Errorf("cancelled renewal polluted state.json: try=%v err=%q", st.LastRenewalTry, st.LastRenewalError)
+		}
+	})
+}
+
+// cancelOnErrContext cancels its underlying context on the first Err() check after armed is set,
+// deterministically exercising the race where a request returns a non-context error just as ctx is
+// cancelled.
+type cancelOnErrContext struct {
+	context.Context
+	cancel context.CancelFunc
+	armed  *atomic.Bool
+}
+
+func (c cancelOnErrContext) Err() error {
+	if c.armed.Load() {
+		c.cancel()
+	}
+
+	return c.Context.Err()
 }
 
 // TestRenewBeforeStartOnCancelledContextReturnsErrorWithoutWarning: cancelling ctx during

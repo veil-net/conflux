@@ -964,3 +964,48 @@ func TestAFailureForNowIsNotRecorded(t *testing.T) {
 		t.Errorf("recorded %q for a failure the next start may not meet", got)
 	}
 }
+
+// TestSpawnRevokesBPFOnPrepareFailure: an early s.prepare(&p) failure in spawn still revokes
+// /dev/bpf* access whenever p.BPF != BPFOwn (both on an initial non-account failure and after a
+// BPFOwn account falls back to the supervisor and fails prepare).
+func TestSpawnRevokesBPFOnPrepareFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		priv Privilege
+	}{
+		{name: "supervisor prepare failure", priv: Privilege{Account: false}},
+		{name: "BPFOwn fallback prepare failure", priv: Privilege{Account: true, As: "conflux", UID: os.Geteuid(), GID: os.Getegid(), BPF: BPFOwn}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := supervised(t, "serve")
+			s.decidePriv = func(*config.Config) Privilege { return tc.priv }
+
+			// Block freshDaemonRun by replacing RunDir with a regular file so s.prepare fails.
+			if err := os.RemoveAll(s.Dirs.RunDir()); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.WriteFile(s.Dirs.RunDir(), []byte("not-a-dir"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var revoked int
+
+			prev := revokeBPF
+			revokeBPF = func() error {
+				revoked++
+
+				return nil
+			}
+			t.Cleanup(func() { revokeBPF = prev })
+
+			if _, _, err := s.spawn(t.Context()); err == nil {
+				t.Fatal("spawn succeeded despite broken RunDir")
+			}
+
+			if revoked != 1 {
+				t.Fatalf("RevokeBPF called %d times on prepare failure, want 1", revoked)
+			}
+		})
+	}
+}

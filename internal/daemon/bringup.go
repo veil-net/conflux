@@ -116,26 +116,14 @@ func bringUp(
 	ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporter, dir string, reopened bool,
 	driver error, observe func(config.Envelope) (string, error),
 ) (started anchorctl.Started, err error) {
-	// A stop that came while the driver was fetched ends the start here, rather than after
-	// waiting out the lock for a start nothing wants: an observer started under a cancelled
-	// context only to warn that it did not, and a state write.
-	if err := ctx.Err(); err != nil {
-		return anchorctl.Started{}, err
-	}
-
-	// Against `conflux renew` and the renewal timer, which read and rewrite the same
-	// manifest and state this does.
-	unlock, err := flock.Acquire(d.LockFile())
+	// A stop that came while the driver was fetched, or while waiting on conflux.lock (held
+	// against `conflux renew` and the renewal timer, which read and rewrite the same manifest
+	// and state), ends the start here rather than running an observer under a cancelled context.
+	unlock, err := acquireLock(ctx, d.LockFile())
 	if err != nil {
 		return anchorctl.Started{}, err
 	}
 	defer unlock()
-
-	// And one that came while this waited for the lock, which Acquire is not told of, ends it
-	// as soon as the lock is had, for the same reasons.
-	if err := ctx.Err(); err != nil {
-		return anchorctl.Started{}, err
-	}
 
 	cfg, _, err := loadConfig(d)
 	if err != nil {
@@ -457,8 +445,32 @@ func credential(
 	return env, m, renewed, nil
 }
 
+// acquireLock takes the file lock at path, checking ctx before and after so a caller that was
+// already cancelled does not wait on the lock and one cancelled while waiting releases it at
+// once without starting work.
+func acquireLock(ctx context.Context, path string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	unlock, err := flock.Acquire(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		unlock()
+
+		return nil, err
+	}
+
+	return unlock, nil
+}
+
 // renewBeforeStart replaces the chain, and returns the renewed envelope and its chain; or
-// explains why it could not, and carries on with env and no chain.
+// explains why it could not, and carries on with env and no chain. It returns a non-nil error
+// only when ctx has ended (ctx.Err()), so a stop aborts the start rather than warning and
+// starting on the old chain.
 //
 // A failed renewal is never fatal here and never falls back to enrolling. Enrolling
 // again draws a different identity, a different AnchorID and a different overlay

@@ -413,7 +413,7 @@ func TestKeepEphemeralOnCancelledRenewalReturnsNilWithoutWarning(t *testing.T) {
 				cancel()
 				select {
 				case <-r.Context().Done():
-				case <-time.After(50 * time.Millisecond):
+				case <-t.Context().Done():
 				}
 				http.Error(w, "cancelled", http.StatusServiceUnavailable)
 			}))

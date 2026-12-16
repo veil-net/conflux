@@ -9,7 +9,6 @@ import (
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
-	"github.com/veil-net/conflux/internal/flock"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -168,23 +167,14 @@ func InstallPushed(ctx context.Context, ctl *anchorctl.Ctl, cfg *config.Config, 
 // only one of them is a supervisor: the timer inside `conflux serve`, and `conflux
 // renew`, which is a separate process that only needs the socket of the one running.
 func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Reporter) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
 	// Against the supervisor's own timer and a bring-up, either of which may be doing
 	// exactly this. Two renewals cost a credential each and can install them out of
 	// order, which shows up later as an expiry moving backwards.
-	unlock, err := flock.Acquire(dirs.LockFile())
+	unlock, err := acquireLock(ctx, dirs.LockFile())
 	if err != nil {
 		return err
 	}
-
 	defer unlock()
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 
 	if rep == nil {
 		rep = nopReporter{}
@@ -233,7 +223,7 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 	if err == nil {
 		if err = installRenewal(ctx, ctl, cfg, got.chain); err != nil {
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
 
 			// The renewed chain is on disk, so the next start runs on it, but the running
@@ -245,7 +235,7 @@ func RenewNow(ctx context.Context, dirs paths.Dirs, ctl *anchorctl.Ctl, rep Repo
 			st.LastRenewalError = err.Error()
 		}
 	} else if ctx.Err() != nil {
-		return err
+		return ctx.Err()
 	}
 
 	if serr := config.SaveState(dirs, st); serr != nil {

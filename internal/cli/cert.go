@@ -989,15 +989,27 @@ func runCertConvert(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	defer func() {
+		for _, o := range objs {
+			if o.Secret() {
+				clear(o.DER)
+			}
+		}
+	}()
 
 	if *pubout != "" {
 		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
 	}
 
 	for i, o := range objs {
-		if objs[i], err = convertOne(ctx, o, pos[0], *encrypt, *decrypt, pass, newPass); err != nil {
+		next, err := convertOne(ctx, o, pos[0], *encrypt, *decrypt, pass, newPass)
+		if o.Secret() && len(o.DER) > 0 && (len(next.DER) == 0 || &o.DER[0] != &next.DER[0]) {
+			clear(o.DER)
+		}
+		if err != nil {
 			return fail(fmt.Errorf("%s: %w", pos[0], err))
 		}
+		objs[i] = next
 	}
 
 	if err := out.write(objs...); err != nil {
@@ -1118,6 +1130,7 @@ func publicKeyOf(ctx context.Context, o pki.Object, path string, pass passFlags)
 		if err != nil {
 			return nil, err
 		}
+		defer clear(p8)
 
 		k, err := pki.ParsePrivateKey(p8)
 		if err != nil {

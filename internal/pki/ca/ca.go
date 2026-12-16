@@ -250,7 +250,12 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 		defer clear(key.DER)
 	}
 
-	if err := pki.WriteFile(c.path(file+".key"), key.PEM(), 0o600, true); err != nil {
+	keyPEM := key.PEM()
+	if key.Secret() {
+		defer clear(keyPEM)
+	}
+
+	if err := pki.WriteFile(c.path(file+".key"), keyPEM, 0o600, true); err != nil {
 		return nil, nil, err
 	}
 
@@ -407,6 +412,9 @@ func (c *CA) key(file string, pass []byte) (crypto.Signer, error) {
 		if der, err = pki.DecryptPrivateKey(der, pass); err != nil {
 			return nil, err
 		}
+		defer clear(der)
+	} else if objs[0].Secret() {
+		defer clear(der)
 	}
 
 	k, err := pki.ParsePrivateKey(der)

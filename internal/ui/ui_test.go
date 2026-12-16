@@ -138,4 +138,29 @@ func TestAskSecret(t *testing.T) {
 	if !restored {
 		t.Error("cancelled AskSecret did not restore echo")
 	}
+
+	// 5. Passphrases longer than the 512-byte stack buffer flush across multiple chunks.
+	longPass := strings.Repeat("aB3$", 300) + "  " // 1202 bytes, > 2x 512
+	r3, w3, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w3.WriteString(longPass + "\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	w3.Close()
+
+	restored = false
+	OpenTerminal = func() (*os.File, error) { return r3, nil }
+
+	gotLong, err := AskSecret(t.Context(), "Pass: ")
+	if err != nil {
+		t.Fatalf("AskSecret(>512 bytes): %v", err)
+	}
+	if string(gotLong) != longPass {
+		t.Errorf("AskSecret(>512 bytes) len = %d, want %d (matches=%v)", len(gotLong), len(longPass), string(gotLong) == longPass)
+	}
+	if !restored {
+		t.Error("AskSecret(>512 bytes) did not restore echo")
+	}
 }

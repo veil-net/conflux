@@ -251,11 +251,26 @@ func Write(path string, objs []Object, der, force bool) error {
 			data = o.PEM()
 		}
 	} else {
-		for _, o := range objs {
+		pems := make([][]byte, len(objs))
+		total := 0
+		for i, o := range objs {
 			secret = secret || o.Secret()
 			isKey = isKey || o.Secret() || o.Kind == KindEncryptedKey
-			data = append(data, o.PEM()...)
+			pems[i] = o.PEM()
+			total += len(pems[i])
 		}
+
+		data = make([]byte, 0, total)
+		for i, p := range pems {
+			data = append(data, p...)
+			if objs[i].Secret() {
+				clear(p)
+			}
+		}
+	}
+
+	if secret && !der {
+		defer clear(data)
 	}
 
 	if path == "-" {

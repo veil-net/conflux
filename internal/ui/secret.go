@@ -80,20 +80,27 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 // unzeroed internal buffer.
 func readSecretLine(r io.Reader) ([]byte, error) {
 	var (
-		b   [1]byte
-		buf [512]byte
-		n   int
-		out []byte
+		b       [1]byte
+		buf     [512]byte
+		n       int
+		out     []byte
+		readErr error
 	)
 	defer clear(b[:])
 	defer clear(buf[:])
 
 	flush := func() {
-		if n > 0 {
-			out = append(out, buf[:n]...)
-			clear(buf[:n])
-			n = 0
+		if n == 0 {
+			return
 		}
+
+		next := make([]byte, len(out)+n)
+		copy(next, out)
+		copy(next[len(out):], buf[:n])
+		clear(out)
+		clear(buf[:n])
+		out = next
+		n = 0
 	}
 
 	for {
@@ -112,29 +119,18 @@ func readSecretLine(r io.Reader) ([]byte, error) {
 		}
 
 		if err != nil {
-			if out == nil {
-				res := make([]byte, n)
-				copy(res, buf[:n])
+			readErr = err
 
-				return trimEnding(res), err
-			}
-
-			flush()
-
-			return trimEnding(out), err
+			break
 		}
 	}
 
+	flush()
 	if out == nil {
-		res := make([]byte, n)
-		copy(res, buf[:n])
-
-		return trimEnding(res), nil
+		out = []byte{}
 	}
 
-	flush()
-
-	return trimEnding(out), nil
+	return trimEnding(out), readErr
 }
 
 func trimEnding(b []byte) []byte {

@@ -304,6 +304,13 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 	return s, nil
 }
 
+// CheckEncryptedKey validates an EncryptedPrivateKeyInfo's scheme without decrypting it,
+// refusing unapproved encryption before a caller prompts for a passphrase.
+func CheckEncryptedKey(der []byte) error {
+	_, err := parseEncrypted(der)
+	return err
+}
+
 // DecryptPrivateKey opens an EncryptedPrivateKeyInfo, returning the PKCS#8 key inside.
 func DecryptPrivateKey(der, passphrase []byte) ([]byte, error) {
 	s, err := parseEncrypted(der)

@@ -237,6 +237,10 @@ func runP12Import(ctx context.Context, args []string) int {
 		return fail(fmt.Errorf("%s is not a PKCS#12 bundle", pos[0]))
 	}
 
+	if err := pki.CheckPKCS12(der); err != nil {
+		return fail(fmt.Errorf("%s: %w", pos[0], err))
+	}
+
 	pw, err := p12.get(ctx, "Passphrase for "+pos[0]+": ", false)
 	if err != nil {
 		return fail(err)

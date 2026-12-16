@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/json"
 	"math/big"
 	"net"
@@ -179,6 +181,96 @@ func TestKeysAreKept(t *testing.T) {
 	out, _ := certIn(t, dir, ExitOK, "convert", "k.pem", "--pubout", "-")
 	if !strings.Contains(out, "BEGIN PUBLIC KEY") || strings.Contains(out, "PRIVATE") {
 		t.Errorf("--pubout - wrote:\n%s", out)
+	}
+}
+
+// TestRefusesUnapprovedEncryptionBeforePassphrasePrompt: an unapproved encrypted key or
+// PKCS#12 bundle is refused with the OpenSSL re-encrypt/rewrite line before asking for a
+// passphrase (even with no terminal and no passphrase flag).
+func TestRefusesUnapprovedEncryptionBeforePassphrasePrompt(t *testing.T) {
+	dir := t.TempDir()
+
+	was := ui.OpenTerminal
+	ui.OpenTerminal = func() (*os.File, error) { return nil, os.ErrNotExist }
+	t.Cleanup(func() { ui.OpenTerminal = was })
+
+	// 1. Unapproved EncryptedPrivateKeyInfo (PBES1 OID 1.2.840.113549.1.5.3).
+	badKeyDER, err := asn1.Marshal(struct {
+		Algo pkix.AlgorithmIdentifier
+		Data []byte
+	}{
+		Algo: pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 3}},
+		Data: make([]byte, 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.key"), pki.Object{Kind: pki.KindEncryptedKey, DER: badKeyDER}.PEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr := certIn(t, dir, ExitError, "convert", "bad.key", "--decrypt", "--out", "out.key")
+	if !strings.Contains(stderr, "openssl pkey") {
+		t.Errorf("unapproved encrypted key with no terminal said:\n%s\nwant OpenSSL re-encrypt hint", stderr)
+	}
+
+	// 2. Unapproved PKCS#12 bundle (PKCS#12's own SHA-1 MAC 1.3.14.3.2.26).
+	emptyAuthSafe, err := asn1.Marshal([]byte{0x30, 0x00})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badP12DER, err := asn1.Marshal(struct {
+		Version  int
+		AuthSafe struct {
+			ContentType asn1.ObjectIdentifier
+			Content     asn1.RawValue `asn1:"explicit,tag:0"`
+		}
+		MacData struct {
+			Mac struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}
+			Salt       []byte
+			Iterations int
+		}
+	}{
+		Version: 3,
+		AuthSafe: struct {
+			ContentType asn1.ObjectIdentifier
+			Content     asn1.RawValue `asn1:"explicit,tag:0"`
+		}{
+			ContentType: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1},
+			Content:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: emptyAuthSafe},
+		},
+		MacData: struct {
+			Mac struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}
+			Salt       []byte
+			Iterations int
+		}{
+			Mac: struct {
+				Algorithm pkix.AlgorithmIdentifier
+				Digest    []byte
+			}{
+				Algorithm: pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}, Parameters: asn1.NullRawValue},
+				Digest:    make([]byte, 20),
+			},
+			Salt:       make([]byte, 8),
+			Iterations: 2048,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.p12"), badP12DER, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr = certIn(t, dir, ExitError, "p12", "import", "bad.p12", "--key-out", "k.pem", "--cert-out", "c.pem")
+	if !strings.Contains(stderr, "openssl pkcs12") {
+		t.Errorf("unapproved PKCS#12 bundle with no terminal said:\n%s\nwant OpenSSL rewrite hint", stderr)
 	}
 }
 

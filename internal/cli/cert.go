@@ -248,6 +248,10 @@ func (p passFlags) get(ctx context.Context, prompt string, confirm bool) ([]byte
 // decryptKey decrypts a PKCS#8 encrypted private key DER block using pass and returns
 // its plaintext PKCS#8 DER bytes.
 func decryptKey(ctx context.Context, der []byte, prompt string, pass passFlags) ([]byte, error) {
+	if err := pki.CheckEncryptedKey(der); err != nil {
+		return nil, err
+	}
+
 	p, err := pass.get(ctx, prompt, false)
 	if err != nil {
 		return nil, err

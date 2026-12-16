@@ -1225,6 +1225,16 @@ func runCertCRL(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	seen := make(map[string]struct{}, len(entries)+len(revoke))
+	for _, e := range entries {
+		key := pki.FormatSerial(e.Serial)
+		if _, dup := seen[key]; dup {
+			return fail(fmt.Errorf("serial %s appears more than once in %s", key, *from))
+		}
+
+		seen[key] = struct{}{}
+	}
+
 	for _, r := range revoke {
 		serial, reason := revokeEntry(r)
 
@@ -1233,6 +1243,13 @@ func runCertCRL(ctx context.Context, args []string) int {
 		if e.Serial, err = pki.ParseSerial(serial); err != nil {
 			return fail(err)
 		}
+
+		key := pki.FormatSerial(e.Serial)
+		if _, dup := seen[key]; dup {
+			return fail(fmt.Errorf("serial %s is already in the revocation list", key))
+		}
+
+		seen[key] = struct{}{}
 
 		if reason != "" {
 			if e.Reason, err = pki.ParseReason(reason); err != nil {

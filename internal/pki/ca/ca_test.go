@@ -354,3 +354,55 @@ func TestListWithGlobMetacharsInDir(t *testing.T) {
 		t.Fatalf("List returned %d entries, want 1", len(entries))
 	}
 }
+
+// TestRevokeAndOpenValidation: Revoke rejects nil/non-positive serials and invalid reasons
+// (such as certificateHold), Open returns nil on ErrBusy, and index() rejects an unknown
+// formatVersion.
+func TestRevokeAndOpenValidation(t *testing.T) {
+	c, err := Init(filepath.Join(t.TempDir(), "ca"), InitOptions{
+		Name: "Val", RootAlg: pki.ECDSAP256, RootDays: 30, LeafDays: 7, CRLDays: 7,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	if busy, err := Open(c.Dir); !errors.Is(err, ErrBusy) || busy != nil {
+		t.Errorf("Open while busy = (%v, %v), want (nil, ErrBusy)", busy, err)
+	}
+
+	tm, pub := server(t, "val.test")
+	x, err := c.Issue(tm, pub, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("Revoke(nil) panicked: %v", r)
+			}
+		}()
+		if err := c.Revoke(nil, 0, nil, now); err == nil {
+			t.Error("Revoke(nil) succeeded, want error")
+		}
+	}()
+
+	if err := c.Revoke(x.SerialNumber, 6, nil, now); err == nil {
+		t.Error("Revoke(certificateHold) succeeded, want error")
+	}
+
+	if ix, err := c.index(); err != nil || len(ix.Revoked) != 0 {
+		t.Errorf("failed Revoke(certificateHold) mutated index.json: %+v (%v)", ix, err)
+	}
+
+	// Tamper index.json formatVersion and verify index() rejects it.
+	badIndex := `{"formatVersion":99,"crlNumber":1,"revoked":[]}` + "\n"
+	if err := os.WriteFile(c.path("index.json"), []byte(badIndex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.List(now); err == nil || !strings.Contains(err.Error(), "format 99") {
+		t.Errorf("List with formatVersion 99 = %v, want format error", err)
+	}
+}

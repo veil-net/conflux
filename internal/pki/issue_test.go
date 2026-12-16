@@ -379,3 +379,28 @@ func TestValidityDaysOverflow(t *testing.T) {
 		}
 	}
 }
+
+// TestCRLValidation: CRL refuses nil/non-positive serials and unapproved or unknown
+// revocation reason codes (including certificateHold and removeFromCRL).
+func TestCRLValidation(t *testing.T) {
+	root, rk := ca(t, ECDSAP256, "CN=Root", 3650)
+
+	cases := []struct {
+		name  string
+		entry Revoked
+	}{
+		{"nil serial", Revoked{Serial: nil, Reason: 0, At: now}},
+		{"zero serial", Revoked{Serial: big.NewInt(0), Reason: 0, At: now}},
+		{"negative serial", Revoked{Serial: big.NewInt(-5), Reason: 0, At: now}},
+		{"certificateHold", Revoked{Serial: bigOne(), Reason: 6, At: now}},
+		{"removeFromCRL", Revoked{Serial: bigOne(), Reason: 8, At: now}},
+		{"unknown reason 7", Revoked{Serial: bigOne(), Reason: 7, At: now}},
+		{"negative reason", Revoked{Serial: bigOne(), Reason: -1, At: now}},
+	}
+
+	for _, tc := range cases {
+		if _, err := CRL(root, rk, []Revoked{tc.entry}, bigOne(), now, 7, false); err == nil {
+			t.Errorf("%s: CRL succeeded, want error", tc.name)
+		}
+	}
+}

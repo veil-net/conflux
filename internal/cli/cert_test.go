@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -89,6 +91,55 @@ func TestACertificateAuthorityEndToEnd(t *testing.T) {
 	if !strings.Contains(out, "revoked         1") {
 		t.Errorf("--from did not carry the revocation:\n%s", out)
 	}
+}
+
+// TestCRLRefusesHoldAndDuplicates: cert crl refuses a --from CRL carrying certificateHold
+// and refuses duplicate serials across --from and --revoke.
+func TestCRLRefusesHoldAndDuplicates(t *testing.T) {
+	dir := t.TempDir()
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ecdsa-p256", "--out", "root.key")
+	certIn(t, dir, ExitOK, "selfsign", "--key", "root.key", "--subject", "CN=CRL Root", "--out", "root.pem")
+
+	// Duplicate serials in --revoke flags.
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01", "--revoke", "01", "--out", "dup1.crl")
+
+	// Build a valid CRL carrying serial 01, then try to revoke 01 again via --from + --revoke.
+	certIn(t, dir, ExitOK, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01", "--out", "base.crl")
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--from", "base.crl", "--revoke", "01", "--out", "dup2.crl")
+
+	// Build a CRL directly via crypto/x509 carrying certificateHold (6) and pass as --from.
+	issuers, err := loadCerts(filepath.Join(dir, "root.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := loadKey(t.Context(), filepath.Join(dir, "root.key"), passFlags{file: new(string), env: new(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	holdDER, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now,
+		NextUpdate: now.AddDate(0, 0, 7),
+		RevokedCertificateEntries: []x509.RevocationListEntry{{
+			SerialNumber:   big.NewInt(2),
+			RevocationTime: now,
+			ReasonCode:     6,
+		}},
+	}, issuers[0], k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hold.crl"), pki.Object{Kind: pki.KindCRL, DER: holdDER}.PEM(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--from", "hold.crl", "--out", "out.crl")
 }
 
 // TestKeysAreKept: a key is never written over without --force, nor printed in the clear, and

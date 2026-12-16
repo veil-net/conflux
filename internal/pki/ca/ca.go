@@ -301,7 +301,11 @@ func Open(dir string) (*CA, error) {
 		return nil, fmt.Errorf("%s is format %d, and this conflux reads %d", c.path("ca.json"), c.Settings.FormatVersion, formatVersion)
 	}
 
-	return c, c.lock()
+	if err := c.lock(); err != nil {
+		return nil, err
+	}
+
+	return c, nil
 }
 
 func (c *CA) lock() error {
@@ -345,6 +349,10 @@ func (c *CA) index() (*Index, error) {
 	var ix Index
 	if err := json.Unmarshal(b, &ix); err != nil {
 		return nil, fmt.Errorf("%s: %w", c.path("index.json"), err)
+	}
+
+	if ix.FormatVersion != formatVersion {
+		return nil, fmt.Errorf("%s is format %d, and this conflux reads %d", c.path("index.json"), ix.FormatVersion, formatVersion)
 	}
 
 	return &ix, nil
@@ -484,6 +492,14 @@ func (c *CA) Issue(t pki.Template, pub crypto.PublicKey, pass []byte, now time.T
 // Revoke revokes the certificate of serial, which this CA must have issued and not revoked,
 // and publishes a new CRL.
 func (c *CA) Revoke(serial *big.Int, reason int, pass []byte, now time.Time) error {
+	if serial == nil || serial.Sign() <= 0 {
+		return errors.New("a certificate's serial number must be positive")
+	}
+
+	if !pki.ValidReason(reason) {
+		return fmt.Errorf("%s is not a valid revocation reason", pki.ReasonName(reason))
+	}
+
 	if _, err := os.Stat(c.serialFile(serial)); err != nil {
 		return fmt.Errorf("this CA issued no certificate with serial %s", pki.FormatSerial(serial))
 	}
@@ -499,19 +515,9 @@ func (c *CA) Revoke(serial *big.Int, reason int, pass []byte, now time.Time) err
 		return fmt.Errorf("%s was revoked already, %s", s, ix.Revoked[i].At.Format(time.DateTime))
 	}
 
-	// Checked before anything is recorded: a revocation with no list to publish it in would
-	// be recorded and not said.
-	if _, err := c.key(c.issuerName(), pass); err != nil {
-		return err
-	}
-
 	ix.Revoked = append(ix.Revoked, Revocation{Serial: s, Reason: pki.ReasonName(reason), At: now.UTC().Truncate(time.Second)})
 
-	if err := c.saveIndex(ix); err != nil {
-		return err
-	}
-
-	return c.CRL(pass, now)
+	return c.publishCRL(ix, pass, now)
 }
 
 // CRL publishes the issuing CA's revocation list, and with an intermediate the root's,
@@ -523,6 +529,12 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		return err
 	}
 
+	return c.publishCRL(ix, pass, now)
+}
+
+// publishCRL opens every key needed, validates index entries, increments CRL numbers and
+// persists index.json in one atomic write, then writes the CRL file(s).
+func (c *CA) publishCRL(ix *Index, pass []byte, now time.Time) error {
 	chain, err := c.Chain()
 	if err != nil {
 		return err
@@ -538,14 +550,6 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		if rootKey, err = c.key("root", pass); err != nil {
 			return err
 		}
-
-		ix.RootCRLNumber++
-	}
-
-	ix.CRLNumber++
-
-	if err := c.saveIndex(ix); err != nil {
-		return err
 	}
 
 	var entries []pki.Revoked
@@ -562,6 +566,16 @@ func (c *CA) CRL(pass []byte, now time.Time) error {
 		}
 
 		entries = append(entries, pki.Revoked{Serial: serial, Reason: reason, At: r.At})
+	}
+
+	if c.Settings.Intermediate {
+		ix.RootCRLNumber++
+	}
+
+	ix.CRLNumber++
+
+	if err := c.saveIndex(ix); err != nil {
+		return err
 	}
 
 	if err := c.writeCRL("crl.pem", chain[0], k, entries, ix.CRLNumber, now); err != nil {

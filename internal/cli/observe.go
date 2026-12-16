@@ -85,20 +85,8 @@ func runObserve(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	given := unique(f.taints)
-	if err := config.ValidateTaints(given); err != nil {
+	if _, err := checkTaints(cfg, f.taints, held); err != nil {
 		return fail(err)
-	}
-
-	if held != nil {
-		want := given
-		if len(want) == 0 {
-			want = cfg.Taints
-		}
-
-		if err := held.CheckTaints(want); err != nil {
-			return fail(err)
-		}
 	}
 
 	if cfg.Anchor() && cfg.Mode != "" && !confirmObserving(cfg, *f.yes) {

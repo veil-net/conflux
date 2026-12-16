@@ -160,8 +160,7 @@ func finishAnchor(
 		return fail(err)
 	}
 
-	preIPv4 := ipv4 != "" || noIPv4 || cfg.Gateway || (!atTerminal() && cfg.IPv4 == nil)
-
+	var preIPv4 bool
 	if run != nil {
 		if err := run.ipv4(cfg, ipv4, noIPv4); err != nil {
 			return fail(err)
@@ -170,9 +169,12 @@ func finishAnchor(
 		if err := checkEphemeral(cfg); err != nil {
 			return fail(err)
 		}
-	} else if preIPv4 {
-		if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
-			return fail(err)
+	} else {
+		preIPv4 = ipv4 != "" || noIPv4 || cfg.Gateway || (!atTerminal() && cfg.IPv4 == nil)
+		if preIPv4 {
+			if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
+				return fail(err)
+			}
 		}
 	}
 
@@ -626,6 +628,29 @@ func chooseSubnets(cfg *config.Config, values []string, none bool) error {
 	return nil
 }
 
+// checkTaints deduplicates and validates given taints and checks them (or cfg.Taints when
+// given is empty) against a held credential without mutating cfg or minting a taint.
+func checkTaints(cfg *config.Config, given []string, held *enrol.Manifest) ([]string, error) {
+	given = unique(given)
+
+	if err := config.ValidateTaints(given); err != nil {
+		return nil, err
+	}
+
+	if held != nil {
+		want := given
+		if len(want) == 0 {
+			want = cfg.Taints
+		}
+
+		if err := held.CheckTaints(want); err != nil {
+			return nil, err
+		}
+	}
+
+	return given, nil
+}
+
 // chooseTaints decides which compartments this machine asks to be enrolled in, or
 // checks the ones its credential already grants.
 //
@@ -638,22 +663,12 @@ func chooseSubnets(cfg *config.Config, values []string, none bool) error {
 // realm's shared compartment with every other untainted device, and conflux never asks
 // the alpha realm for that.
 func chooseTaints(cfg *config.Config, given []string, held *enrol.Manifest) error {
-	given = unique(given)
-
-	if err := config.ValidateTaints(given); err != nil {
+	given, err := checkTaints(cfg, given, held)
+	if err != nil {
 		return err
 	}
 
 	if held != nil {
-		want := given
-		if len(want) == 0 {
-			want = cfg.Taints
-		}
-
-		if err := held.CheckTaints(want); err != nil {
-			return err
-		}
-
 		// The grant, whatever conflux.json said: it is the one place the names are, and a
 		// configuration that lost them gets them back.
 		cfg.Taints = unique(held.Taints())

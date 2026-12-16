@@ -132,6 +132,10 @@ func TestAnEphemeralProxyNeedsNoRoot(t *testing.T) {
 	if err := run.root("seed", &config.Config{}, nil); (err == nil) != (runtime.GOOS != "windows") {
 		t.Errorf("an unprivileged ephemeral seed on %s: %v", runtime.GOOS, err)
 	}
+
+	if _, _, code := capture(t, "up", "--ephemeral"); code != ExitDenied {
+		t.Errorf("an unprivileged up --ephemeral exited %d, want ExitDenied (%d)", code, ExitDenied)
+	}
 }
 
 func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {

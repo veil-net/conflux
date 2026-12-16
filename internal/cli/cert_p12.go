@@ -51,7 +51,7 @@ func runP12Export(ctx context.Context, args []string) int {
 	out := fs.String("out", "", "where to write the bundle; - is stdout")
 	force := fs.Bool("force", false, "replace a bundle already at --out")
 	pass := registerPass(fs, "", "to open --key")
-	p12 := registerPass(fs, "p12-", "to protect it with")
+	p12 := registerPass(fs, "p12-", "to protect the bundle with")
 
 	if _, code, ok := certParse(fs, args, none); !ok {
 		return code
@@ -207,7 +207,7 @@ func runP12Import(ctx context.Context, args []string) int {
 	chainOut := fs.String("chain-out", "", "where to write the rest of the chain; with none, it follows the certificate in --cert-out")
 	encrypt := fs.Bool("encrypt", false, "write the key encrypted under the bundle's passphrase, rather than in the clear")
 	force := fs.Bool("force", false, "replace a key already at --key-out")
-	p12 := registerPass(fs, "p12-", "to open it")
+	p12 := registerPass(fs, "p12-", "to open the bundle")
 
 	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
 	if !ok {
@@ -221,10 +221,6 @@ func runP12Import(ctx context.Context, args []string) int {
 	der, err := pki.ReadRaw(pos[0], "bundle")
 	if err != nil {
 		return fail(err)
-	}
-
-	if !pki.IsPKCS12(der) {
-		return fail(fmt.Errorf("%s is not a PKCS#12 bundle", pos[0]))
 	}
 
 	if err := pki.CheckPKCS12(der); err != nil {

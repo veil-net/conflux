@@ -246,11 +246,11 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 					if ctl, err = runCtl(d); err != nil {
 						return anchorctl.Status{}, err
 					}
+				} else {
+					// The token is rewritten by the supervisor on every start, so re-read it
+					// on subsequent polls rather than keeping an older start's token.
+					ctl.Token, _ = readToken(d)
 				}
-
-				// The token is rewritten by the supervisor on every start, so re-read it
-				// rather than trusting the one runCtl picked up a moment ago.
-				ctl.Token, _ = readToken(d)
 
 				st, err := ctl.Status(ctx)
 				if err == nil && up(cfg, st) {

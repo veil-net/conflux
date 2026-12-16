@@ -140,7 +140,8 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 // positional would be unambiguous to Go's flag package but not to anyone reading
 // the argv in a log, and the =form costs nothing.
 func (m StartMode) Args() []string {
-	args := []string{"start", "-manifest", "-"}
+	args := make([]string, 3, 24)
+	args[0], args[1], args[2] = "start", "-manifest", "-"
 
 	if m.Dir != "" {
 		args = append(args, "-dir", m.Dir)

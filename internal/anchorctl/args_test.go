@@ -234,25 +234,7 @@ func TestASeedStartsWithNothingServed(t *testing.T) {
 func TestArgvGoldens(t *testing.T) {
 	for name, mode := range scenarios {
 		t.Run(name, func(t *testing.T) {
-			got := strings.Join(mode.Args(), "\n") + "\n"
-			path := filepath.Join("testdata", "argv", name+".golden")
-
-			if *update {
-				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-					t.Fatalf("write golden: %v", err)
-				}
-
-				return
-			}
-
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read golden (run `go test ./internal/anchorctl -update` to create it): %v", err)
-			}
-
-			if got != string(want) {
-				t.Errorf("argv changed.\n--- want ---\n%s\n--- got ---\n%s", want, got)
-			}
+			checkArgvGolden(t, name, mode.Args())
 		})
 	}
 }
@@ -269,26 +251,32 @@ var observeScenarios = map[string]config.Observer{
 func TestObserveArgvGoldens(t *testing.T) {
 	for name, o := range observeScenarios {
 		t.Run(name, func(t *testing.T) {
-			got := strings.Join(ObserveStartArgs(o), "\n") + "\n"
-			path := filepath.Join("testdata", "argv", name+".golden")
-
-			if *update {
-				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-					t.Fatalf("write golden: %v", err)
-				}
-
-				return
-			}
-
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read golden (run `go test ./internal/anchorctl -update` to create it): %v", err)
-			}
-
-			if got != string(want) {
-				t.Errorf("argv changed.\n--- want ---\n%s\n--- got ---\n%s", want, got)
-			}
+			checkArgvGolden(t, name, ObserveStartArgs(o))
 		})
+	}
+}
+
+func checkArgvGolden(t *testing.T, name string, argv []string) {
+	t.Helper()
+
+	got := strings.Join(argv, "\n") + "\n"
+	path := filepath.Join("testdata", "argv", name+".golden")
+
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatalf("write golden: %v", err)
+		}
+
+		return
+	}
+
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read golden (run `go test ./internal/anchorctl -update` to create it): %v", err)
+	}
+
+	if got != string(want) {
+		t.Errorf("argv changed.\n--- want ---\n%s\n--- got ---\n%s", want, got)
 	}
 }
 

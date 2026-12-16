@@ -40,39 +40,50 @@ type Ctl struct {
 // both, and a call conflux makes for itself -- a start handed the credential, a status, a
 // renewal -- must reach conflux's daemon and no other: an ephemeral run's credential piped to
 // whatever daemon the shell names would outlive the run.
-func (c *Ctl) Env() []string {
+func (c *Ctl) Env() []string { return c.env(true) }
+
+// PassthroughEnv is the child environment for a command somebody typed: the caller's, with
+// conflux's connection details added only where the caller has not set them, so that
+// `ANCHOR_SOCKET=... conflux peers` talks to the daemon they named.
+func (c *Ctl) PassthroughEnv() []string { return c.env(false) }
+
+func (c *Ctl) env(override bool) []string {
 	// Filtered in place: os.Environ returns a copy of its own each call, and every call conflux
 	// makes to anchorctl comes through here, so a second slice would be one per call.
 	env := os.Environ()
 	kept := env[:0]
 
+	var hasSocket, hasToken bool
+
 	for _, kv := range env {
-		if k, _, _ := strings.Cut(kv, "="); !connection(k) {
+		k, v, _ := strings.Cut(kv, "=")
+		if !connection(k) {
 			kept = append(kept, kv)
+
+			continue
+		}
+
+		if override || v == "" {
+			continue
+		}
+
+		kept = append(kept, kv)
+
+		if envEqual(k, SocketEnv) {
+			hasSocket = true
+		} else {
+			hasToken = true
 		}
 	}
 
 	env = kept
 
-	for _, kv := range [...][2]string{{SocketEnv, c.Socket}, {TokenEnv, c.Token}} {
-		if kv[1] != "" {
-			env = append(env, kv[0]+"="+kv[1])
-		}
+	if c.Socket != "" && !hasSocket {
+		env = append(env, SocketEnv+"="+c.Socket)
 	}
 
-	return env
-}
-
-// PassthroughEnv is the child environment for a command somebody typed: the caller's, with
-// conflux's connection details added only where the caller has not set them, so that
-// `ANCHOR_SOCKET=... conflux peers` talks to the daemon they named.
-func (c *Ctl) PassthroughEnv() []string {
-	env := os.Environ()
-
-	for _, kv := range [...][2]string{{SocketEnv, c.Socket}, {TokenEnv, c.Token}} {
-		if kv[1] != "" && os.Getenv(kv[0]) == "" {
-			env = append(env, kv[0]+"="+kv[1])
-		}
+	if c.Token != "" && !hasToken {
+		env = append(env, TokenEnv+"="+c.Token)
 	}
 
 	return env
@@ -81,13 +92,11 @@ func (c *Ctl) PassthroughEnv() []string {
 // connection reports whether an environment variable is one of the two Env replaces. Windows
 // keeps names without regard to case, and so does the comparison there.
 func connection(name string) bool {
-	for _, k := range [...]string{SocketEnv, TokenEnv} {
-		if name == k || (runtime.GOOS == "windows" && strings.EqualFold(name, k)) {
-			return true
-		}
-	}
+	return envEqual(name, SocketEnv) || envEqual(name, TokenEnv)
+}
 
-	return false
+func envEqual(a, b string) bool {
+	return a == b || (runtime.GOOS == "windows" && strings.EqualFold(a, b))
 }
 
 // Error is a failed run, carrying what the child said.

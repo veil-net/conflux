@@ -328,3 +328,29 @@ func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
 		}
 	}
 }
+
+// TestListWithGlobMetacharsInDir: List reads issued/ directly so glob metacharacters such as
+// [ and ] in the CA directory path do not break listing.
+func TestListWithGlobMetacharsInDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca[1]")
+	c, err := Init(dir, InitOptions{
+		Name: "Glob", RootAlg: pki.ECDSAP256, RootDays: 30, LeafDays: 7, CRLDays: 7,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	tm, pub := server(t, "glob.test")
+	if _, err := c.Issue(tm, pub, nil, now); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := c.List(now)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("List returned %d entries, want 1", len(entries))
+	}
+}

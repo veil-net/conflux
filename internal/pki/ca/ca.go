@@ -607,14 +607,20 @@ func (c *CA) List(now time.Time) ([]Entry, error) {
 		revoked[r.Serial] = r
 	}
 
-	files, err := filepath.Glob(c.path("issued", "*.pem"))
+	dirEntries, err := os.ReadDir(c.path("issued"))
 	if err != nil {
 		return nil, err
 	}
 
 	out := []Entry{}
 
-	for _, f := range files {
+	for _, de := range dirEntries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".pem") {
+			continue
+		}
+
+		f := c.path("issued", de.Name())
+
 		objs, err := pki.ReadFile(f)
 		if err != nil {
 			return nil, err

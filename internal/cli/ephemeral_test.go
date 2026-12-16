@@ -129,8 +129,8 @@ func TestAnEphemeralProxyNeedsNoRoot(t *testing.T) {
 		t.Error("an unprivileged ephemeral proxy that observes was let through")
 	}
 
-	if err := run.root("up", &config.Config{}, nil); err == nil {
-		t.Error("an unprivileged ephemeral up was let through")
+	if err := run.root("seed", &config.Config{}, nil); (err == nil) != (runtime.GOOS != "windows") {
+		t.Errorf("an unprivileged ephemeral seed on %s: %v", runtime.GOOS, err)
 	}
 }
 

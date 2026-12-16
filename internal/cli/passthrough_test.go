@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -52,7 +51,7 @@ func stubAnchorctl(t *testing.T) *ranAnchorctl {
 	var ran ranAnchorctl
 
 	wasExec, wasRun := anchorctlExec, anchorctlRun
-	anchorctlExec = func(_ context.Context, bin string, _, _ []string) int { ran = ranAnchorctl{bin, true}; return ExitOK }
+	anchorctlExec = func(bin string, _, _ []string) int { ran = ranAnchorctl{bin, true}; return ExitOK }
 	anchorctlRun = func(bin string, _, _ []string) int { ran = ranAnchorctl{bin, false}; return ExitOK }
 
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
@@ -178,7 +177,7 @@ func TestHelpReturnsVerbsExitCode(t *testing.T) {
 	anchortest.Require(t)
 
 	wasExec, wasRun := anchorctlExec, anchorctlRun
-	anchorctlExec = func(_ context.Context, _ string, _, _ []string) int { return ExitChildFailed }
+	anchorctlExec = func(_ string, _, _ []string) int { return ExitChildFailed }
 	anchorctlRun = func(_ string, _, _ []string) int { return ExitChildFailed }
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
 

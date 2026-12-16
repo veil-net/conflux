@@ -261,6 +261,10 @@ func runUpdate(ctx context.Context, args []string) int {
 // anchor -- nothing configured, or kept down -- and is restarted onto the copy, so that the
 // channel is the new conflux's; a machine kept down stays down (restartWith is not what
 // restarts it).
+// askRunningDaemon is how moveService asks whether an anchor is running: a variable so a test
+// can exercise the running-anchor handoff to the new conflux's `start` without a live anchord.
+var askRunningDaemon = askDaemon
+
 func moveService(ctx context.Context, exe string) int {
 	installed, err := services().Installed()
 	if err != nil {
@@ -273,7 +277,7 @@ func moveService(ctx context.Context, exe string) int {
 
 	d := paths.Default()
 
-	a := askDaemon(ctx, d, false)
+	a := askRunningDaemon(ctx, d, false)
 	a.wg.Wait()
 
 	if a.asked && a.statErr == nil {

@@ -130,7 +130,7 @@ func Main(argv []string) int {
 		return refuseLifecycle(name, replacement)
 	}
 
-	return passthrough(ctx, argv[1:])
+	return passthrough(argv[1:])
 }
 
 // fipsRefusal refuses a conflux built to run in FIPS 140-3 mode whose mode has been switched

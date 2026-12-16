@@ -35,7 +35,7 @@ var statusConfig = config.Load
 // user expects. A shadow that loses information is the problem; one that adds is not.
 func runStatus(ctx context.Context, args []string) int {
 	if len(args) > 0 {
-		return passthrough(ctx, append([]string{"status"}, args...))
+		return passthrough(append([]string{"status"}, args...))
 	}
 
 	// What root's prints, asked of the supervisor, for an account that may not read the root.
@@ -210,15 +210,6 @@ func reportPrivilege(d paths.Dirs, running bool) {
 	if p, ok := daemon.RecordedPrivilege(d); ok {
 		ui.Field("anchord", p.String())
 	}
-}
-
-func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
-	var held *enrol.Manifest
-	if cfg.Mode == config.ModeSeed {
-		held, _ = heldCredential(d)
-	}
-
-	reportConfigWith(d, cfg, st, held)
 }
 
 func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *enrol.Manifest) {
@@ -436,8 +427,7 @@ func reportExport(cfg *config.Config, a *daemonAnswers) {
 			continue
 		}
 
-		key, value, ok := strings.Cut(line, "set by")
-		if ok && key == "" {
+		if value, ok := strings.CutPrefix(line, "set by"); ok {
 			source := strings.TrimSpace(value)
 
 			// Named rather than merely printed. The config file, read at start or

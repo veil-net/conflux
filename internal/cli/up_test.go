@@ -11,7 +11,19 @@ import (
 
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/enrol"
+	"github.com/veil-net/conflux/internal/paths"
 )
+
+// reportConfig is a test helper wrapping reportConfigWith with the held credential loaded for seed mode.
+func reportConfig(d paths.Dirs, cfg *config.Config, st *config.State) {
+	var held *enrol.Manifest
+	if cfg.Mode == config.ModeSeed {
+		held, _ = heldCredential(d)
+	}
+
+	reportConfigWith(d, cfg, st, held)
+}
 
 // TestABooleanWrittenFalseIsItsNegation: the toggles are read by whether they were written,
 // so --x=false must count as --no-x, never as --x. A script templating --serve-exit=$X with

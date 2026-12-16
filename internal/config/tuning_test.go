@@ -412,6 +412,18 @@ func TestGatewayAndFallbackRules(t *testing.T) {
 		"fallback malformed after beside uplink reports duration": {
 			ModeTUN, func(c *Config) { c.Uplink, c.FallbackAfter = "/dev/ttyUSB0", "bogus" }, false, "duration",
 		},
+		"installedBy app alone": {
+			ModeTUN, func(c *Config) { c.InstalledBy = InstalledByApp }, true, "",
+		},
+		"renewedBy app alone": {
+			ModeTUN, func(c *Config) { c.RenewedBy = RenewedByApp }, true, "",
+		},
+		"installedBy unknown value": {
+			ModeTUN, func(c *Config) { c.InstalledBy = "manual" }, false, "installedBy",
+		},
+		"renewedBy unknown value": {
+			ModeTUN, func(c *Config) { c.RenewedBy = "manual" }, false, "renewedBy",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := base(tc.mode)
@@ -474,5 +486,18 @@ func TestCheckRedirect(t *testing.T) {
 
 	if got := same.Header.Get("Authorization"); got != "Bearer secret" {
 		t.Errorf("same-host redirect stripped Authorization header: %q", got)
+	}
+
+	upper := req("https://API.EXAMPLE.COM/v2")
+	if err := sameHost(upper, []*http.Request{origin}); err != nil {
+		t.Errorf("same-host policy refused case-folded host redirect: %v", err)
+	}
+
+	if err := crossHost(upper, []*http.Request{origin}); err != nil {
+		t.Fatalf("cross-host policy refused case-folded host redirect: %v", err)
+	}
+
+	if got := upper.Header.Get("Authorization"); got != "Bearer secret" {
+		t.Errorf("case-folded same-host redirect stripped Authorization header: %q", got)
 	}
 }

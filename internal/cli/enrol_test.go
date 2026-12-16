@@ -825,3 +825,23 @@ func TestEnrolNextHintsForNodeShapes(t *testing.T) {
 		t.Errorf("enrol printed unsaved ipv4 for a gateway config:\n%s", out.String())
 	}
 }
+
+// TestSeedExportIgnoresNull: an explicit JSON null for a manifest's export field means no
+// export block, so seedExport must leave cfg.Export nil rather than allocating an empty struct.
+func TestSeedExportIgnoresNull(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "export": null`, 1)
+	d, path := site(t, doc)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential with null export: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Export != nil {
+		t.Errorf("cfg.Export = %+v, want nil for manifest with \"export\": null", cfg.Export)
+	}
+}

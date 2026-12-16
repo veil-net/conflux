@@ -70,6 +70,37 @@ func runObserve(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if *f.api != "" {
+		if err := config.CheckAPIURL(*f.api); err != nil {
+			return fail(fmt.Errorf("apiBaseUrl (--api): %w", err))
+		}
+	}
+
+	// The credential the observer runs under is the machine's, decided as up decides it: the
+	// taints of the one held, or for a machine with none the --taint asked for or one minted.
+	// Validate --taint (and check against a held credential) before confirming or announcing
+	// dropped proxies, without minting a taint yet.
+	held, err := heldCredential(d)
+	if err != nil {
+		return fail(err)
+	}
+
+	given := unique(f.taints)
+	if err := config.ValidateTaints(given); err != nil {
+		return fail(err)
+	}
+
+	if held != nil {
+		want := given
+		if len(want) == 0 {
+			want = cfg.Taints
+		}
+
+		if err := held.CheckTaints(want); err != nil {
+			return fail(err)
+		}
+	}
+
 	if cfg.Anchor() && cfg.Mode != "" && !confirmObserving(cfg, *f.yes) {
 		return ExitUsage
 	}
@@ -88,13 +119,6 @@ func runObserve(ctx context.Context, args []string) int {
 
 	if *f.api != "" {
 		cfg.APIBaseURL = *f.api
-	}
-
-	// The credential the observer runs under is the machine's, decided as up decides it: the
-	// taints of the one held, or for a machine with none the --taint asked for or one minted.
-	held, err := heldCredential(d)
-	if err != nil {
-		return fail(err)
 	}
 
 	if err := chooseTaints(cfg, f.taints, held); err != nil {

@@ -171,3 +171,18 @@ func TestAPassThroughToAStartingEphemeralRunSaysStarting(t *testing.T) {
 			code, errOut, ExitError, errEphemeralStarting.Error())
 	}
 }
+
+// TestHelpReturnsVerbsExitCode: `conflux help VERB` must propagate the verb's exit code
+// rather than unconditionally returning ExitOK.
+func TestHelpReturnsVerbsExitCode(t *testing.T) {
+	anchortest.Require(t)
+
+	wasExec, wasRun := anchorctlExec, anchorctlRun
+	anchorctlExec = func(_ context.Context, _ string, _, _ []string) int { return ExitChildFailed }
+	anchorctlRun = func(_ string, _, _ []string) int { return ExitChildFailed }
+	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+	if _, errOut, code := capture(t, "help", "anchorctl"); code != ExitChildFailed {
+		t.Errorf("conflux help anchorctl exited %d, want %d:\n%s", code, ExitChildFailed, errOut)
+	}
+}

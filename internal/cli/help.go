@@ -73,9 +73,7 @@ func runHelp(ctx context.Context, args []string) int {
 		case !ours:
 			return passthrough(ctx, []string{args[0], "-h"})
 		case args[0] != "help" && args[0] != "status":
-			v.run(ctx, []string{"-h"})
-
-			return ExitOK
+			return v.run(ctx, []string{"-h"})
 		}
 	}
 

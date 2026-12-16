@@ -279,3 +279,76 @@ func TestObserveStatusOmitsKeptAnchorUplink(t *testing.T) {
 		t.Errorf("observe status printed kept anchor uplink:\n%s", got)
 	}
 }
+
+// TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies: bad --api or
+// --taint flags (syntax or mismatch against a held credential) must be refused before
+// confirmObserving prompts/refuses and before announcing dropped proxies.
+func TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies(t *testing.T) {
+	asRoot(t, true)
+
+	wasOS, wasTTY := hostOS, atTerminal
+	hostOS = "linux"
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { hostOS, atTerminal = wasOS, wasTTY })
+
+	for name, tc := range map[string]struct {
+		hold bool
+		args []string
+		want string
+	}{
+		"bad api without --yes": {
+			args: []string{"observe", "--api", "http://insecure.example"},
+			want: "plain http",
+		},
+		"bad api with --yes": {
+			args: []string{"observe", "--yes", "--api", "http://insecure.example"},
+			want: "plain http",
+		},
+		"bad taint syntax with --yes": {
+			args: []string{"observe", "--yes", "--taint", "bad taint"},
+			want: "taint",
+		},
+		"mismatched taint against held credential without --yes": {
+			hold: true,
+			args: []string{"observe", "--taint", "wrong-taint"},
+			want: "wrong-taint",
+		},
+		"mismatched taint against held credential with --yes": {
+			hold: true,
+			args: []string{"observe", "--yes", "--taint", "wrong-taint"},
+			want: "wrong-taint",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := seedRoot(t)
+			if err := config.Save(d, &config.Config{
+				Mode:    config.ModeProxy,
+				Proxies: []string{"8080=127.0.0.1:3000"},
+				Taints:  []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.hold {
+				holdCredential(t, d, alphaDoc)
+			}
+
+			_, errOut, code := capture(t, tc.args...)
+			if code == ExitOK {
+				t.Fatalf("%v exited 0, want failure", tc.args)
+			}
+
+			if strings.Contains(errOut, "Pass --yes") {
+				t.Errorf("%v hit confirmObserving before validating flags:\n%s", tc.args, errOut)
+			}
+
+			if strings.Contains(errOut, "proxied service(s) this machine served are dropped") {
+				t.Errorf("%v printed dropped-proxies message before validating flags:\n%s", tc.args, errOut)
+			}
+
+			if !strings.Contains(errOut, tc.want) {
+				t.Errorf("%v stderr should mention %q:\n%s", tc.args, tc.want, errOut)
+			}
+		})
+	}
+}

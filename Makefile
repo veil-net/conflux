@@ -291,7 +291,8 @@ dist:
 		fi; \
 		want=$$(fips $$os); got=$$($(GO) version -m $$out | awk '$$1 == "build" && $$2 ~ /^GOFIPS140=/ { sub(/^GOFIPS140=/, "", $$2); print $$2 }'); \
 		got=$${got:-off}; \
-		if [ "$$got" != "$$want" ]; then \
+		norm=$$got; [ "$$want" != off ] && norm=$$(printf '%s' "$$got" | sed 's/-[0-9a-f]\{8,\}$$//'); \
+		if [ "$$norm" != "$$want" ]; then \
 			echo "  FAIL $$out was built with GOFIPS140=$$got, and $$t ships with $$want"; \
 			exit 1; \
 		fi; \

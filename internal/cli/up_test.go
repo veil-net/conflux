@@ -451,3 +451,27 @@ func TestNonInteractiveWithoutIPv4RefusesBeforeMintingTaint(t *testing.T) {
 		})
 	}
 }
+
+// TestModeSwitchWarningSuppressedOnFlagError: switching modes must validate all flags
+// before announcing that the previous mode or proxies are being replaced.
+func TestModeSwitchWarningSuppressedOnFlagError(t *testing.T) {
+	asRoot(t, true)
+	d := seedRoot(t)
+
+	if err := config.Save(d, &config.Config{
+		Mode:    config.ModeProxy,
+		Proxies: []string{"8080=127.0.0.1:3000"},
+		Taints:  []string{"prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut, code := capture(t, "up", "--no-ipv4", "--uplink", "fd:3")
+	if code == ExitOK {
+		t.Fatal("expected refusal on --uplink fd:3")
+	}
+
+	if strings.Contains(errOut, "was serving") {
+		t.Errorf("up printed proxy-replacement warning before rejecting --uplink fd:3:\n%s", errOut)
+	}
+}

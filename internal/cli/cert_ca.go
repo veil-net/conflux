@@ -3,11 +3,10 @@ package cli
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -19,13 +18,10 @@ import (
 // cert ca: a certificate authority kept in a directory -- a root, an optional issuing CA,
 // what they issued and what they revoked. See internal/pki/ca.
 
-type caCommand struct {
-	run            func(ctx context.Context, args []string) int
-	usage, summary string
-}
+var caCmds map[string]certCommand
 
-func caCommands() map[string]caCommand {
-	return map[string]caCommand{
+func init() {
+	caCmds = map[string]certCommand{
 		"init":   {runCAInit, "init DIR --name NAME [--intermediate] [--alg ALG] [--no-encrypt]", "make a CA in a new directory"},
 		"issue":  {runCAIssue, "issue DIR --csr REQ [--profile server] [--days N] [--out FILE] [--bundle]", "issue a certificate for a request, and record it"},
 		"revoke": {runCARevoke, "revoke DIR SERIAL [--reason REASON]", "revoke a certificate the CA issued, and publish its CRL"},
@@ -33,6 +29,8 @@ func caCommands() map[string]caCommand {
 		"crl":    {runCACRL, "crl DIR", "publish the CA's revocation lists again, numbered on"},
 	}
 }
+
+func caCommands() map[string]certCommand { return caCmds }
 
 func runCertCA(ctx context.Context, args []string) int {
 	cmds := caCommands()
@@ -52,21 +50,12 @@ func runCertCA(ctx context.Context, args []string) int {
 }
 
 // caUsage writes cert ca's commands, each with its summary.
-func caUsage(w io.Writer, cmds map[string]caCommand) {
-	names := make([]string, 0, len(cmds))
-	for n := range cmds {
-		names = append(names, n)
-	}
-
-	sort.Strings(names)
-
-	fmt.Fprintf(w, "conflux cert ca — a certificate authority kept in a directory\n\n")
-
-	for _, n := range names {
-		fmt.Fprintf(w, "  %-8s %s\n", n, cmds[n].summary)
-	}
-
-	fmt.Fprintf(w, "\nconflux cert ca COMMAND -h says more of each; docs/cert.md, \"A managed CA\", has the directory.\n")
+func caUsage(w io.Writer, cmds map[string]certCommand) {
+	printCertCommands(w,
+		"conflux cert ca — a certificate authority kept in a directory\n\n",
+		8, cmds,
+		"\nconflux cert ca COMMAND -h says more of each; docs/cert.md, \"A managed CA\", has the directory.\n",
+	)
 }
 
 // caFlags is a cert ca subcommand's flag set.
@@ -105,13 +94,17 @@ func runCAInit(ctx context.Context, args []string) int {
 
 	pass := registerPass(fs, "", "to encrypt the CA's keys with")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
 
 	if err := required(fs, "name"); err != nil {
 		return fail(err)
+	}
+
+	if *noEncrypt && pass.given() {
+		return fail(errors.New("--no-encrypt contradicts --passphrase-file and --passphrase-env"))
 	}
 
 	o := ca.InitOptions{

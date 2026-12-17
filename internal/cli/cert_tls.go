@@ -72,7 +72,7 @@ func (f tlsFlags) keyPair(ctx context.Context) (*tls.Certificate, error) {
 func splitList(s string) []string {
 	var out []string
 
-	for _, p := range strings.Split(s, ",") {
+	for p := range strings.SplitSeq(s, ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}
@@ -96,7 +96,7 @@ func runCertProbe(ctx context.Context, args []string) int {
 	asJSON := fs.Bool("json", false, "answer in JSON")
 	tf := registerTLS(fs, "a client certificate to present")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}

@@ -55,7 +55,7 @@ func TestManifestIsForAnEphemeralRun(t *testing.T) {
 func TestAnEphemeralRunTakesTheHandedCredentialsAPIAndTaints(t *testing.T) {
 	run := handedRun(t, alphaDoc)
 
-	cfg, err := run.fresh("")
+	cfg, err := run.fresh("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestAnEphemeralRunTakesTheHandedCredentialsAPIAndTaints(t *testing.T) {
 		t.Errorf("Taints = %v, want the credential's %v", cfg.Taints, want)
 	}
 
-	if _, err := run.fresh("https://elsewhere.example"); err == nil {
+	if _, err := run.fresh("https://elsewhere.example", ""); err == nil {
 		t.Error("an --api naming another host than the credential renews against was taken")
 	}
 }
@@ -141,7 +141,7 @@ func TestAnEphemeralProxyNeedsNoRoot(t *testing.T) {
 func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 	run := handedRun(t, fallbackNodeDoc)
 
-	cfg, err := run.fresh("")
+	cfg, err := run.fresh("", "")
 	if err != nil {
 		t.Fatalf("fresh: %v", err)
 	}
@@ -196,5 +196,32 @@ func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 	}
 	if err := checkEphemeral(cfg); err != nil {
 		t.Errorf("checkEphemeral after clearing FallbackDomain: %v", err)
+	}
+}
+
+// TestEphemeralManifestWithFallbackAndUplink: --ephemeral --manifest FILE --uplink DEV
+// must not fail when the manifest carries stream-fallback listener fields, matching enrol.
+func TestEphemeralManifestWithFallbackAndUplink(t *testing.T) {
+	fallbackDoc := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==",` +
+		`"notAfter":"2126-09-13T04:12:00.000Z","taints":["prod"],` +
+		`"fallbackListen":":443","fallbackDomain":"fb.example.com","fallbackPath":"/veil","fallbackAfter":"5s"}`
+
+	mf := filepath.Join(t.TempDir(), "manifest.b64")
+	if err := os.WriteFile(mf, []byte(base64.StdEncoding.EncodeToString([]byte(fallbackDoc))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	seedRoot(t)
+	asRoot(t, runtime.GOOS == "windows")
+
+	// Run through seed --ephemeral --manifest --uplink with a mismatching --taint so
+	// checkEphemeral runs before chooseTaints refuses (without ever spawning anchord).
+	_, errStr, code := capture(t, "seed", "--ephemeral", "--manifest", mf, "--uplink", "/dev/ttyUSB0", "--taint", "other")
+	if code == ExitOK {
+		t.Fatal("expected refusal on mismatching --taint")
+	}
+
+	if strings.Contains(errStr, "fallback") || strings.Contains(errStr, "ACME") {
+		t.Errorf("ephemeral --manifest --uplink failed on manifest fallback fields:\n%s", errStr)
 	}
 }

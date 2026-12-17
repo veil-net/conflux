@@ -75,10 +75,12 @@ func runSeed(ctx context.Context, args []string) int {
 		}
 	}
 
-	d, cfg, err := machineConfig(run, *m.apiBase)
+	d, cfg, err := machineConfig(run, *m.apiBase, *m.uplink)
 	if err != nil {
 		return fail(err)
 	}
+
+	prev := *cfg
 
 	typed := typedFlags(fs)
 	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
@@ -117,9 +119,6 @@ func runSeed(ctx context.Context, args []string) int {
 		}
 	}
 
-	sayLeavingObserveMode(cfg)
-	sayServingNothing(cfg)
-
 	cfg.Mode = config.ModeSeed
 	cfg.Proxies = nil
 
@@ -140,6 +139,13 @@ func runSeed(ctx context.Context, args []string) int {
 	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
+
+	if err := cfg.Validate(); err != nil {
+		return fail(err)
+	}
+
+	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
+	sayServingNothing(&prev)
 
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)

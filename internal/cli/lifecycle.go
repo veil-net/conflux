@@ -667,8 +667,12 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 // removes the root as a run removes its own, unless a run holds it by now.
 func removeEphemeralRoot(e paths.Dirs) error {
 	unlock, ok, err := flock.TryAcquire(e.ServeLockFile())
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+
+	if !ok {
+		return fmt.Errorf("an ephemeral run holds %s; stop it first", e.Root)
 	}
 
 	_, reapErr := daemon.ReapOrphan(e)

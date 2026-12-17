@@ -246,26 +246,7 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 	served := cfg.Served()
 
 	reportExit(served)
-
-	ui.Field("taint", joinTaints(cfg.Taints))
-
-	// Only when overridden. Silence here means the manifest's own list, which is
-	// the normal case and not a missing setting.
-	if len(cfg.Peers) > 0 {
-		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
-	}
-
-	if note := fallbackListenNote(cfg, ""); note != "" {
-		ui.Field("fallback", note)
-	}
-
-	if len(cfg.FallbackPeers) > 0 {
-		ui.Field("fallback peers", strings.Join(cfg.FallbackPeers, ", ")+" — overriding the enrolled list")
-	}
-
-	if cfg.FallbackAfter != "" {
-		ui.Field("fallback after", cfg.FallbackAfter)
-	}
+	reportMediumRows(cfg, "")
 
 	if ip := served.OverlayIPv4(); ip != "" {
 		ui.Field("ipv4", ip)
@@ -343,7 +324,12 @@ func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Mani
 	if st.ClockSkew > time.Second {
 		note := ""
 		if st.ClockSkew > daemon.MaxSkew {
-			note = " — past the " + strings.TrimSuffix(daemon.MaxSkew.String(), "0s") + " anchor allows; fix the clock" + clockHint()
+			limit := daemon.MaxSkew.String()
+			if daemon.MaxSkew%time.Minute == 0 {
+				limit = strconv.Itoa(int(daemon.MaxSkew/time.Minute)) + "m"
+			}
+
+			note = " — past the " + limit + " anchor allows; fix the clock" + clockHint()
 		}
 
 		ui.Field("clock", "off by "+st.ClockSkew.Round(time.Second).String()+note)

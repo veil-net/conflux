@@ -426,13 +426,26 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 	// not need a config file read to find out.
 	reportExit(served)
 
+	reportMediumRows(cfg, st.FallbackListen)
+
+	if !st.WorksUntil.IsZero() {
+		ui.Field("credential", fmt.Sprintf("valid until %s (%s)",
+			st.WorksUntil.Format(time.RFC3339), ui.Until(st.WorksUntil)))
+	}
+}
+
+// reportMediumRows prints the taint, bootstrap override and stream-fallback rows shared
+// between bring-up reports and conflux status.
+func reportMediumRows(cfg *config.Config, reportedFallbackListen string) {
 	ui.Field("taint", joinTaints(cfg.Taints))
 
+	// Only when overridden. Silence here means the manifest's own list, which is
+	// the normal case and not a missing setting.
 	if len(cfg.Peers) > 0 {
 		ui.Field("peers", strings.Join(cfg.Peers, ", ")+" — overriding the enrolled list")
 	}
 
-	if note := fallbackListenNote(cfg, st.FallbackListen); note != "" {
+	if note := fallbackListenNote(cfg, reportedFallbackListen); note != "" {
 		ui.Field("fallback", note)
 	}
 
@@ -442,11 +455,6 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 
 	if cfg.FallbackAfter != "" {
 		ui.Field("fallback after", cfg.FallbackAfter)
-	}
-
-	if !st.WorksUntil.IsZero() {
-		ui.Field("credential", fmt.Sprintf("valid until %s (%s)",
-			st.WorksUntil.Format(time.RFC3339), ui.Until(st.WorksUntil)))
 	}
 }
 

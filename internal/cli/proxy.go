@@ -78,12 +78,13 @@ func runProxy(ctx context.Context, args []string) int {
 		}
 	}
 
-	d, cfg, err := machineConfig(run, *f.medium.apiBase)
+	d, cfg, err := machineConfig(run, *f.medium.apiBase, *f.medium.uplink)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Before the warning below; see the same move in up.go.
+	prevMode := cfg.Mode
+
 	typed := typedFlags(f.fs)
 	if err := chooseTuning(cfg, typed, *f.medium.port, *f.medium.lanDisco); err != nil {
 		return fail(err)
@@ -101,18 +102,6 @@ func runProxy(ctx context.Context, args []string) int {
 		if err := run.root("proxy", cfg, args); err != nil {
 			return fail(err)
 		}
-	}
-
-	sayLeavingObserveMode(cfg)
-
-	if cfg.Mode == config.ModeTUN {
-		ui.Errf("this machine was running in TUN mode.\n" +
-			"  Userspace mode replaces that: one daemon holds one anchor, and an anchor with\n" +
-			"  a host interface cannot also serve a reverse proxy -- with a TUN the kernel owns\n" +
-			"  the overlay address, so a service binds it directly and needs no proxy.")
-
-		// What it routes stays, and so does the IPv4: in userspace the anchor forwards
-		// subnets and serves an exit from its own process.
 	}
 
 	cfg.Mode = config.ModeProxy
@@ -152,7 +141,16 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet)
+	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet, func() {
+		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+
+		if prevMode == config.ModeTUN {
+			ui.Errf("this machine was running in TUN mode.\n" +
+				"  Userspace mode replaces that: one daemon holds one anchor, and an anchor with\n" +
+				"  a host interface cannot also serve a reverse proxy -- with a TUN the kernel owns\n" +
+				"  the overlay address, so a service binds it directly and needs no proxy.")
+		}
+	})
 }
 
 // proxyFlags is conflux proxy's flag set, and the one list of what it takes, which

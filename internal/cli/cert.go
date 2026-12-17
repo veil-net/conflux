@@ -11,10 +11,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,8 +33,10 @@ type certCommand struct {
 	summary string
 }
 
-func certCommands() map[string]certCommand {
-	return map[string]certCommand{
+var certCmds map[string]certCommand
+
+func init() {
+	certCmds = map[string]certCommand{
 		"genkey":      {runCertGenkey, "genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]", "make a private key"},
 		"req":         {runCertReq, "req --key KEY --subject DN [--san NAME]... [--out FILE]", "make a certificate signing request"},
 		"selfsign":    {runCertSelfsign, "selfsign --key KEY --subject DN [--profile ca] [--days N] [--out FILE]", "make a self-signed certificate: a root CA, or a lone server's"},
@@ -50,6 +53,8 @@ func certCommands() map[string]certCommand {
 		"crl":         {runCertCRL, "crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL] [--out FILE]", "make a revocation list"},
 	}
 }
+
+func certCommands() map[string]certCommand { return certCmds }
 
 // ExitCheckFailed is a check that ran and did not hold: a certificate that does not verify,
 // two keys that do not match, a probe whose chain does not verify or that fell short of what
@@ -88,23 +93,24 @@ func runCert(ctx context.Context, args []string) int {
 	return c.run(ctx, args[1:])
 }
 
+func printCertCommands(w io.Writer, head string, width int, cmds map[string]certCommand, foot string) {
+	fmt.Fprint(w, head)
+
+	for _, n := range slices.Sorted(maps.Keys(cmds)) {
+		fmt.Fprintf(w, "  %-*s %s\n", width, n, cmds[n].summary)
+	}
+
+	fmt.Fprint(w, foot)
+}
+
 func certUsage(w io.Writer, cmds map[string]certCommand) {
-	names := make([]string, 0, len(cmds))
-	for n := range cmds {
-		names = append(names, n)
-	}
-
-	sort.Strings(names)
-
-	fmt.Fprintf(w, "conflux cert — keys, requests, certificates and revocation lists, post-quantum first\n\n")
-
-	for _, n := range names {
-		fmt.Fprintf(w, "  %-12s %s\n", n, cmds[n].summary)
-	}
-
-	fmt.Fprintf(w, "\nconflux cert COMMAND -h says more of each. Everything is made and checked with the Go\n"+
-		"Cryptographic Module in FIPS 140-3 mode: ML-DSA-87 by default, and ECDSA, RSA and Ed25519\n"+
-		"beside it. Exit 3 is a check that did not hold. docs/cert.md has the whole of it.\n")
+	printCertCommands(w,
+		"conflux cert — keys, requests, certificates and revocation lists, post-quantum first\n\n",
+		12, cmds,
+		"\nconflux cert COMMAND -h says more of each. Everything is made and checked with the Go\n"+
+			"Cryptographic Module in FIPS 140-3 mode: ML-DSA-87 by default, and ECDSA, RSA and Ed25519\n"+
+			"beside it. Exit 3 is a check that did not hold. docs/cert.md has the whole of it.\n",
+	)
 }
 
 // commandList answers cert, or a cert command with commands of its own, where args name none of
@@ -159,6 +165,8 @@ func certParse(fs *flag.FlagSet, args []string, want func(n int) bool) ([]string
 
 func none(n int) bool { return n == 0 }
 
+func exactly(want int) func(int) bool { return func(n int) bool { return n == want } }
+
 func atLeastOne(n int) bool { return n >= 1 }
 
 // required refuses a flag left empty.
@@ -190,6 +198,8 @@ func registerPass(fs *flag.FlagSet, prefix, what string) passFlags {
 		what:   what,
 	}
 }
+
+func (p passFlags) given() bool { return *p.file != "" || *p.env != "" }
 
 // get is the passphrase, asked for at the terminal as prompt when neither flag gives one;
 // confirm asks twice, for a passphrase about to protect something.
@@ -436,6 +446,10 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if pass.given() && !*encrypt {
+		return fail(errors.New("--passphrase-file and --passphrase-env require --encrypt"))
+	}
+
 	a, err := pki.ParseAlg(*alg)
 	if err != nil {
 		return fail(err)
@@ -485,7 +499,9 @@ func runCertGenkey(ctx context.Context, args []string) int {
 			return fail(err)
 		}
 
-		note("Wrote its public key to %s.", *pubout)
+		if *pubout != "-" {
+			note("Wrote its public key to %s.", *pubout)
+		}
 	}
 
 	return ExitOK
@@ -965,7 +981,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	out := outFlags{out: fs.String("out", "", "where to write it; - is stdout"), der: new(bool),
 		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused")}
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -975,6 +991,8 @@ func runCertConvert(ctx context.Context, args []string) int {
 		return fail(fmt.Errorf("--to is pem or der, not %q", *to))
 	case *encrypt && *decrypt:
 		return fail(errors.New("--encrypt and --decrypt contradict each other; --encrypt alone re-encrypts under a new passphrase"))
+	case newPass.given() && !*encrypt:
+		return fail(errors.New("--new-passphrase-file and --new-passphrase-env require --encrypt"))
 	case *pubout != "" && (*encrypt || *decrypt):
 		return fail(errors.New("--pubout writes a public key, which takes neither --encrypt nor --decrypt"))
 	case *pubout != "" && *out.out != "":

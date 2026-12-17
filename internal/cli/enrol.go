@@ -101,7 +101,7 @@ func runEnrol(_ context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return 0
+	return ExitOK
 }
 
 // importCredential is everything runEnrol does once the flags are parsed.

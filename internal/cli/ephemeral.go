@@ -98,9 +98,9 @@ func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 // machineConfig is the configuration up, proxy and seed start from: for an ephemeral run, a
 // fresh one with nothing of the machine's (fresh); otherwise the machine's own, in its
 // directories, which this makes.
-func machineConfig(run *ephemeralRun, apiBase string) (paths.Dirs, *config.Config, error) {
+func machineConfig(run *ephemeralRun, apiBase, uplinkFlag string) (paths.Dirs, *config.Config, error) {
 	if run != nil {
-		cfg, err := run.fresh(apiBase)
+		cfg, err := run.fresh(apiBase, uplinkFlag)
 
 		return paths.Dirs{}, cfg, err
 	}
@@ -117,7 +117,7 @@ func machineConfig(run *ephemeralRun, apiBase string) (paths.Dirs, *config.Confi
 
 // fresh is the configuration an ephemeral run starts from: nothing of the machine's, and the
 // handed credential's API and taints where there is one, as enrol would take them.
-func (r *ephemeralRun) fresh(apiFlag string) (*config.Config, error) {
+func (r *ephemeralRun) fresh(apiFlag, uplinkFlag string) (*config.Config, error) {
 	cfg := &config.Config{APIBaseURL: apiFlag}
 
 	if r.m == nil {
@@ -140,7 +140,12 @@ func (r *ephemeralRun) fresh(apiFlag string) (*config.Config, error) {
 
 	cfg.Taints = taints
 
-	if err := seedFallback(cfg, r.m); err != nil {
+	// When --uplink is passed, validate the manifest's fallback fields without seeding them
+	// into cfg (matching conflux enrol), then leave cfg.Uplink empty for chooseUplink to validate.
+	cfg.Uplink = uplinkFlag
+	err = seedFallback(cfg, r.m)
+	cfg.Uplink = ""
+	if err != nil {
 		return nil, err
 	}
 

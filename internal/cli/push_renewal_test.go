@@ -1130,10 +1130,20 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 			// Something else holds the root's lock once the start is up, and goes on holding it.
 			release := make(chan struct{})
 			held := make(chan struct{})
-			t.Cleanup(func() { close(release) })
+			done := make(chan struct{})
+			started := false
+			t.Cleanup(func() {
+				close(release)
+				if started {
+					<-done
+				}
+			})
 
 			startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
+				started = true
 				go func() {
+					defer close(done)
+
 					unlock, ok, err := flock.TryAcquire(d.LockFile())
 					if err != nil || !ok {
 						t.Errorf("the root's lock: %v, %v", ok, err)

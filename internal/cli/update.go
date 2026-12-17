@@ -213,7 +213,9 @@ func runUpdate(ctx context.Context, args []string) int {
 	}
 
 	// A Windows image an earlier update moved aside, which nothing runs any more.
-	_ = os.Remove(exe + ".old")
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(exe + ".old")
+	}
 
 	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 		return fail(err)

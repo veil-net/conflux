@@ -80,15 +80,13 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	d, cfg, err := machineConfig(run, *m.apiBase)
+	d, cfg, err := machineConfig(run, *m.apiBase, *m.uplink)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Before the warning below, because a flag that is going to be refused should be
-	// refused before this machine is told its proxies are being replaced. The
-	// announcement is not a lie -- nothing is saved until bring -- but reading
-	// "replaces that" and then an error is a worse way to learn you typo'd a port.
+	prevMode, prevProxies := cfg.Mode, len(cfg.Proxies)
+
 	typed := typedFlags(fs)
 	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
 		return fail(err)
@@ -102,19 +100,8 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	sayLeavingObserveMode(cfg)
-
-	// Switching a proxy machine to TUN is a real change of shape, not an edit.
-	if cfg.Mode != config.ModeTUN && len(cfg.Proxies) > 0 {
-		ui.Errf("this machine was serving %d proxied service(s) in userspace mode.\n"+
-			"  Bringing up a network interface replaces that: one daemon holds one anchor,\n"+
-			"  and an anchor with an interface cannot also serve a reverse proxy.",
-			len(cfg.Proxies))
-
-		cfg.Proxies = nil
-	}
-
 	cfg.Mode = config.ModeTUN
+	cfg.Proxies = nil
 
 	if *tunName != "" {
 		cfg.TUNName = *tunName
@@ -136,7 +123,17 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet)
+	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet, func() {
+		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+
+		// Switching a proxy machine to TUN is a real change of shape, not an edit.
+		if prevMode != config.ModeTUN && prevProxies > 0 {
+			ui.Errf("this machine was serving %d proxied service(s) in userspace mode.\n"+
+				"  Bringing up a network interface replaces that: one daemon holds one anchor,\n"+
+				"  and an anchor with an interface cannot also serve a reverse proxy.",
+				prevProxies)
+		}
+	})
 }
 
 // finishAnchor resolves the credential, IPv4 and taints, validates the configuration, and
@@ -154,6 +151,7 @@ func finishAnchor(
 	ipv4 string,
 	noIPv4 bool,
 	subnetsSet bool,
+	announce func(),
 ) int {
 	held, err := runCredential(run, d)
 	if err != nil {
@@ -188,6 +186,10 @@ func finishAnchor(
 		return fail(err)
 	}
 
+	if announce != nil {
+		announce()
+	}
+
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)
 	}
@@ -203,12 +205,12 @@ func finishAnchor(
 
 // sayLeavingObserveMode tells a machine that only observed that it now runs an anchor too,
 // and what became of the observer: it stays on, as every setting a re-run does not name does.
-func sayLeavingObserveMode(cfg *config.Config) {
-	if cfg.Mode != config.ModeObserve {
+func sayLeavingObserveMode(prevMode config.Mode, observing bool) {
+	if prevMode != config.ModeObserve {
 		return
 	}
 
-	if cfg.Observer != nil {
+	if observing {
 		ui.Errf("this machine only observed. It runs an anchor now, and the observer stays on beside it;\n" +
 			"  --no-observe turns it off.")
 

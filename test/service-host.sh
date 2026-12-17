@@ -134,7 +134,8 @@ up_after_down() {
 if [ "$os" = darwin ]; then
   installed=/usr/local/bin/conflux
 else
-  installed="$(cygpath -u "${PROGRAMFILES:-C:\\Program Files}")/conflux/conflux.exe"
+  pf=$(powershell.exe -NoProfile -Command '[Environment]::GetFolderPath("ProgramFiles")' | tr -d '\r')
+  installed="$(cygpath -u "$pf")/conflux/conflux.exe"
 fi
 mkdir -p "$(dirname "$installed")"
 cp "$CONFLUX" "$installed"
@@ -382,7 +383,7 @@ else
   for _ in $(seq 30); do [ -e "$dir" ] || break; sleep 1; done
   [ ! -e "$dir" ] || fail "$dir, where conflux was installed, survived uninstall"
   # shellcheck disable=SC2016 # PowerShell's variables, for PowerShell to expand
-  powershell.exe -NoProfile -Command '$d = Join-Path $env:ProgramFiles conflux; if (([Environment]::GetEnvironmentVariable("Path", "Machine") -split ";") -contains $d) { exit 1 }' \
+  powershell.exe -NoProfile -Command '$d = Join-Path ([Environment]::GetFolderPath("ProgramFiles")) conflux; if (([Environment]::GetEnvironmentVariable("Path", "Machine") -split ";") -contains $d) { exit 1 }' \
     || fail "uninstall left conflux's directory on the machine's Path"
 fi
 [ ! -e "$CONFLUX" ] || fail "$CONFLUX, the installed executable, survived uninstall"

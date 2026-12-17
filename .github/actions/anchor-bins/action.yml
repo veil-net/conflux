@@ -86,6 +86,7 @@ runs:
         set -euo pipefail
         make anchor-bins FETCH=1
         if [ "$DEST" != anchor/bin ]; then
+          rm -rf anchor/bin
           mkdir -p anchor/bin
           cp -f "$DEST"/anchor* anchor/bin/
         fi

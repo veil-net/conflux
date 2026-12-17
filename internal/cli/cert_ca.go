@@ -22,11 +22,11 @@ var caCmds map[string]certCommand
 
 func init() {
 	caCmds = map[string]certCommand{
-		"init":   {runCAInit, "init DIR --name NAME [--intermediate] [--alg ALG] [--no-encrypt]", "make a CA in a new directory"},
-		"issue":  {runCAIssue, "issue DIR --csr REQ [--profile server] [--days N] [--out FILE] [--bundle]", "issue a certificate for a request, and record it"},
-		"revoke": {runCARevoke, "revoke DIR SERIAL [--reason REASON]", "revoke a certificate the CA issued, and publish its CRL"},
-		"list":   {runCAList, "list DIR [--json]", "every certificate the CA issued, and whether it is valid, expired or revoked"},
-		"crl":    {runCACRL, "crl DIR", "publish the CA's revocation lists again, numbered on"},
+		"init":   {runCAInit, "init DIR --name NAME [--intermediate] [--alg ALG] [--no-encrypt]", "Initialize a new CA directory"},
+		"issue":  {runCAIssue, "issue DIR --csr REQ [--profile server] [--days N] [--out FILE] [--bundle]", "Issue and record a certificate from a CSR"},
+		"revoke": {runCARevoke, "revoke DIR SERIAL [--reason REASON]", "Revoke an issued certificate and update the CRL"},
+		"list":   {runCAList, "list DIR [--json]", "List issued certificates and their status"},
+		"crl":    {runCACRL, "crl DIR", "Republish CA revocation lists with incremented CRL number"},
 	}
 }
 
@@ -52,9 +52,11 @@ func runCertCA(ctx context.Context, args []string) int {
 // caUsage writes cert ca's commands, each with its summary.
 func caUsage(w io.Writer, cmds map[string]certCommand) {
 	printCertCommands(w,
-		"conflux cert ca — a certificate authority kept in a directory\n\n",
+		"Usage: conflux cert ca <command> DIR [flags]\n\n"+
+			"Manage a directory-based certificate authority.\n\n"+
+			"Commands:\n",
 		8, cmds,
-		"\nconflux cert ca COMMAND -h says more of each; docs/cert.md, \"A managed CA\", has the directory.\n",
+		"\nRun 'conflux cert ca <command> -h' for command flags.\n",
 	)
 }
 

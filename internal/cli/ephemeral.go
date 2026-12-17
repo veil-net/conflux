@@ -20,10 +20,8 @@ import (
 // in memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
 
 const (
-	ephemeralUsage = "run in the foreground and keep nothing: the credential lives in memory, " +
-		"nothing is saved or registered, and when anchord stops everything is gone"
-	manifestUsage = "with --ephemeral, run on this issued credential rather than enrolling; - reads it from stdin. " +
-		"It is never written"
+	ephemeralUsage = "run in the foreground in memory without saving configuration, credentials, or registering a service"
+	manifestUsage  = "with --ephemeral, run with an issued credential file (or '-' for stdin) without writing it to disk"
 )
 
 // ephemeralFlags are the two flags up, proxy and seed take for an ephemeral run.

@@ -55,26 +55,13 @@ import (
 // others, and a renewal restates them, so they are the issuer's and are taken as they
 // are -- none included, which is the issuer's own realm's default compartment.
 func runEnrol(_ context.Context, args []string) int {
-	fs := verbFlags("enrol", "conflux enrol — install a credential this machine was given\n\n"+
-		"  conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]\n\n"+
-		"For a machine commissioned somewhere else: a self-hosted guardian mints the\n"+
-		"identity, signs the credential and hands you one file. This installs it, and\n"+
-		"then `conflux up` starts from it without enrolling.\n\n"+
-		"The file is enough on its own. A guardian document names its own renewal URL,\n"+
-		"the overlay address the guardian allocated and the taints it granted this\n"+
-		"machine. The taints are the credential's and are taken as they are; the two\n"+
-		"flags exist only to overrule the others from the terminal. --api is also\n"+
-		"checked when given: the document must renew against the same host.\n\n"+
-		"A document with no renewal fields at all -- a node in one of VeilNet's own ghost\n"+
-		"realms, minted for a century -- is installed as it is and never renewed.\n\n"+
-		"It refuses to replace a manifest that already exists. Replacing one is a new\n"+
-		"identity and a new overlay address, which orphans every peer this machine has.\n\n")
+	fs := verbFlags("enrol", "Usage: conflux enrol --manifest FILE [flags]\n\n"+
+		"Install a pre-issued credential manifest (e.g. from a self-hosted guardian) without\n"+
+		"running interactive enrolment. Refuses to overwrite an existing credential.\n\n")
 
-	manifest := fs.String("manifest", "", "the manifest file to install, or - for stdin")
-
-	apiBase := fs.String("api", "",
-		"the API that issued it, as a base URL, overriding the one its renewal URL names")
-	ipv4 := fs.String("ipv4", "", "this machine's IPv4, overriding whatever the manifest allocated")
+	manifest := fs.String("manifest", "", "path to the manifest file, or '-' for stdin")
+	apiBase := fs.String("api", "", "override the API base URL (must match the manifest's renewal host)")
+	ipv4 := fs.String("ipv4", "", "override the overlay IPv4 address allocated in the manifest")
 
 	// The document is --manifest's, and the verb takes no argument: one given is a mistake,
 	// named above the usage as every verb that takes none names it, rather than ignored.

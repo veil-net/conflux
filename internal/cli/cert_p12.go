@@ -34,10 +34,12 @@ func runCertP12(ctx context.Context, args []string) int {
 
 // p12Usage writes cert p12's two commands.
 func p12Usage(w io.Writer) {
-	fmt.Fprintf(w, "conflux cert p12 — PKCS#12 bundles, PBES2 and PBMAC1 throughout\n\n"+
-		"  export   bundle a key, its certificate and its chain\n"+
-		"  import   take a bundle apart into a key, its certificate and its chain\n\n"+
-		"conflux cert p12 COMMAND -h says more of each; docs/cert.md, \"PKCS#12\", has which readers open them.\n")
+	fmt.Fprintf(w, "Usage: conflux cert p12 <export|import> [flags]\n\n"+
+		"Export or import FIPS 140-3 PKCS#12 bundles (PBES2 + PBMAC1).\n\n"+
+		"Commands:\n"+
+		"  export   Bundle a private key, certificate, and chain into PKCS#12\n"+
+		"  import   Extract key, certificate, and chain from a PKCS#12 bundle\n\n"+
+		"Run 'conflux cert p12 <command> -h' for command flags.\n")
 }
 
 func runP12Export(ctx context.Context, args []string) int {

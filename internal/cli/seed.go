@@ -14,38 +14,16 @@ import (
 // --peers, and a relay -- so it takes the settings of the medium it runs on and nothing else,
 // and needs a port that outlives a restart. anchorctl has no seed, so nothing collides.
 func runSeed(ctx context.Context, args []string) int {
-	fs := verbFlags("seed", "conflux seed — be a bootstrap entry and relay for the realm, serving nothing\n\n"+
-		"  conflux seed [--port PORT | --no-port] [--uplink DEV | --no-uplink] [--taint T]\n"+
-		"               [--peers [ANCHORID@]HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
-		"               [--fallback-listen ADDR | --no-fallback-listen] [--lan-discovery yes|no|auto]\n"+
-		"               [--low-latency | --no-low-latency] [--api URL]\n"+
-		"               [--observe | --no-observe] [--export HOST:PORT]\n"+
-		"               [--ephemeral [--manifest FILE|-]]\n\n"+
-		"Runs an anchor in userspace that serves nothing of this machine's: no interface,\n"+
-		"no proxied service, no subnet, no exit, no gateway, no IPv4. Other machines bootstrap from it,\n"+
-		"naming it in their --peers as ANCHORID@HOST:PORT, and it relays for them as its\n"+
-		"credential says, or, where that says nothing, unless it is behind a symmetric NAT.\n"+
-		"It needs no TUN device and no CAP_NET_ADMIN.\n\n"+
-		"It needs a fixed --port, kept for every run after, since a port the kernel picks\n"+
-		"moves at every restart; a credential that lists its port gives it one instead.\n"+
-		"With --uplink it rides a link, which binds none: a seed that kept a port moves\n"+
-		"onto one with --uplink DEV --no-port.\n\n"+
-		"What conflux up and conflux proxy were given -- an IPv4, subnets, exits and gateway mode --\n"+
-		"is kept for the next of them, and not served here. Proxied services are dropped, as they\n"+
-		"are by conflux up.\n\n"+
-		"With --observe the daemon observes beside the anchor: an inventory of the\n"+
-		"cryptography of this host's traffic, which conflux observe -h describes.\n\n"+
-		"With --ephemeral nothing is kept: it runs in the foreground from a credential held\n"+
-		"in memory alone, enrolled or piped in with --manifest, registers nothing, and needs\n"+
-		"no root. When anchord stops, or on Ctrl-C, everything is gone; docs/ephemeral.md\n"+
-		"describes it.\n\n")
+	fs := verbFlags("seed", "Usage: conflux seed [flags]\n\n"+
+		"Run a userspace bootstrap and relay node without a TUN interface, proxied services,\n"+
+		"subnets, exit routing, or overlay IPv4. Requires a fixed --port (unless provided by\n"+
+		"the credential or using --uplink).\n\n")
 
 	var taints repeated
 
 	m := registerMedium(fs,
-		"UDP port to bind on every interface, which the machines bootstrapping from it name; kept once given, unless --ephemeral",
-		"forget the kept port, as a move onto an --uplink, which binds none, needs; off a link, a seed whose "+
-			"credential lists no port is then refused until it is given one")
+		"fixed UDP port to bind on all interfaces for peers to bootstrap from (persisted unless --ephemeral)",
+		"clear saved UDP port override (required when switching to --uplink)")
 	registerObserver(fs)
 
 	eph := registerEphemeral(fs)

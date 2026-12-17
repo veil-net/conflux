@@ -138,10 +138,9 @@ func confirmObserving(cfg *config.Config, yes bool) bool {
 		shape = "a seed, in userspace"
 	}
 
-	what := fmt.Sprintf("this machine runs an anchor (%s). Observing alone stops it: the machine leaves its realm\n"+
-		"  until the next conflux up, proxy or seed, which come back with the identity and settings kept.\n"+
-		"  conflux up --observe, conflux proxy --observe or conflux seed --observe observes beside\n"+
-		"  the anchor instead, and conflux anchorctl observe reports on a running observer.", shape)
+	what := fmt.Sprintf("this machine runs an overlay node (%s). Running 'conflux observe' alone stops it\n"+
+		"  until the next 'conflux up', 'conflux proxy', or 'conflux seed' (identity and settings are kept).\n"+
+		"  Use 'conflux up --observe', 'conflux proxy --observe', or 'conflux seed --observe' to observe alongside it.", shape)
 
 	if !atTerminal() {
 		ui.Errf("%s\n  Pass --yes to say so explicitly; a scripted observe will not stop an anchor by default.", what)
@@ -165,41 +164,27 @@ type observeFlags struct {
 }
 
 func newObserveFlags() *observeFlags {
-	fs := verbFlags("observe", "conflux observe — inventory the cryptography of this host's traffic, with no anchor\n\n"+
-		"  conflux observe [--taint T] [--api URL] [--loopback] [--hide-names] [--export HOST:PORT [--export-insecure]] [--yes]\n\n"+
-		"Runs the daemon's observer and nothing else. The host copies the start of every flow\n"+
-		"its interfaces carry to it, and it records which services the host reaches, serves\n"+
-		"or passes on, over which protocols, and whether each key exchange is post-quantum,\n"+
-		"hybrid, classical or none, and which side held it back. It carries nothing, so it\n"+
-		"can slow or break nothing.\n\n"+
-		"It runs under this machine's credential, as an identity its realm admits: a machine\n"+
-		"with none is enrolled as conflux up enrols one, in the taint --taint names or a\n"+
-		"minted one, and the credential is renewed for the life of the identity.\n\n"+
-		"It runs until it is stopped, and from every boot. With --export, or an export with\n"+
-		"flows in conflux.json, each record goes to that collector as it is made; either way\n"+
-		"the daemon keeps an inventory of them, which conflux inventory prints.\n\n"+
-		"On a machine running an anchor this stops it, and asks first. To observe beside an\n"+
-		"anchor, conflux up --observe or conflux proxy --observe.\n\n")
+	fs := verbFlags("observe", "Usage: conflux observe [flags]\n\n"+
+		"Passively inventory the cryptography of host network traffic without joining the overlay.\n"+
+		"Records protocols and key-exchange posture (post-quantum, hybrid, classical, or none).\n"+
+		"View collected records with 'conflux inventory' or stream them via --export.\n\n"+
+		"To observe alongside a running node instead of replacing it, use 'conflux up --observe',\n"+
+		"'conflux proxy --observe', or 'conflux seed --observe'.\n\n")
 
 	f := &observeFlags{fs: fs}
 
-	f.loopback = fs.Bool("loopback", false, "observe the loopback interfaces too; Windows' capture never sees them")
-
-	f.hideNames = fs.Bool("hide-names", false,
-		"leave the names flows were reached by -- a server name, a DNS answer's -- out of the records and the inventory")
+	f.loopback = fs.Bool("loopback", false, "include loopback interfaces (not captured on Windows)")
+	f.hideNames = fs.Bool("hide-names", false, "omit server names and DNS names from records and inventory")
 	f.export = fs.String("export", "", exportUsage)
 	f.exportInsecure = fs.Bool("export-insecure", false, exportInsecureUsage)
-	f.yes = fs.Bool("yes", false, "stop the anchor this machine runs without asking: it leaves its realm, and keeps its identity and settings")
+	f.yes = fs.Bool("yes", false, "stop an existing overlay node without prompting (keeps identity and settings)")
 	f.api = fs.String("api", "", "enrolment API base URL")
 	fs.Var(&f.taints, "taint", taintUsage)
 
 	return f
 }
 
-// anchorctls returns what to say about the first flag that is not one of conflux observe's
-// own, or "", as splitFlags reads the flags: a flag's value is its own, whatever it looks like,
-// and the "--" that is none ends the flags. What is no flag's spelling (flagName), and every
-// word after "--", is left to the flag set: bad syntax, or an argument observe does not take.
+// anchorctls returns clear guidance for unknown flags passed to conflux observe.
 func (f *observeFlags) anchorctls(args []string) string {
 	if helpFirst(f.fs, args) {
 		return ""
@@ -212,35 +197,30 @@ func (f *observeFlags) anchorctls(args []string) string {
 
 	switch name, _ := flagName(a); name {
 	case "start":
-		return "-start is anchorctl's observe, which starts the observer of a running daemon until it next starts.\n\n" +
-			"  conflux observe                  this machine observes, from now and from every boot\n" +
-			"  conflux up --observe             ... beside an anchor with an interface\n" +
-			"  conflux anchorctl observe -start anchorctl's own, uninterpreted"
+		return "unknown flag '-start' for 'conflux observe'.\n\n" +
+			"  conflux observe           Monitor traffic standalone (persisted across reboots)\n" +
+			"  conflux up --observe      Monitor traffic alongside a TUN node"
 	case "stop":
-		return "-stop is anchorctl's observe, which stops the observer until the daemon next starts.\n\n" +
-			"  conflux down                     stop everything now; conflux start brings it back\n" +
-			"  conflux up --no-observe          keep the anchor, and stop observing for good\n" +
-			"  conflux anchorctl observe -stop  anchorctl's own, uninterpreted"
+		return "unknown flag '-stop' for 'conflux observe'.\n\n" +
+			"  conflux down              Stop the node and observer (resume with 'conflux start')\n" +
+			"  conflux up --no-observe   Keep the node running and disable the observer"
 	}
 
-	return fmt.Sprintf("%q is not one of conflux observe's flags, which conflux observe -h lists.\n\n"+
-		"  anchorctl's observe, which reports on the observer of a running daemon, is here:\n\n"+
-		"    conflux anchorctl observe %s", a, strings.Join(args, " "))
+	return fmt.Sprintf("unknown flag %q for 'conflux observe'. Run 'conflux observe -h' for valid flags.", a)
 }
 
 // The export flags' help, shared by observe, up, proxy and seed.
 const (
-	exportUsage = "send telemetry, and each record the observer makes, to the OTLP/gRPC collector at `HOST:PORT`; " +
-		"conflux.json's export block keeps its headers and TLS settings"
-	exportInsecureUsage = "reach the --export collector in plaintext rather than TLS"
+	exportUsage         = "export telemetry and observer records to OTLP/gRPC collector at `HOST:PORT` (TLS/headers from conflux.json)"
+	exportInsecureUsage = "connect to the --export collector without TLS"
 )
 
 // registerObserver adds the observer's flags to up, proxy and seed, read through typedFlags.
 func registerObserver(fs *flag.FlagSet) {
-	fs.Bool("observe", false, "run the observer beside the anchor: an inventory of the cryptography of this host's traffic")
-	fs.Bool("no-observe", false, "stop observing")
-	fs.Bool("observe-loopback", false, "observe the loopback interfaces too; implies --observe")
-	fs.Bool("observe-hide-names", false, "leave the names flows were reached by out of the records; implies --observe")
+	fs.Bool("observe", false, "enable passive traffic cryptography monitoring alongside the node")
+	fs.Bool("no-observe", false, "disable passive traffic monitoring")
+	fs.Bool("observe-loopback", false, "include loopback interfaces in monitoring (implies --observe)")
+	fs.Bool("observe-hide-names", false, "omit server and DNS names from monitoring records (implies --observe)")
 	fs.String("export", "", exportUsage)
 	fs.Bool("export-insecure", false, exportInsecureUsage)
 }

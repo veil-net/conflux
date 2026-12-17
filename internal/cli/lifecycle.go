@@ -46,10 +46,9 @@ var services = service.New
 // configuration it registers the service, says plainly that there is nothing to start, and
 // exits zero -- it did what it was asked. No configuration is invented.
 func runInstall(ctx context.Context, args []string) int {
-	fs := verbFlags("install", "conflux install — register the boot service\n\n"+
-		"  conflux install\n\n"+
-		"Registers the service so this machine rejoins at boot. If a configuration\n"+
-		"already exists it is also started; if not, nothing is invented.\n")
+	fs := verbFlags("install", "Usage: conflux install\n\n"+
+		"Register the system boot service. Starts the service immediately if a configuration\n"+
+		"already exists.\n")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -180,22 +179,11 @@ const noConfiguration = "There is no configuration on this machine, so there is 
 // drops the proxies. A machine serving eight ports cannot be brought back by retyping
 // eight specs correctly from memory.
 func runStart(ctx context.Context, args []string) int {
-	fs := verbFlags("start", "conflux start — start the anchor now, from the saved configuration\n\n"+
-		"  conflux start\n\n"+
-		"The counterpart to conflux down. Starts whatever this machine is already\n"+
-		"configured for, in whichever mode it names, and asks nothing. Nothing is\n"+
-		"enrolled and no configuration is invented.\n")
+	fs := verbFlags("start", "Usage: conflux start\n\n"+
+		"Start the overlay node from the saved configuration.\n")
 
-	// anchorctl has a start of its own, and it is the one that takes flags: it
-	// builds an anchor from arguments the caller supplies. conflux's starts the one
-	// its configuration already describes, which is the whole difference and the
-	// reason it takes none. Resolve by shape, the way renew does.
 	if hint := anchorctlFlag(fs, args); hint != "" {
-		ui.Errf("%q is anchorctl's start, not conflux's.\n\n"+
-			"  conflux start starts the anchor this machine is already configured for:\n\n"+
-			"    conflux start\n\n"+
-			"  To build an anchor from arguments of your own, that is anchorctl's, one word away:\n\n"+
-			"    conflux anchorctl start %s", hint, strings.Join(args, " "))
+		ui.Errf("unknown flag %q: 'conflux start' takes no flags and starts from the saved configuration.", hint)
 
 		return ExitUsage
 	}
@@ -268,19 +256,16 @@ func runStart(ctx context.Context, args []string) int {
 // restarts and reboots until something starts it (keptDown); on the BSDs the service is
 // stopped, and the next reboot brings the machine back exactly as it was.
 func runDown(ctx context.Context, args []string) int {
-	head := "conflux down — stop the anchor now; a reboot brings it back\n\n" +
-		"  conflux down\n\n" +
-		"Leaves the boot service registered and the configuration in place. To remove\n" +
-		"those and the identity as well, that is conflux reset, and conflux uninstall\n" +
-		"removes conflux too.\n"
+	head := "Usage: conflux down\n\n" +
+		"Stop the overlay node now while keeping the boot service and configuration.\n" +
+		"The next reboot will start it again. Use 'conflux reset' or 'conflux uninstall'\n" +
+		"to remove configuration and identity.\n"
 
 	if control.Path() != "" {
-		head = "conflux down — stop the anchor now, and keep it stopped until conflux start\n\n" +
-			"  conflux down\n\n" +
-			"Leaves the boot service registered and running, serving the control channel, and the\n" +
-			"configuration in place; no anchor starts, through a restart or a reboot, until conflux\n" +
-			"start. To remove those and the identity as well, that is conflux reset, and conflux\n" +
-			"uninstall removes conflux too.\n"
+		head = "Usage: conflux down\n\n" +
+			"Stop the overlay node and keep it stopped across restarts and reboots until\n" +
+			"'conflux start'. The boot service stays running to serve the control channel.\n" +
+			"Use 'conflux reset' or 'conflux uninstall' to remove configuration and identity.\n"
 	}
 
 	fs := verbFlags("down", head)
@@ -397,12 +382,10 @@ func notInstalled(verb string) int {
 // runUninstall is the reverse of install, and it destroys the identity: everything reset
 // removes, and then conflux itself.
 func runUninstall(_ context.Context, args []string) int {
-	fs := verbFlags("uninstall", "conflux uninstall — remove the boot service, the configuration, the identity and conflux itself\n\n"+
-		"  conflux uninstall [--yes]\n\n"+
-		"Nothing of conflux is left on the machine: conflux itself goes last, from where the\n"+
-		"installer put it, and stays when a step before it fails, so that this can be run\n"+
-		"again to finish. This deletes the credential, and there is no other copy of it\n"+
-		"anywhere. conflux reset does all of this but the last step, and keeps conflux.\n\n")
+	fs := verbFlags("uninstall", "Usage: conflux uninstall [--yes]\n\n"+
+		"Remove the boot service, configuration, credential/identity, service accounts, and\n"+
+		"the installed conflux binary. Deleting the credential is irreversible. Use\n"+
+		"'conflux reset' to keep the conflux binary installed.\n\n")
 
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 
@@ -459,17 +442,10 @@ func runUninstall(_ context.Context, args []string) int {
 // the conflux on PATH, which stays to start again from -- with a new identity, or a credential
 // an issuer gave, which enrol refuses while another is installed.
 func runReset(_ context.Context, args []string) int {
-	fs := verbFlags("reset", "conflux reset — remove the boot service, the configuration and the identity, and keep conflux\n\n"+
-		"  conflux reset [--yes]\n\n"+
-		"Leaves this machine as the install script left it, as if conflux had never been\n"+
-		"started: the boot service, the configuration, the credential and the identity in it,\n"+
-		"the anchor's record of its realm, the accounts conflux made and the control group,\n"+
-		"members and all (but one some account lives in), go, and conflux stays where the\n"+
-		"installer put it. This deletes the credential, and there is no other copy of it\n"+
-		"anywhere; its issuer still honours it until it expires, which nothing here can\n"+
-		"change. Then conflux up, proxy, seed or observe draws a new identity, and\n"+
-		"conflux enrol --manifest FILE installs one an issuer gave. A step that fails can be\n"+
-		"finished by running it again.\n\n")
+	fs := verbFlags("reset", "Usage: conflux reset [--yes]\n\n"+
+		"Remove the boot service, configuration, credential/identity, and service accounts\n"+
+		"while keeping the installed conflux binary. Deleting the credential is irreversible\n"+
+		"(the issuer still honours it until expiry).\n\n")
 
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 

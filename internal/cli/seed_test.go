@@ -48,7 +48,7 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 		{[]string{"seed", "--port", "4700", "--interface", "veil0"}, "--interface is conflux up's"},
 	} {
 		_, errOut, code := capture(t, c.args...)
-		if code != ExitUsage || !strings.Contains(errOut, c.want) || !strings.Contains(errOut, "conflux seed —") {
+		if code != ExitUsage || !strings.Contains(errOut, c.want) || !strings.Contains(errOut, "Usage: conflux seed") {
 			t.Errorf("%v exited %d, want %d naming %q above the usage:\n%s", c.args, code, ExitUsage, c.want, errOut)
 		}
 
@@ -62,7 +62,7 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 		t.Errorf("seed --bogus exited %d:\n%s", code, errOut)
 	}
 
-	if out, _, code := capture(t, "seed", "-h", "--subnet", "10.0.0.0/24"); code != ExitOK || !strings.Contains(out, "conflux seed —") {
+	if out, _, code := capture(t, "seed", "-h", "--subnet", "10.0.0.0/24"); code != ExitOK || !strings.Contains(out, "Usage: conflux seed") {
 		t.Errorf("seed -h before a flag of up's exited %d:\n%s", code, out)
 	}
 
@@ -421,7 +421,7 @@ func TestObservingStopsASeedAndSaysSo(t *testing.T) {
 		t.Fatal("a seed was stopped for observing off a terminal without --yes")
 	}
 
-	if s := errOut.String(); !strings.Contains(s, "(a seed") || strings.Contains(s, "network interface") || !strings.Contains(s, "seed, which come back") {
+	if s := errOut.String(); !strings.Contains(s, "(a seed") || strings.Contains(s, "network interface") || !strings.Contains(s, "'conflux seed'") {
 		t.Errorf("the question does not describe a seed:\n%s", s)
 	}
 }

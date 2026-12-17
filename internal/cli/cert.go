@@ -37,20 +37,20 @@ var certCmds map[string]certCommand
 
 func init() {
 	certCmds = map[string]certCommand{
-		"genkey":      {runCertGenkey, "genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]", "make a private key"},
-		"req":         {runCertReq, "req --key KEY --subject DN [--san NAME]... [--out FILE]", "make a certificate signing request"},
-		"selfsign":    {runCertSelfsign, "selfsign --key KEY --subject DN [--profile ca] [--days N] [--out FILE]", "make a self-signed certificate: a root CA, or a lone server's"},
-		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "issue a certificate for a request"},
-		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "check a certificate's chain, names, purpose and revocation"},
-		"show":        {runCertShow, "show FILE... [--json]", "describe a certificate, request, revocation list or key"},
-		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "re-encode, encrypt or decrypt"},
-		"match":       {runCertMatch, "match A B", "check two files hold the same key: a key and its certificate, say"},
-		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "a certificate's, request's, list's or key's digest"},
-		"p12":         {runCertP12, "p12 export|import ...", "PKCS#12 bundles, PBES2 and PBMAC1 throughout, every part FIPS 140-3 approved"},
-		"probe":       {runCertProbe, "probe HOST[:PORT] [--ca ROOT]... [--groups pq] [--require-pq] [--json]", "connect, and say what the server negotiates: TLS, group, signature, chain"},
-		"serve":       {runCertServe, "serve --cert CHAIN --key KEY [--listen ADDR] [--client-ca ROOT]... [--once]", "answer TLS, and say what each client offers and gets"},
-		"ca":          {runCertCA, "ca init|issue|revoke|list|crl DIR ...", "a certificate authority kept in a directory: what it issued, what it revoked, its CRLs"},
-		"crl":         {runCertCRL, "crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL] [--out FILE]", "make a revocation list"},
+		"genkey":      {runCertGenkey, "genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]", "Generate a private key"},
+		"req":         {runCertReq, "req --key KEY --subject DN [--san NAME]... [--out FILE]", "Create a certificate signing request (CSR)"},
+		"selfsign":    {runCertSelfsign, "selfsign --key KEY --subject DN [--profile ca] [--days N] [--out FILE]", "Create a self-signed certificate"},
+		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "Sign a CSR with a CA key"},
+		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "Verify certificate chain, names, purpose, and revocation"},
+		"show":        {runCertShow, "show FILE... [--json]", "Inspect a certificate, CSR, CRL, or key"},
+		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "Convert format, extract public key, or encrypt/decrypt private key"},
+		"match":       {runCertMatch, "match A B", "Verify two files share the same public key"},
+		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "Compute digest of a certificate, CSR, CRL, or key"},
+		"p12":         {runCertP12, "p12 export|import ...", "Export or import FIPS 140-3 PKCS#12 bundles (PBES2 + PBMAC1)"},
+		"probe":       {runCertProbe, "probe HOST[:PORT] [--ca ROOT]... [--groups pq] [--require-pq] [--json]", "Probe a TLS server's protocol, key exchange, signature, and chain"},
+		"serve":       {runCertServe, "serve --cert CHAIN --key KEY [--listen ADDR] [--client-ca ROOT]... [--once]", "Run a diagnostic TLS server and log client parameters"},
+		"ca":          {runCertCA, "ca init|issue|revoke|list|crl DIR ...", "Manage a directory-based certificate authority"},
+		"crl":         {runCertCRL, "crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL] [--out FILE]", "Generate a certificate revocation list (CRL)"},
 	}
 }
 
@@ -105,11 +105,11 @@ func printCertCommands(w io.Writer, head string, width int, cmds map[string]cert
 
 func certUsage(w io.Writer, cmds map[string]certCommand) {
 	printCertCommands(w,
-		"conflux cert — keys, requests, certificates and revocation lists, post-quantum first\n\n",
+		"Usage: conflux cert <command> [flags]\n\n"+
+			"Manage FIPS 140-3 post-quantum keys, certificates, CRLs, and CAs (default: ML-DSA-87).\n\n"+
+			"Commands:\n",
 		12, cmds,
-		"\nconflux cert COMMAND -h says more of each. Everything is made and checked with the Go\n"+
-			"Cryptographic Module in FIPS 140-3 mode: ML-DSA-87 by default, and ECDSA, RSA and Ed25519\n"+
-			"beside it. Exit 3 is a check that did not hold. docs/cert.md has the whole of it.\n",
+		"\nRun 'conflux cert <command> -h' for command flags. Verification checks exit 3 on failure.\n",
 	)
 }
 
@@ -140,7 +140,7 @@ func certFlags(name string) *flag.FlagSet {
 
 // certFlagsNamed is a flag set for conflux cert NAME, its usage the synopsis and the flags.
 func certFlagsNamed(name, summary, usage string) *flag.FlagSet {
-	return verbFlags("cert "+name, fmt.Sprintf("conflux cert %s — %s\n\n  conflux cert %s\n\n", name, summary, usage))
+	return verbFlags("cert "+name, fmt.Sprintf("Usage: conflux cert %s\n\n%s.\n\n", usage, summary))
 }
 
 // certParse parses args, flags and arguments in any order -- `verify CERT --ca ROOT` as

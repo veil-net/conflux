@@ -421,7 +421,7 @@ func reportExport(cfg *config.Config, a *daemonAnswers) {
 			// explanation; a call to anchorctl export is a live override with an end
 			// date.
 			if source == "anchorctl export" {
-				source += " — an override, discarded at the next restart"
+				source = "runtime override (discarded on restart)"
 			}
 
 			ui.Field("", "set by "+source)

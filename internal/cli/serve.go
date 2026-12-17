@@ -17,11 +17,10 @@ import (
 // the service control manager when it detects it is running as a service, and runs
 // in the foreground otherwise.
 func runServe(ctx context.Context, args []string) int {
-	fs := verbFlags("serve", "conflux serve — run the supervisor in the foreground\n\n"+
-		"  conflux serve [--foreground]\n\n"+
-		"What the boot service runs, and nothing to type: conflux start starts it.\n\n")
+	fs := verbFlags("serve", "Usage: conflux serve [--foreground]\n\n"+
+		"Run the service supervisor (invoked by the system service manager; use 'conflux start' instead).\n\n")
 
-	foreground := fs.Bool("foreground", false, "stay in the foreground even where a service manager is available")
+	foreground := fs.Bool("foreground", false, "stay in the foreground instead of handing off to the service manager")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit

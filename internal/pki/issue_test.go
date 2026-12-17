@@ -2,6 +2,8 @@ package pki
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -264,6 +266,17 @@ func TestRevocation(t *testing.T) {
 	stranger, sk := ca(t, MLDSA44, "CN=Stranger", 100)
 	if r := Verify(c, opts(crl(stranger, sk, now))); !r.Valid || len(r.Notes) != 1 || r.Revocation[0].Status != "not checked" {
 		t.Errorf("a stranger's list: %+v", r)
+	}
+
+	// Two CRLs from the same issuer: both must be inspected and neither falsely reported as unused/unverified.
+	r = Verify(c, opts(crl(inter, ik, now), crl(inter, ik, now, Revoked{c.SerialNumber, 1, now})))
+	if r.Valid || len(r.Notes) != 0 || r.Revocation[0].Status != "revoked" {
+		t.Errorf("two CRLs from same issuer: valid=%v notes=%v status=%s", r.Valid, r.Notes, r.Revocation[0].Status)
+	}
+
+	// SignatureAlgorithm must reject unsupported key parameters (e.g. P-224).
+	if alg, err := SignatureAlgorithm(&ecdsa.PublicKey{Curve: elliptic.P224(), X: big.NewInt(1), Y: big.NewInt(1)}, false); err == nil {
+		t.Errorf("SignatureAlgorithm(P-224) = %v, nil; want error", alg)
 	}
 
 	if _, err := ParseReason("certificateHold"); err == nil {

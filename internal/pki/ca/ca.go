@@ -283,6 +283,11 @@ func (c *CA) makeCA(file string, alg pki.Alg, dn string, days, pathLen int, pare
 		return nil, nil, err
 	}
 
+	if c.keys == nil {
+		c.keys = map[string]crypto.Signer{}
+	}
+	c.keys[file] = k
+
 	return cert, k, nil
 }
 
@@ -462,6 +467,10 @@ func (c *CA) serialFile(serial *big.Int) string {
 // Issue issues a certificate from t for pub, with the CA's CRL URLs and validity, and records
 // it before returning it. A serial already recorded is drawn again.
 func (c *CA) Issue(t pki.Template, pub crypto.PublicKey, pass []byte, now time.Time) (*x509.Certificate, error) {
+	if t.Profile == pki.ProfileCA {
+		return nil, errors.New("a managed CA issues end-entity certificates; its own CAs are made by conflux cert ca init")
+	}
+
 	chain, err := c.Chain()
 	if err != nil {
 		return nil, err
@@ -474,10 +483,6 @@ func (c *CA) Issue(t pki.Template, pub crypto.PublicKey, pass []byte, now time.T
 
 	if t.Days == 0 {
 		t.Days = c.Settings.LeafDays
-	}
-
-	if t.Profile == pki.ProfileCA {
-		return nil, errors.New("a managed CA issues end-entity certificates; its own CAs are made by conflux cert ca init")
 	}
 
 	t.CRLURLs, t.RSAPSS = c.Settings.CRLURLs, c.Settings.RSAPSS

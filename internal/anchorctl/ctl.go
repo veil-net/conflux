@@ -69,7 +69,7 @@ func (c *Ctl) env(override bool) []string {
 
 		kept = append(kept, kv)
 
-		if envEqual(k, SocketEnv) {
+		if EnvEqual(k, SocketEnv) {
 			hasSocket = true
 		} else {
 			hasToken = true
@@ -92,10 +92,11 @@ func (c *Ctl) env(override bool) []string {
 // connection reports whether an environment variable is one of the two Env replaces. Windows
 // keeps names without regard to case, and so does the comparison there.
 func connection(name string) bool {
-	return envEqual(name, SocketEnv) || envEqual(name, TokenEnv)
+	return EnvEqual(name, SocketEnv) || EnvEqual(name, TokenEnv)
 }
 
-func envEqual(a, b string) bool {
+// EnvEqual compares environment variable names, case-insensitively on Windows.
+func EnvEqual(a, b string) bool {
 	return a == b || (runtime.GOOS == "windows" && strings.EqualFold(a, b))
 }
 

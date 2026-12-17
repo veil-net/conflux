@@ -32,7 +32,7 @@ func TestPKCS12RoundTrips(t *testing.T) {
 	for _, a := range []Alg{MLDSA44, MLDSA65, MLDSA87, ECDSAP384, RSA2048, Ed25519} {
 		c, root, k := bundleOf(t, a)
 
-		// The root first, to show the key's certificate is found, not assumed.
+		// EncodePKCS12 requires the leaf first; non-leaf-first decoding is covered by TestDecodePKCS12PreservesNonLeafOrder.
 		der, err := EncodePKCS12(k, []*x509.Certificate{c, root}, p12Pass, "server.test")
 		if err != nil {
 			t.Fatalf("%s: %v", a, err)
@@ -241,5 +241,66 @@ func TestABundleIsNotMistakenForAKey(t *testing.T) {
 
 	if _, err := Parse(der); err == nil || !strings.Contains(err.Error(), "p12 import") {
 		t.Errorf("a bundle parsed as %v", err)
+	}
+}
+
+// TestDecodePKCS12PreservesNonLeafOrder: when the leaf certificate is not first in the
+// bundle's SafeContents (e.g. [inter1, inter2, leaf, root]), DecodePKCS12 must place the
+// leaf first while preserving the relative order of all remaining certificates.
+func TestDecodePKCS12PreservesNonLeafOrder(t *testing.T) {
+	leaf, root, k := bundleOf(t, Ed25519)
+	inter1, _ := ca(t, Ed25519, "CN=Inter1", 100)
+	inter2, _ := ca(t, Ed25519, "CN=Inter2", 100)
+
+	p8, err := MarshalPrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shrouded, err := EncryptPrivateKey(p8, p12Pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var bags []safeBag
+	bags = append(bags, safeBag{ID: oidShroudedKeyBag, Value: explicit0(shrouded)})
+	for _, c := range []*x509.Certificate{inter1, inter2, leaf, root} {
+		cb, err := asn1.Marshal(certBag{ID: oidX509Cert, Data: c.Raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bags = append(bags, safeBag{ID: oidCertBag, Value: explicit0(cb)})
+	}
+
+	rawBags, err := asn1.Marshal(bags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := asn1.Marshal(rawBags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSafe, err := asn1.Marshal([]contentInfo{{ContentType: oidData, Content: explicit0(data)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac, err := pbmac1(authSafe, p12Pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der := pfxWith(t, authSafe, mac)
+
+	_, certs, err := DecodePKCS12(der, p12Pass)
+	if err != nil {
+		t.Fatalf("DecodePKCS12: %v", err)
+	}
+
+	want := []*x509.Certificate{leaf, inter1, inter2, root}
+	if len(certs) != len(want) {
+		t.Fatalf("got %d certs, want %d", len(certs), len(want))
+	}
+	for i := range want {
+		if !certs[i].Equal(want[i]) {
+			t.Errorf("certs[%d] = %s, want %s", i, certs[i].Subject, want[i].Subject)
+		}
 	}
 }

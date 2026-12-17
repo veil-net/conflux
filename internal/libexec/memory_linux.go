@@ -35,7 +35,7 @@ func InMemory() (*Tools, error) {
 		return nil, err
 	}
 
-	return &Tools{Anchord: d.path, Anchorctl: ctl, SetID: anchor.SetID()}, nil
+	return &Tools{Anchord: d.path, Anchorctl: ctl.path, SetID: anchor.SetID()}, nil
 }
 
 // AnchorctlInMemory is InMemory's anchorctl alone, for what only asks: a reader of an
@@ -49,7 +49,7 @@ func AnchorctlInMemory() (*Tools, error) {
 		return nil, err
 	}
 
-	return &Tools{Anchorctl: ctl, SetID: anchor.SetID()}, nil
+	return &Tools{Anchorctl: ctl.path, SetID: anchor.SetID()}, nil
 }
 
 // memFile holds a sealed memfd path together with its *os.File so the descriptor
@@ -60,22 +60,24 @@ type memFile struct {
 }
 
 var (
-	memAnchorctlFile = sync.OnceValues(func() (memFile, error) { return memfd("anchorctl", anchor.Anchorctl()) })
-	memAnchordFile   = sync.OnceValues(func() (memFile, error) { return memfd("anchord", anchor.Anchord()) })
+	memAnchordFile = sync.OnceValues(func() (memFile, error) { return memfd("anchord", anchor.Anchord()) })
 
 	// startedInMemory is anchorctl's memfd once it has been started (starts): what refuses to
-	// run a program from memory says so here, and the caller takes its next source.
-	startedInMemory = sync.OnceValues(func() (string, error) {
-		m, err := memAnchorctlFile()
+	// run a program from memory says so here, closing the memfd rather than pinning it in RAM,
+	// and the caller takes its next source.
+	startedInMemory = sync.OnceValues(func() (memFile, error) {
+		m, err := memfd("anchorctl", anchor.Anchorctl())
 		if err != nil {
-			return "", err
+			return memFile{}, err
 		}
 
 		if err := starts(m.path); err != nil {
-			return "", err
+			_ = m.file.Close()
+
+			return memFile{}, err
 		}
 
-		return m.path, nil
+		return m, nil
 	})
 )
 

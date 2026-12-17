@@ -215,7 +215,10 @@ func (r *Result) checkRevocation(chain []*x509.Certificate, opts VerifyOptions) 
 			}
 
 			used[j] = true
-			check.CRL, check.Status = l.Issuer.String(), "good"
+			check.CRL = l.Issuer.String()
+			if check.Status != "revoked" {
+				check.Status = "good"
+			}
 
 			if l.Number != nil {
 				check.Number = l.Number.String()
@@ -238,8 +241,6 @@ func (r *Result) checkRevocation(chain []*x509.Certificate, opts VerifyOptions) 
 					r.fail(fmt.Sprintf("%s is revoked (%s, %s)", c.Subject, check.Reason, check.At.Format(time.DateTime)))
 				}
 			}
-
-			break
 		}
 
 		r.Revocation = append(r.Revocation, check)

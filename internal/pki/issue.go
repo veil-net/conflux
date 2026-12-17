@@ -79,6 +79,10 @@ type Template struct {
 // ML-DSA and Ed25519 pure, ECDSA with the SHA-2 its curve pairs with, RSA with the SHA-2
 // its size does.
 func SignatureAlgorithm(pub crypto.PublicKey, pss bool) (x509.SignatureAlgorithm, error) {
+	if err := supported(pub); err != nil {
+		return 0, err
+	}
+
 	switch k := pub.(type) {
 	case *mldsa.PublicKey:
 		switch k.Parameters() {

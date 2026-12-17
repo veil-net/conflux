@@ -393,7 +393,8 @@ func DecodePKCS12(der, passphrase []byte) (crypto.Signer, []*x509.Certificate, e
 	// The key's certificate first, the rest in the order given.
 	for i, c := range certs {
 		if SamePublicKey(c.PublicKey, keys[0].Public()) {
-			certs[0], certs[i] = certs[i], certs[0]
+			copy(certs[1:i+1], certs[:i])
+			certs[0] = c
 
 			return keys[0], certs, nil
 		}

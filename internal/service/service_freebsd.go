@@ -86,7 +86,7 @@ func (f freebsd) Describe() string {
 	}
 
 	boot := "disabled at boot"
-	if enabled, _, _ := freebsdEnabled.there(); enabled {
+	if _, enabled := query("service", rcName, "enabled"); enabled {
 		boot = "enabled at boot"
 	}
 

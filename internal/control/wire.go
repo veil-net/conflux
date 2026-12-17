@@ -337,7 +337,7 @@ func obj(v json.RawMessage) (string, bool) {
 	}
 
 	// json.HTMLEscape only changes '<', '>', '&', and UTF-8 U+2028/U+2029 (both start with 0xe2).
-	if !bytes.ContainsAny(compact.Bytes(), "<>&\xe2") {
+	if !bytes.ContainsAny(compact.Bytes(), "<>&") && bytes.IndexByte(compact.Bytes(), 0xe2) < 0 {
 		return compact.String(), true
 	}
 

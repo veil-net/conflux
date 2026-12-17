@@ -346,12 +346,14 @@ func (s *Supervisor) status(ctx context.Context) *anchorctl.Status {
 	return &st
 }
 
-// lost says why the anchor needs rebuilding, and whether its link is the reason; "" while
-// it does not. And what status said, where it was asked and answered.
+// lost says why the anchor needs rebuilding, whether its link is the reason, and whether
+// the anchor was confirmed healthy on this tick; reason is "" while no rebuild is needed.
+// It also returns what status said, where it was asked and answered.
 //
-// A daemon that does not answer is the restart loop's business rather than this one's:
-// rebuilding an anchor over a problem with the process would fix nothing.
-func (s *Supervisor) lost(ctx context.Context, uplink, device string, zeroSince *time.Time) (string, bool, bool, *anchorctl.Status) {
+// A daemon that does not answer returns ("", false, false, nil) — not confirmed healthy —
+// so the caller does not reset its refusal counter and leaves daemon failures to the restart
+// loop rather than rebuilding an anchor over a process problem.
+func (s *Supervisor) lost(ctx context.Context, uplink, device string, zeroSince *time.Time) (reason string, link, confirmed bool, st *anchorctl.Status) {
 	if uplink != "" {
 		dead, reason, err := s.linkIsDead(ctx, device, zeroSince)
 		if dead {
@@ -365,7 +367,7 @@ func (s *Supervisor) lost(ctx context.Context, uplink, device string, zeroSince 
 
 	// Asked when the gauge could not be read, or on the host's network at every tick: a
 	// daemon holding no anchor answers status and nothing else.
-	st := s.status(ctx)
+	st = s.status(ctx)
 	if st == nil {
 		return "", false, false, nil
 	}

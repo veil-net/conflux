@@ -189,8 +189,9 @@ func TestALostAnchorIsSeen(t *testing.T) {
 
 			var zeroSince time.Time
 
-			if got, link, _, _ := s.lost(t.Context(), uplink, devicePath(uplink), &zeroSince); got != tc.want || link {
-				t.Errorf("lost() = %q, %v; want %q, false", got, link, tc.want)
+			wantConfirmed := tc.want == "" && (tc.status == "running" || (tc.uplink && tc.failing == ""))
+			if got, link, confirmed, _ := s.lost(t.Context(), uplink, devicePath(uplink), &zeroSince); got != tc.want || link || confirmed != wantConfirmed {
+				t.Errorf("lost() = %q, link=%v, confirmed=%v; want %q, false, %v", got, link, confirmed, tc.want, wantConfirmed)
 			}
 		})
 	}

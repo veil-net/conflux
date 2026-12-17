@@ -24,6 +24,10 @@ func serviceFileOK(f *os.File, path string) bool {
 func ensureServiceMode(path string) (bool, error) {
 	f, err := os.OpenFile(path, config.OpenUntrusted, 0)
 	if err != nil {
+		if fi, lerr := os.Lstat(path); lerr == nil && !fi.Mode().IsRegular() {
+			return false, nil
+		}
+
 		return false, err
 	}
 	defer f.Close()

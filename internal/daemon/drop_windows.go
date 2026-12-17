@@ -99,7 +99,9 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 	}
 
 	if err := s.smoke(ctx, *p); err != nil {
-		s.report().Warn("%v", err)
+		if ctx.Err() == nil {
+			s.report().Warn("%v", err)
+		}
 		s.releaseDrop()
 
 		return "anchord does not start as LOCAL SERVICE on this host: " + firstLine(err)

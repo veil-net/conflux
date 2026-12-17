@@ -84,7 +84,11 @@ func EnsureNamed(name string) (*Account, error) {
 				strings.Join(users, ", "))
 		}
 
-		existingGID, _ = strconv.Atoi(g.Gid)
+		var parseErr error
+		existingGID, parseErr = strconv.Atoi(g.Gid)
+		if parseErr != nil || existingGID <= 0 {
+			return nil, fmt.Errorf("%w: the group %s has unusable gid %q, so conflux will not adopt it", ErrConflict, name, g.Gid)
+		}
 	}
 
 	cmds, err := planCreate(name, groupExists, existingGID)

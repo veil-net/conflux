@@ -53,6 +53,12 @@ func Ensure(ctx context.Context, d paths.Dirs) error {
 	target := filepath.Join(tools.Dir, DLLName)
 
 	if present(target) {
+		if !paths.OnlyAdmins(target) {
+			if err := paths.Restrict(target, false); err != nil {
+				return fmt.Errorf("secure %s: %w", target, err)
+			}
+		}
+
 		return nil
 	}
 
@@ -85,14 +91,15 @@ func Ready(d paths.Dirs) bool {
 	return err == nil && present(filepath.Join(t.Dir, DLLName))
 }
 
-// present reports whether the DLL conflux placed is there. Not re-hashed on the hot
-// path -- the archive digest is what was verified -- but it must belong solely to SYSTEM
-// and Administrators with a protected DACL: a library another account put here or could
+// present reports whether the DLL conflux (or an Administrator following offline()) placed is
+// there. Not re-hashed on the hot path -- the archive digest is what was verified -- but it
+// must be a regular file owned by SYSTEM, Administrators, or the current user whose effective
+// DACL grants SYSTEM and Administrators alone: a library another account put here or could
 // overwrite would be loaded by anchord as SYSTEM.
 func present(path string) bool {
 	fi, err := os.Lstat(path)
 
-	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.OnlyAdmins(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.AdminsAlone(path)
 }
 
 func download(ctx context.Context) ([]byte, error) {

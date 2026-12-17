@@ -344,7 +344,12 @@ func (s *Supervisor) redecided(ctx context.Context) bool {
 		return false
 	}
 
-	return !sameGrant(s.decision(ctx, cfg, manifestPort(s)), s.decided)
+	next := s.decision(ctx, cfg, manifestPort(s))
+	if ctx.Err() != nil {
+		return false
+	}
+
+	return !sameGrant(next, s.decided)
 }
 
 // requestRespawn asks the cycle to end, once.

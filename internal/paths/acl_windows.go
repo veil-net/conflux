@@ -202,7 +202,7 @@ func Trusted(path string) bool {
 
 	owner, _, err := sd.Owner()
 
-	return err == nil && (isAdmin(owner) || isCurrentUser(owner))
+	return err == nil && (IsAdmin(owner) || isCurrentUser(owner))
 }
 
 // ownership is path's security descriptor, its owner and its DACL read in one call, and the
@@ -245,59 +245,19 @@ func ownership(path string) (*windows.SECURITY_DESCRIPTOR, *windows.SID, error) 
 // SYSTEM's, a root anchord's, which that account writes nothing in, so what it holds is held
 // to the rule as the rest is. The directories themselves are held to it too.
 func secure(dir string) error {
-	sd, owner, err := ownership(dir)
-	if err != nil {
-		return fmt.Errorf("read the ownership of %s: %w", dir, err)
-	}
-
-	control, _, err := sd.Control()
-	if err != nil {
-		return fmt.Errorf("read the ownership of %s: %w", dir, err)
-	}
-
-	admin := isAdmin(owner)
-	if admin && control&windows.SE_DACL_PROTECTED != 0 && grantsAdminsAlone(sd) {
-		return nil
-	}
-
-	if !admin && !isCurrentUser(owner) {
-		account, domain, _, _ := owner.LookupAccount("")
-
-		return fmt.Errorf(
-			"%s belongs to %s\\%s (%s), not to SYSTEM or the Administrators, so conflux did not create it and "+
-				"will not use what is in it.\n  Remove it, then run this again as Administrator. If conflux left it, "+
-				"run elevated by that same account, running any conflux command that way once repairs it; an "+
-				"account that is not an administrator cannot",
-			dir, domain, account, owner)
-	}
-
 	d := Dirs{Root: dir}
-	anchords := []string{d.AnchorDir(), d.DaemonRun()}
 
-	if err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
-		switch {
-		case err != nil || path == dir:
-			return err
-		case !Trusted(path):
-			return fmt.Errorf(
-				"%s was made by another account before conflux secured %s, so conflux will not use it.\n"+
-					"  Remove it, then run this again as Administrator", path, dir)
-		case e.IsDir() && slices.Contains(anchords, path):
-			return fs.SkipDir
-		}
-
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	return Restrict(dir, true)
+	return secureDir(dir, true, d.AnchorDir(), d.DaemonRun())
 }
 
 // secureRunDir ensures RunDir itself has a protected SYSTEM+Administrators DACL when it
-// already existed before EnsureAll ran, without walking into run\anchord (owned by
-// LOCAL SERVICE and replaced at every start).
+// already existed before EnsureAll ran, walking run\ for foreign entries while skipping
+// run\anchord (owned by LOCAL SERVICE and replaced at every start).
 func secureRunDir(dir string) error {
+	return secureDir(dir, false, filepath.Join(dir, "anchord"))
+}
+
+func secureDir(dir string, repairHint bool, skip ...string) error {
 	sd, owner, err := ownership(dir)
 	if err != nil {
 		return fmt.Errorf("read the ownership of %s: %w", dir, err)
@@ -315,11 +275,33 @@ func secureRunDir(dir string) error {
 
 	if !admin && !isCurrentUser(owner) {
 		account, domain, _, _ := owner.LookupAccount("")
+		hint := ""
+		if repairHint {
+			hint = ". If conflux left it, run elevated by that same account, running any conflux command " +
+				"that way once repairs it; an account that is not an administrator cannot"
+		}
 
 		return fmt.Errorf(
 			"%s belongs to %s\\%s (%s), not to SYSTEM or the Administrators, so conflux did not create it and "+
-				"will not use what is in it.\n  Remove it, then run this again as Administrator",
-			dir, domain, account, owner)
+				"will not use what is in it.\n  Remove it, then run this again as Administrator%s",
+			dir, domain, account, owner, hint)
+	}
+
+	if err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		switch {
+		case err != nil || path == dir:
+			return err
+		case !Trusted(path):
+			return fmt.Errorf(
+				"%s was made by another account before conflux secured %s, so conflux will not use it.\n"+
+					"  Remove it, then run this again as Administrator", path, dir)
+		case e.IsDir() && slices.Contains(skip, path):
+			return fs.SkipDir
+		}
+
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	return Restrict(dir, true)
@@ -339,12 +321,20 @@ func OnlyAdmins(path string) bool {
 	return err == nil && control&windows.SE_DACL_PROTECTED != 0 && grantsAdminsAlone(sd)
 }
 
+// AdminsAlone reports whether path is owned by SYSTEM, Administrators, or the current user
+// and its effective DACL grants access to SYSTEM and Administrators alone, whether the DACL
+// is protected itself or inherited from a protected parent directory (e.g. a manually placed
+// wintun.dll inside the protected conflux root).
+func AdminsAlone(path string) bool {
+	sd, owner, err := ownership(path)
+
+	return err == nil && (IsAdmin(owner) || isCurrentUser(owner)) && grantsAdminsAlone(sd)
+}
+
 // IsAdmin reports whether sid is SYSTEM or the built-in Administrators group.
 func IsAdmin(sid *windows.SID) bool {
 	return sid != nil && (sid.Equals(sidSystem) || sid.Equals(sidAdmins))
 }
-
-func isAdmin(sid *windows.SID) bool { return IsAdmin(sid) }
 
 // grantsAdminsAlone reports whether the DACL in sd grants SYSTEM and the Administrators and
 // nobody else: what Restrict gave it, rather than a grant somebody added beside theirs since,
@@ -362,7 +352,7 @@ func grantsAdminsAlone(sd *windows.SECURITY_DESCRIPTOR) bool {
 		}
 
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !isAdmin(sid) {
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !IsAdmin(sid) {
 			return false
 		}
 	}

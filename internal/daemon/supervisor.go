@@ -1093,6 +1093,10 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		}
 	}()
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	// Whatever the account's directories need that the host will not let the supervisor
 	// do, anchord runs as the supervisor instead, which loses nothing it had before.
 	if err := s.prepare(&p); err != nil {

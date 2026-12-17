@@ -57,7 +57,7 @@ func (a *Account) String() string { return a.Name }
 // createCommands is what makes the account and its group on goos, in order: busybox's
 // pair where shadow's useradd is not installed, and a group made first only when there
 // is none of that name already. uid and gid are the ids macOS gives them (which has no
-// tool that picks one); when groupExists is false, gid defaults to uid.
+// tool that picks one); when gid is 0, it defaults to uid.
 func createCommands(goos, name string, useradd, groupExists bool, uid, gid int) [][]string {
 	switch goos {
 	case "linux":

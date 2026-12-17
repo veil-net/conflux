@@ -191,6 +191,10 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	p := s.privilegeFor(ctx, e.Config, m.ListenPort())
 	defer s.releaseDrop()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	if err := s.freshDaemonRun(p); err != nil {
 		return fmt.Errorf("prepare %s: %w", d.DaemonRun(), err)
 	}

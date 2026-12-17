@@ -144,7 +144,7 @@ func TestSecureClearsSpecialModeBits(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got := fi.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+		got := fi.Mode() & ModeBits
 		if got != 0o700 {
 			t.Errorf("mode %v left %v after secure, want 0700", m, got)
 		}

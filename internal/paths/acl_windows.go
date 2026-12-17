@@ -149,7 +149,9 @@ func openNoReparse(path string, access uint32) (windows.Handle, error) {
 // SetSecurityInfo writes path's security descriptor through a handle opened without
 // following reparse points, refusing any NTFS junction or symbolic link.
 func SetSecurityInfo(path string, info windows.SECURITY_INFORMATION, owner *windows.SID, dacl *windows.ACL) error {
-	access := uint32(windows.FILE_READ_ATTRIBUTES)
+	// READ_CONTROL is required by advapi32 SetSecurityInfo (AccRewriteSetHandleRights)
+	// when reading existing control/DACL state before applying PROTECTED_DACL_SECURITY_INFORMATION.
+	access := uint32(windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES)
 	if info&windows.DACL_SECURITY_INFORMATION != 0 {
 		access |= windows.WRITE_DAC
 	}

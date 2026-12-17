@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,18 +39,18 @@ const copyFileMax = 16 << 20
 const smokeTimeout = 10 * time.Second
 
 // privilege decides who anchord runs as, and settles what the supervisor can give.
-func (s *Supervisor) privilege(cfg *config.Config) Privilege {
-	return s.privilegeFor(cfg, manifestPort(s))
+func (s *Supervisor) privilege(ctx context.Context, cfg *config.Config) Privilege {
+	return s.privilegeFor(ctx, cfg, manifestPort(s))
 }
 
 // privilegeFor is privilege for a credential naming port, or 0 before there is one. The
 // decision it gives is kept, for redecided.
-func (s *Supervisor) privilegeFor(cfg *config.Config, port int) Privilege {
-	p := s.decision(cfg, port)
+func (s *Supervisor) privilegeFor(ctx context.Context, cfg *config.Config, port int) Privilege {
+	p := s.decision(ctx, cfg, port)
 	s.decided = p
 
 	if p.Account {
-		if why := s.dropTo(&p); why != "" {
+		if why := s.dropTo(ctx, &p); why != "" {
 			p = asSupervisor(why)
 		}
 	}
@@ -63,8 +64,8 @@ func (s *Supervisor) privilegeFor(cfg *config.Config, port int) Privilege {
 
 // decision is who anchord is to run as with cfg and a credential naming port: decide's answer,
 // held to what this supervisor can give before anything is done to give it.
-func (s *Supervisor) decision(cfg *config.Config, port int) Privilege {
-	p := decide(runtime.GOOS, cfg, ListenPort(cfg, port), probeHost(cfg))
+func (s *Supervisor) decision(ctx context.Context, cfg *config.Config, port int) Privilege {
+	p := decide(runtime.GOOS, cfg, ListenPort(cfg, port), probeHost(ctx, cfg))
 
 	switch {
 	case !p.Account:
@@ -161,12 +162,13 @@ func (s *Supervisor) anchorDir(p Privilege) (string, error) {
 
 	from := s.lastDir
 
-	switch _, err := os.Lstat(want); {
-	case from != "" && from != want && exists(from):
+	if from != "" && from != want && exists(from) {
 		// The last anchor kept its state in the other directory: start this one from it.
-	case err == nil && anchorDirFor(want, p):
-		return want, nil
-	case err == nil:
+	} else if _, err := os.Lstat(want); err == nil {
+		if anchorDirFor(want, p) {
+			return want, nil
+		}
+
 		// The account's, from an account since replaced: copied, not adopted.
 		aside := want + ".old"
 		if err := os.RemoveAll(aside); err != nil {
@@ -180,7 +182,7 @@ func (s *Supervisor) anchorDir(p Privilege) (string, error) {
 		defer os.RemoveAll(aside)
 
 		from = aside
-	default:
+	} else {
 		from = ""
 	}
 
@@ -299,14 +301,17 @@ func ownName(dst *os.Root, name string, p Privilege) error {
 // keeps the token file root's -- and, for the account, who it is.
 func anchordEnv(p Privilege, token string) []string {
 	src := os.Environ()
-	env := make([]string, 0, len(src)+4)
+	env := src[:0]
 
 	for _, kv := range src {
 		k, _, _ := strings.Cut(kv, "=")
 
+		if anchorctl.EnvEqual(k, anchorctl.SocketEnv) || anchorctl.EnvEqual(k, anchorctl.TokenEnv) {
+			continue
+		}
+
 		switch k {
-		case "NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES",
-			anchorctl.SocketEnv, anchorctl.TokenEnv:
+		case "NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES":
 			continue
 		case "HOME", "USER", "LOGNAME":
 			if p.Account && runtime.GOOS != "windows" {
@@ -333,13 +338,13 @@ func anchordEnv(p Privilege, token string) []string {
 // of the decision alone, which it compares with the one the running anchord was started
 // from: nothing is done again to give it -- the account's directories, the BPF devices
 // re-owned on macOS, a LOCAL SERVICE logon on Windows -- for a start that may not follow.
-func (s *Supervisor) redecided() bool {
+func (s *Supervisor) redecided(ctx context.Context) bool {
 	cfg, _, err := loadConfig(s.Dirs)
 	if err != nil {
 		return false
 	}
 
-	return !sameGrant(s.decision(cfg, manifestPort(s)), s.decided)
+	return !sameGrant(s.decision(ctx, cfg, manifestPort(s)), s.decided)
 }
 
 // requestRespawn asks the cycle to end, once.

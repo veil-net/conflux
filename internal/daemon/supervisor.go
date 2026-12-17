@@ -955,7 +955,7 @@ func (s *Supervisor) up(ctx context.Context, cfg *config.Config) (id string, anc
 		// A start the stop ended is no failure of it, and the cycle is ending: nothing is said,
 		// and the decision is not asked again for a next cycle there will not be.
 		return "", nil, err
-	case s.redecided():
+	case s.redecided(ctx):
 		// A start the decision no longer fits -- the first enrolment named a port only
 		// root may bind -- is one the next cycle makes with what it needs. Not wrapped, so a
 		// refusal for good does not count against the configuration.
@@ -1068,16 +1068,17 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	if s.decidePriv != nil {
 		p = s.decidePriv(cfg)
 	} else {
-		p = s.privilege(cfg)
+		p = s.privilege(ctx, cfg)
 	}
 	defer s.releaseDrop()
 
 	// The BPF devices the account was given for an earlier observer, or by dropTo above before a
-	// prepare fallback or failure, given back where this anchord does not read them through its
-	// own group: one that does not observe, runs as root, or fails prepare. Nothing off macOS.
+	// prepare/write/exec failure, given back whenever anchord does not end up running with BPFOwn.
+	// Nothing off macOS.
 	revokedBPF := false
-	ensureBPFRevoked := func() {
-		if revokedBPF || p.BPF == BPFOwn {
+	started := false
+	revokeBPFAccess := func() {
+		if revokedBPF {
 			return
 		}
 
@@ -1086,7 +1087,11 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 			s.report().Warn("could not give /dev/bpf* back to root alone: %v", err)
 		}
 	}
-	defer ensureBPFRevoked()
+	defer func() {
+		if !started || p.BPF != BPFOwn {
+			revokeBPFAccess()
+		}
+	}()
 
 	// Whatever the account's directories need that the host will not let the supervisor
 	// do, anchord runs as the supervisor instead, which loses nothing it had before.
@@ -1105,7 +1110,9 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		}
 	}
 
-	ensureBPFRevoked()
+	if p.BPF != BPFOwn {
+		revokeBPFAccess()
+	}
 
 	if err := writeDaemonConfig(s.Dirs, cfg, p); err != nil {
 		return nil, nil, err
@@ -1115,10 +1122,16 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		prepareRouterRecord(p, s.report())
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	c, err := s.exec(p, anchordArgs(s.Dirs), cfg.Observer != nil)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	started = true
 
 	return cfg, c, nil
 }
@@ -1329,12 +1342,12 @@ func (s *Supervisor) probe(ctx context.Context) error {
 // probeIsFatal picks out the failures that retrying cannot fix.
 func probeIsFatal(err error) error {
 	if errors.Is(err, os.ErrPermission) {
-		return fmt.Errorf("cannot reach anchord's socket: %w\n  this usually means conflux is not running as root", err)
+		return &permanentError{err: fmt.Errorf("cannot reach anchord's socket: %w\n  this usually means conflux is not running as root", err)}
 	}
 
 	var e *anchorctl.Error
 	if errors.As(err, &e) && strings.Contains(strings.ToLower(e.Stderr), "token") {
-		return fmt.Errorf("anchord refused conflux's bearer token: %s", strings.TrimSpace(e.Stderr))
+		return &permanentError{err: fmt.Errorf("anchord refused conflux's bearer token: %w", e)}
 	}
 
 	return nil

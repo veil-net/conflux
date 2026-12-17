@@ -669,7 +669,12 @@ func TestAReplaceThatFailsWhileAStartIsPreparedStartsIt(t *testing.T) {
 	if _, err := s.ReplaceIdentity(t.Context(), func() error {
 		// The start being prepared goes on, and meets the hold.
 		unblock()
-		time.Sleep(500 * time.Millisecond)
+		eventually(t, "serve met hold", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+
+			return s.heldOff
+		})
 
 		return failed
 	}); !errors.Is(err, failed) {

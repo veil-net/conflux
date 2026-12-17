@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/flock"
@@ -1007,5 +1008,49 @@ func TestSpawnRevokesBPFOnPrepareFailure(t *testing.T) {
 				t.Fatalf("RevokeBPF called %d times on prepare failure, want 1", revoked)
 			}
 		})
+	}
+}
+
+// TestSpawnRevokesBPFOnExecFailure: when prepare succeeds with BPFOwn and exec fails,
+// spawn must still revoke /dev/bpf* rather than leaving it group-readable with no anchord.
+func TestSpawnRevokesBPFOnExecFailure(t *testing.T) {
+	s, _ := supervised(t, "serve")
+	s.decidePriv = func(*config.Config) Privilege {
+		return Privilege{Account: true, As: "conflux", UID: os.Geteuid(), GID: os.Getegid(), BPF: BPFOwn}
+	}
+	s.tools.Anchord = filepath.Join(t.TempDir(), "nonexistent-anchord")
+
+	var revoked int
+	prev := revokeBPF
+	revokeBPF = func() error {
+		revoked++
+
+		return nil
+	}
+	t.Cleanup(func() { revokeBPF = prev })
+
+	if _, _, err := s.spawn(t.Context()); err == nil {
+		t.Fatal("spawn succeeded despite missing anchord binary")
+	}
+
+	if revoked != 1 {
+		t.Fatalf("RevokeBPF called %d times on exec failure with BPFOwn, want 1", revoked)
+	}
+}
+
+// TestProbeIsFatalReturnsPermanent: permission and token refusals from probeIsFatal must
+// be Permanent so loop does not retry them indefinitely.
+func TestProbeIsFatalReturnsPermanent(t *testing.T) {
+	if err := probeIsFatal(os.ErrPermission); err == nil || !Permanent(err) {
+		t.Errorf("probeIsFatal(ErrPermission) = %v (Permanent=%v), want Permanent error", err, Permanent(err))
+	}
+
+	tokenErr := &anchorctl.Error{Args: []string{"status"}, Stderr: "invalid bearer token"}
+	if err := probeIsFatal(tokenErr); err == nil || !Permanent(err) {
+		t.Errorf("probeIsFatal(token error) = %v (Permanent=%v), want Permanent error", err, Permanent(err))
+	}
+
+	if err := probeIsFatal(errors.New("connection refused")); err != nil {
+		t.Errorf("probeIsFatal(transient) = %v, want nil", err)
 	}
 }

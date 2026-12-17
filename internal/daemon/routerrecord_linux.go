@@ -37,9 +37,12 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		return
 	}
 
+	created := false
 	dirFD, err := os.OpenFile(routerRecordDir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		if mkErr := os.Mkdir(routerRecordDir, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+		if mkErr := os.Mkdir(routerRecordDir, 0o700); mkErr == nil {
+			created = true
+		} else if !errors.Is(mkErr, fs.ErrExist) {
 			report.Warn("could not create %s for %s: %v", routerRecordDir, p.As, mkErr)
 
 			return
@@ -91,7 +94,7 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 		}
 	}
 
-	if wasRoot {
+	if wasRoot && !created {
 		handOverRouterRecord(dirFI, p, report)
 	}
 

@@ -66,15 +66,17 @@ func recorded(d paths.Dirs) (pid int, exe string, ok bool) {
 func ReapOrphan(d paths.Dirs) (int, error) {
 	pid, exe, ok := recorded(d)
 
-	defer forgetDaemon(d)
-
 	if !ok || !alive(pid) || !isOurDaemon(d, pid, exe) {
+		forgetDaemon(d)
+
 		return 0, nil
 	}
 
 	if err := stopOrphan(pid); err != nil {
 		return pid, fmt.Errorf("stop the anchord left running as pid %d: %w", pid, err)
 	}
+
+	forgetDaemon(d)
 
 	// A killed daemon leaves its socket file, which status and pass-through read as one
 	// that is running. Never the .lock beside it: anchor keeps that file for good.

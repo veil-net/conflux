@@ -189,7 +189,7 @@ func TestALostAnchorIsSeen(t *testing.T) {
 
 			var zeroSince time.Time
 
-			if got, link, _ := s.lost(t.Context(), uplink, devicePath(uplink), &zeroSince); got != tc.want || link {
+			if got, link, _, _ := s.lost(t.Context(), uplink, devicePath(uplink), &zeroSince); got != tc.want || link {
 				t.Errorf("lost() = %q, %v; want %q, false", got, link, tc.want)
 			}
 		})
@@ -342,6 +342,7 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 
 	s, log := supervised(t, "1")
 	credentialed(t, s.Dirs)
+	s.signalReady("observer")
 
 	gaveUp := make(chan bool, 1)
 	go func() {
@@ -355,6 +356,10 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("the watcher went on starting an observer the host refuses")
+	}
+
+	if IsReady(s.Dirs) {
+		t.Error("observe-only ready marker was not cleared when observer failed and was given up on")
 	}
 
 	if n := strings.Count(strings.Join(ran(t, log), "\n"), "observe"); n != rebuildRefusals {

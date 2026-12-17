@@ -121,6 +121,9 @@ func startProcess(cmd *exec.Cmd, p Privilege, hold <-chan struct{}) error {
 
 	go func() {
 		runtime.LockOSThread()
+		if !p.NoNewPrivs {
+			defer runtime.UnlockOSThread()
+		}
 
 		if p.NoNewPrivs {
 			if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {

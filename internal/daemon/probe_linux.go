@@ -15,7 +15,7 @@ import (
 // probeHost answers decide's questions about this host. The firewall's are asked only for
 // a TUN, which is the only mode that changes one; each is a command anchor itself runs,
 // asked the way anchor asks it.
-func probeHost(cfg *config.Config) hostFacts {
+func probeHost(ctx context.Context, cfg *config.Config) hostFacts {
 	h := hostFacts{
 		ambient:          ambientSupported(),
 		unprivilegedPort: 1024,
@@ -40,7 +40,7 @@ func probeHost(cfg *config.Config) hostFacts {
 		return h
 	}
 
-	h.firewalld = firewalldRuns()
+	h.firewalld = firewalldRuns(ctx)
 	if h.firewalld {
 		return h
 	}
@@ -48,7 +48,7 @@ func probeHost(cfg *config.Config) hostFacts {
 	h.tun = fileAt("/dev/net/tun")
 
 	for _, tool := range []string{"iptables", "ip6tables"} {
-		switch backend := iptablesBackend(tool); backend {
+		switch backend := iptablesBackend(ctx, tool); backend {
 		case "", "nf_tables":
 		default:
 			h.legacy = tool
@@ -62,12 +62,12 @@ func probeHost(cfg *config.Config) hostFacts {
 
 // firewalldRuns is anchor's own test (hostsetup.firewalldRuns): firewall-cmd installed,
 // and saying it is running.
-func firewalldRuns() bool {
+func firewalldRuns(ctx context.Context) bool {
 	if _, err := exec.LookPath("firewall-cmd"); err != nil {
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	return exec.CommandContext(ctx, "firewall-cmd", "--state").Run() == nil
@@ -75,12 +75,12 @@ func firewalldRuns() bool {
 
 // iptablesBackend is "nf_tables" or "legacy" for an installed tool, and "" for one that
 // is not. A version too old to name its backend is legacy, which is all there was.
-func iptablesBackend(tool string) string {
+func iptablesBackend(ctx context.Context, tool string) string {
 	if _, err := exec.LookPath(tool); err != nil {
 		return ""
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	out, err := exec.CommandContext(ctx, tool, "--version").Output()

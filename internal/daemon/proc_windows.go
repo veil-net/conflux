@@ -112,11 +112,19 @@ func alive(pid int) bool {
 func stopOrphan(pid int) error {
 	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
+		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+			return nil
+		}
+
 		return err
 	}
 	defer windows.CloseHandle(h)
 
 	if err := windows.TerminateProcess(h, 1); err != nil {
+		if event, werr := windows.WaitForSingleObject(h, 0); werr == nil && event == windows.WAIT_OBJECT_0 {
+			return nil
+		}
+
 		return err
 	}
 

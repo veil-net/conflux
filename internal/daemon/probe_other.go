@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"runtime"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -11,7 +12,7 @@ import (
 
 // probeHost answers decide's questions about this host: on macOS and the BSDs only which
 // ports are root's, who may open an uplink's device, and on macOS who may read a BPF device.
-func probeHost(cfg *config.Config) hostFacts {
+func probeHost(_ context.Context, cfg *config.Config) hostFacts {
 	h := hostFacts{reservedHigh: 1023, device: deviceFacts(cfg.Uplink), bpfOwn: -1}
 
 	if cfg.Observer != nil {

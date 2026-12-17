@@ -511,7 +511,7 @@ func TestModeSwitchWarningSuppressedOnFlagError(t *testing.T) {
 			t.Fatalf("unexpected result for seed --uplink fd:3: code=%d err=%q", code, errOut)
 		}
 
-		if strings.Contains(errOut, "was serving") {
+		if strings.Contains(errOut, "proxied services") || strings.Contains(errOut, "A seed serves none") {
 			t.Errorf("seed printed proxy-replacement warning before rejecting --uplink fd:3:\n%s", errOut)
 		}
 	})

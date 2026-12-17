@@ -251,8 +251,9 @@ func secure(dir string) error {
 }
 
 // secureRunDir ensures RunDir itself has a protected SYSTEM+Administrators DACL when it
-// already existed before EnsureAll ran, walking run\ for foreign entries while skipping
-// run\anchord (owned by LOCAL SERVICE and replaced at every start).
+// already existed before EnsureAll ran, walking run\ for foreign entries (including
+// run\anchord itself) while skipping descent into run\anchord's contents, where LOCAL SERVICE
+// writes its socket and lock and which is replaced at every start.
 func secureRunDir(dir string) error {
 	return secureDir(dir, false, filepath.Join(dir, "anchord"))
 }

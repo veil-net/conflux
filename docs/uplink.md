@@ -67,7 +67,7 @@ process, conflux refuses the form and directs the caller to a device path:
 
 ```console
 $ sudo conflux up --uplink fd:3
-conflux: fd:3 is not supported: conflux starts the daemon without inherited file descriptors.
+conflux: fd:3 is not supported: conflux does not pass pre-opened file descriptors to the daemon.
   Specify a device path instead:
 
     conflux up --uplink /dev/ttyUSB0:115200

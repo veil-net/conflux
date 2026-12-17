@@ -295,7 +295,7 @@ func TestRevocation(t *testing.T) {
 	}
 
 	// SignatureAlgorithm must reject unsupported key parameters (e.g. P-224).
-	if alg, err := SignatureAlgorithm(&ecdsa.PublicKey{Curve: elliptic.P224(), X: big.NewInt(1), Y: big.NewInt(1)}, false); err == nil {
+	if alg, err := SignatureAlgorithm(&ecdsa.PublicKey{Curve: elliptic.P224()}, false); err == nil {
 		t.Errorf("SignatureAlgorithm(P-224) = %v, nil; want error", alg)
 	}
 

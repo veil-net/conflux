@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1131,16 +1132,22 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 			release := make(chan struct{})
 			held := make(chan struct{})
 			done := make(chan struct{})
-			started := false
+			var started atomic.Bool
+
+			ctx, stop := context.WithCancel(t.Context())
+			answered := make(chan control.Answer, 1)
+
 			t.Cleanup(func() {
+				stop()
 				close(release)
-				if started {
+				<-answered
+				if started.Load() {
 					<-done
 				}
 			})
 
 			startedWait = func(context.Context, paths.Dirs, *config.Config, time.Time) (anchorctl.Status, error) {
-				started = true
+				started.Store(true)
 				go func() {
 					defer close(done)
 
@@ -1161,9 +1168,6 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 				return anchorctl.Status{Running: true}, nil
 			}
 
-			ctx, stop := context.WithCancel(t.Context())
-			defer stop()
-
 			// Each case its own bound: a stop is told within one far past the test's wait.
 			startsWrites = 300 * time.Millisecond
 			if tc.stopped {
@@ -1172,11 +1176,12 @@ func TestTheWaitForAStartsWritesIsBounded(t *testing.T) {
 				time.AfterFunc(100*time.Millisecond, stop)
 			}
 
-			answered := make(chan control.Answer, 1)
 			go func() { answered <- h.Start(ctx, false) }()
 
 			select {
 			case a := <-answered:
+				// Re-send a sentinel so t.Cleanup's <-answered always drains cleanly.
+				answered <- control.Answer{}
 				if a.OK == tc.stopped || tc.stopped && !strings.Contains(a.Detail, context.Canceled.Error()) {
 					t.Errorf("start answered %+v", a)
 				}

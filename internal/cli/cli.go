@@ -29,20 +29,20 @@ type verb struct {
 	run     func(ctx context.Context, args []string) int
 	summary string
 
-	// hidden keeps a verb out of the help listing. Only `serve` is hidden: it is
-	// the service manager's entry point and not something to run by hand.
+	// hidden keeps a verb out of the help listing (`serve`, the service manager entry point,
+	// and `anchorctl`, the internal pass-through escape hatch).
 	hidden bool
 }
 
-// verbs is the closed set of names conflux keeps for itself. Everything else
-// reaches anchorctl.
+// verbs is the closed set of names conflux keeps for itself. Everything else passes
+// through transparently to the embedded control binary.
 //
 // Five of them shadow an anchorctl command -- start, proxy, renew, status and observe --
 // and each resolves its own collision rather than guessing. See the comment on
 // each, and TestTheCollisionsAreTheDocumentedOnes, which reads the set off the
 // embedded binary rather than leaving it to be counted by hand. help is anchorctl's
-// too, and is not counted: anchorctl's only prints its usage, which conflux's prints
-// whole beneath its own.
+// too, and is not counted: conflux help prints conflux's commands and the curated
+// node/realm pass-through commands.
 var verbTable map[string]verb
 
 func init() {
@@ -52,7 +52,7 @@ func init() {
 		"proxy":     {run: runProxy, summary: "Publish local services in userspace without a TUN interface"},
 		"seed":      {run: runSeed, summary: "Run a userspace bootstrap and relay node"},
 		"observe":   {run: runObserve, summary: "Monitor host traffic cryptography without joining the overlay"},
-		"start":     {run: runStart, summary: "Start the service from the saved configuration"},
+		"start":     {run: runStart, summary: "Start the overlay node from the saved configuration"},
 		"down":      {run: runDown, summary: "Stop the overlay node (keep configuration and service)"},
 		"renew":     {run: runRenew, summary: "Renew the credential on the running node"},
 		"install":   {run: runInstall, summary: "Register the system boot service"},

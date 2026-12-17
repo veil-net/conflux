@@ -277,7 +277,7 @@ func reportEphemeral(d paths.Dirs, cfg *config.Config, u daemon.EphemeralUp) {
 	reportObserver(cfg, st.Observer)
 	ui.Field("anchord", u.Privilege.String())
 	if u.PairInMemory {
-		ui.Field("ephemeral", "in memory alone, anchord and anchorctl too; "+d.Root+" holds the socket, and goes with the run")
+		ui.Field("ephemeral", "in memory alone, anchord too; "+d.Root+" holds the socket, and goes with the run")
 	} else {
 		ui.Field("ephemeral", "in memory alone; "+d.Root+" holds the socket and the binaries, and goes with the run")
 	}

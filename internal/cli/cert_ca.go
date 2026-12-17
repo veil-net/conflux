@@ -30,16 +30,12 @@ func init() {
 	}
 }
 
-func caCommands() map[string]certCommand { return caCmds }
-
 func runCertCA(ctx context.Context, args []string) int {
-	cmds := caCommands()
-
-	if code, listed := commandList(args, func(w io.Writer) { caUsage(w, cmds) }); listed {
+	if code, listed := commandList(args, func(w io.Writer) { caUsage(w, caCmds) }); listed {
 		return code
 	}
 
-	c, ok := cmds[args[0]]
+	c, ok := caCmds[args[0]]
 	if !ok {
 		ui.Errf("%q is not a cert ca command; conflux cert ca help lists them", args[0])
 
@@ -62,7 +58,7 @@ func caUsage(w io.Writer, cmds map[string]certCommand) {
 
 // caFlags is a cert ca subcommand's flag set.
 func caFlags(name string) *flag.FlagSet {
-	c := caCommands()[name]
+	c := caCmds[name]
 
 	return certFlagsNamed("ca "+name, c.summary, "ca "+c.usage)
 }
@@ -165,7 +161,7 @@ func runCAIssue(ctx context.Context, args []string) int {
 	pass := registerPass(fs, "", "to open the CA's keys")
 	out := registerOut(fs, "-")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -231,7 +227,7 @@ func runCARevoke(ctx context.Context, args []string) int {
 		"cessationOfOperation, privilegeWithdrawn or aACompromise")
 	pass := registerPass(fs, "", "to open the CA's keys")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 2 })
+	pos, code, ok := certParse(fs, args, exactly(2))
 	if !ok {
 		return code
 	}
@@ -272,7 +268,7 @@ func runCAList(_ context.Context, args []string) int {
 	fs := caFlags("list")
 	asJSON := fs.Bool("json", false, "answer in JSON")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -319,7 +315,7 @@ func runCACRL(ctx context.Context, args []string) int {
 	fs := caFlags("crl")
 	pass := registerPass(fs, "", "to open the CA's keys")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}

@@ -21,11 +21,11 @@ func TestObserveRefusesAnchorctlFlags(t *testing.T) {
 		args []string
 		says []string
 	}{
-		{[]string{"observe", "-start"}, []string{"unknown flag '-start'", "conflux up --observe"}},
-		{[]string{"observe", "-stop"}, []string{"conflux down", "--no-observe"}},
+		{[]string{"observe", "-start"}, []string{`unknown flag "-start"`, "conflux up --observe"}},
+		{[]string{"observe", "-stop"}, []string{`unknown flag "-stop"`, "conflux down", "--no-observe"}},
 		{[]string{"observe", "-socket", "/run/x.sock"}, []string{"unknown flag", "conflux observe -h"}},
-		{[]string{"observe", "--loopback", "-start=true"}, []string{"unknown flag '-start'"}},
-		{[]string{"observe", "--taint", "--", "-start"}, []string{"unknown flag '-start'", "conflux up --observe"}},
+		{[]string{"observe", "--loopback", "-start=true"}, []string{`unknown flag "-start=true"`}},
+		{[]string{"observe", "--taint", "--", "-start"}, []string{`unknown flag "-start"`, "conflux up --observe"}},
 	} {
 		_, errOut, code := capture(t, tc.args...)
 

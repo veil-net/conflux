@@ -54,21 +54,17 @@ func init() {
 	}
 }
 
-func certCommands() map[string]certCommand { return certCmds }
-
 // ExitCheckFailed is a check that ran and did not hold: a certificate that does not verify,
 // two keys that do not match, a probe whose chain does not verify or that fell short of what
 // it required.
 const ExitCheckFailed = 3
 
 func runCert(ctx context.Context, args []string) int {
-	cmds := certCommands()
-
-	if code, listed := commandList(args, func(w io.Writer) { certUsage(w, cmds) }); listed {
+	if code, listed := commandList(args, func(w io.Writer) { certUsage(w, certCmds) }); listed {
 		return code
 	}
 
-	c, ok := cmds[args[0]]
+	c, ok := certCmds[args[0]]
 	if !ok {
 		ui.Errf("%q is not a cert command; conflux cert help lists them", args[0])
 
@@ -133,7 +129,7 @@ func commandList(args []string, print func(w io.Writer)) (code int, listed bool)
 
 // certFlags is a cert subcommand's flag set, its usage the synopsis and the flags.
 func certFlags(name string) *flag.FlagSet {
-	c := certCommands()[name]
+	c := certCmds[name]
 
 	return certFlagsNamed(name, c.summary, c.usage)
 }
@@ -728,7 +724,7 @@ func runCertVerify(_ context.Context, args []string) int {
 	requirePQ := fs.Bool("require-pq", false, "fail unless the chain's authentication is post-quantum: ML-DSA throughout")
 	asJSON := fs.Bool("json", false, "answer in JSON")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -1113,7 +1109,7 @@ func runCertMatch(ctx context.Context, args []string) int {
 	fs := certFlags("match")
 	pass := registerPass(fs, "", "to open a key")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 2 })
+	pos, code, ok := certParse(fs, args, exactly(2))
 	if !ok {
 		return code
 	}

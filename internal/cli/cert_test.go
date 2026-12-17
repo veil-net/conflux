@@ -623,6 +623,11 @@ func TestPassphraseFlagsRequireEncryption(t *testing.T) {
 		t.Errorf("genkey with --passphrase-file and no --encrypt said: %s", stderr)
 	}
 
+	t.Setenv("CONFLUX_TEST_PW", "a-long-passphrase")
+	if _, stderr := certIn(t, dir, ExitError, "genkey", "--out", "plain.key", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("genkey with --passphrase-env and no --encrypt said: %s", stderr)
+	}
+
 	if _, err := os.Stat(filepath.Join(dir, "plain.key")); !os.IsNotExist(err) {
 		t.Error("genkey wrote plain.key in the clear despite --passphrase-file without --encrypt")
 	}
@@ -633,7 +638,15 @@ func TestPassphraseFlagsRequireEncryption(t *testing.T) {
 		t.Errorf("convert with --new-passphrase-file and no --encrypt said: %s", stderr)
 	}
 
+	if _, stderr := certIn(t, dir, ExitError, "convert", "src.key", "--out", "out.key", "--new-passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("convert with --new-passphrase-env and no --encrypt said: %s", stderr)
+	}
+
 	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-file", pw); !strings.Contains(stderr, "--no-encrypt") {
 		t.Errorf("ca init with --no-encrypt and --passphrase-file said: %s", stderr)
+	}
+
+	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--no-encrypt") {
+		t.Errorf("ca init with --no-encrypt and --passphrase-env said: %s", stderr)
 	}
 }

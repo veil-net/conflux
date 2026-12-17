@@ -47,8 +47,8 @@ var services = service.New
 // exits zero -- it did what it was asked. No configuration is invented.
 func runInstall(ctx context.Context, args []string) int {
 	fs := verbFlags("install", "Usage: conflux install\n\n"+
-		"Register the system boot service. Starts the service immediately if a configuration\n"+
-		"already exists.\n")
+		"Register the system boot service. Starts the node immediately if a configuration\n"+
+		"already exists, or starts the service to serve the control channel where supported.\n")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -367,7 +367,7 @@ func sayKeptDown() {
 func notInstalled(verb string) int {
 	if verb == "start" {
 		ui.Errf("conflux is not installed here, so there is no service to start.\n\n" +
-			"  conflux install                     register the boot service, and start it if configured\n" +
+			"  conflux install                     Register the boot service and start if configured\n" +
 			configureHint)
 	} else {
 		ui.Errf("conflux is not installed here, so there is nothing to bring back afterwards.\n\n" +
@@ -613,8 +613,18 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 	// the run (macOS and the BSDs), and its root -- the token, and the pair where it could not
 	// run from memory -- which nothing else removes before a reboot. Under the root's lock, as
 	// a run's own clean-up is, so one starting now is not emptied out from under itself.
-	if e, run := ephemeralAt(paths.EphemeralRoot()); run == staleRun {
-		errs = append(errs, removeEphemeralRoot(e))
+	ephemeralLive := false
+	switch e, run := ephemeralAt(paths.EphemeralRoot()); run {
+	case staleRun:
+		if err := removeEphemeralRoot(e); err != nil {
+			errs = append(errs, err)
+			if errors.Is(err, errEphemeralHeld) {
+				ephemeralLive = true
+			}
+		}
+	case liveRun:
+		ephemeralLive = true
+		errs = append(errs, fmt.Errorf("an ephemeral run is active in %s; stop it first", e.Root))
 	}
 
 	// Windows' driver, while the set that holds the library to remove it with is still there;
@@ -624,8 +634,11 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 	errs = append(errs, os.RemoveAll(d.Root))
 
 	// The account anchord ran as, once nothing runs as it, if conflux made it, and the control
-	// group, members and all, but where it is some account's primary group.
-	errs = append(errs, uninstallAccounts())
+	// group, members and all, but where it is some account's primary group. Skip account removal
+	// if an ephemeral run became live after mayRemove, so its account is not deleted under it.
+	if !ephemeralLive {
+		errs = append(errs, uninstallAccounts())
+	}
 
 	livedIn, groupErr := uninstallControlGroup()
 	errs = append(errs, groupErr)
@@ -639,8 +652,10 @@ func removeAllButConflux(d paths.Dirs) (keptGroup string, err error) {
 	return keptGroup, errors.Join(errs...)
 }
 
+var errEphemeralHeld = errors.New("ephemeral run lock held")
+
 // removeEphemeralRoot stops whatever anchord a killed ephemeral run left in its root, and
-// removes the root as a run removes its own, unless a run holds it by now.
+// removes the root as a run removes its own, returning errEphemeralHeld if a run holds the lock.
 func removeEphemeralRoot(e paths.Dirs) error {
 	unlock, ok, err := flock.TryAcquire(e.ServeLockFile())
 	if err != nil {
@@ -648,7 +663,7 @@ func removeEphemeralRoot(e paths.Dirs) error {
 	}
 
 	if !ok {
-		return fmt.Errorf("an ephemeral run holds %s; stop it first", e.Root)
+		return fmt.Errorf("%w: an ephemeral run holds %s; stop it first", errEphemeralHeld, e.Root)
 	}
 
 	_, reapErr := daemon.ReapOrphan(e)

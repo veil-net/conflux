@@ -19,15 +19,15 @@ const nodeCommands = `Node & Realm Commands:
   events     Stream node events
   metrics    Print runtime metrics
   inventory  Show observed traffic cryptography inventory
-  send       Send a test payload to a peer
-  inspect    Inspect a credential or manifest
+  send       Send a message to a peer
+  inspect    Inspect a credential chain
   keygen     Generate an identity key
   block      Block a peer in the realm (requires realm capability)
   unblock    Unblock a peer in the realm
   blocks     List active realm blocks
-  taints     Manage realm taint assignments
-  subnets    Manage realm subnet advertisements
-  telemetry  Inspect or configure runtime telemetry
+  taints     Inspect or update a peer's realm taints (requires realm capability)
+  subnets    Inspect or update a peer's realm subnets (requires realm capability)
+  telemetry  Query telemetry from a peer in the realm (requires realm capability)
 
 Run 'conflux help <command>' or 'conflux <command> -h' for command flags and details.
 `
@@ -40,6 +40,10 @@ func runHelp(ctx context.Context, args []string) int {
 	args = afterDashes(args)
 
 	if len(args) > 0 && !helpFlag(args[0]) {
+		if replacement, refused := anchorLifecycleVerbs[args[0]]; refused {
+			return refuseLifecycle(args[0], replacement)
+		}
+
 		v, ours := verbs()[args[0]]
 
 		switch {

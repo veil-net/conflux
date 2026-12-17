@@ -143,14 +143,14 @@ func confirmObserving(cfg *config.Config, yes bool) bool {
 		"  Use 'conflux up --observe', 'conflux proxy --observe', or 'conflux seed --observe' to observe alongside it.", shape)
 
 	if !atTerminal() {
-		ui.Errf("%s\n  Pass --yes to say so explicitly; a scripted observe will not stop an anchor by default.", what)
+		ui.Errf("%s\n  Pass --yes to confirm; a scripted observe will not stop a running overlay node by default.", what)
 
 		return false
 	}
 
 	ui.Printf("\n%s\n\n", strings.Replace(what, "this machine", "This machine", 1))
 
-	return ui.Confirm("Stop the anchor and observe?")
+	return ui.Confirm("Stop the overlay node and observe?")
 }
 
 // observeFlags is conflux observe's flag set, and the one list of what it takes, which the
@@ -197,13 +197,13 @@ func (f *observeFlags) anchorctls(args []string) string {
 
 	switch name, _ := flagName(a); name {
 	case "start":
-		return "unknown flag '-start' for 'conflux observe'.\n\n" +
-			"  conflux observe           Monitor traffic standalone (persisted across reboots)\n" +
-			"  conflux up --observe      Monitor traffic alongside a TUN node"
+		return fmt.Sprintf("unknown flag %q for 'conflux observe'.\n\n"+
+			"  conflux observe           Monitor traffic standalone (persisted across reboots)\n"+
+			"  conflux up --observe      Monitor traffic alongside a TUN node", a)
 	case "stop":
-		return "unknown flag '-stop' for 'conflux observe'.\n\n" +
-			"  conflux down              Stop the node and observer (resume with 'conflux start')\n" +
-			"  conflux up --no-observe   Keep the node running and disable the observer"
+		return fmt.Sprintf("unknown flag %q for 'conflux observe'.\n\n"+
+			"  conflux down              Stop the node and observer (resume with 'conflux start')\n"+
+			"  conflux up --no-observe   Keep the node running and disable the observer", a)
 	}
 
 	return fmt.Sprintf("unknown flag %q for 'conflux observe'. Run 'conflux observe -h' for valid flags.", a)

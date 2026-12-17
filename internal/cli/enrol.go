@@ -56,8 +56,8 @@ import (
 // are -- none included, which is the issuer's own realm's default compartment.
 func runEnrol(_ context.Context, args []string) int {
 	fs := verbFlags("enrol", "Usage: conflux enrol --manifest FILE [flags]\n\n"+
-		"Install a pre-issued credential manifest (e.g. from a self-hosted guardian) without\n"+
-		"running interactive enrolment. Refuses to overwrite an existing credential.\n\n")
+		"Install a pre-issued credential manifest (e.g. from a self-hosted guardian) instead of\n"+
+		"enrolling automatically. Refuses to overwrite an existing credential.\n\n")
 
 	manifest := fs.String("manifest", "", "path to the manifest file, or '-' for stdin")
 	apiBase := fs.String("api", "", "override the API base URL (must match the manifest's renewal host)")

@@ -233,10 +233,24 @@ func TestUsageIsOneStream(t *testing.T) {
 			if code != ExitOK || errOut != "" || !strings.Contains(out, want) || ran.bin != "" {
 				t.Errorf("conflux %s %s exited %d, passing %q through, printing\n%s\nand on stderr\n%s", name, help, code, ran.bin, out, errOut)
 			}
+
+			if strings.Contains(out, "anchorctl") {
+				t.Errorf("conflux %s %s exposed anchorctl in help output:\n%s", name, help, out)
+			}
 		}
 
-		if out, errOut, code := capture(t, help); code != ExitOK || errOut != "" || !strings.Contains(out, "Commands") {
+		if out, errOut, code := capture(t, help); code != ExitOK || errOut != "" || !strings.Contains(out, "Commands") || strings.Contains(out, "anchorctl") {
 			t.Errorf("conflux %s exited %d, printing\n%s\nand on stderr\n%s", help, code, out, errOut)
+		}
+	}
+
+	// Refused lifecycle verbs must stay refused through `conflux help <verb>` too, never
+	// passing through to anchorctl's own help.
+	for verb, replacement := range anchorLifecycleVerbs {
+		*ran = ranAnchorctl{}
+		out, errOut, code := capture(t, "help", verb)
+		if code != ExitUsage || out != "" || ran.bin != "" || !strings.Contains(errOut, "conflux "+replacement) || strings.Contains(errOut, "anchorctl") {
+			t.Errorf("conflux help %s exited %d (ran %q), stdout=%q stderr=%q", verb, code, ran.bin, out, errOut)
 		}
 	}
 
@@ -390,8 +404,8 @@ func TestTwoDashesEndTheFlags(t *testing.T) {
 
 // TestTheUsageSaysWhatACommandReaches: uninstall's summary and usage say it removes conflux
 // itself; renew's usage, and its refusal with nothing running, that it renews an observer as
-// it does an anchor, which is what a machine that only observes runs; and observe's synopsis,
-// which lists every flag it takes, lists --api.
+// it does an anchor, which is what a machine that only observes runs; and observe's flag
+// listing includes --api.
 func TestTheUsageSaysWhatACommandReaches(t *testing.T) {
 	if s := verbs()["uninstall"].summary; !strings.Contains(s, "and conflux") {
 		t.Errorf("uninstall's summary leaves conflux out: %q", s)
@@ -854,15 +868,29 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 			shared, want)
 	}
 
-	// Every pass-through command advertised in help.go's nodeCommands must exist in the embedded binary.
+	// Every pass-through command advertised in help.go's nodeCommands must exist in the embedded
+	// binary and must not be shadowed by conflux's own verbs or refused lifecycle verbs.
 	for line := range strings.Lines(nodeCommands) {
 		if !strings.HasPrefix(line, "  ") {
 			continue
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) > 0 && !theirs[fields[0]] {
-			t.Errorf("help advertises pass-through command %q, which is not in the embedded binary", fields[0])
+		if len(fields) == 0 {
+			continue
+		}
+
+		name := fields[0]
+		if !theirs[name] {
+			t.Errorf("help advertises pass-through command %q, which is not in the embedded binary", name)
+		}
+
+		if _, ours := verbs()[name]; ours {
+			t.Errorf("help advertises %q as a pass-through command, but it is shadowed by conflux's verbs()", name)
+		}
+
+		if _, refused := anchorLifecycleVerbs[name]; refused {
+			t.Errorf("help advertises %q as a pass-through command, but it is refused by anchorLifecycleVerbs", name)
 		}
 	}
 

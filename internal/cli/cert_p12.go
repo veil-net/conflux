@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/x509"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 
@@ -15,36 +16,57 @@ import (
 // cert p12: PKCS#12 bundles, in the one profile FIPS 140-3 approves throughout. See
 // internal/pki/pkcs12.go.
 
+var p12Cmds map[string]certCommand
+
+func init() {
+	p12Cmds = map[string]certCommand{
+		"export": {
+			runP12Export,
+			"export (--key KEY --cert CERT [--chain CHAIN] | --in PEM) --out FILE [--name NAME]",
+			"Bundle a private key, certificate, and chain into PKCS#12",
+		},
+		"import": {
+			runP12Import,
+			"import BUNDLE --key-out KEY --cert-out CERT [--chain-out CHAIN] [--encrypt]",
+			"Extract key, certificate, and chain from a PKCS#12 bundle",
+		},
+	}
+}
+
 func runCertP12(ctx context.Context, args []string) int {
 	if code, listed := commandList(args, p12Usage); listed {
 		return code
 	}
 
-	switch args[0] {
-	case "export":
-		return runP12Export(ctx, args[1:])
-	case "import":
-		return runP12Import(ctx, args[1:])
+	c, ok := p12Cmds[args[0]]
+	if !ok {
+		ui.Errf("%q is not a cert p12 command: export or import", args[0])
+
+		return ExitUsage
 	}
 
-	ui.Errf("%q is not a cert p12 command: export or import", args[0])
-
-	return ExitUsage
+	return c.run(ctx, args[1:])
 }
 
-// p12Usage writes cert p12's two commands.
+// p12Usage writes cert p12's commands.
 func p12Usage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: conflux cert p12 <export|import> [flags]\n\n"+
-		"Export or import FIPS 140-3 PKCS#12 bundles (PBES2 + PBMAC1).\n\n"+
-		"Commands:\n"+
-		"  export   Bundle a private key, certificate, and chain into PKCS#12\n"+
-		"  import   Extract key, certificate, and chain from a PKCS#12 bundle\n\n"+
-		"Run 'conflux cert p12 <command> -h' for command flags.\n")
+	printCertCommands(w,
+		"Usage: conflux cert p12 <export|import> [flags]\n\n"+
+			"Export or import FIPS 140-3 PKCS#12 bundles (PBES2 + PBMAC1).\n\n"+
+			"Commands:\n",
+		8, p12Cmds,
+		"\nRun 'conflux cert p12 <command> -h' for command flags.\n",
+	)
+}
+
+func p12Flags(name string) *flag.FlagSet {
+	c := p12Cmds[name]
+
+	return certFlagsNamed("p12 "+name, c.summary, "p12 "+c.usage)
 }
 
 func runP12Export(ctx context.Context, args []string) int {
-	fs := certFlagsNamed("p12 export", "bundle a key, its certificate and its chain",
-		"p12 export (--key KEY --cert CERT [--chain CHAIN] | --in PEM) --out FILE [--name NAME]")
+	fs := p12Flags("export")
 	keyPath := fs.String("key", "", "the private key")
 	certPath := fs.String("cert", "", "its certificate, and after it in the file, its chain")
 	chainPath := fs.String("chain", "", "more of the chain, the issuer first")
@@ -202,8 +224,7 @@ func exportInputs(ctx context.Context, in, keyPath, certPath, chainPath string, 
 }
 
 func runP12Import(ctx context.Context, args []string) int {
-	fs := certFlagsNamed("p12 import", "take a bundle apart into a key, its certificate and its chain",
-		"p12 import BUNDLE --key-out KEY --cert-out CERT [--chain-out CHAIN] [--encrypt]")
+	fs := p12Flags("import")
 	keyOut := fs.String("key-out", "", "where to write the private key")
 	certOut := fs.String("cert-out", "", "where to write the key's certificate")
 	chainOut := fs.String("chain-out", "", "where to write the rest of the chain; with none, it follows the certificate in --cert-out")
@@ -211,7 +232,7 @@ func runP12Import(ctx context.Context, args []string) int {
 	force := fs.Bool("force", false, "replace a key already at --key-out")
 	p12 := registerPass(fs, "p12-", "to open the bundle")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}

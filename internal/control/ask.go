@@ -49,6 +49,10 @@ func Ask(ctx context.Context, path string, req Request) (Answer, error) {
 	defer stop()
 
 	if err := json.NewEncoder(c).Encode(req); err != nil {
+		if ctx.Err() != nil {
+			return Answer{}, ctx.Err()
+		}
+
 		return Answer{}, err
 	}
 

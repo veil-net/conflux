@@ -3,6 +3,7 @@
 package account
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -18,7 +19,8 @@ func Kill(uid int) error {
 	for round := 0; round < 50; round++ {
 		// pkill exits 1 when nothing matched.
 		if err := exec.Command("pkill", "-KILL", "-U", id).Run(); err != nil {
-			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 1 {
 				return nil
 			}
 

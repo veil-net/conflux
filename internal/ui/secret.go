@@ -48,11 +48,17 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 		err  error
 	}
 
-	got := make(chan answer, 1)
+	got := make(chan answer)
+	done := make(chan struct{})
+	defer close(done)
 
 	go func() {
 		line, err := readSecretLine(tty)
-		got <- answer{line, err}
+		select {
+		case got <- answer{line, err}:
+		case <-done:
+			clear(line)
+		}
 	}()
 
 	select {

@@ -51,6 +51,17 @@ func TestGroupUsersFrom(t *testing.T) {
 			users: "",
 			want:  []string{"alice", "bob", "dave"},
 		},
+		"dscl, NestedGroups": {
+			goos: "darwin", gid: "450",
+			group: "NestedGroups:\n ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050\nPrimaryGroupID: 450\n",
+			users: "",
+			want:  []string{"ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050"},
+		},
+		"getent, trailing comma": {
+			goos: "linux", group: "conflux:x:997:alice,\n", gid: "997",
+			users: "",
+			want:  []string{"alice"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := groupUsersFrom(tc.goos, tc.group, tc.users, tc.gid); !slices.Equal(got, tc.want) {

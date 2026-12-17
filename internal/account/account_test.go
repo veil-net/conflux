@@ -58,7 +58,7 @@ func TestCreateCommands(t *testing.T) {
 		}},
 	} {
 		var got []string
-		for _, argv := range createCommands(c.goos, "conflux", c.useradd, c.grouped, 0) {
+		for _, argv := range createCommands(c.goos, "conflux", c.useradd, c.grouped, 0, 0) {
 			got = append(got, shell(argv))
 		}
 
@@ -69,7 +69,7 @@ func TestCreateCommands(t *testing.T) {
 
 	// macOS has no tool that picks an id, so one is given to the group and the user both,
 	// and the account is hidden and can log in to nothing.
-	mac := createCommands("darwin", "_conflux", false, false, 211)
+	mac := createCommands("darwin", "_conflux", false, false, 211, 211)
 	joined := make([]string, len(mac))
 
 	for i, argv := range mac {
@@ -88,6 +88,25 @@ func TestCreateCommands(t *testing.T) {
 		if !slices.Contains(joined, want) {
 			t.Errorf("the macOS account is not made with %q:\n%s", want, strings.Join(joined, "\n"))
 		}
+	}
+
+	if last := joined[len(joined)-1]; last != "dscl . -create /Users/_conflux RealName 'conflux anchord'" {
+		t.Errorf("macOS RealName must be set last (lookup keys on it); last command was %q", last)
+	}
+
+	// When the group already exists on macOS, group creation is skipped and the existing GID is used.
+	macGrouped := createCommands("darwin", "_conflux", false, true, 211, 350)
+	var groupedJoined []string
+	for _, argv := range macGrouped {
+		s := shell(argv)
+		groupedJoined = append(groupedJoined, s)
+		if strings.Contains(s, "/Groups/") {
+			t.Errorf("darwin with groupExists=true emitted group command: %s", s)
+		}
+	}
+
+	if !slices.Contains(groupedJoined, "dscl . -create /Users/_conflux PrimaryGroupID 350") {
+		t.Errorf("darwin with groupExists=true did not preserve existing GID 350:\n%s", strings.Join(groupedJoined, "\n"))
 	}
 }
 
@@ -128,7 +147,7 @@ func TestFreeID(t *testing.T) {
 // TestHowToCreateSaysWhatToRun: an account conflux could not make is one the operator
 // can, with exactly the commands conflux would have run.
 func TestHowToCreateSaysWhatToRun(t *testing.T) {
-	err := howToCreate("conflux", createCommands("linux", "conflux", true, false, 0), errors.New("no useradd"))
+	err := howToCreate("conflux", createCommands("linux", "conflux", true, false, 0, 0), errors.New("no useradd"))
 
 	for _, want := range []string{"no useradd", "  groupadd --system conflux\n", "--comment 'conflux anchord' conflux"} {
 		if !strings.Contains(err.Error(), want) {

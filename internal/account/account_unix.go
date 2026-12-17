@@ -40,7 +40,7 @@ func lookup(name string) (*Account, error) {
 	uid, errU := strconv.Atoi(u.Uid)
 	gid, errG := strconv.Atoi(u.Gid)
 
-	if errU != nil || errG != nil || uid == 0 || gid == 0 {
+	if errU != nil || errG != nil || uid <= 0 || gid <= 0 {
 		return nil, fmt.Errorf("%w: %s is uid %s, gid %s", ErrConflict, name, u.Uid, u.Gid)
 	}
 
@@ -71,6 +71,7 @@ func EnsureNamed(name string) (*Account, error) {
 	// somebody else's, and adopting it would give each of them what the account's group is
 	// given -- passage to anchord, and on macOS the BPF devices -- and reset or uninstall would then
 	// delete a group they rely on.
+	var existingGID int
 	if groupExists {
 		users, err := groupUsers(name, g.Gid)
 		if err != nil {
@@ -82,9 +83,11 @@ func EnsureNamed(name string) (*Account, error) {
 				"account's; remove the group, or take them out of it, if it is conflux's", ErrConflict, name,
 				strings.Join(users, ", "))
 		}
+
+		existingGID, _ = strconv.Atoi(g.Gid)
 	}
 
-	cmds, err := planCreate(name, groupExists)
+	cmds, err := planCreate(name, groupExists, existingGID)
 	if err != nil {
 		return nil, howToCreate(name, cmds, err)
 	}
@@ -171,7 +174,7 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 		return nil, err
 	}
 
-	users, err := userDatabase()
+	passwd, err := os.ReadFile("/etc/passwd")
 	if err != nil {
 		return nil, err
 	}
@@ -181,10 +184,12 @@ func groupUsersFromFiles(name, gid string) ([]string, error) {
 	for line := range strings.Lines(string(groups)) {
 		if strings.HasPrefix(line, name+":") {
 			group = line
+
+			break
 		}
 	}
 
-	return groupUsersFrom(runtime.GOOS, group, users, gid), nil
+	return groupUsersFrom(runtime.GOOS, group, string(passwd), gid), nil
 }
 
 // groupUsersFrom reads groupUsers' two answers: getent's group line and passwd database, or
@@ -193,23 +198,33 @@ func groupUsersFrom(goos, group, users, gid string) []string {
 	var out []string
 
 	if goos == "darwin" {
-		inMembership := false
+		inMembers := false
 		for line := range strings.Lines(group) {
 			if rest, ok := strings.CutPrefix(line, "GroupMembership:"); ok {
-				inMembership = true
+				inMembers = true
 				out = append(out, strings.Fields(rest)...)
 				continue
 			}
 
-			if inMembership && len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+			if rest, ok := strings.CutPrefix(line, "NestedGroups:"); ok {
+				inMembers = true
+				out = append(out, strings.Fields(rest)...)
+				continue
+			}
+
+			if inMembers && len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
 				out = append(out, strings.Fields(line)...)
 				continue
 			}
 
-			inMembership = false
+			inMembers = false
 		}
 	} else if f := strings.Split(strings.TrimSpace(group), ":"); len(f) == 4 && f[3] != "" {
-		out = append(out, strings.Split(f[3], ",")...)
+		for m := range strings.SplitSeq(f[3], ",") {
+			if m != "" {
+				out = append(out, m)
+			}
+		}
 	}
 
 	out = append(out, primaryUsersFrom(goos, users, gid)...)
@@ -237,30 +252,34 @@ func primaryUsersFrom(goos, users, gid string) []string {
 }
 
 // planCreate is createCommands for this host.
-func planCreate(name string, groupExists bool) ([][]string, error) {
+func planCreate(name string, groupExists bool, existingGID int) ([][]string, error) {
 	switch runtime.GOOS {
 	case "linux":
 		if _, err := exec.LookPath("useradd"); err == nil {
-			return createCommands("linux", name, true, groupExists, 0), nil
+			return createCommands("linux", name, true, groupExists, 0, 0), nil
 		}
 
 		if _, err := exec.LookPath("adduser"); err == nil {
-			return createCommands("linux", name, false, groupExists, 0), nil
+			return createCommands("linux", name, false, groupExists, 0, 0), nil
 		}
 
-		return createCommands("linux", name, true, groupExists, 0),
+		return createCommands("linux", name, true, groupExists, 0, 0),
 			errors.New("this host has neither useradd nor busybox's adduser")
 	case "darwin":
 		taken, err := darwinIDs()
 		if err != nil {
-			return createCommands("darwin", name, false, groupExists, 0), err
+			return createCommands("darwin", name, false, groupExists, 0, existingGID), err
 		}
 
 		id, err := freeID(taken)
+		gid := id
+		if groupExists && existingGID > 0 {
+			gid = existingGID
+		}
 
-		return createCommands("darwin", name, false, groupExists, id), err
+		return createCommands("darwin", name, false, groupExists, id, gid), err
 	default:
-		return createCommands(runtime.GOOS, name, false, groupExists, 0), nil
+		return createCommands(runtime.GOOS, name, false, groupExists, 0, 0), nil
 	}
 }
 

@@ -6,8 +6,8 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 ## The split
 
 conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
-`uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus `anchorctl` as an
-escape hatch and a hidden `serve` the boot service runs.
+`uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
+commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
@@ -65,16 +65,14 @@ explicitly. `TestTheCollisionsAreTheDocumentedOnes` reads the set off the embedd
 binary, so a future anchor adding a colliding name fails CI here rather than shadowing
 something silently.
 
-**`help`** is conflux's, always, and is not counted among the five: anchorctl's `help`
-only prints its usage, and conflux's prints that same usage in full, so owning the word
-loses nothing. Bare, it prints conflux's usage and then anchorctl's whole usage beneath
-a rule, so one page covers both surfaces. `conflux help COMMAND` prints that command's
-own usage instead, whichever binary it belongs to, except for the two of conflux's with no
-usage of their own, which get the whole page: `help` itself, and `status`, whose arguments,
-`-h` among them, go to anchorctl's `status` (below). So does `conflux help -h`, which names
-no command and asks for help's own usage. A leading `--` names no command either, and is passed
-over, as `conflux anchorctl` passes it over: `conflux help --` prints the whole page, and
-`conflux help -- up` prints `up`'s usage.
+**`help`** is conflux's, always, and is not counted among the five. Bare, it prints
+conflux's visible commands followed by the curated `Node & Realm Commands` pass-through
+list. `conflux help COMMAND` prints that command's own usage instead, whichever binary it
+belongs to (except `stop` and `restart`, which are refused as below, and `help` and `status`,
+which have no separate flag usage and print the overview). So does `conflux help -h`, which
+names no command and asks for help's own usage. A leading `--` names no command either, and
+is passed over, as `conflux anchorctl` passes it over: `conflux help --` prints the overview,
+and `conflux help -- up` prints `up`'s usage.
 
 **`status`** is resolved by arity. Bare `conflux status` is conflux's, and it prints
 `anchorctl status` underneath — additive, so nothing is lost by conflux owning that
@@ -83,8 +81,9 @@ spelling. Given any argument it forwards, so `conflux status -watch 5s` and
 
 **`proxy`** is resolved by shape, and the ambiguous case is refused rather than
 guessed. Positional `PORT=BACKEND` specs and the flags `conflux proxy -h` lists —
-`--taint`, `--subnet` and the rest — are conflux's, in any order; any other flag prints both
-meanings and exits 2, and so does bare `conflux proxy`, with no spec and no flag. Flags are told
+`--taint`, `--subnet` and the rest — are conflux's, in any order; any other flag is refused
+as an unknown flag for `conflux proxy` (exit 2), and bare `conflux proxy` with no spec and
+no flag prints `conflux proxy` usage and exits 2. Flags are told
 from arguments as Go's flag package tells them by each verb with a flag set of its own — `up`,
 `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
 `update`, `version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
@@ -101,29 +100,31 @@ no signal.
 
 **`renew`** is resolved by shape, like `proxy`. conflux's takes no arguments at all:
 it fetches a fresh credential from the enrolment API and installs it. anchorctl's
-takes `-cred FILE` and installs one the caller already holds. So any flag reaching
-`conflux renew` other than `-h` names anchorctl's, and is answered with the escape
-hatch rather than guessed at.
+takes `-cred FILE` and installs one the caller already holds. Any flag reaching
+`conflux renew` other than `-h` is refused as an unknown flag (exit 2); operators who need
+anchorctl's own form can invoke the hidden `conflux anchorctl renew` escape hatch directly.
 
 **`start`** is resolved by shape, like `renew`. conflux's takes no arguments at all:
 it starts the anchor this machine is already configured for. anchorctl's builds one
-from arguments the caller supplies. So any flag reaching `conflux start` other than
-`-h` names anchorctl's, and is answered with the escape hatch rather than guessed at.
+from arguments the caller supplies. Any flag reaching `conflux start` other than `-h` is
+refused as an unknown flag (exit 2); anchorctl's own form remains reachable via the hidden
+`conflux anchorctl start` escape hatch.
 
 **`observe`** is resolved by shape, like `proxy`. conflux's takes its own flags and no
 argument, and decides what this machine runs from every boot: the observer, and no anchor.
 anchorctl's reports on the observer of the running daemon, and starts or stops it until the
-daemon next starts. Any other flag reaching `conflux observe` names anchorctl's: `-start` and
-`-stop` are answered with conflux's way to say each — `conflux observe`, `conflux down`,
-`--observe` and `--no-observe` — and with the escape hatch, and the rest with the escape hatch
-alone. Bare, it is conflux's, and since anchorctl's bare form only reports, a bare one on a
+daemon next starts. Any other flag reaching `conflux observe` is refused (exit 2): `-start`
+and `-stop` direct the caller to `conflux observe`, `conflux down`, `conflux up --observe`,
+and `conflux up --no-observe`, and other unknown flags point to `conflux observe -h`. Bare,
+it is conflux's, and since anchorctl's bare form only reports, a bare one on a
 machine running an anchor asks before it stops it (`conflux observe`, above). `inventory` is
 anchorctl's alone and passes straight through.
 
-**`stop` and `restart`** are anchorctl's and conflux refuses to pass them through.
-Running them directly would stop an anchor conflux believes is running, or build one
-its configuration does not describe, and the next reboot would silently disagree. The
-refusal names `down` and `start` and the escape hatch.
+**`stop` and `restart`** are anchorctl's and conflux refuses to pass them through (including
+via `conflux help stop` and `conflux help restart`). Running them directly would stop an
+anchor conflux believes is running, or build one its configuration does not describe, and
+the next reboot would silently disagree. The refusal directs the caller to `conflux down`
+and `conflux start`.
 
 ## `conflux up`
 
@@ -146,7 +147,7 @@ configuration, and registers the boot service.
 | Flag | Meaning |
 |---|---|
 | `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux reset --yes` and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
-| `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any unicast address outside `198.18.0.0/15`; see below. |
+| `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any global unicast IPv4 address; see below. |
 | `--no-ipv4` | no IPv4 of its own, without prompting. It still reaches IPv4 peers. |
 | `--subnet CIDR` | a network this machine forwards for the realm: an interface, a private network with no host bits set, or `'*'` for every private network on every interface, each optionally bound to some of this machine's taints as `SPEC@a+b`; repeat for more. It replaces a list a member's Subnets order set. See [modes.md](modes.md#--subnet-and-what-the-host-has-to-be). |
 | `--no-subnet` | forward nothing for the realm; the way back from `--subnet`, and from a member's Subnets order. |
@@ -225,9 +226,8 @@ changes the address. With nobody at a terminal to answer and neither flag given,
 exits 1 rather than hang, which is what makes it safe in a script.
 
 The address is anchor's to interpret ([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)):
-it never reaches the overlay, which carries it translated, so any unicast address
-works and two machines may share one — except one inside `198.18.0.0/15`, where anchor
-answers the IPv4 peers it translates for, and which it will not send from. A private one is advertised, and peers reach
+anchor encapsulates IPv4 packets inside IPv6 across the overlay, so any global unicast
+address works and two machines may share one. A private one is advertised, and peers reach
 this machine at it; a public one is sent from and not advertised. Without one, the
 machine still reaches IPv4 peers from anchor's shared default and is reached by its
 IPv6 address.
@@ -560,7 +560,7 @@ Removes everything conflux put on the machine, and leaves no trace of it:
 - the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it,
   but where it is some account's primary group, which would leave the account without its group
   (on Linux `groupdel` refuses it too): once the rest is removed, that is said, naming the account;
-- on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
+- on Linux, the `/run/anchor-router` runtime directory when empty; on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;
 - the installed executable: `/usr/local/bin/conflux` and the `/usr/bin/conflux` link
@@ -585,7 +585,7 @@ Leaves the machine as the install script left it, as if conflux had never been s
 everything `uninstall` removes but the installed executable — the boot service, the whole
 root with the configuration and the credential, the root a killed ephemeral run of the
 account running it left, the accounts conflux made, the control group (but one some account
-lives in), the BPF grant and the Wintun driver —
+lives in), an empty `/run/anchor-router` on Linux, the BPF grant and the Wintun driver —
 while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
 `%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
 verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log

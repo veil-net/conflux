@@ -7,7 +7,8 @@ describes the mechanism rather than the wrapper.
 ## An anchor is an identity
 
 An anchor's name *is* its public key. The AnchorID conflux prints —
-`anchor6btpa3gn6w4stipba4hekzho7…` — is derived from a 32-byte seed, and so is the
+`anchor6btpa3gn6w4stipba4hekzho7…` — is derived from a 64-byte seed (32-byte signing
+seed and 32-byte transport secret), and so is the
 overlay IPv6 address beside it. Nothing assigns either; they fall out of the key.
 
 Two consequences run through everything else. The address is stable for as long as the
@@ -44,10 +45,9 @@ Every anchor has an IPv6 address computed from its identity and its realm. It ne
 coordination and cannot collide.
 
 IPv4 is different, and that is why conflux asks. Thirty-two bits is too small to
-derive collision-free, so a machine's IPv4 is *operator-assigned*, and it never reaches
-the overlay: anchor translates everything sent from it into IPv6 from the derived
-address. So nothing needs to arbitrate it — two machines may share one, and each gets
-its own replies. A private address is advertised and peers reach the machine at it; a
+derive collision-free, so a machine's IPv4 is *operator-assigned*, and anchor encapsulates
+IPv4 packets inside IPv6 across the overlay rather than routing raw IPv4 on the wire.
+A private address is advertised and peers reach the machine at it; a
 length (`10.128.0.7/24`) routes the rest of that range to the peers answering there.
 See anchor's [ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md).
 
@@ -89,10 +89,8 @@ Three practical corollaries:
   set.
 
 `conflux status` prints the taints this machine's credential grants, and `conflux peers`
-lists only the peers this machine can exchange data with, counting the rest on stderr.
-`conflux peers -all` lists every peer with a `DATA` column: `yes`, `blocked` where the taints
-keep two machines apart, `waiting` while they are still being compared, and `-` for another
-realm. That is the only signal you will get, and it is the first thing to look at when two
+lists only the peers this machine can exchange data with — peers kept apart by taints or
+in another realm are hidden. Compare the granted taints on both machines first when two
 machines are up and cannot see each other.
 
 ### Granted at enrolment

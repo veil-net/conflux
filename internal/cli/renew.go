@@ -29,25 +29,12 @@ import (
 // It does not enrol. A machine with no manifest has nothing to renew, and inventing
 // an identity for it here would silently replace the one a reboot expects.
 func runRenew(ctx context.Context, args []string) int {
-	fs := verbFlags("renew", "conflux renew — install a fresh credential on the running anchor and observer\n\n"+
-		"  conflux renew\n\n"+
-		"Renewal is automatic: once at every start, and again on a timer at two thirds\n"+
-		"of the credential's life. This forces one now, which is what a machine whose\n"+
-		"renewals have been failing needs. The observer runs under the same credential,\n"+
-		"so a machine that only observes is renewed as one running an anchor is.\n\n"+
-		"The swap is hot. The identity does not change and no session is dropped, so\n"+
-		"this is not a restart and does not need to be treated as one.\n\n")
+	fs := verbFlags("renew", "Usage: conflux renew\n\n"+
+		"Fetch and hot-swap a fresh credential on the running node and observer.\n"+
+		"Renewal normally happens automatically on start and on a background timer.\n\n")
 
-	// anchorctl has a renew of its own, and it is the one that takes -cred: it
-	// installs a credential the caller already holds. conflux's fetches one first,
-	// which is the whole difference and the reason it takes no arguments. Resolve
-	// by shape, the way proxy does, rather than shadowing anchorctl's outright.
 	if hint := anchorctlFlag(fs, args); hint != "" {
-		ui.Errf("%q is anchorctl's renew, not conflux's.\n\n"+
-			"  conflux renew fetches a fresh credential from the enrolment API and installs it:\n\n"+
-			"    conflux renew\n\n"+
-			"  To install a credential you already hold, that is anchorctl's, one word away:\n\n"+
-			"    conflux anchorctl renew %s", hint, strings.Join(args, " "))
+		ui.Errf("unknown flag %q: 'conflux renew' takes no flags and renews the running node's credential.", hint)
 
 		return ExitUsage
 	}
@@ -116,7 +103,7 @@ func renewNow(ctx context.Context, d paths.Dirs) int {
 	}
 
 	if ctl.Token == "" {
-		return fail(fmt.Errorf("could not read %s, which anchorctl authenticates with", d.TokenFile()))
+		return fail(fmt.Errorf("could not read authentication token %s", d.TokenFile()))
 	}
 
 	// For the line it prints, and to say plainly what RenewNow would refuse: it reads the

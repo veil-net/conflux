@@ -118,7 +118,13 @@ CONFLUX=/usr/local/bin/conflux
 # enrolment waits out its timeout and anchord stays up while it does.
 nc -k -l 127.0.0.1 9443 </dev/null >/dev/null 2>&1 &
 silent=$!
-trap 'kill "$silent" 2>/dev/null || true' EXIT
+eph=""
+cleanup() {
+  [ -n "$eph" ] && kill "$eph" 2>/dev/null || true
+  kill "$silent" 2>/dev/null || true
+  rm -f /tmp/ephemeral.log
+}
+trap cleanup EXIT
 
 say "install registers and starts nothing"
 "$CONFLUX" install
@@ -268,28 +274,42 @@ eph_start() {
   eph=$!
 }
 eph_pid() {
-  for _ in $(seq 60); do
+  i=0
+  while [ "$i" -lt 60 ]; do
     if [ -s "$eroot/run/anchord.pid" ]; then head -1 "$eroot/run/anchord.pid"; return 0; fi
     sleep 1
+    i=$((i + 1))
   done
   return 1
 }
 eph_start
 first=$(eph_pid) || { cat /tmp/ephemeral.log >&2; fail "the ephemeral run never recorded its anchord"; }
 kill -9 "$eph"
+eph=""
 sleep 2
 kill -0 "$first" 2>/dev/null || fail "anchord went with the killed run, which nothing on $os arranges"
 eph_start
-for _ in $(seq 60); do kill -0 "$first" 2>/dev/null || break; sleep 1; done
+i=0
+while [ "$i" -lt 60 ]; do
+  kill -0 "$first" 2>/dev/null || break
+  sleep 1
+  i=$((i + 1))
+done
 if kill -0 "$first" 2>/dev/null; then
   cat /tmp/ephemeral.log >&2
   fail "the next ephemeral run did not stop the anchord a killed one left"
 fi
 kill -INT "$eph"
 wait "$eph" 2>/dev/null || true
-for _ in $(seq 20); do [ ! -e "$eroot" ] && break; sleep 1; done
+eph=""
+i=0
+while [ "$i" -lt 20 ]; do
+  [ ! -e "$eroot" ] && break
+  sleep 1
+  i=$((i + 1))
+done
 [ ! -e "$eroot" ] || fail "the ephemeral run left $eroot behind"
-eaccount=$(printf '%s' "$account" | sed 's/conflux$/conflux-ephemeral/')
+eaccount="${account}-ephemeral"
 id "$eaccount" >/dev/null 2>&1 || fail "no $eaccount account was made for the ephemeral run"
 
 say "uninstall leaves nothing"

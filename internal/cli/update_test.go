@@ -570,7 +570,7 @@ func TestADevUpdateWithYesAsksNothing(t *testing.T) {
 		out, errOut, code := capture(t, "update", "--yes")
 		if got, _ := os.ReadFile(exe); code != ExitUsage || out != "" || len(*asked) != 0 || string(got) != string(dev) ||
 			!strings.Contains(errOut, "--yes answers the question --dev asks; give --dev too") ||
-			!strings.Contains(errOut, "conflux update —") {
+			!strings.Contains(errOut, "Usage: conflux update") {
 			t.Errorf("update --yes of an installed dev build exited %d, asking for %q:\n%s%s", code, *asked, out, errOut)
 		}
 	})

@@ -31,29 +31,18 @@ func (r *repeated) String() string     { return strings.Join(*r, ",") }
 func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
 
 func runUp(ctx context.Context, args []string) int {
-	fs := verbFlags("up", "conflux up — join the overlay with a network interface\n\n"+
-		"  conflux up [--taint T] [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-subnet]\n"+
-		"             [--serve-exit | --use-exit] [--gateway] [--uplink DEV | --no-uplink]\n"+
-		"             [--peers HOST:PORT | --no-peers] [--fallback-peers SPEC | --no-fallback-peers]\n"+
-		"             [--fallback-listen ADDR | --no-fallback-listen] [--observe | --no-observe]\n"+
-		"             [--export HOST:PORT] [--ephemeral [--manifest FILE|-]]\n\n"+
-		"Enrols this machine if it has never been, starts an anchor in TUN mode, writes\n"+
-		"the configuration, and registers the boot service so a reboot needs nothing.\n\n"+
-		"With --uplink the realm is reached over a link rather than the host's network:\n"+
-		"no socket is bound and no address is advertised. Enrolment still goes over the\n"+
-		"internet, so enrol this machine while it has one.\n\n"+
-		"With --observe the daemon observes beside the anchor: an inventory of the\n"+
-		"cryptography of this host's traffic, which conflux observe -h describes.\n\n"+
-		"With --ephemeral nothing is kept: it runs in the foreground from a credential held\n"+
-		"in memory alone, enrolled or piped in with --manifest, and registers nothing. When\n"+
-		"anchord stops, or on Ctrl-C, everything is gone; docs/ephemeral.md describes it.\n\n")
+	fs := verbFlags("up", "Usage: conflux up [flags]\n\n"+
+		"Enrol this machine if needed, join the overlay in TUN mode, save the configuration,\n"+
+		"and register the system boot service.\n\n"+
+		"Options include --uplink for serial/point-to-point links, --observe for passive traffic\n"+
+		"cryptography monitoring, and --ephemeral for in-memory foreground runs.\n\n")
 
 	var (
 		taints   repeated
 		subnets  repeated
 		ipv4     = fs.String("ipv4", "", ipv4Usage)
 		noIPv4   = fs.Bool("no-ipv4", false, noIPv4Usage)
-		tunName  = fs.String("interface", "", "name for the network interface (default: the anchor's own, anchor and the start of its ID); macOS and the BSDs number their own")
+		tunName  = fs.String("interface", "", "TUN interface name (default: derived from node ID; macOS and BSDs assign their own)")
 		noSubnet = fs.Bool("no-subnet", false, subnetOffUsage)
 		m        = registerMedium(fs, portUsage, noPortUsage)
 	)
@@ -80,15 +69,13 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	d, cfg, err := machineConfig(run, *m.apiBase)
+	d, cfg, err := machineConfig(run, *m.apiBase, *m.uplink)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Before the warning below, because a flag that is going to be refused should be
-	// refused before this machine is told its proxies are being replaced. The
-	// announcement is not a lie -- nothing is saved until bring -- but reading
-	// "replaces that" and then an error is a worse way to learn you typo'd a port.
+	prevMode, prevProxies := cfg.Mode, len(cfg.Proxies)
+
 	typed := typedFlags(fs)
 	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
 		return fail(err)
@@ -102,19 +89,8 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	sayLeavingObserveMode(cfg)
-
-	// Switching a proxy machine to TUN is a real change of shape, not an edit.
-	if cfg.Mode != config.ModeTUN && len(cfg.Proxies) > 0 {
-		ui.Errf("this machine was serving %d proxied service(s) in userspace mode.\n"+
-			"  Bringing up a network interface replaces that: one daemon holds one anchor,\n"+
-			"  and an anchor with an interface cannot also serve a reverse proxy.",
-			len(cfg.Proxies))
-
-		cfg.Proxies = nil
-	}
-
 	cfg.Mode = config.ModeTUN
+	cfg.Proxies = nil
 
 	if *tunName != "" {
 		cfg.TUNName = *tunName
@@ -136,7 +112,17 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet)
+	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet, func() {
+		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+
+		// Switching a proxy machine to TUN is a real change of shape, not an edit.
+		if prevMode != config.ModeTUN && prevProxies > 0 {
+			ui.Errf("this machine was serving %d proxied service(s) in userspace mode.\n"+
+				"  Bringing up a network interface replaces that: one daemon holds one anchor,\n"+
+				"  and an anchor with an interface cannot also serve a reverse proxy.",
+				prevProxies)
+		}
+	})
 }
 
 // finishAnchor resolves the credential, IPv4 and taints, validates the configuration, and
@@ -154,6 +140,7 @@ func finishAnchor(
 	ipv4 string,
 	noIPv4 bool,
 	subnetsSet bool,
+	announce func(),
 ) int {
 	held, err := runCredential(run, d)
 	if err != nil {
@@ -188,6 +175,10 @@ func finishAnchor(
 		return fail(err)
 	}
 
+	if announce != nil {
+		announce()
+	}
+
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)
 	}
@@ -203,12 +194,12 @@ func finishAnchor(
 
 // sayLeavingObserveMode tells a machine that only observed that it now runs an anchor too,
 // and what became of the observer: it stays on, as every setting a re-run does not name does.
-func sayLeavingObserveMode(cfg *config.Config) {
-	if cfg.Mode != config.ModeObserve {
+func sayLeavingObserveMode(prevMode config.Mode, observing bool) {
+	if prevMode != config.ModeObserve {
 		return
 	}
 
-	if cfg.Observer != nil {
+	if observing {
 		ui.Errf("this machine only observed. It runs an anchor now, and the observer stays on beside it;\n" +
 			"  --no-observe turns it off.")
 
@@ -331,22 +322,20 @@ func choosePort(cfg *config.Config, typed map[string]bool, value uint) error {
 // Flag help shared by up and proxy, which take the same routing settings: with an
 // interface the host forwards, and in userspace the anchor does from its own process.
 const (
-	subnetUsage = "a network this machine forwards for the realm: a prefix, an interface, or '*' for every private one, " +
-		"optionally bound to some of its taints as SPEC@a+b; repeat for more. Replaces a list a Subnets order set"
-	subnetOffUsage = "forward no networks for the realm; the way back from --subnet, and from a Subnets order"
-	taintUsage     = "the taint to enrol in: the one the first machine of a network printed, to join it; " +
-		"omit it there and one is minted. Repeat for more than one. Fixed by the credential once enrolled"
+	subnetUsage    = "subnet CIDR, interface name, or '*' to forward for the realm (optional taint binding SPEC@a+b; repeatable)"
+	subnetOffUsage = "stop forwarding subnets for the realm"
+	taintUsage     = "realm taint to enrol in (repeatable; auto-generated on first enrolment if omitted; fixed by credential)"
 )
 
 // registerExits adds the exit and gateway settings and their negations, read through
 // typedFlags rather than by value.
 func registerExits(fs *flag.FlagSet) {
-	fs.Bool("serve-exit", false, "offer this machine as a way out to the public internet")
-	fs.Bool("no-serve-exit", false, "stop offering a way out")
-	fs.Bool("gateway", false, "forward-only gateway mode: carry --serve-exit or --subnet for peers and refuse traffic addressed to this machine")
-	fs.Bool("no-gateway", false, "leave gateway mode")
-	fs.Bool("use-exit", false, "send this machine's own internet traffic over the overlay")
-	fs.Bool("no-use-exit", false, "send this machine's internet traffic the ordinary way")
+	fs.Bool("serve-exit", false, "advertise this machine as an internet exit node")
+	fs.Bool("no-serve-exit", false, "stop advertising as an internet exit node")
+	fs.Bool("gateway", false, "forward-only gateway mode (requires --serve-exit or --subnet; rejects traffic addressed to this host)")
+	fs.Bool("no-gateway", false, "disable gateway mode")
+	fs.Bool("use-exit", false, "route this machine's internet traffic through an overlay exit")
+	fs.Bool("no-use-exit", false, "route internet traffic directly over the host network")
 }
 
 // chooseTuning applies the settings that are neither the mode nor the medium.
@@ -406,10 +395,10 @@ func loadOrNew(d paths.Dirs) (*config.Config, error) {
 // ipv4Usage and noIPv4Usage are the IPv4 flags' help, shared by up and proxy.
 // The port's help is up's and proxy's; seed's, which needs a port that stays, is its own.
 const (
-	portUsage   = "UDP port to bind on every interface, kept for every run after unless --ephemeral; with none kept, the credential's listenPort, else one the kernel picks"
-	noPortUsage = "forget the kept port: the credential's listenPort again, else one the kernel picks"
-	ipv4Usage   = "this machine's IPv4: an address, or address/length to route the rest of that range to peers, e.g. 10.128.0.7/24"
-	noIPv4Usage = "give this machine no IPv4 of its own; it still reaches IPv4 peers, and is reached by IPv6"
+	portUsage   = "UDP port to bind on all interfaces (persisted unless --ephemeral; defaults to credential listenPort or OS-assigned)"
+	noPortUsage = "clear saved UDP port override"
+	ipv4Usage   = "overlay IPv4 address or prefix, e.g. 10.128.0.7/24"
+	noIPv4Usage = "assign no overlay IPv4 address (IPv6 still works and IPv4 peers remain reachable)"
 )
 
 // chooseIPv4 decides this machine's IPv4, prompting only when it has to.
@@ -537,12 +526,10 @@ func chooseUplink(cfg *config.Config, flagValue string, none bool) error {
 	// form does work.
 	if spec.FD >= 0 {
 		return fmt.Errorf(
-			"%s adopts a descriptor from whatever started the daemon, and conflux's supervisor starts anchord\n"+
-				"  with none to adopt. Name the device instead, which conflux's anchor opens itself:\n\n"+
-				"    conflux up --uplink /dev/ttyUSB0:115200\n\n"+
-				"  To drive an anchor you hand a descriptor to yourself, that is anchorctl's own start:\n\n"+
-				"    conflux anchorctl start -uplink %s",
-			flagValue, flagValue)
+			"%s is not supported: conflux does not pass pre-opened file descriptors to the daemon.\n"+
+				"  Specify a device path instead:\n\n"+
+				"    conflux up --uplink /dev/ttyUSB0:115200",
+			flagValue)
 	}
 
 	// anchor opens a link on unix only (internal/uplink/open_other.go), so refuse
@@ -840,39 +827,36 @@ type mediumFlags struct {
 // two, and returns what they are read through.
 func registerMedium(fs *flag.FlagSet, portUsage, noPortUsage string) *mediumFlags {
 	m := &mediumFlags{
-		uplink:         fs.String("uplink", "", "carry the mesh over a link rather than the host network, e.g. /dev/ttyUSB0:115200"),
-		noUplink:       fs.Bool("no-uplink", false, "go back to the host's network on a machine configured for a link"),
-		noPeers:        fs.Bool("no-peers", false, "forget the bootstrap list and go back to the one enrolment supplies"),
+		uplink:         fs.String("uplink", "", "link device path instead of host IP network, e.g. /dev/ttyUSB0:115200"),
+		noUplink:       fs.Bool("no-uplink", false, "disable --uplink and return to the host IP network"),
+		noPeers:        fs.Bool("no-peers", false, "clear --peers override and use enrolled bootstrap entries"),
 		apiBase:        fs.String("api", "", "enrolment API base URL"),
 		port:           fs.Uint("port", 0, portUsage),
-		lanDisco:       fs.String("lan-discovery", "auto", "find peers on the networks this host is attached to: yes, no, or auto to let enrolment decide"),
-		fallbackListen: fs.String("fallback-listen", "", "TCP address for the stream-fallback listener, e.g. :443"),
-		fallbackDomain: fs.String("fallback-domain", "", "DNS name for automatic ACME outer TLS on the stream-fallback listener"),
-		fallbackCert:   fs.String("fallback-cert", "", "PEM certificate chain file for the stream-fallback listener's outer TLS"),
-		fallbackKey:    fs.String("fallback-key", "", "PEM private key file for the stream-fallback listener's outer TLS"),
-		fallbackPath:   fs.String("fallback-path", "", "HTTP path for the HTTPS stream-fallback carrier (default /anchor)"),
-		fallbackAfter:  fs.String("fallback-after", "", "duration without UDP connectivity before dialling configured or gossiped stream-fallback endpoints, e.g. 10s"),
+		lanDisco:       fs.String("lan-discovery", "auto", "LAN peer discovery mode: yes, no, or auto"),
+		fallbackListen: fs.String("fallback-listen", "", "TCP listen address for stream fallback, e.g. :443"),
+		fallbackDomain: fs.String("fallback-domain", "", "DNS name for automatic ACME TLS on the stream-fallback listener"),
+		fallbackCert:   fs.String("fallback-cert", "", "PEM certificate chain file for stream-fallback outer TLS"),
+		fallbackKey:    fs.String("fallback-key", "", "PEM private key file for stream-fallback outer TLS"),
+		fallbackPath:   fs.String("fallback-path", "", "HTTP path for HTTPS stream fallback (default /anchor)"),
+		fallbackAfter:  fs.String("fallback-after", "", "delay without UDP before dialling stream fallback, e.g. 10s"),
 	}
 
 	// Registered for the flag package and read through typedFlags, not through these
 	// values: what matters is whether they were written, not what they default to.
 	fs.Bool("no-port", false, noPortUsage)
-	fs.Bool("low-latency", false, "carry frames on datagrams: no head-of-line blocking, and a lost frame stays lost")
-	fs.Bool("no-low-latency", false, "go back to carrying frames on streams")
-	fs.Bool("no-fallback-peers", false, "forget the stream-fallback peer override and go back to the list enrolment supplies")
-	fs.Bool("no-fallback-listen", false, "disable the stream-fallback listener and clear its domain, certificate, path and advertised URLs")
-	fs.Bool("no-fallback-domain", false, "forget the ACME domain for the stream-fallback listener")
-	fs.Bool("no-fallback-cert", false, "forget the PEM certificate and key for the stream-fallback listener")
-	fs.Bool("no-fallback-path", false, "forget the custom stream-fallback HTTP path and go back to /anchor")
-	fs.Bool("no-fallback-advertise", false, "forget custom stream-fallback advertised URLs and let anchor auto-derive them")
-	fs.Bool("no-fallback-after", false, "forget the stream-fallback delay and go back to anchor's default")
+	fs.Bool("low-latency", false, "carry frames on QUIC datagrams (no head-of-line blocking)")
+	fs.Bool("no-low-latency", false, "carry frames on reliable QUIC streams")
+	fs.Bool("no-fallback-peers", false, "clear --fallback-peers override and use enrolled list")
+	fs.Bool("no-fallback-listen", false, "disable stream-fallback listener and clear its TLS, path, and advertised URLs")
+	fs.Bool("no-fallback-domain", false, "clear ACME domain for stream-fallback listener")
+	fs.Bool("no-fallback-cert", false, "clear PEM certificate and key for stream-fallback listener")
+	fs.Bool("no-fallback-path", false, "reset stream-fallback HTTP path to /anchor")
+	fs.Bool("no-fallback-advertise", false, "clear custom advertised fallback URLs and auto-derive them")
+	fs.Bool("no-fallback-after", false, "reset stream-fallback delay to default")
 
-	fs.Var(&m.peers, "peers", "bootstrap entry as HOST:PORT, or ANCHORID@HOST:PORT to name the anchor expected there; "+
-		"repeat for more. Enrolment supplies these, so this is an override")
-	fs.Var(&m.fallbackPeers, "fallback-peers", "stream-fallback endpoint as ANCHORID@tls://HOST:PORT or ANCHORID@https://HOST[:PORT][/PATH]; "+
-		"repeat for more. Enrolment supplies these, so this is an override")
-	fs.Var(&m.fallbackAdvertise, "fallback-advertise", "fallback URL to gossip to peers as tls://HOST:PORT or https://HOST[:PORT][/PATH] (up to 4, repeat for more), "+
-		"or \"none\" to disable advertising (requires --fallback-listen)")
+	fs.Var(&m.peers, "peers", "bootstrap peer override as HOST:PORT or ANCHORID@HOST:PORT (repeatable)")
+	fs.Var(&m.fallbackPeers, "fallback-peers", "stream-fallback peer override as ANCHORID@tls://HOST:PORT or ANCHORID@https://HOST[:PORT][/PATH] (repeatable)")
+	fs.Var(&m.fallbackAdvertise, "fallback-advertise", "fallback URL to advertise (tls:// or https://, up to 4, repeatable) or 'none' (requires --fallback-listen)")
 
 	return m
 }

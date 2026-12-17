@@ -129,15 +129,18 @@ func TestEmptyVerifiedMarkerAndMissingBinaryNotVerified(t *testing.T) {
 	}
 
 	tools.Reverified()
-	if b, err := os.ReadFile(filepath.Join(dir, verifiedMarker)); err == nil && len(b) == 0 {
-		// Reverified must not write an empty marker when binaries cannot be stat'd.
-		if err := os.Remove(filepath.Join(dir, verifiedMarker)); err != nil {
-			t.Fatal(err)
-		}
+	b, err := os.ReadFile(filepath.Join(dir, verifiedMarker))
+	if err != nil || len(b) != 0 {
+		t.Fatalf("Reverified altered empty marker for missing binaries: err=%v len=%d", err, len(b))
+	}
 
-		tools.Reverified()
-		if _, err := os.Stat(filepath.Join(dir, verifiedMarker)); !os.IsNotExist(err) {
-			t.Fatalf("Reverified wrote an empty marker for unstatable binaries: %v", err)
-		}
+	// Reverified must not write an empty marker when binaries cannot be stat'd.
+	if err := os.Remove(filepath.Join(dir, verifiedMarker)); err != nil {
+		t.Fatal(err)
+	}
+
+	tools.Reverified()
+	if _, err := os.Stat(filepath.Join(dir, verifiedMarker)); !os.IsNotExist(err) {
+		t.Fatalf("Reverified wrote an empty marker for unstatable binaries: %v", err)
 	}
 }

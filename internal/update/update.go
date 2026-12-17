@@ -192,6 +192,12 @@ func (r *Release) Is(path string) (bool, error) {
 	}
 	defer f.Close()
 
+	if r.Bytes > 0 {
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() && fi.Size() != r.Bytes {
+			return false, nil
+		}
+	}
+
 	sum := sha256.New()
 	if _, err := io.Copy(sum, f); err != nil {
 		return false, err

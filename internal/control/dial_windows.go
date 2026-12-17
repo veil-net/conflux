@@ -73,7 +73,7 @@ func servedByTheService(h windows.Handle) error {
 		return fmt.Errorf("read who owns the control pipe: %w", err)
 	}
 
-	if !owner.Equals(paths.AdministratorsSID()) && !owner.Equals(paths.SystemSID()) {
+	if !paths.IsAdmin(owner) {
 		return fmt.Errorf("the control pipe is owned by %s, not by the Administrators; it is not asked", owner)
 	}
 

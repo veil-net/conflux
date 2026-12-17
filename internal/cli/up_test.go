@@ -451,3 +451,68 @@ func TestNonInteractiveWithoutIPv4RefusesBeforeMintingTaint(t *testing.T) {
 		})
 	}
 }
+
+// TestModeSwitchWarningSuppressedOnFlagError: switching modes must validate all flags
+// before announcing that the previous mode or proxies are being replaced.
+func TestModeSwitchWarningSuppressedOnFlagError(t *testing.T) {
+	asRoot(t, true)
+
+	t.Run("up", func(t *testing.T) {
+		d := seedRoot(t)
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Proxies: []string{"8080=127.0.0.1:3000"},
+			Taints:  []string{"prod"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "up", "--no-ipv4", "--uplink", "fd:3")
+		if code != ExitError || (!strings.Contains(errOut, "fd:3") && !strings.Contains(errOut, "Windows")) {
+			t.Fatalf("unexpected result for up --uplink fd:3: code=%d err=%q", code, errOut)
+		}
+
+		if strings.Contains(errOut, "was serving") {
+			t.Errorf("up printed proxy-replacement warning before rejecting --uplink fd:3:\n%s", errOut)
+		}
+	})
+
+	t.Run("proxy", func(t *testing.T) {
+		d := seedRoot(t)
+		if err := config.Save(d, &config.Config{
+			Mode:   config.ModeTUN,
+			Taints: []string{"prod"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "proxy", "8080=127.0.0.1:3000", "--uplink", "fd:3")
+		if code != ExitError || (!strings.Contains(errOut, "fd:3") && !strings.Contains(errOut, "Windows")) {
+			t.Fatalf("unexpected result for proxy --uplink fd:3: code=%d err=%q", code, errOut)
+		}
+
+		if strings.Contains(errOut, "was running in TUN mode") {
+			t.Errorf("proxy printed TUN-replacement warning before rejecting --uplink fd:3:\n%s", errOut)
+		}
+	})
+
+	t.Run("seed", func(t *testing.T) {
+		d := seedRoot(t)
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Proxies: []string{"8080=127.0.0.1:3000"},
+			Taints:  []string{"prod"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "seed", "--uplink", "fd:3")
+		if code != ExitError || (!strings.Contains(errOut, "fd:3") && !strings.Contains(errOut, "Windows")) {
+			t.Fatalf("unexpected result for seed --uplink fd:3: code=%d err=%q", code, errOut)
+		}
+
+		if strings.Contains(errOut, "proxied services") || strings.Contains(errOut, "A seed serves none") {
+			t.Errorf("seed printed proxy-replacement warning before rejecting --uplink fd:3:\n%s", errOut)
+		}
+	})
+}

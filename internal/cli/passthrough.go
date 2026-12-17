@@ -94,7 +94,7 @@ func anchorctlAside(args []string) int {
 func connectionDetails(d paths.Dirs, args []string) (string, int) {
 	if _, err := os.Stat(d.Socket()); errors.Is(err, fs.ErrNotExist) {
 		ui.Errf("nothing is running here.\n\n"+
-			"  conflux start                       start from a configuration that already exists\n"+
+			"  conflux start                       Start from an existing configuration\n"+
 			configureHint+"\n\n"+
 			"  (the control socket would be %s)", d.Socket())
 
@@ -103,7 +103,7 @@ func connectionDetails(d paths.Dirs, args []string) (string, int) {
 
 	token, err := readToken(d)
 	if errors.Is(err, fs.ErrPermission) {
-		ui.Errf("%s is not readable, and anchorctl needs it to authenticate.\n  try:  %s",
+		ui.Errf("%s is not readable.\n  try:  %s",
 			d.TokenFile(), privcheck.Retry(typed("conflux", args...)))
 
 		return "", ExitDenied

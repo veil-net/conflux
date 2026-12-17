@@ -63,19 +63,14 @@ not there yet is decided again when it appears. See
 **`fd:N` is anchor's and not conflux's.** It adopts a descriptor the daemon was handed
 by whatever started it, and what starts `anchord` here is conflux's supervisor, which
 passes it none. Rather than let that arrive as a "bad file descriptor" from a child
-process, conflux refuses the form and names the two things that do work:
+process, conflux refuses the form and directs the caller to a device path:
 
 ```console
 $ sudo conflux up --uplink fd:3
-conflux: fd:3 adopts a descriptor from whatever started the daemon, and conflux's
-  supervisor starts anchord with none to adopt. Name the device instead, which
-  conflux's anchor opens itself:
+conflux: fd:3 is not supported: conflux does not pass pre-opened file descriptors to the daemon.
+  Specify a device path instead:
 
     conflux up --uplink /dev/ttyUSB0:115200
-
-  To drive an anchor you hand a descriptor to yourself, that is anchorctl's own start:
-
-    conflux anchorctl start -uplink fd:3
 ```
 
 **Unix only.** anchor has no way to open a link on Windows, so conflux refuses

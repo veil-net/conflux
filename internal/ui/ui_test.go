@@ -56,11 +56,18 @@ func TestUntil(t *testing.T) {
 		30*24*time.Hour - time.Minute: "29d 23h",
 		5*time.Hour + 30*time.Second:  "5h",
 		40*time.Minute + time.Second:  "40m",
+		30 * time.Second:              "0m",
 		-time.Second:                  "expired",
 	} {
 		if got := Until(time.Now().Add(left)); got != want {
 			t.Errorf("Until(now + %v) = %q, want %q", left, got, want)
 		}
+	}
+}
+
+func TestIsTerminalFileNil(t *testing.T) {
+	if IsTerminalFile(nil) {
+		t.Error("IsTerminalFile(nil) = true, want false")
 	}
 }
 

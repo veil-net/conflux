@@ -28,7 +28,7 @@ var anchorFiles = named("bootstrap.json", "realmlinks", "knowledge", "subnets.js
 // runs as one and so is not restoreModes', and the directories -- and what the platform's
 // service manager or the service copy's last move left beside them. The same names in every
 // root, so read once, off a root that is nowhere.
-var rootNames = func() []string {
+var rootNames = func() map[string]struct{} {
 	d := paths.Dirs{}
 
 	others := []string{
@@ -41,14 +41,14 @@ var rootNames = func() []string {
 	}
 
 	files := rootFiles(d)
-	out := make([]string, 0, len(files)+len(others))
+	out := make(map[string]struct{}, len(files)+len(others))
 
 	for _, f := range files {
-		out = append(out, filepath.Base(f.path))
+		out[filepath.Base(f.path)] = struct{}{}
 	}
 
 	for _, p := range others {
-		out = append(out, filepath.Base(p))
+		out[filepath.Base(p)] = struct{}{}
 	}
 
 	return out
@@ -82,7 +82,11 @@ func (s *Supervisor) tidyRoot() error {
 }
 
 // rootEntry keeps one of the root's own entries, or a write in progress.
-func rootEntry(e fs.DirEntry) bool { return slices.Contains(rootNames, e.Name()) || inProgress(e) }
+func rootEntry(e fs.DirEntry) bool {
+	_, ok := rootNames[e.Name()]
+
+	return ok || inProgress(e)
+}
 
 // tidyAnchorDirs removes from both anchor directories everything that is not anchor's. Before
 // every spawn, once the account's leftovers are ended and before anything is laid out for the
@@ -107,7 +111,13 @@ func removeExcept(dir string, keep func(fs.DirEntry) bool) error {
 	}
 	defer r.Close()
 
-	entries, err := fs.ReadDir(r.FS(), ".")
+	df, err := r.Open(".")
+	if err != nil {
+		return err
+	}
+
+	entries, err := df.ReadDir(-1)
+	_ = df.Close()
 	if err != nil {
 		return err
 	}

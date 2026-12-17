@@ -172,6 +172,7 @@ func parseMLDSABoth(p mldsa.Parameters, b []byte) (crypto.Signer, error) {
 	defer clear(buf[:])
 
 	h := sha3.SumSHAKE256(buf[:], 128)
+	defer clear(h)
 	rho, key := h[:32], h[96:128]
 	tr := sha3.SumSHAKE256(sk.PublicKey().Bytes(), 64)
 

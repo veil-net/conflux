@@ -357,12 +357,21 @@ func TestServeAnswersAndReports(t *testing.T) {
 
 	out, errBuf := captureUI(t)
 
+	serveCtx, cancelServe := context.WithCancel(t.Context())
 	code := make(chan int, 1)
 
 	go func() {
-		code <- runCertServe(t.Context(), []string{"--cert", filepath.Join(dir, "chain.pem"), "--key", filepath.Join(dir, "server.key"),
+		code <- runCertServe(serveCtx, []string{"--cert", filepath.Join(dir, "chain.pem"), "--key", filepath.Join(dir, "server.key"),
 			"--listen", addr, "--once", "--json"})
 	}()
+
+	waited := false
+	t.Cleanup(func() {
+		cancelServe()
+		if !waited {
+			<-code
+		}
+	})
 
 	root, _ := loadCerts(filepath.Join(dir, "root.pem"))
 
@@ -383,6 +392,7 @@ func TestServeAnswersAndReports(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	waited = true
 	if c := <-code; c != ExitOK {
 		t.Fatalf("serve exited %d: %s", c, errBuf.String())
 	}
@@ -597,5 +607,46 @@ func TestPKCS12ExportAndImport(t *testing.T) {
 	// --pubout contradicts --encrypt and --decrypt.
 	if _, stderr := certIn(t, dir, ExitError, "convert", "k4.pem", "--pubout", "pub.pem", "--encrypt"); !strings.Contains(stderr, "--pubout") {
 		t.Errorf("convert --pubout --encrypt said: %s", stderr)
+	}
+}
+
+// TestPassphraseFlagsRequireEncryption: passing a passphrase flag without --encrypt
+// (or beside --no-encrypt) must fail rather than silently writing keys in the clear.
+func TestPassphraseFlagsRequireEncryption(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("a-long-passphrase\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, stderr := certIn(t, dir, ExitError, "genkey", "--out", "plain.key", "--passphrase-file", pw); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("genkey with --passphrase-file and no --encrypt said: %s", stderr)
+	}
+
+	t.Setenv("CONFLUX_TEST_PW", "a-long-passphrase")
+	if _, stderr := certIn(t, dir, ExitError, "genkey", "--out", "plain.key", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("genkey with --passphrase-env and no --encrypt said: %s", stderr)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "plain.key")); !os.IsNotExist(err) {
+		t.Error("genkey wrote plain.key in the clear despite --passphrase-file without --encrypt")
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--out", "src.key")
+
+	if _, stderr := certIn(t, dir, ExitError, "convert", "src.key", "--out", "out.key", "--new-passphrase-file", pw); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("convert with --new-passphrase-file and no --encrypt said: %s", stderr)
+	}
+
+	if _, stderr := certIn(t, dir, ExitError, "convert", "src.key", "--out", "out.key", "--new-passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--encrypt") {
+		t.Errorf("convert with --new-passphrase-env and no --encrypt said: %s", stderr)
+	}
+
+	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-file", pw); !strings.Contains(stderr, "--no-encrypt") {
+		t.Errorf("ca init with --no-encrypt and --passphrase-file said: %s", stderr)
+	}
+
+	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--no-encrypt") {
+		t.Errorf("ca init with --no-encrypt and --passphrase-env said: %s", stderr)
 	}
 }

@@ -2,6 +2,8 @@ package pki
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -264,6 +266,37 @@ func TestRevocation(t *testing.T) {
 	stranger, sk := ca(t, MLDSA44, "CN=Stranger", 100)
 	if r := Verify(c, opts(crl(stranger, sk, now))); !r.Valid || len(r.Notes) != 1 || r.Revocation[0].Status != "not checked" {
 		t.Errorf("a stranger's list: %+v", r)
+	}
+
+	// Two CRLs from the same issuer: both must be inspected, neither falsely reported as
+	// unused/unverified, and the reported CRL number must belong to the revoking CRL in either order.
+	crlNum := func(num *big.Int, revoked ...Revoked) *x509.RevocationList {
+		der, err := CRL(inter, ik, revoked, num, now, 7, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		l, err := x509.ParseRevocationList(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return l
+	}
+
+	r = Verify(c, opts(crlNum(big.NewInt(1)), crlNum(big.NewInt(2), Revoked{c.SerialNumber, 1, now})))
+	if r.Valid || len(r.Notes) != 0 || r.Revocation[0].Status != "revoked" || r.Revocation[0].Number != "2" {
+		t.Errorf("two CRLs [clean#1, revoking#2]: valid=%v notes=%v check=%+v", r.Valid, r.Notes, r.Revocation[0])
+	}
+
+	r = Verify(c, opts(crlNum(big.NewInt(1), Revoked{c.SerialNumber, 1, now}), crlNum(big.NewInt(2))))
+	if r.Valid || len(r.Notes) != 0 || r.Revocation[0].Status != "revoked" || r.Revocation[0].Number != "1" {
+		t.Errorf("two CRLs [revoking#1, clean#2]: valid=%v notes=%v check=%+v", r.Valid, r.Notes, r.Revocation[0])
+	}
+
+	// SignatureAlgorithm must reject unsupported key parameters (e.g. P-224).
+	if alg, err := SignatureAlgorithm(&ecdsa.PublicKey{Curve: elliptic.P224()}, false); err == nil {
+		t.Errorf("SignatureAlgorithm(P-224) = %v, nil; want error", alg)
 	}
 
 	if _, err := ParseReason("certificateHold"); err == nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/veil-net/conflux/internal/config"
@@ -65,7 +66,7 @@ const (
 func canDrop(*Privilege) string { return "" }
 
 // dropTo makes the token anchord runs as, and checks that anchord starts under it.
-func (s *Supervisor) dropTo(p *Privilege) string {
+func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 	sid, err := confluxSID()
 	if err != nil {
 		return "could not form the service's SID: " + err.Error()
@@ -97,8 +98,10 @@ func (s *Supervisor) dropTo(p *Privilege) string {
 		}
 	}
 
-	if err := s.smoke(*p); err != nil {
-		s.report().Warn("%v", err)
+	if err := s.smoke(ctx, *p); err != nil {
+		if ctx.Err() == nil {
+			s.report().Warn("%v", err)
+		}
 		s.releaseDrop()
 
 		return "anchord does not start as LOCAL SERVICE on this host: " + firstLine(err)
@@ -256,16 +259,17 @@ func aclFromSDDL(sddl string) (*windows.ACL, error) {
 // smoke starts anchord -h under the token once for each set: a token the system will not
 // start it under -- a window station it may not open, a policy -- says so here, and
 // anchord runs as SYSTEM, as it always has.
-func (s *Supervisor) smoke(p Privilege) error {
+func (s *Supervisor) smoke(ctx context.Context, p Privilege) error {
 	key := s.tools.SetID
 	if s.drop.smoked[key] {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), smokeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, s.tools.Anchord, "-h")
+	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = s.procAttrFor(p)
 	cmd.Env = anchordEnv(p, "")
 
@@ -466,8 +470,8 @@ func grantSID(path string, sid *windows.SID, access windows.ACCESS_MASK) error {
 		return err
 	}
 
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return paths.SetSecurityInfo(path,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, acl)
 }
 
 // ownFile has nothing to do: a file created in the account's directory inherits its

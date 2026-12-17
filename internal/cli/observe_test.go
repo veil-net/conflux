@@ -21,16 +21,20 @@ func TestObserveRefusesAnchorctlFlags(t *testing.T) {
 		args []string
 		says []string
 	}{
-		{[]string{"observe", "-start"}, []string{"conflux anchorctl observe -start", "conflux up --observe"}},
-		{[]string{"observe", "-stop"}, []string{"conflux down", "--no-observe", "conflux anchorctl observe -stop"}},
-		{[]string{"observe", "-socket", "/run/x.sock"}, []string{"conflux anchorctl observe -socket /run/x.sock"}},
-		{[]string{"observe", "--loopback", "-start=true"}, []string{"conflux anchorctl observe -start"}},
-		{[]string{"observe", "--taint", "--", "-start"}, []string{"conflux anchorctl observe -start", "conflux up --observe"}},
+		{[]string{"observe", "-start"}, []string{`unknown flag "-start"`, "conflux up --observe"}},
+		{[]string{"observe", "-stop"}, []string{`unknown flag "-stop"`, "conflux down", "--no-observe"}},
+		{[]string{"observe", "-socket", "/run/x.sock"}, []string{"unknown flag", "conflux observe -h"}},
+		{[]string{"observe", "--loopback", "-start=true"}, []string{`unknown flag "-start=true"`}},
+		{[]string{"observe", "--taint", "--", "-start"}, []string{`unknown flag "-start"`, "conflux up --observe"}},
 	} {
 		_, errOut, code := capture(t, tc.args...)
 
 		if code != ExitUsage {
 			t.Errorf("%v exited %d, want %d", tc.args, code, ExitUsage)
+		}
+
+		if strings.Contains(errOut, "anchorctl") {
+			t.Errorf("%v must not mention anchorctl; it said:\n%s", tc.args, errOut)
 		}
 
 		for _, want := range tc.says {
@@ -245,10 +249,14 @@ func TestSwitchingAnAnchorToObservingIsConfirmed(t *testing.T) {
 		t.Fatal("an anchor was stopped with nobody asked")
 	}
 
-	for _, want := range []string{"--yes", "conflux up --observe", "conflux anchorctl observe", "identity"} {
+	for _, want := range []string{"--yes", "conflux up --observe", "identity"} {
 		if !strings.Contains(errBuf.String(), want) {
 			t.Errorf("the refusal should say %q; it said:\n%s", want, errBuf.String())
 		}
+	}
+
+	if strings.Contains(errBuf.String(), "anchorctl") {
+		t.Errorf("confirmObserving must not mention anchorctl:\n%s", errBuf.String())
 	}
 
 	if !confirmObserving(cfg, true) {

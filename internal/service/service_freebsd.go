@@ -59,7 +59,15 @@ func (freebsd) Stop() error {
 		return nil
 	}
 
-	return run("service", rcName, "onestop")
+	if err := run("service", rcName, "onestop"); err != nil {
+		if !running() {
+			return nil
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 func (freebsd) Restart() error { return run("service", rcName, "restart") }
@@ -77,11 +85,16 @@ func (f freebsd) Describe() string {
 		return "not installed"
 	}
 
-	if running() {
-		return fmt.Sprintf("running (rc: %s, enabled at boot)", rcName)
+	boot := "disabled at boot"
+	if _, enabled := query("service", rcName, "enabled"); enabled {
+		boot = "enabled at boot"
 	}
 
-	return fmt.Sprintf("installed, not running (rc: %s, enabled at boot)", rcName)
+	if running() {
+		return fmt.Sprintf("running (rc: %s, %s)", rcName, boot)
+	}
+
+	return fmt.Sprintf("installed, not running (rc: %s, %s)", rcName, boot)
 }
 
 func (freebsd) LogHint() string { return "grep conflux /var/log/messages | tail -n 50" }

@@ -30,7 +30,8 @@ func Trusted(string) bool { return true }
 // boot where that user can replace it. The owner decides, as on
 // Windows: one that is not the account running conflux did not get its directory from
 // conflux, and whatever it put there is not used. The refusal comes before any change.
-func secure(dir string) error { return secureAs(dir, os.Geteuid()) }
+func secure(dir string) error       { return secureAs(dir, os.Geteuid()) }
+func secureRunDir(dir string) error { return secure(dir) }
 
 // secureAs is secure for a given effective uid, so the refusals can be tested without
 // another account.
@@ -61,8 +62,9 @@ func secureAs(dir string, euid int) error {
 	// 0710 -- its group may pass through and list nothing -- is how the supervisor lets
 	// anchord's account reach the few things in the root and its run directory that anchord
 	// runs or reads. ownedBy has just shown the directory to be this account's own, and only
-	// its owner can have given it that group and that mode, so it is left as it is.
-	if mode := fi.Mode().Perm(); mode == 0o700 || mode == 0o710 {
+	// its owner can have given it that group and that mode, so it is left as it is -- as
+	// long as no setuid, setgid or sticky bit is set alongside it.
+	if mode := fi.Mode() & ModeBits; mode == 0o700 || mode == 0o710 {
 		return nil
 	}
 

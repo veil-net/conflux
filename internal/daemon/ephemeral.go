@@ -89,9 +89,9 @@ type EphemeralUp struct {
 }
 
 // Run starts anchord, brings the anchor up, keeps its credential current in memory, and
-// returns when the context is cancelled (nil) or anchord or its anchor ends (why). Either
-// way it stops anchord, removes the Wintun driver on Windows where no adapter still uses it,
-// and removes the run's root before returning.
+// returns when the context is cancelled (ctx.Err() during startup, nil once running) or
+// anchord or its anchor ends (why). Either way it stops anchord, removes the Wintun driver
+// on Windows where no adapter still uses it, and removes the run's root before returning.
 func (e *Ephemeral) Run(ctx context.Context) error {
 	// Before anything is started: observing alone is the service's, and a run with no anchor
 	// would start an observer and an export only to refuse after them.
@@ -158,8 +158,8 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 		return err
 	}
 
-	if err := d.EnsureAll(); err != nil {
-		return err
+	if err := os.MkdirAll(d.RunDir(), 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", d.RunDir(), err)
 	}
 
 	// A credential handed in is checked before anything starts, and its port read: the port
@@ -188,8 +188,12 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 
 	s.ctl = &anchorctl.Ctl{Bin: tools.Anchorctl, Socket: d.Socket(), Token: token, SetID: tools.SetID}
 
-	p := s.privilegeFor(e.Config, m.ListenPort())
+	p := s.privilegeFor(ctx, e.Config, m.ListenPort())
 	defer s.releaseDrop()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if err := s.freshDaemonRun(p); err != nil {
 		return fmt.Errorf("prepare %s: %w", d.DaemonRun(), err)
@@ -373,7 +377,7 @@ func (s *Supervisor) keepEphemeral(
 		case <-c.exited:
 			return c.gone("unexpectedly", s.tail)
 		case <-watch.C:
-			if why, _, _ := s.lost(ctx, cfg.Uplink, device, &zeroSince); why != "" {
+			if why, _, _, _ := s.lost(ctx, cfg.Uplink, device, &zeroSince); why != "" {
 				return fmt.Errorf("%s, and an ephemeral run does not bring one back", why)
 			}
 		case <-renewal.C:

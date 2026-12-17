@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // Listen serves the channel at path, a socket owned by this process's account (root, under the
@@ -78,7 +80,7 @@ func ownDir(dir string) error {
 		}
 	}
 
-	if fi.Mode()&^fs.ModeDir != 0o755 {
+	if fi.Mode()&paths.ModeBits != 0o755 {
 		return os.Chmod(dir, 0o755)
 	}
 

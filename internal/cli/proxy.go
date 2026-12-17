@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"flag"
-	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/ui"
@@ -27,11 +26,8 @@ func runProxy(ctx context.Context, args []string) int {
 	flags, specs, foreign := splitFlags(f.fs, args)
 
 	if foreign != "" && !helpFirst(f.fs, flags) {
-		ui.Errf("%q is not one of conflux proxy's flags.\n\n"+
-			"  conflux proxy takes port specs and the flags in conflux proxy -h:\n\n"+
-			"    conflux proxy 8080=127.0.0.1:3000 --taint mynet\n\n"+
-			"  anchorctl's proxy, which adds and removes proxies on a running anchor, is here:\n\n"+
-			"    conflux anchorctl proxy %s", foreign, strings.Join(args, " "))
+		ui.Errf("unknown flag %q for 'conflux proxy'. Run 'conflux proxy -h' for valid flags.\n\n"+
+			"  Example: conflux proxy 8080=127.0.0.1:3000 --taint mynet", foreign)
 
 		return ExitUsage
 	}
@@ -42,13 +38,9 @@ func runProxy(ctx context.Context, args []string) int {
 
 	// Bare, decided once the flags are parsed: no spec and no flag, so `conflux proxy --` too.
 	if len(specs) == 0 && f.fs.NFlag() == 0 {
-		ui.Errf("conflux proxy publishes a local service on the overlay, and needs at least one spec:\n\n" +
-			"    conflux proxy 8080=127.0.0.1:3000\n" +
-			"    conflux proxy 8080=127.0.0.1:3000 53/udp=127.0.0.1:53\n\n" +
-			"  To list or change the proxies on an anchor that is already running, that is\n" +
-			"  anchorctl's proxy, and it is one word away:\n\n" +
-			"    conflux anchorctl proxy\n" +
-			"    conflux anchorctl proxy -add 8080=127.0.0.1:3000")
+		ui.Errf("Usage: conflux proxy PORT[/NETWORK]=BACKEND ... [flags]\n\n" +
+			"Specify at least one port mapping (e.g. 8080=127.0.0.1:3000 or 53/udp=127.0.0.1:53),\n" +
+			"or --subnet / --serve-exit to route traffic in userspace.")
 
 		return ExitUsage
 	}
@@ -78,12 +70,13 @@ func runProxy(ctx context.Context, args []string) int {
 		}
 	}
 
-	d, cfg, err := machineConfig(run, *f.medium.apiBase)
+	d, cfg, err := machineConfig(run, *f.medium.apiBase, *f.medium.uplink)
 	if err != nil {
 		return fail(err)
 	}
 
-	// Before the warning below; see the same move in up.go.
+	prevMode := cfg.Mode
+
 	typed := typedFlags(f.fs)
 	if err := chooseTuning(cfg, typed, *f.medium.port, *f.medium.lanDisco); err != nil {
 		return fail(err)
@@ -101,18 +94,6 @@ func runProxy(ctx context.Context, args []string) int {
 		if err := run.root("proxy", cfg, args); err != nil {
 			return fail(err)
 		}
-	}
-
-	sayLeavingObserveMode(cfg)
-
-	if cfg.Mode == config.ModeTUN {
-		ui.Errf("this machine was running in TUN mode.\n" +
-			"  Userspace mode replaces that: one daemon holds one anchor, and an anchor with\n" +
-			"  a host interface cannot also serve a reverse proxy -- with a TUN the kernel owns\n" +
-			"  the overlay address, so a service binds it directly and needs no proxy.")
-
-		// What it routes stays, and so does the IPv4: in userspace the anchor forwards
-		// subnets and serves an exit from its own process.
 	}
 
 	cfg.Mode = config.ModeProxy
@@ -152,7 +133,16 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet)
+	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet, func() {
+		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+
+		if prevMode == config.ModeTUN {
+			ui.Errf("this machine was running in TUN mode.\n" +
+				"  Userspace mode replaces that: one daemon holds one anchor, and an anchor with\n" +
+				"  a host interface cannot also serve a reverse proxy -- with a TUN the kernel owns\n" +
+				"  the overlay address, so a service binds it directly and needs no proxy.")
+		}
+	})
 }
 
 // proxyFlags is conflux proxy's flag set, and the one list of what it takes, which
@@ -169,26 +159,9 @@ type proxyFlags struct {
 }
 
 func newProxyFlags() *proxyFlags {
-	fs := verbFlags("proxy", "conflux proxy — publish a local service on the overlay, without an interface\n\n"+
-		"  conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T] [--ipv4 ADDRESS | --no-ipv4]\n"+
-		"                [--subnet CIDR... | --no-subnet] [--serve-exit | --use-exit] [--gateway]\n"+
-		"                [--uplink DEV | --no-uplink] [--peers HOST:PORT | --no-peers]\n"+
-		"                [--fallback-peers SPEC | --no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]\n"+
-		"                [--observe | --no-observe] [--export HOST:PORT]\n"+
-		"                [--ephemeral [--manifest FILE|-]]\n\n"+
-		"Runs the anchor entirely in userspace, so it needs no TUN device and no\n"+
-		"CAP_NET_ADMIN. Nothing on this host can see the overlay: the way in is a\n"+
-		"service named here, and the way out a --subnet or --serve-exit, which the\n"+
-		"anchor forwards from its own process. With one of those, the port specs may\n"+
-		"be left out.\n\n"+
-		"With --uplink the realm is reached over a link rather than the host's network,\n"+
-		"which is the pair a machine with neither privilege nor an IP network needs.\n\n"+
-		"With --observe the daemon observes beside the anchor: an inventory of the\n"+
-		"cryptography of this host's traffic, which conflux observe -h describes.\n\n"+
-		"With --ephemeral nothing is kept: it runs in the foreground from a credential held\n"+
-		"in memory alone, enrolled or piped in with --manifest, registers nothing, and needs\n"+
-		"no root. When anchord stops, or on Ctrl-C, everything is gone; docs/ephemeral.md\n"+
-		"describes it.\n\n")
+	fs := verbFlags("proxy", "Usage: conflux proxy PORT[/NETWORK]=BACKEND ... [flags]\n\n"+
+		"Publish local services on the overlay in userspace (no TUN device or CAP_NET_ADMIN).\n"+
+		"Port mappings may be omitted when forwarding via --subnet or --serve-exit.\n\n")
 
 	f := &proxyFlags{fs: fs}
 

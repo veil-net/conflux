@@ -83,7 +83,6 @@ anchor_overlay_mtu_bytes                              65510
 anchor_peers_known                                    1
 anchor_resource_held{kind=conns}                      1
 anchor_rtt_seconds                                    n=4 mean=0.00214123575 min=0.001294105 max=0.002989687
-anchor_translated_to_ipv6                             0
 `
 
 // identityOf is the identity in the manifest env, or "unreadable".

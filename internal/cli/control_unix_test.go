@@ -68,7 +68,10 @@ func refusing(t *testing.T) string {
 		t.Fatal(err)
 	}
 
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+
 		for {
 			c, err := ln.Accept()
 			if err != nil {
@@ -82,7 +85,10 @@ func refusing(t *testing.T) string {
 		}
 	}()
 
-	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
 
 	return path
 }

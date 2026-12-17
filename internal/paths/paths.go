@@ -16,11 +16,16 @@ package paths
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 )
+
+// ModeBits is the Unix permission and special-mode mask checked when enforcing or
+// repairing file and directory modes so setuid, setgid and sticky bits are never kept.
+const ModeBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 
 // Dirs is a conflux root: the machine's .conflux, or an ephemeral run's. Get the
 // machine's from Default.
@@ -230,7 +235,7 @@ func (d Dirs) EnsureAll() error {
 		return fmt.Errorf("create %s: %w", d.RunDir(), err)
 	}
 
-	return nil
+	return secureRunDir(d.RunDir())
 }
 
 // CheckSocketLen refuses a root that would produce a socket path the kernel cannot bind.

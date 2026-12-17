@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/paths"
@@ -210,18 +208,12 @@ func TestManifestExportIsStrippedBeforeAnchorctl(t *testing.T) {
 	t.Setenv(fakeAnchorctlStartedEnv, startedFile)
 	t.Setenv(fakeAnchorctlObservedEnv, observedFile)
 
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ctl := &anchorctl.Ctl{Bin: exe, Socket: d.Socket(), Token: "tok", SetID: "test"}
+	ctl := fakeCtl(t)
 	s := &Supervisor{Dirs: d, ctl: ctl}
 
-	_, err = bringUp(context.Background(), d, ctl, nil, d.AnchorDir(), false, nil, func(e config.Envelope) (string, error) {
-		return s.startObserver(context.Background(), cfg, e)
-	})
-	if err != nil {
+	if _, err := bringUp(t.Context(), d, ctl, nopReporter{}, d.AnchorDir(), false, nil, func(e config.Envelope) (string, error) {
+		return s.startObserver(t.Context(), cfg, e)
+	}); err != nil {
 		t.Fatalf("bringUp: %v", err)
 	}
 

@@ -331,11 +331,17 @@ func str(v json.RawMessage) (string, bool) {
 // HTML, so that a request decoded and written again is read as the same -- and whether it is
 // one: null is not.
 func obj(v json.RawMessage) (string, bool) {
-	var compact, escaped bytes.Buffer
+	var compact bytes.Buffer
 	if err := json.Compact(&compact, v); err != nil || compact.Len() == 0 || compact.Bytes()[0] != '{' {
 		return "", false
 	}
 
+	// json.HTMLEscape only changes '<', '>', '&', and UTF-8 U+2028/U+2029 (both start with 0xe2).
+	if !bytes.ContainsAny(compact.Bytes(), "<>&") && bytes.IndexByte(compact.Bytes(), 0xe2) < 0 {
+		return compact.String(), true
+	}
+
+	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, compact.Bytes())
 
 	return escaped.String(), true

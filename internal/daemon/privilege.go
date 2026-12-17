@@ -99,13 +99,6 @@ type hostFacts struct {
 	// root for its lock in /run and raw sockets. "" when none is.
 	legacy string
 
-	// nft is installed. Without it anchor's router falls back to iptables with ipset,
-	// whose set match opens a raw socket.
-	nft bool
-
-	// iptables is installed, on nf_tables.
-	iptables bool
-
 	// ambient is whether the kernel has an ambient capability set at all (4.3 and later):
 	// without one no capability reaches a process that is not root.
 	ambient bool
@@ -196,10 +189,6 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 			}
 
 			grant(capNetAdmin, "for its interface")
-
-			if !h.nft && h.iptables {
-				grant(capNetRaw, "for iptables' set match, with no nft installed")
-			}
 		}
 	}
 

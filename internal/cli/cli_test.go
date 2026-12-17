@@ -67,14 +67,13 @@ func TestLifecycleVerbsAreRefusedWithTheAlternative(t *testing.T) {
 			t.Errorf("conflux %s should name %q; it said:\n%s", name, want, errOut)
 		}
 
-		if !strings.Contains(errOut, "conflux anchorctl "+name) {
-			t.Errorf("conflux %s should name the escape hatch; it said:\n%s", name, errOut)
+		if strings.Contains(errOut, "anchorctl") {
+			t.Errorf("conflux %s must not mention anchorctl; it said:\n%s", name, errOut)
 		}
 	}
 }
 
-// TestStartRefusesAnchorctlFlags: conflux's start takes no arguments, so a flag names
-// anchorctl's and is answered with both meanings rather than guessed at.
+// TestStartRefusesAnchorctlFlags: conflux's start takes no flags.
 func TestStartRefusesAnchorctlFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"start", "-cred", "x.cred"},
@@ -87,13 +86,13 @@ func TestStartRefusesAnchorctlFlags(t *testing.T) {
 			t.Errorf("conflux %v exited %d, want %d", args, code, ExitUsage)
 		}
 
-		if !strings.Contains(errOut, "conflux anchorctl start") {
-			t.Errorf("conflux %v should name the escape hatch; it said:\n%s", args, errOut)
+		if !strings.Contains(errOut, "unknown flag") || strings.Contains(errOut, "anchorctl") {
+			t.Errorf("conflux %v should refuse unknown flag without naming anchorctl; it said:\n%s", args, errOut)
 		}
 	}
 }
 
-// TestProxyRefusesAnchorctlFlags: the ambiguous case is explained, never guessed.
+// TestProxyRefusesAnchorctlFlags: unknown flags on proxy are refused clearly.
 func TestProxyRefusesAnchorctlFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"proxy", "-add", "8080=127.0.0.1:3000"},
@@ -106,8 +105,8 @@ func TestProxyRefusesAnchorctlFlags(t *testing.T) {
 			t.Errorf("%v exited %d, want %d", args, code, ExitUsage)
 		}
 
-		if !strings.Contains(errOut, "conflux anchorctl proxy") {
-			t.Errorf("%v should point at the escape hatch; it said:\n%s", args, errOut)
+		if !strings.Contains(errOut, "unknown flag") || strings.Contains(errOut, "anchorctl") {
+			t.Errorf("%v should refuse unknown flag without naming anchorctl; it said:\n%s", args, errOut)
 		}
 	}
 }
@@ -120,11 +119,11 @@ func TestHelpBeforeForeignFlagPrintsUsage(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"proxy", "-h", "-add"}, "conflux proxy —"},
-		{[]string{"proxy", "8080=127.0.0.1:3000", "-h", "-add"}, "conflux proxy —"},
-		{[]string{"observe", "-h", "-start"}, "conflux observe —"},
-		{[]string{"renew", "-h", "-cred", "x"}, "conflux renew —"},
-		{[]string{"start", "-h", "-manifest", "x"}, "conflux start —"},
+		{[]string{"proxy", "-h", "-add"}, "Usage: conflux proxy"},
+		{[]string{"proxy", "8080=127.0.0.1:3000", "-h", "-add"}, "Usage: conflux proxy"},
+		{[]string{"observe", "-h", "-start"}, "Usage: conflux observe"},
+		{[]string{"renew", "-h", "-cred", "x"}, "Usage: conflux renew"},
+		{[]string{"start", "-h", "-manifest", "x"}, "Usage: conflux start"},
 	} {
 		out, errOut, code := capture(t, tc.args...)
 		if code != ExitOK || !strings.Contains(out, tc.want) || errOut != "" {
@@ -133,17 +132,15 @@ func TestHelpBeforeForeignFlagPrintsUsage(t *testing.T) {
 	}
 }
 
-func TestBareProxyExplainsBothMeanings(t *testing.T) {
+func TestBareProxyExplainsUsage(t *testing.T) {
 	_, errOut, code := capture(t, "proxy")
 
 	if code != ExitUsage {
 		t.Errorf("bare proxy exited %d, want %d", code, ExitUsage)
 	}
 
-	for _, want := range []string{"8080=127.0.0.1:3000", "conflux anchorctl proxy"} {
-		if !strings.Contains(errOut, want) {
-			t.Errorf("bare proxy should mention %q; it said:\n%s", want, errOut)
-		}
+	if !strings.Contains(errOut, "8080=127.0.0.1:3000") || strings.Contains(errOut, "anchorctl") {
+		t.Errorf("bare proxy should show example without mentioning anchorctl; it said:\n%s", errOut)
 	}
 }
 
@@ -156,8 +153,8 @@ func TestTopLevelFlagIsNotForwarded(t *testing.T) {
 		t.Errorf("exited %d, want %d", code, ExitUsage)
 	}
 
-	if !strings.Contains(errOut, "conflux anchorctl") {
-		t.Errorf("should point at the escape hatch; it said:\n%s", errOut)
+	if !strings.Contains(errOut, "conflux help") || strings.Contains(errOut, "anchorctl") {
+		t.Errorf("should direct to conflux help without naming anchorctl; it said:\n%s", errOut)
 	}
 }
 
@@ -169,11 +166,15 @@ func TestHelpListsEveryVisibleVerb(t *testing.T) {
 		t.Fatalf("help exited %d", code)
 	}
 
-	// Whole rows of the listing, "  up         join...": "up" is in "update" too.
+	// Whole rows of the listing, "  up         Join...": "up" is in "update" too.
 	for name, v := range verbs() {
 		if listed := strings.Contains(out, "\n  "+name+" "); listed == v.hidden {
 			t.Errorf("help lists %q: %v; it is hidden: %v", name, listed, v.hidden)
 		}
+	}
+
+	if strings.Contains(out, "anchorctl") {
+		t.Errorf("help must not mention anchorctl:\n%s", out)
 	}
 }
 
@@ -190,7 +191,7 @@ func TestHelpForACommandIsThatCommands(t *testing.T) {
 		*ran = ranAnchorctl{}
 
 		out, _, code := capture(t, append([]string{"help"}, args...)...)
-		if code != ExitOK || !strings.Contains(out, "conflux "+name+" —") || strings.Contains(out, "Commands") || ran.bin != "" {
+		if code != ExitOK || !strings.Contains(out, "Usage: conflux "+name) || strings.Contains(out, "Commands:") || ran.bin != "" {
 			t.Errorf("help %s exited %d, passing %q through, and printed:\n%s", strings.Join(args, " "), code, ran.bin, out)
 		}
 	}
@@ -232,10 +233,24 @@ func TestUsageIsOneStream(t *testing.T) {
 			if code != ExitOK || errOut != "" || !strings.Contains(out, want) || ran.bin != "" {
 				t.Errorf("conflux %s %s exited %d, passing %q through, printing\n%s\nand on stderr\n%s", name, help, code, ran.bin, out, errOut)
 			}
+
+			if strings.Contains(out, "anchorctl") {
+				t.Errorf("conflux %s %s exposed anchorctl in help output:\n%s", name, help, out)
+			}
 		}
 
-		if out, errOut, code := capture(t, help); code != ExitOK || errOut != "" || !strings.Contains(out, "Commands") {
+		if out, errOut, code := capture(t, help); code != ExitOK || errOut != "" || !strings.Contains(out, "Commands") || strings.Contains(out, "anchorctl") {
 			t.Errorf("conflux %s exited %d, printing\n%s\nand on stderr\n%s", help, code, out, errOut)
+		}
+	}
+
+	// Refused lifecycle verbs must stay refused through `conflux help <verb>` too, never
+	// passing through to anchorctl's own help.
+	for verb, replacement := range anchorLifecycleVerbs {
+		*ran = ranAnchorctl{}
+		out, errOut, code := capture(t, "help", verb)
+		if code != ExitUsage || out != "" || ran.bin != "" || !strings.Contains(errOut, "conflux "+replacement) || strings.Contains(errOut, "anchorctl") {
+			t.Errorf("conflux help %s exited %d (ran %q), stdout=%q stderr=%q", verb, code, ran.bin, out, errOut)
 		}
 	}
 
@@ -250,7 +265,7 @@ func TestUsageIsOneStream(t *testing.T) {
 			args := append(slices.Clone(cmd), help)
 
 			out, errOut, code := capture(t, args...)
-			if code != ExitOK || errOut != "" || !strings.Contains(out, "conflux "+strings.Join(cmd, " ")+" —") {
+			if code != ExitOK || errOut != "" || !strings.Contains(out, "Usage: conflux "+strings.Join(cmd, " ")) {
 				t.Errorf("conflux %s exited %d, printing\n%s\nand on stderr\n%s", strings.Join(args, " "), code, out, errOut)
 			}
 		}
@@ -275,12 +290,12 @@ func TestAMistakeIsSaidOnStderr(t *testing.T) {
 		says string
 	}{
 		{[]string{"down", "--bogus"}, "flag provided but not defined: -bogus"},
-		{[]string{"cert", "verify"}, "conflux cert verify —"},
-		{[]string{"enrol"}, "conflux enrol —"},
-		{[]string{"up", "mynet", "--taint", "mynet"}, "conflux up —"},
-		{[]string{"cert"}, "conflux cert —"},
-		{[]string{"cert", "ca"}, "conflux cert ca —"},
-		{[]string{"cert", "p12"}, "conflux cert p12 —"},
+		{[]string{"cert", "verify"}, "Usage: conflux cert verify"},
+		{[]string{"enrol"}, "Usage: conflux enrol"},
+		{[]string{"up", "mynet", "--taint", "mynet"}, "Usage: conflux up"},
+		{[]string{"cert"}, "Usage: conflux cert"},
+		{[]string{"cert", "ca"}, "Usage: conflux cert ca"},
+		{[]string{"cert", "p12"}, "Usage: conflux cert p12"},
 		{[]string{"observe", "---h"}, "bad flag syntax: ---h"},
 		{[]string{"proxy", "---h", "8080=127.0.0.1:3000"}, "bad flag syntax: ---h"},
 		{[]string{"start", "---x"}, "bad flag syntax: ---x"},
@@ -317,7 +332,7 @@ func TestAStrayArgumentIsNamedAboveTheUsage(t *testing.T) {
 			out, errOut, code := capture(t, typed...)
 			if code != ExitUsage || out != "" ||
 				!strings.Contains(errOut, "conflux "+verb+" takes no arguments, and got \""+got+"\"") ||
-				!strings.Contains(errOut, "conflux "+verb+" —") {
+				!strings.Contains(errOut, "Usage: conflux "+verb) {
 				t.Errorf("conflux %s exited %d, printing\n%s\nand on stderr\n%s", strings.Join(typed, " "), code, out, errOut)
 			}
 		}
@@ -389,17 +404,17 @@ func TestTwoDashesEndTheFlags(t *testing.T) {
 
 // TestTheUsageSaysWhatACommandReaches: uninstall's summary and usage say it removes conflux
 // itself; renew's usage, and its refusal with nothing running, that it renews an observer as
-// it does an anchor, which is what a machine that only observes runs; and observe's synopsis,
-// which lists every flag it takes, lists --api.
+// it does an anchor, which is what a machine that only observes runs; and observe's flag
+// listing includes --api.
 func TestTheUsageSaysWhatACommandReaches(t *testing.T) {
-	if s := verbs()["uninstall"].summary; !strings.Contains(s, "conflux itself") {
-		t.Errorf("uninstall's summary leaves conflux itself out: %q", s)
+	if s := verbs()["uninstall"].summary; !strings.Contains(s, "and conflux") {
+		t.Errorf("uninstall's summary leaves conflux out: %q", s)
 	}
 
 	for verb, want := range map[string]string{
-		"uninstall": "conflux itself",
+		"uninstall": "conflux binary",
 		"renew":     "observer",
-		"observe":   "[--api URL]",
+		"observe":   "-api string",
 	} {
 		if out, _, _ := capture(t, verb, "-h"); !strings.Contains(out, want) {
 			t.Errorf("conflux %s -h does not say %q:\n%s", verb, want, out)
@@ -487,7 +502,7 @@ func TestStatusSaysWhereTheDaemonExports(t *testing.T) {
 		{
 			"pointed elsewhere", configured,
 			"exporting to  b.example:4317\n  signals     flows\n  set by      anchorctl export\n",
-			[]string{"b.example:4317", "an override"}, nil,
+			[]string{"b.example:4317", "runtime override"}, []string{"anchorctl"},
 		},
 		{
 			"turned on", none,
@@ -607,10 +622,8 @@ func TestUplinkFDIsExplainedRatherThanPassed(t *testing.T) {
 		t.Fatal("chooseUplink accepted fd:3")
 	}
 
-	for _, want := range []string{"/dev/ttyUSB0", "conflux anchorctl start -uplink fd:3"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal should mention %q; it said:\n%s", want, err)
-		}
+	if !strings.Contains(err.Error(), "/dev/ttyUSB0") || strings.Contains(err.Error(), "anchorctl") {
+		t.Errorf("the refusal should suggest /dev/ttyUSB0 without naming anchorctl; it said:\n%s", err)
 	}
 
 	if cfg.Uplink != "" {
@@ -663,8 +676,8 @@ func TestRenewRefusesAnchorctlFlags(t *testing.T) {
 			t.Errorf("%v exited %d, want %d", args, code, ExitUsage)
 		}
 
-		if !strings.Contains(errOut, "conflux anchorctl renew") {
-			t.Errorf("%v should point at the escape hatch; it said:\n%s", args, errOut)
+		if !strings.Contains(errOut, "unknown flag") || strings.Contains(errOut, "anchorctl") {
+			t.Errorf("%v should refuse unknown flag without naming anchorctl; it said:\n%s", args, errOut)
 		}
 	}
 }
@@ -849,15 +862,36 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 
 	want := []string{"observe", "proxy", "renew", "start", "status"}
 	if !slices.Equal(shared, want) {
-		t.Errorf("conflux and anchorctl share %v, and the docs describe %v.\n"+
+		t.Errorf("conflux and anchorctl share %v, and the code accounts for %v.\n"+
 			"  Rename conflux's, or resolve the new collision the way the others are, then update\n"+
-			"  the count in internal/cli/help.go, internal/cli/cli.go, docs/commands.md and README.md.",
+			"  internal/cli/cli.go and docs/commands.md.",
 			shared, want)
 	}
 
-	// The help text an operator reads says the same number, spelled out.
-	if !strings.HasPrefix(collisions, "Five of conflux's names") {
-		t.Errorf("the help text disagrees with the %d collisions that exist", len(want))
+	// Every pass-through command advertised in help.go's nodeCommands must exist in the embedded
+	// binary and must not be shadowed by conflux's own verbs or refused lifecycle verbs.
+	for line := range strings.Lines(nodeCommands) {
+		if !strings.HasPrefix(line, "  ") {
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+
+		name := fields[0]
+		if !theirs[name] {
+			t.Errorf("help advertises pass-through command %q, which is not in the embedded binary", name)
+		}
+
+		if _, ours := verbs()[name]; ours {
+			t.Errorf("help advertises %q as a pass-through command, but it is shadowed by conflux's verbs()", name)
+		}
+
+		if _, refused := anchorLifecycleVerbs[name]; refused {
+			t.Errorf("help advertises %q as a pass-through command, but it is refused by anchorLifecycleVerbs", name)
+		}
 	}
 
 	for name := range anchorLifecycleVerbs {

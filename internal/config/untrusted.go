@@ -44,3 +44,8 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 
 	return b, nil
 }
+
+// SingleLink reports whether f is a single-link file (no hard-link alias). Must be paired
+// with Untrusted(fi, max): on Unix, Untrusted checks Nlink == 1 from FileInfo and SingleLink
+// is a no-op; on Windows, SingleLink inspects the open handle's link count.
+func SingleLink(f *os.File) bool { return oneName(f) }

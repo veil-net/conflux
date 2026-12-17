@@ -295,22 +295,29 @@ jobs:
           if ($got -ne $want) { throw "wintun-$ver.zip digest $got, expected $want" }
           Write-Host "wintun $ver matches its pin"
 
-      # The same gate as Linux, over the tests that need the real binaries: here other
-      # tests do skip, for the platform (a mode bit Windows does not have), and that is
-      # not what this checks. Every test that needs the pair skips saying "no anchor
-      # pair", so the reason is what is looked for, rather than a list of names that a
-      # new test would be missing from. And, as on Linux, every test the source declares
-      # for this platform ran: passed, or skipped for the platform.
+      # The same gate as Linux: on non-Windows platforms nothing in the module skips once
+      # the real anchor binaries are embedded, so any `--- SKIP` fails the leg. On Windows,
+      # Unix-only tests still skip for the platform, so the check keys on "no anchor pair"
+      # and accepts PASS or SKIP in tests-ran.sh.
       - name: the suite, with the real binaries
         shell: bash
         run: |
           set -euo pipefail
           go test -exec 'env GODEBUG=fips140=only' -count=1 -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
-          if grep -B1 -- 'no anchor pair' test.log; then
-            echo "::error::a test that needs the anchor binaries skipped" >&2
-            exit 1
+          if [ "$RUNNER_OS" = Windows ]; then
+            if grep -B1 -- 'no anchor pair' test.log; then
+              echo "::error::a test that needs the anchor binaries skipped" >&2
+              exit 1
+            fi
+            ./scripts/tests-ran.sh test.log PASS SKIP
+          else
+            if grep -q -- '--- SKIP' test.log; then
+              grep -B1 -- '--- SKIP' test.log >&2
+              echo "::error::a test skipped on $RUNNER_OS with real anchor binaries present" >&2
+              exit 1
+            fi
+            ./scripts/tests-ran.sh test.log PASS
           fi
-          ./scripts/tests-ran.sh test.log PASS SKIP
 
       # The conflux make build makes for this platform, held to what ships as the linux job
       # holds its own: the stamped digests the pair's, FIPS 140-3 mode with the integrity check
@@ -363,7 +370,7 @@ jobs:
           Write-Host $said
           if ($code -ne 3) { throw "install.ps1 in 32-bit PowerShell exited $code, not refusing" }
           if ($said -notmatch 'run this from 64-bit PowerShell') { throw 'its refusal does not say to run it from 64-bit PowerShell' }
-          foreach ($d in (Join-Path ${env:ProgramFiles(x86)} 'conflux'), (Join-Path $env:ProgramFiles 'conflux')) {
+          foreach ($d in (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'conflux'), (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'conflux')) {
             if (Test-Path -LiteralPath $d) { throw "install.ps1 in 32-bit PowerShell made $d" }
           }
 
@@ -385,7 +392,7 @@ jobs:
               Start-Sleep -Seconds 15
             }
           }
-          $exe = Join-Path $env:ProgramFiles 'conflux\conflux.exe'
+          $exe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'conflux\conflux.exe'
           if ((Get-Command conflux).Source -ne $exe) { throw "conflux is not $exe on this session's PATH" }
           conflux version
           if ($LASTEXITCODE -ne 0) { throw "conflux version exited $LASTEXITCODE" }
@@ -394,7 +401,7 @@ jobs:
         shell: pwsh
         run: |
           $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-          $dir = Join-Path $env:ProgramFiles 'conflux'
+          $dir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'conflux'
           if (($machine -split ';') -notcontains $dir) { throw "$dir is not on the machine's PATH" }
           $out = Get-Content install.ps1 -Raw | Invoke-Expression 6>&1 | Out-String
           Write-Host $out

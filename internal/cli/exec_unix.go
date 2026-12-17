@@ -48,9 +48,11 @@ func runForwarding(cmd *exec.Cmd) error {
 	}
 
 	exited := make(chan struct{})
-	defer close(exited)
+	done := make(chan struct{})
 
 	go func() {
+		defer close(done)
+
 		for {
 			select {
 			case s := <-term:
@@ -61,5 +63,9 @@ func runForwarding(cmd *exec.Cmd) error {
 		}
 	}()
 
-	return cmd.Wait()
+	err := cmd.Wait()
+	close(exited)
+	<-done
+
+	return err
 }

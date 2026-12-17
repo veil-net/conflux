@@ -29,49 +29,53 @@ type verb struct {
 	run     func(ctx context.Context, args []string) int
 	summary string
 
-	// hidden keeps a verb out of the help listing. Only `serve` is hidden: it is
-	// the service manager's entry point and not something to run by hand.
+	// hidden keeps a verb out of the help listing (`serve`, the service manager entry point,
+	// and `anchorctl`, the internal pass-through escape hatch).
 	hidden bool
 }
 
-// verbs is the closed set of names conflux keeps for itself. Everything else
-// reaches anchorctl.
+// verbs is the closed set of names conflux keeps for itself. Everything else passes
+// through transparently to the embedded control binary.
 //
 // Five of them shadow an anchorctl command -- start, proxy, renew, status and observe --
 // and each resolves its own collision rather than guessing. See the comment on
 // each, and TestTheCollisionsAreTheDocumentedOnes, which reads the set off the
 // embedded binary rather than leaving it to be counted by hand. help is anchorctl's
-// too, and is not counted: anchorctl's only prints its usage, which conflux's prints
-// whole beneath its own.
-func verbs() map[string]verb {
-	return map[string]verb{
-		"up":        {run: runUp, summary: "join the overlay with a network interface"},
-		"enrol":     {run: runEnrol, summary: "install a credential this machine was given, rather than drawing one"},
-		"proxy":     {run: runProxy, summary: "publish a local service on the overlay, without an interface"},
-		"seed":      {run: runSeed, summary: "be a bootstrap entry and relay for the realm, serving nothing, without an interface"},
-		"observe":   {run: runObserve, summary: "inventory the cryptography of this host's traffic, with no anchor"},
-		"start":     {run: runStart, summary: "start the anchor now, from the saved configuration"},
-		"down":      {run: runDown, summary: "stop the anchor now, and through reboots but on the BSDs, until conflux start"},
-		"renew":     {run: runRenew, summary: "install a fresh credential on the running anchor and observer, now"},
-		"install":   {run: runInstall, summary: "register the boot service"},
-		"reset":     {run: runReset, summary: "remove the boot service, the configuration and the identity, and keep conflux"},
-		"uninstall": {run: runUninstall, summary: "remove the boot service, the configuration, the identity and conflux itself"},
-		"status":    {run: runStatus, summary: "what conflux and the anchor are doing"},
-		"version":   {run: runVersion, summary: "conflux's version, and the anchor build it carries"},
-		"update":    {run: runUpdate, summary: "replace the installed conflux with the newest release, or dev build (--dev)"},
-		"cert":      {run: runCert, summary: "make and check post-quantum keys, certificates and revocation lists"},
-		"help":      {run: runHelp, summary: "this, and anchorctl's usage beneath it"},
-		"anchorctl": {run: runEscapeHatch, summary: "run the embedded anchorctl with these arguments, uninterpreted"},
-		"serve":     {run: runServe, summary: "run the supervisor in the foreground", hidden: true},
+// too, and is not counted: conflux help prints conflux's commands and the curated
+// node/realm pass-through commands.
+var verbTable map[string]verb
+
+func init() {
+	verbTable = map[string]verb{
+		"up":        {run: runUp, summary: "Join the overlay with a TUN network interface"},
+		"enrol":     {run: runEnrol, summary: "Install a pre-issued credential manifest"},
+		"proxy":     {run: runProxy, summary: "Publish local services in userspace without a TUN interface"},
+		"seed":      {run: runSeed, summary: "Run a userspace bootstrap and relay node"},
+		"observe":   {run: runObserve, summary: "Monitor host traffic cryptography without joining the overlay"},
+		"start":     {run: runStart, summary: "Start the overlay node from the saved configuration"},
+		"down":      {run: runDown, summary: "Stop the overlay node (keep configuration and service)"},
+		"renew":     {run: runRenew, summary: "Renew the credential on the running node"},
+		"install":   {run: runInstall, summary: "Register the system boot service"},
+		"reset":     {run: runReset, summary: "Remove service, configuration, and identity (keep conflux)"},
+		"uninstall": {run: runUninstall, summary: "Remove service, configuration, identity, and conflux"},
+		"status":    {run: runStatus, summary: "Show service, configuration, and node status"},
+		"version":   {run: runVersion, summary: "Show conflux and embedded component versions"},
+		"update":    {run: runUpdate, summary: "Update conflux to the latest release (or --dev build)"},
+		"cert":      {run: runCert, summary: "Manage FIPS 140-3 post-quantum keys, certificates, and CAs"},
+		"help":      {run: runHelp, summary: "Show help for conflux or a specific command"},
+		"anchorctl": {run: runEscapeHatch, summary: "Run the embedded control binary directly", hidden: true},
+		"serve":     {run: runServe, summary: "Run the service supervisor in the foreground", hidden: true},
 	}
 }
 
+func verbs() map[string]verb { return verbTable }
+
 // configureHint is how a machine is given a configuration, for every message that finds it
 // has none: the four commands that decide what it runs.
-const configureHint = "  conflux up                          join with a network interface\n" +
-	"  conflux proxy 8080=127.0.0.1:3000   publish a port, no interface needed\n" +
-	"  conflux seed --port 4700            be a bootstrap entry and relay, serving nothing\n" +
-	"  conflux observe                     inventory this host's traffic, with no anchor"
+const configureHint = "  conflux up                          Join with a TUN network interface\n" +
+	"  conflux proxy 8080=127.0.0.1:3000   Publish a local port in userspace\n" +
+	"  conflux seed --port 4700            Run a bootstrap and relay node\n" +
+	"  conflux observe                     Monitor host traffic cryptography"
 
 // anchorLifecycleVerbs are anchorctl commands conflux refuses to pass through
 // while it owns the configuration, each mapped to the conflux verb that does it.
@@ -114,9 +118,7 @@ func Main(argv []string) int {
 		case name == "-v", name == "--version", name == "-version":
 			return runVersion(ctx, rest)
 		default:
-			ui.Errf("%q is not a conflux option.\n"+
-				"  conflux help                  what conflux can do\n"+
-				"  conflux anchorctl %s ...  pass it to anchorctl instead", name, name)
+			ui.Errf("unknown option %q. Run 'conflux help' for available commands.", name)
 
 			return ExitUsage
 		}
@@ -151,15 +153,10 @@ func fipsRefusal(module string, enabled bool) error {
 		"  and GODEBUG has switched that mode off. Unset GODEBUG's fips140", module)
 }
 
-// refuseLifecycle explains rather than obeys.
+// refuseLifecycle directs lifecycle commands to conflux's managed equivalents.
 func refuseLifecycle(name, replacement string) int {
-	ui.Errf("%q is anchorctl's, and conflux keeps the configuration this machine starts from.\n"+
-		"  Running it directly would leave the two disagreeing about what is running.\n\n"+
-		"  conflux %s\n"+
-		"        the conflux command that does this, and records it\n\n"+
-		"  conflux anchorctl %s ...\n"+
-		"        anchorctl's own, if that is really what you want",
-		name, replacement, name)
+	ui.Errf("%q is managed by conflux; use 'conflux %s' instead so the saved configuration stays in sync.",
+		name, replacement)
 
 	return ExitUsage
 }

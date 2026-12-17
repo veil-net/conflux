@@ -14,8 +14,6 @@ import (
 // floor, no firewall that answers only root, an ambient set, a tun anybody may open.
 func roomy() hostFacts {
 	return hostFacts{
-		nft:              true,
-		iptables:         true,
 		ambient:          true,
 		tun:              &fileFacts{path: "/dev/net/tun", gid: 0, mode: 0o666},
 		rmemMax:          bufferFloor,
@@ -38,12 +36,11 @@ func observeCfg() *config.Config {
 // TestDecideTable: anchord gives up root and every capability wherever that costs it
 // nothing, and keeps exactly what each host and mode need -- saying why.
 func TestDecideTable(t *testing.T) {
-	legacy, firewalld, oldKernel, rootTun, noNft, tight := roomy(), roomy(), roomy(), roomy(), roomy(), roomy()
+	legacy, firewalld, oldKernel, rootTun, tight := roomy(), roomy(), roomy(), roomy(), roomy()
 	legacy.legacy = "iptables"
 	firewalld.firewalld = true
 	oldKernel.ambient = false
 	rootTun.tun.mode = 0o600
-	noNft.nft = false
 	tight.rmemMax = 212992
 
 	groupTun := roomy()
@@ -96,8 +93,6 @@ func TestDecideTable(t *testing.T) {
 		{name: "linux tun", goos: "linux", cfg: tunCfg(), h: roomy(), account: true, caps: []string{capNetAdmin}},
 		{name: "linux tun, tun device's group", goos: "linux", cfg: tunCfg(), h: groupTun, account: true,
 			caps: []string{capNetAdmin}, groups: []int{108}},
-		{name: "linux tun, iptables and no nft", goos: "linux", cfg: tunCfg(), h: noNft, account: true,
-			caps: []string{capNetAdmin, capNetRaw}},
 		{name: "linux tun, buffers are CAP_NET_ADMIN's already", goos: "linux", cfg: tunCfg(), h: func() hostFacts {
 			h := roomy()
 			h.rmemMax = 0
@@ -197,10 +192,7 @@ func TestDecideUplinkDevice(t *testing.T) {
 // TestKeepCapsSaysWhyForWhatIsKept: a capability the supervisor cannot give is dropped,
 // and the reason for it goes with it.
 func TestKeepCapsSaysWhyForWhatIsKept(t *testing.T) {
-	h := roomy()
-	h.nft = false
-
-	p := decide("linux", tunCfg(), 0, h)
+	p := decide("linux", observing(tunCfg()), 0, roomy())
 	p.keepCaps(func(c string) bool { return c != capNetRaw })
 
 	if !slices.Equal(p.Caps, []string{capNetAdmin}) || strings.Contains(p.Why, capNetRaw) {

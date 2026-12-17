@@ -163,10 +163,10 @@ func (c *Client) http() *http.Client {
 // network asks for one conflux minted, and every machine joining it asks for the same.
 // An empty set is ErrNoTaints, refused before anything is sent.
 //
-// Called in exactly one place, when there is no manifest on disk. It must never be
-// a fallback for a failed renewal: a new enrolment is a new identity, a new
-// AnchorID and a new overlay address, and every peer that had the old one is
-// orphaned with nothing said.
+// Called only when enrolling a fresh identity (when there is no manifest on disk, or for
+// an ephemeral run with no --manifest). It must never be a fallback for a failed renewal:
+// a new enrolment is a new identity, a new AnchorID and a new overlay address, and every
+// peer that had the old one is orphaned with nothing said.
 //
 // The envelope is returned as it arrived and not decoded here. It is the only copy of
 // the identity in existence, so the caller writes it to disk before anything else is

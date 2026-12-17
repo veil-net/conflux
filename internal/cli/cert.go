@@ -11,10 +11,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,22 +33,24 @@ type certCommand struct {
 	summary string
 }
 
-func certCommands() map[string]certCommand {
-	return map[string]certCommand{
-		"genkey":      {runCertGenkey, "genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]", "make a private key"},
-		"req":         {runCertReq, "req --key KEY --subject DN [--san NAME]... [--out FILE]", "make a certificate signing request"},
-		"selfsign":    {runCertSelfsign, "selfsign --key KEY --subject DN [--profile ca] [--days N] [--out FILE]", "make a self-signed certificate: a root CA, or a lone server's"},
-		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "issue a certificate for a request"},
-		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "check a certificate's chain, names, purpose and revocation"},
-		"show":        {runCertShow, "show FILE... [--json]", "describe a certificate, request, revocation list or key"},
-		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "re-encode, encrypt or decrypt"},
-		"match":       {runCertMatch, "match A B", "check two files hold the same key: a key and its certificate, say"},
-		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "a certificate's, request's, list's or key's digest"},
-		"p12":         {runCertP12, "p12 export|import ...", "PKCS#12 bundles, PBES2 and PBMAC1 throughout, every part FIPS 140-3 approved"},
-		"probe":       {runCertProbe, "probe HOST[:PORT] [--ca ROOT]... [--groups pq] [--require-pq] [--json]", "connect, and say what the server negotiates: TLS, group, signature, chain"},
-		"serve":       {runCertServe, "serve --cert CHAIN --key KEY [--listen ADDR] [--client-ca ROOT]... [--once]", "answer TLS, and say what each client offers and gets"},
-		"ca":          {runCertCA, "ca init|issue|revoke|list|crl DIR ...", "a certificate authority kept in a directory: what it issued, what it revoked, its CRLs"},
-		"crl":         {runCertCRL, "crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL] [--out FILE]", "make a revocation list"},
+var certCmds map[string]certCommand
+
+func init() {
+	certCmds = map[string]certCommand{
+		"genkey":      {runCertGenkey, "genkey --out FILE [--alg ALG] [--encrypt] [--pubout FILE]", "Generate a private key"},
+		"req":         {runCertReq, "req --key KEY --subject DN [--san NAME]... [--out FILE]", "Create a certificate signing request (CSR)"},
+		"selfsign":    {runCertSelfsign, "selfsign --key KEY --subject DN [--profile ca] [--days N] [--out FILE]", "Create a self-signed certificate"},
+		"sign":        {runCertSign, "sign --csr REQ --ca CERT --ca-key KEY [--profile server] [--days N] [--out FILE]", "Sign a CSR with a CA key"},
+		"verify":      {runCertVerify, "verify CERT [--ca ROOT]... [--untrusted CERT]... [--crl CRL]... [--name HOST]", "Verify certificate chain, names, purpose, and revocation"},
+		"show":        {runCertShow, "show FILE... [--json]", "Inspect a certificate, CSR, CRL, or key"},
+		"convert":     {runCertConvert, "convert IN (--out FILE [--encrypt | --decrypt] | --pubout FILE) [--to pem|der]", "Convert format, extract public key, or encrypt/decrypt private key"},
+		"match":       {runCertMatch, "match A B", "Verify two files share the same public key"},
+		"fingerprint": {runCertFingerprint, "fingerprint FILE... [--alg sha256] [--spki] [--json]", "Compute digest of a certificate, CSR, CRL, or key"},
+		"p12":         {runCertP12, "p12 export|import ...", "Export or import FIPS 140-3 PKCS#12 bundles (PBES2 + PBMAC1)"},
+		"probe":       {runCertProbe, "probe HOST[:PORT] [--ca ROOT]... [--groups pq] [--require-pq] [--json]", "Probe a TLS server's protocol, key exchange, signature, and chain"},
+		"serve":       {runCertServe, "serve --cert CHAIN --key KEY [--listen ADDR] [--client-ca ROOT]... [--once]", "Run a diagnostic TLS server and log client parameters"},
+		"ca":          {runCertCA, "ca init|issue|revoke|list|crl DIR ...", "Manage a directory-based certificate authority"},
+		"crl":         {runCertCRL, "crl --ca CERT --ca-key KEY [--revoke SERIAL[:REASON]]... [--from CRL] [--out FILE]", "Generate a certificate revocation list (CRL)"},
 	}
 }
 
@@ -57,13 +60,11 @@ func certCommands() map[string]certCommand {
 const ExitCheckFailed = 3
 
 func runCert(ctx context.Context, args []string) int {
-	cmds := certCommands()
-
-	if code, listed := commandList(args, func(w io.Writer) { certUsage(w, cmds) }); listed {
+	if code, listed := commandList(args, func(w io.Writer) { certUsage(w, certCmds) }); listed {
 		return code
 	}
 
-	c, ok := cmds[args[0]]
+	c, ok := certCmds[args[0]]
 	if !ok {
 		ui.Errf("%q is not a cert command; conflux cert help lists them", args[0])
 
@@ -88,23 +89,24 @@ func runCert(ctx context.Context, args []string) int {
 	return c.run(ctx, args[1:])
 }
 
+func printCertCommands(w io.Writer, head string, width int, cmds map[string]certCommand, foot string) {
+	fmt.Fprint(w, head)
+
+	for _, n := range slices.Sorted(maps.Keys(cmds)) {
+		fmt.Fprintf(w, "  %-*s %s\n", width, n, cmds[n].summary)
+	}
+
+	fmt.Fprint(w, foot)
+}
+
 func certUsage(w io.Writer, cmds map[string]certCommand) {
-	names := make([]string, 0, len(cmds))
-	for n := range cmds {
-		names = append(names, n)
-	}
-
-	sort.Strings(names)
-
-	fmt.Fprintf(w, "conflux cert — keys, requests, certificates and revocation lists, post-quantum first\n\n")
-
-	for _, n := range names {
-		fmt.Fprintf(w, "  %-12s %s\n", n, cmds[n].summary)
-	}
-
-	fmt.Fprintf(w, "\nconflux cert COMMAND -h says more of each. Everything is made and checked with the Go\n"+
-		"Cryptographic Module in FIPS 140-3 mode: ML-DSA-87 by default, and ECDSA, RSA and Ed25519\n"+
-		"beside it. Exit 3 is a check that did not hold. docs/cert.md has the whole of it.\n")
+	printCertCommands(w,
+		"Usage: conflux cert <command> [flags]\n\n"+
+			"Manage FIPS 140-3 post-quantum keys, certificates, CRLs, and CAs (default: ML-DSA-87).\n\n"+
+			"Commands:\n",
+		12, cmds,
+		"\nRun 'conflux cert <command> -h' for command flags. Verification checks exit 3 on failure.\n",
+	)
 }
 
 // commandList answers cert, or a cert command with commands of its own, where args name none of
@@ -127,14 +129,14 @@ func commandList(args []string, print func(w io.Writer)) (code int, listed bool)
 
 // certFlags is a cert subcommand's flag set, its usage the synopsis and the flags.
 func certFlags(name string) *flag.FlagSet {
-	c := certCommands()[name]
+	c := certCmds[name]
 
 	return certFlagsNamed(name, c.summary, c.usage)
 }
 
 // certFlagsNamed is a flag set for conflux cert NAME, its usage the synopsis and the flags.
 func certFlagsNamed(name, summary, usage string) *flag.FlagSet {
-	return verbFlags("cert "+name, fmt.Sprintf("conflux cert %s — %s\n\n  conflux cert %s\n\n", name, summary, usage))
+	return verbFlags("cert "+name, fmt.Sprintf("Usage: conflux cert %s\n\n%s.\n\n", usage, summary))
 }
 
 // certParse parses args, flags and arguments in any order -- `verify CERT --ca ROOT` as
@@ -158,6 +160,8 @@ func certParse(fs *flag.FlagSet, args []string, want func(n int) bool) ([]string
 }
 
 func none(n int) bool { return n == 0 }
+
+func exactly(want int) func(int) bool { return func(n int) bool { return n == want } }
 
 func atLeastOne(n int) bool { return n >= 1 }
 
@@ -190,6 +194,8 @@ func registerPass(fs *flag.FlagSet, prefix, what string) passFlags {
 		what:   what,
 	}
 }
+
+func (p passFlags) given() bool { return *p.file != "" || *p.env != "" }
 
 // get is the passphrase, asked for at the terminal as prompt when neither flag gives one;
 // confirm asks twice, for a passphrase about to protect something.
@@ -436,6 +442,10 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if pass.given() && !*encrypt {
+		return fail(errors.New("--passphrase-file and --passphrase-env require --encrypt"))
+	}
+
 	a, err := pki.ParseAlg(*alg)
 	if err != nil {
 		return fail(err)
@@ -485,7 +495,9 @@ func runCertGenkey(ctx context.Context, args []string) int {
 			return fail(err)
 		}
 
-		note("Wrote its public key to %s.", *pubout)
+		if *pubout != "-" {
+			note("Wrote its public key to %s.", *pubout)
+		}
 	}
 
 	return ExitOK
@@ -712,7 +724,7 @@ func runCertVerify(_ context.Context, args []string) int {
 	requirePQ := fs.Bool("require-pq", false, "fail unless the chain's authentication is post-quantum: ML-DSA throughout")
 	asJSON := fs.Bool("json", false, "answer in JSON")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -965,7 +977,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	out := outFlags{out: fs.String("out", "", "where to write it; - is stdout"), der: new(bool),
 		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused")}
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 1 })
+	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
 		return code
 	}
@@ -975,6 +987,8 @@ func runCertConvert(ctx context.Context, args []string) int {
 		return fail(fmt.Errorf("--to is pem or der, not %q", *to))
 	case *encrypt && *decrypt:
 		return fail(errors.New("--encrypt and --decrypt contradict each other; --encrypt alone re-encrypts under a new passphrase"))
+	case newPass.given() && !*encrypt:
+		return fail(errors.New("--new-passphrase-file and --new-passphrase-env require --encrypt"))
 	case *pubout != "" && (*encrypt || *decrypt):
 		return fail(errors.New("--pubout writes a public key, which takes neither --encrypt nor --decrypt"))
 	case *pubout != "" && *out.out != "":
@@ -1095,7 +1109,7 @@ func runCertMatch(ctx context.Context, args []string) int {
 	fs := certFlags("match")
 	pass := registerPass(fs, "", "to open a key")
 
-	pos, code, ok := certParse(fs, args, func(n int) bool { return n == 2 })
+	pos, code, ok := certParse(fs, args, exactly(2))
 	if !ok {
 		return code
 	}

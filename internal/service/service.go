@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 
+	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/update"
 )
@@ -129,27 +131,29 @@ func Executable() (string, error) {
 	return filepath.Clean(exe), nil
 }
 
-// sameFile reports whether b already holds a's bytes, which every re-run of `up` with
-// the same conflux finds.
+// sameFile reports whether b is already an independent regular copy holding a's bytes,
+// which every re-run of `up` with the same conflux finds. Opening b with OpenUntrusted
+// and requiring a single-link regular file ensures a symlink or hard link at b is never
+// followed or chmodded through to a, and is instead replaced with an independent copy.
 func sameFile(a, b string) bool {
 	ai, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
 
-	bi, err := os.Stat(b)
-	if err != nil || ai.Size() != bi.Size() {
+	fb, err := os.OpenFile(b, config.OpenUntrusted, 0)
+	if err != nil {
+		return false
+	}
+	defer fb.Close()
+
+	bi, err := fb.Stat()
+	if err != nil || !config.Untrusted(bi, math.MaxInt64) || !config.SingleLink(fb) || ai.Size() != bi.Size() {
 		return false
 	}
 
 	if os.SameFile(ai, bi) {
-		f, err := os.Open(b)
-		if err != nil {
-			return false
-		}
-		defer f.Close()
-
-		return serviceFileOK(f, b)
+		return serviceFileOK(fb, b)
 	}
 
 	fa, err := os.Open(a)
@@ -157,12 +161,6 @@ func sameFile(a, b string) bool {
 		return false
 	}
 	defer fa.Close()
-
-	fb, err := os.Open(b)
-	if err != nil {
-		return false
-	}
-	defer fb.Close()
 
 	bufA, bufB := make([]byte, 1<<20), make([]byte, 1<<20)
 

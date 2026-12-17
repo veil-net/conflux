@@ -31,7 +31,7 @@ Because the kernel owns the address, a service published on the overlay is an or
 
 A host whose kernel has no IPv6 (Linux booted with `ipv6.disable=1`, a BSD kernel without
 `INET6`) cannot hold the overlay's IPv6 address, which is every overlay address: its
-interface holds the machine's IPv4 alone, which anchor translates into the overlay
+interface holds the machine's IPv4 alone, which anchor encapsulates across the overlay
 ([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)), and it serves only IPv4 as a router or an exit. So such a host needs an
 IPv4 of its own. Without one, from `--no-ipv4` or a blank answer to the prompt, anchor refuses
 the start, and `conflux up` fails once the supervisor gives up, saying so and what to
@@ -269,7 +269,7 @@ each at most 255 bytes, and at most 16 distinct compartments bound across the li
 starts it turns forwarding on, translates the realm's sources, clamps TCP's MSS and lets
 its interface past a firewall that drops forwarded traffic; as it stops it puts each back.
 That needs `nft` (on a kernel with NAT in the inet family, 5.2 or later) or `iptables`
-with `ipset` and `ip6tables`, and a writable `/proc/sys` — a container cannot write one, so
+and `ip6tables` on nf_tables, and a writable `/proc/sys` — a container cannot write one, so
 start it with forwarding already on (`--sysctl net.ipv4.ip_forward=1 --sysctl
 net.ipv6.conf.all.forwarding=1`). A host that will not be set up stops the anchor with the
 reason, before anything is offered, and conflux gives up on it rather than retrying. On

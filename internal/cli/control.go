@@ -121,8 +121,10 @@ func memberStatus(ctx context.Context) (int, bool) {
 // that root is needed to start its service; where this account may not use it, that it is the
 // control group's, or root's.
 func memberVerb(ctx context.Context, verb string, args []string) int {
-	what := map[string]string{"start": "starting the service", "down": "stopping the service"}[verb]
-	op := map[string]string{"start": control.OpStart, "down": control.OpDown}[verb]
+	what, op := "stopping the service", control.OpDown
+	if verb == "start" {
+		what, op = "starting the service", control.OpStart
+	}
 
 	// As long as the supervisor may take to answer: a start's stop of the anchor running, its
 	// wait for the new one, and the report, and a margin for requests acted on before it.
@@ -139,8 +141,13 @@ func memberVerb(ctx context.Context, verb string, args []string) int {
 
 		return fail(needsRoot(what, verb, args))
 	case errors.Is(err, control.ErrDenied), err == nil && a.Reason == control.ReasonNotMember:
-		return fail(denied{fmt.Errorf("%w\n  or, as a member of %s, without root",
-			needsRoot(what, verb, args), account.ControlGroup())})
+		priv := "root"
+		if runtime.GOOS == "windows" {
+			priv = "Administrator"
+		}
+
+		return fail(denied{fmt.Errorf("%w\n  or, as a member of %s, without %s",
+			needsRoot(what, verb, args), account.ControlGroup(), priv)})
 	case err != nil:
 		return fail(err)
 	case a.Reason == control.ReasonNotConfigured:
@@ -199,7 +206,11 @@ func startedUp(ctx context.Context, d paths.Dirs, cfg *config.Config, since time
 		return err
 	}
 
-	deadline := time.After(startsWrites)
+	deadline := time.NewTimer(startsWrites)
+	defer deadline.Stop()
+
+	ticker := time.NewTicker(lockPoll)
+	defer ticker.Stop()
 
 	for {
 		unlock, ok, err := flock.TryAcquire(d.LockFile())
@@ -216,9 +227,9 @@ func startedUp(ctx context.Context, d paths.Dirs, cfg *config.Config, since time
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-deadline:
+		case <-deadline.C:
 			return nil
-		case <-time.After(lockPoll):
+		case <-ticker.C:
 		}
 	}
 }
@@ -261,7 +272,11 @@ func machineStatus(d paths.Dirs) *control.Status {
 	}
 
 	if runtime.GOOS == "windows" {
-		st.Wintun = map[bool]string{true: control.WintunReady, false: control.WintunMissing}[wintun.Ready(d)]
+		if wintun.Ready(d) {
+			st.Wintun = control.WintunReady
+		} else {
+			st.Wintun = control.WintunMissing
+		}
 	}
 
 	state, _ := config.LoadState(d)

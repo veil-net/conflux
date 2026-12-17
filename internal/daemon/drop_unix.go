@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // dropState is what the platform keeps between starts: the grants anchord -h has run under.
@@ -49,7 +51,7 @@ func canDrop(p *Privilege) string {
 
 // dropTo settles whether the supervisor can hand anchord to the account canDrop allowed, and
 // fills in which account that is. "" is yes; anything else is why not.
-func (s *Supervisor) dropTo(p *Privilege) string {
+func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 	a, err := account.EnsureNamed(s.account())
 	if err != nil {
 		s.report().Warn("%v", err)
@@ -65,8 +67,10 @@ func (s *Supervisor) dropTo(p *Privilege) string {
 		return "could not let " + a.Name + " reach anchord: " + firstLine(err)
 	}
 
-	if err := s.smoke(*p); err != nil {
-		s.report().Warn("%v", err)
+	if err := s.smoke(ctx, *p); err != nil {
+		if ctx.Err() == nil {
+			s.report().Warn("%v", err)
+		}
 
 		return a.Name + " cannot run anchord on this host: " + firstLine(err)
 	}
@@ -139,8 +143,12 @@ func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool,
 		changed = true
 	}
 
-	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != mode {
-		return true, os.Chmod(path, mode)
+	if fi.Mode()&paths.ModeBits != mode {
+		if err := os.Chmod(path, mode); err != nil {
+			return changed, err
+		}
+
+		return true, nil
 	}
 
 	return changed, nil
@@ -150,16 +158,17 @@ func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool,
 // that will not let the account run it -- a root it cannot pass through, a filesystem
 // mounted noexec for it, a user namespace with no uid for it, a policy -- says so before
 // the start that depends on it, and anchord runs as the supervisor instead.
-func (s *Supervisor) smoke(p Privilege) error {
+func (s *Supervisor) smoke(ctx context.Context, p Privilege) error {
 	key := fmt.Sprint(s.tools.SetID, p.UID, p.GID, p.Groups, p.Caps, p.NoNewPrivs)
 	if s.drop.smoked[key] {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), smokeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, s.tools.Anchord, "-h")
+	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = s.procAttrFor(p)
 	cmd.Env = anchordEnv(p, "")
 	cmd.Dir = workDir

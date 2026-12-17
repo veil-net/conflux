@@ -197,6 +197,10 @@ func (l launchd) Stop() error {
 	}
 
 	if err := run("launchctl", "kill", "SIGTERM", target); err != nil {
+		if !running() {
+			return nil
+		}
+
 		return err
 	}
 

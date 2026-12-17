@@ -109,6 +109,7 @@ func FuzzControlRequest(f *testing.F) {
 		// A renewal is held as it encodes, HTML-escaped as encoding/json escapes it, or it would
 		// not decode to the same request again.
 		`{"op":"push-renewal","renewal":{"x":"<&>"}}`,
+		"{\"op\":\"push-renewal\",\"renewal\":{\"x\":\"\u2028\u2029\"}}",
 	} {
 		f.Add([]byte(seed))
 	}

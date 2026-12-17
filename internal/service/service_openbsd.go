@@ -87,11 +87,16 @@ func (o openbsd) Describe() string {
 		return "not installed"
 	}
 
-	if _, running := query("rcctl", "check", rcName); running {
-		return fmt.Sprintf("running (rc.d: %s, enabled at boot)", rcName)
+	boot := "disabled at boot"
+	if enabled, _, _ := openbsdEnabled.there(); enabled {
+		boot = "enabled at boot"
 	}
 
-	return fmt.Sprintf("installed, not running (rc.d: %s, enabled at boot)", rcName)
+	if _, running := query("rcctl", "check", rcName); running {
+		return fmt.Sprintf("running (rc.d: %s, %s)", rcName, boot)
+	}
+
+	return fmt.Sprintf("installed, not running (rc.d: %s, %s)", rcName, boot)
 }
 
 func (openbsd) LogHint() string { return "grep " + rcName + " /var/log/daemon | tail -n 50" }

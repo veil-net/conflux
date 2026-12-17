@@ -161,7 +161,10 @@
     try {
         $path = [string] $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         if (@($path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $dir) {
-            $key.SetValue('Path', $path.TrimEnd(';') + ';' + $dir, $key.GetValueKind('Path'))
+            $kind = try { $key.GetValueKind('Path') } catch { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+            $trimmed = $path.TrimEnd(';')
+            $next = if ($trimmed) { $trimmed + ';' + $dir } else { $dir }
+            $key.SetValue('Path', $next, $kind)
 
             # Told to every window, Explorer's above all, so that what opens from it next has it.
             if (-not ('Conflux.Install.Native' -as [type])) {
@@ -180,7 +183,8 @@
 
     # This session read PATH before it changed.
     if (@($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $dir) {
-        $env:Path = $env:Path.TrimEnd(';') + ';' + $dir
+        $trimmed = ([string] $env:Path).TrimEnd(';')
+        $env:Path = if ($trimmed) { $trimmed + ';' + $dir } else { $dir }
     }
 
     $found = Get-Command conflux -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

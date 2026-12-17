@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/veil-net/conflux/internal/paths"
-
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/flock"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // handedRun is an ephemeral run prepared from doc, as `--ephemeral --manifest FILE` reads one.
@@ -55,7 +56,7 @@ func TestManifestIsForAnEphemeralRun(t *testing.T) {
 func TestAnEphemeralRunTakesTheHandedCredentialsAPIAndTaints(t *testing.T) {
 	run := handedRun(t, alphaDoc)
 
-	cfg, err := run.fresh("")
+	cfg, err := run.fresh("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestAnEphemeralRunTakesTheHandedCredentialsAPIAndTaints(t *testing.T) {
 		t.Errorf("Taints = %v, want the credential's %v", cfg.Taints, want)
 	}
 
-	if _, err := run.fresh("https://elsewhere.example"); err == nil {
+	if _, err := run.fresh("https://elsewhere.example", ""); err == nil {
 		t.Error("an --api naming another host than the credential renews against was taken")
 	}
 }
@@ -141,7 +142,7 @@ func TestAnEphemeralProxyNeedsNoRoot(t *testing.T) {
 func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 	run := handedRun(t, fallbackNodeDoc)
 
-	cfg, err := run.fresh("")
+	cfg, err := run.fresh("", "")
 	if err != nil {
 		t.Fatalf("fresh: %v", err)
 	}
@@ -196,5 +197,76 @@ func TestAnEphemeralRunSeedsManifestFallbackAndRefusesACME(t *testing.T) {
 	}
 	if err := checkEphemeral(cfg); err != nil {
 		t.Errorf("checkEphemeral after clearing FallbackDomain: %v", err)
+	}
+}
+
+// TestEphemeralManifestWithFallbackAndUplink: --ephemeral --manifest FILE --uplink DEV
+// must not seed stream-fallback listener fields from the manifest onto an uplink config,
+// matching enrol.
+func TestEphemeralManifestWithFallbackAndUplink(t *testing.T) {
+	fallbackDoc := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==",` +
+		`"notAfter":"2126-09-13T04:12:00.000Z","taints":["prod"],` +
+		`"fallbackListen":":443","fallbackDomain":"fb.example.com","fallbackPath":"/veil","fallbackAfter":"5s"}`
+
+	mf := filepath.Join(t.TempDir(), "manifest.b64")
+	if err := os.WriteFile(mf, []byte(base64.StdEncoding.EncodeToString([]byte(fallbackDoc))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify directly on all platforms (including Windows where --uplink is rejected by chooseUplink)
+	// that fresh(..., uplink) leaves every stream-fallback field unset.
+	run := handedRun(t, fallbackDoc)
+
+	cfg, err := run.fresh("", "/dev/ttyUSB0")
+	if err != nil {
+		t.Fatalf("run.fresh with uplink: %v", err)
+	}
+	if cfg.FallbackListen != "" || cfg.FallbackDomain != "" || cfg.FallbackPath != "" || cfg.FallbackAfter != "" {
+		t.Errorf("fresh with uplink seeded fallback fields: listen=%q domain=%q path=%q after=%q",
+			cfg.FallbackListen, cfg.FallbackDomain, cfg.FallbackPath, cfg.FallbackAfter)
+	}
+
+	if err := checkEphemeral(cfg); err != nil {
+		t.Errorf("checkEphemeral on uplink config failed: %v", err)
+	}
+
+	// On Unix, also exercise the full CLI path through seed --ephemeral --manifest --uplink
+	// with a mismatching --taint, verifying refusal comes from the taint mismatch rather than fallback.
+	if runtime.GOOS != "windows" {
+		seedRoot(t)
+		asRoot(t, false)
+
+		_, errStr, code := capture(t, "seed", "--ephemeral", "--manifest", mf, "--uplink", "/dev/ttyUSB0", "--taint", "other")
+		if code == ExitOK {
+			t.Fatal("expected refusal on mismatching --taint")
+		}
+
+		if strings.Contains(errStr, "fallback") || strings.Contains(errStr, "ACME") {
+			t.Errorf("ephemeral --manifest --uplink failed on manifest fallback fields:\n%s", errStr)
+		}
+
+		if !strings.Contains(errStr, "prod") {
+			t.Errorf("expected taint-mismatch refusal naming manifest taint \"prod\", got:\n%s", errStr)
+		}
+	}
+}
+
+// TestRemoveEphemeralRootRefusesHeldLock: removeEphemeralRoot must return errEphemeralHeld
+// rather than silently returning nil when another process holds the ephemeral serve lock.
+func TestRemoveEphemeralRootRefusesHeldLock(t *testing.T) {
+	e := paths.Dirs{Root: filepath.Join(t.TempDir(), "eph")}
+	if err := os.MkdirAll(e.RunDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, ok, err := flock.TryAcquire(e.ServeLockFile())
+	if err != nil || !ok {
+		t.Fatalf("acquire serve lock: ok=%v err=%v", ok, err)
+	}
+	defer unlock()
+
+	err = removeEphemeralRoot(e)
+	if !errors.Is(err, errEphemeralHeld) {
+		t.Fatalf("removeEphemeralRoot with held lock = %v, want %v", err, errEphemeralHeld)
 	}
 }

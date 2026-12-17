@@ -12,7 +12,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Acquire takes an exclusive lock on the whole file, blocking until it is ours.
+// Acquire takes an exclusive lock on the first byte (matching anchor's socket lock),
+// blocking until it is ours.
 //
 // The returned function releases it and closes the file.
 func Acquire(path string) (func(), error) {

@@ -33,7 +33,7 @@ OTEL=${OTEL:-$NAME-otel}
 BARE=${BARE:-$NAME-bare}
 
 # The collector the observer's records are exported to: anchor's own suite runs this one.
-OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.166.0}
+OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0}
 
 # Where the observer's legs enrol their one credential, production's API when unset: it has to
 # be the tree the embedded anchord is pinned to, which CI names by the channel it tests. The
@@ -113,7 +113,11 @@ if (( (0x$held >> 21) & 1 )); then
   exit 1
 fi
 
-docker exec "$BARE" conflux install >/dev/null 2>&1 || true
+install_out=""
+if ! install_out=$(docker exec "$BARE" conflux install 2>&1); then
+  echo "conflux install failed in the container that is not privileged:" >&2
+  printf '%s\n' "$install_out" >&2
+fi
 active=$(docker exec "$BARE" systemctl is-active conflux.service || true)
 if [ "$active" != active ] || ! docker exec "$BARE" test -S /run/conflux/control.sock; then
   echo "without privilege the unit is ${active:-unknown}, $(docker exec "$BARE" systemctl show -p ExecMainStatus --value conflux.service 2>/dev/null || true), not conflux serving its channel:" >&2
@@ -364,6 +368,7 @@ docker exec "$NAME" chmod 666 /dev/net/tun
 configure tun
 start
 expect "tun" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
+check_mode /run/anchor-router "700 conflux conflux"
 
 # What the account leaves in its directory for root to carry: a file of its own, and a
 # symlink and a hard link to a file of root's, which a copy must not follow, take or touch.
@@ -409,10 +414,10 @@ tool iptables "iptables v1.8.10 (legacy)"
 start
 expect "legacy iptables" "uid=0 caps=* nnp=0 groups=*" "iptables is on the legacy backend"
 
-say "iptables on nf_tables with no nft adds CAP_NET_RAW, for its set match"
+say "iptables on nf_tables with no nft needs CAP_NET_ADMIN alone"
 tool iptables "iptables v1.8.10 (nf_tables)"
 start
-expect "iptables without nft" "uid=$uid caps=$(caps 0x3000) nnp=0 groups=" "CAP_NET_RAW for iptables' set match"
+expect "iptables without nft" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
 docker exec "$NAME" rm /usr/local/sbin/iptables
 
 say "back in userspace, the account starts from root's state, as its own"
@@ -662,6 +667,8 @@ if docker exec "$NAME" getent group conflux-control >/dev/null 2>&1; then
 fi
 docker exec "$NAME" test ! -e /run/conflux/control.sock \
   || { echo "the control socket survived uninstall" >&2; exit 1; }
+docker exec "$NAME" test ! -e /run/anchor-router \
+  || { echo "/run/anchor-router survived uninstall" >&2; exit 1; }
 
 # An account of that name conflux did not make is somebody else's: anchord does not run
 # as it, and uninstall leaves it where it was.

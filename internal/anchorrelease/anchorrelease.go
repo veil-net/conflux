@@ -592,7 +592,7 @@ func statusErr(resp *http.Response, src Source) error {
 		// A binary comes from the storage host the API redirects to, which is sent no token:
 		// its 403 is the signed link it was given, most often expired, and nothing the token
 		// grants or lacks.
-		if api, err := url.Parse(src.API); err == nil && resp.Request != nil && resp.Request.URL.Host != api.Host {
+		if api, err := url.Parse(src.API); err == nil && resp.Request != nil && !strings.EqualFold(resp.Request.URL.Host, api.Host) {
 			return fmt.Errorf("%s refused the download (403), which it does to a signed link once that has expired; fetch again",
 				resp.Request.URL.Host)
 		}

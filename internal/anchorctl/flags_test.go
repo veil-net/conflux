@@ -38,6 +38,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 
 	yes := true
 
+	cache := map[string]map[string]bool{}
 	for _, sub := range []struct {
 		name string
 		argv []string
@@ -93,7 +94,11 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		{"export", anchorctl.ExportArgs("collector.example:4317", true, []string{"metrics", "flows"})},
 	} {
 		t.Run(sub.name, func(t *testing.T) {
-			have := supportedFlags(t, bin, sub.argv[0])
+			have, ok := cache[sub.argv[0]]
+			if !ok {
+				have = supportedFlags(t, bin, sub.argv[0])
+				cache[sub.argv[0]] = have
+			}
 
 			for _, tok := range sub.argv[1:] {
 				// A bare "-" is the stdin marker that -manifest takes as its

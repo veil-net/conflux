@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -29,11 +28,13 @@ func EnsureControlGroup() error {
 		return howToCreateGroup(name, cmds, err)
 	}
 
-	for _, c := range cmds {
+	for i, c := range cmds {
 		if err := run(c); err != nil {
-			// A second conflux making it at the same moment fails one of the two.
-			if found, _ := controlGroupExists(name); found {
-				return nil
+			// A second conflux making it at the same moment fails one of the two on creation.
+			if i == 0 {
+				if found, _ := controlGroupExists(name); found {
+					return nil
+				}
 			}
 
 			return howToCreateGroup(name, cmds, err)
@@ -137,12 +138,7 @@ func planControl(name string) ([][]string, error) {
 // howToCreateGroup is the refusal for a control group conflux could not make, with the commands
 // that would.
 func howToCreateGroup(name string, cmds [][]string, err error) error {
-	lines := make([]string, len(cmds))
-	for i, c := range cmds {
-		lines[i] = "  " + shell(c)
-	}
-
 	return fmt.Errorf("could not create the group %s, whose members may use conflux's control channel: %w\n"+
 		"  these create it, and then conflux install, run again, goes on, and a running service\n"+
-		"  serves the channel at its next try:\n%s", name, err, strings.Join(lines, "\n"))
+		"  serves the channel at its next try:\n%s", name, err, shellLines(cmds))
 }

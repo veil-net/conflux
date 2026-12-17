@@ -56,9 +56,9 @@ func (a *Account) String() string { return a.Name }
 
 // createCommands is what makes the account and its group on goos, in order: busybox's
 // pair where shadow's useradd is not installed, and a group made first only when there
-// is none of that name already. id is the one macOS gives both, which has no tool that
-// picks one.
-func createCommands(goos, name string, useradd, groupExists bool, id int) [][]string {
+// is none of that name already. uid and gid are the ids macOS gives them (which has no
+// tool that picks one); when gid is 0, it defaults to uid.
+func createCommands(goos, name string, useradd, groupExists bool, uid, gid int) [][]string {
 	switch goos {
 	case "linux":
 		if !useradd {
@@ -95,22 +95,33 @@ func createCommands(goos, name string, useradd, groupExists bool, id int) [][]st
 		return append(cmds, []string{"useradd", "-g", name, "-d", "/var/empty", "-s", "/sbin/nologin",
 			"-L", "daemon", "-c", Comment, name})
 	case "darwin":
-		g, u, n := "/Groups/"+name, "/Users/"+name, strconv.Itoa(id)
-
-		return [][]string{
-			{"dscl", ".", "-create", g},
-			{"dscl", ".", "-create", g, "PrimaryGroupID", n},
-			{"dscl", ".", "-create", g, "RealName", Comment},
-			{"dscl", ".", "-create", g, "Password", "*"},
-			{"dscl", ".", "-create", u},
-			{"dscl", ".", "-create", u, "UniqueID", n},
-			{"dscl", ".", "-create", u, "PrimaryGroupID", n},
-			{"dscl", ".", "-create", u, "UserShell", "/usr/bin/false"},
-			{"dscl", ".", "-create", u, "NFSHomeDirectory", "/var/empty"},
-			{"dscl", ".", "-create", u, "RealName", Comment},
-			{"dscl", ".", "-create", u, "Password", "*"},
-			{"dscl", ".", "-create", u, "IsHidden", "1"},
+		if gid == 0 {
+			gid = uid
 		}
+
+		g, u, un, gn := "/Groups/"+name, "/Users/"+name, strconv.Itoa(uid), strconv.Itoa(gid)
+
+		var cmds [][]string
+		if !groupExists {
+			cmds = [][]string{
+				{"dscl", ".", "-create", g},
+				{"dscl", ".", "-create", g, "PrimaryGroupID", gn},
+				{"dscl", ".", "-create", g, "RealName", Comment},
+				{"dscl", ".", "-create", g, "Password", "*"},
+			}
+		}
+
+		// RealName is set last because lookup identifies a complete conflux account by Comment.
+		return append(cmds,
+			[]string{"dscl", ".", "-create", u},
+			[]string{"dscl", ".", "-create", u, "UniqueID", un},
+			[]string{"dscl", ".", "-create", u, "PrimaryGroupID", gn},
+			[]string{"dscl", ".", "-create", u, "UserShell", "/usr/bin/false"},
+			[]string{"dscl", ".", "-create", u, "NFSHomeDirectory", "/var/empty"},
+			[]string{"dscl", ".", "-create", u, "Password", "*"},
+			[]string{"dscl", ".", "-create", u, "IsHidden", "1"},
+			[]string{"dscl", ".", "-create", u, "RealName", Comment},
+		)
 	}
 
 	return nil
@@ -166,14 +177,19 @@ func shell(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-// howToCreate is the refusal for an account conflux could not make, with the commands
-// that would.
-func howToCreate(name string, cmds [][]string, err error) error {
+// shellLines formats a sequence of commands as indented shell lines for error output.
+func shellLines(cmds [][]string) string {
 	lines := make([]string, len(cmds))
 	for i, c := range cmds {
 		lines[i] = "  " + shell(c)
 	}
 
+	return strings.Join(lines, "\n")
+}
+
+// howToCreate is the refusal for an account conflux could not make, with the commands
+// that would.
+func howToCreate(name string, cmds [][]string, err error) error {
 	return fmt.Errorf("could not create the account %s that anchord runs as: %w\n"+
-		"  create it, and the next start uses it:\n%s", name, err, strings.Join(lines, "\n"))
+		"  create it, and the next start uses it:\n%s", name, err, shellLines(cmds))
 }

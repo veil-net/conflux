@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // euid is the account conflux writes as: os.Geteuid, a variable only so a test that cannot give a
@@ -101,7 +103,7 @@ func ownedRegular(fi os.FileInfo) bool {
 }
 
 func repairMode(f *os.File, fi os.FileInfo, path string, perm fs.FileMode) error {
-	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == perm {
+	if fi.Mode()&paths.ModeBits == perm {
 		return nil
 	}
 

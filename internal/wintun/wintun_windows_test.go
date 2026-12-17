@@ -33,6 +33,10 @@ func TestTheDriverIsRemovedThroughAnySetsLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := paths.Restrict(want, false); err != nil {
+		t.Fatal(err)
+	}
+
 	if got := driverLibrary(d); got != want {
 		t.Errorf("driverLibrary = %q, want the library in another build's set, %s", got, want)
 	}

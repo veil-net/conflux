@@ -58,7 +58,7 @@ func Until(t time.Time) string {
 func IsTerminal() bool {
 	f, ok := In.(*os.File)
 
-	return ok && isTerminal(f.Fd())
+	return ok && IsTerminalFile(f)
 }
 
 // reader buffers In, one reader per source: a reader made per question would buffer
@@ -107,4 +107,4 @@ func Confirm(prompt string) bool {
 
 // IsTerminalFile reports whether f is a terminal, asking the line discipline: /dev/null,
 // a character device too, is not one.
-func IsTerminalFile(f *os.File) bool { return isTerminal(f.Fd()) }
+func IsTerminalFile(f *os.File) bool { return f != nil && isTerminal(f.Fd()) }

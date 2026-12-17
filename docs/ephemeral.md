@@ -22,7 +22,7 @@ Starting an ephemeral anchor: nothing is saved, and when it stops nothing of it 
   taint        brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf
   credential   valid until 2026-12-01T07:54:04Z (29d 23h)
   anchord      conflux-ephemeral, with CAP_NET_ADMIN for its interface
-  ephemeral    in memory alone, anchord and anchorctl too; /run/conflux-ephemeral holds the socket, and goes with the run
+  ephemeral    in memory alone, anchord too; /run/conflux-ephemeral holds the socket, and goes with the run
 
 Running in the foreground. Ctrl-C stops it and removes what it made; conflux status, from another terminal, reports it.
 ^C

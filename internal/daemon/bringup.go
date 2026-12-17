@@ -116,6 +116,10 @@ func bringUp(
 	ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporter, dir string, reopened bool,
 	driver error, observe func(config.Envelope) (string, error),
 ) (started anchorctl.Started, err error) {
+	if r == nil {
+		r = nopReporter{}
+	}
+
 	// A stop that came while the driver was fetched, or while waiting on conflux.lock (held
 	// against `conflux renew` and the renewal timer, which read and rewrite the same manifest
 	// and state), ends the start here rather than running an observer under a cancelled context.

@@ -107,11 +107,13 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 		var st *anchorctl.Status
 
 		if anchoring && anchor.due() {
-			why, link, read := s.lost(ctx, cfg.Uplink, device, &zeroSince)
+			why, link, confirmed, read := s.lost(ctx, cfg.Uplink, device, &zeroSince)
 			st = read
 
 			if why == "" {
-				anchor.backoff = rebuildBackoffMin
+				if confirmed {
+					anchor.ok()
+				}
 			} else {
 				switch s.rebuildAnchor(ctx, cfg, why, link, anchor) {
 				case respawned:
@@ -136,7 +138,13 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				st = s.status(ctx)
 			}
 
-			if st == nil || !st.Observer.Failed() {
+			if st == nil {
+				continue
+			}
+
+			if !st.Observer.Failed() {
+				observer.ok()
+
 				continue
 			}
 
@@ -188,7 +196,7 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 
 	// A rebuild the decision no longer fits -- an uplink's device that has appeared with a
 	// group anchord was not given -- is the cycle's to start again.
-	if s.redecided() {
+	if s.redecided(ctx) {
 		s.report().Warn("could not rebuild the anchor: %v", err)
 		s.requestRespawn()
 
@@ -212,10 +220,18 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 // disk -- which a renewal since the cycle began has replaced -- and says whether to give up
 // on it.
 func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, was anchorctl.Observer, k *keeper) bool {
+	if !cfg.Anchor() {
+		s.clearReady()
+	}
+
 	s.report().Warn("the observer stopped (%s); starting it again", strings.TrimPrefix(was.Note, "not observing: "))
 
 	err := s.reloadObserver(ctx, cfg)
 	if err == nil {
+		if !cfg.Anchor() {
+			s.signalReady("observer")
+		}
+
 		s.report().Step("the observer is back")
 		k.ok()
 
@@ -232,7 +248,7 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 	}
 
 	if k.failed(err) {
-		s.report().Warn("this host will not let anchord observe: %v\n"+
+		s.report().Warn("the observer cannot start: %v\n"+
 			"  conflux stops starting the observer until the service is started again", err)
 
 		return true
@@ -330,31 +346,37 @@ func (s *Supervisor) status(ctx context.Context) *anchorctl.Status {
 	return &st
 }
 
-// lost says why the anchor needs rebuilding, and whether its link is the reason; "" while
-// it does not. And what status said, where it was asked and answered.
+// lost says why the anchor needs rebuilding, whether its link is the reason, and whether
+// the anchor was confirmed healthy on this tick; reason is "" while no rebuild is needed.
+// It also returns what status said, where it was asked and answered.
 //
-// A daemon that does not answer is the restart loop's business rather than this one's:
-// rebuilding an anchor over a problem with the process would fix nothing.
-func (s *Supervisor) lost(ctx context.Context, uplink, device string, zeroSince *time.Time) (string, bool, *anchorctl.Status) {
+// A daemon that does not answer returns ("", false, false, nil) — not confirmed healthy —
+// so the caller does not reset its refusal counter and leaves daemon failures to the restart
+// loop rather than rebuilding an anchor over a process problem.
+func (s *Supervisor) lost(ctx context.Context, uplink, device string, zeroSince *time.Time) (reason string, link, confirmed bool, st *anchorctl.Status) {
 	if uplink != "" {
 		dead, reason, err := s.linkIsDead(ctx, device, zeroSince)
 		if dead {
-			return "the uplink " + uplink + " " + reason, true, nil
+			return "the uplink " + uplink + " " + reason, true, false, nil
 		}
 
 		if err == nil {
-			return "", false, nil
+			return "", false, true, nil
 		}
 	}
 
 	// Asked when the gauge could not be read, or on the host's network at every tick: a
 	// daemon holding no anchor answers status and nothing else.
-	st := s.status(ctx)
-	if st == nil || st.Running {
-		return "", false, st
+	st = s.status(ctx)
+	if st == nil {
+		return "", false, false, nil
 	}
 
-	return "anchord holds no anchor any more", false, st
+	if st.Running {
+		return "", false, true, st
+	}
+
+	return "anchord holds no anchor any more", false, false, st
 }
 
 // linkIsDead decides whether the link has ended, and says why. Its error is the gauge

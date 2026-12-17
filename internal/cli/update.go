@@ -107,28 +107,15 @@ func sameFile(a, b string) bool {
 // for byte, or it is not. A rebuild of the same version is an update, as release.yml
 // publishes one.
 func runUpdate(ctx context.Context, args []string) int {
-	fs := verbFlags("update", fmt.Sprintf("conflux update — replace the installed conflux with the newest release, or dev build\n\n"+
-		"  conflux update                   download the newest release, verify it, put it in\n"+
-		"                                   place, and move the boot service onto it\n"+
-		"  conflux update --dev [--yes]     the same with the newest dev build, once asked,\n"+
-		"                                   or with --yes without asking\n"+
-		"  conflux update [--dev] --check   say whether there is one, and change nothing\n\n"+
-		"The newest release is the `latest` release of github.com/veil-net/conflux, whatever\n"+
-		"build runs the update. The newest dev build is the pre-release `dev-latest`, built\n"+
-		"from a conflux branch with anchor's dev build inside it. Its anchor is pinned to\n"+
-		"the dev tree (https://api-dev.veilnet.com.au) and a release's to the production tree,\n"+
-		"and neither works with a credential from the other tree. So --dev asks at a terminal\n"+
-		"before it installs a dev build, and refuses where there is no terminal to ask at,\n"+
-		"unless --yes says so; and a plain update asks before it puts the release in place of\n"+
-		"a dev build, as the installed conflux's version says it is, and refuses where there\n"+
-		"is no terminal to ask at, with no flag past it. --check asks nothing.\n"+
-		"Held to the SHA-256 the release lists, into %s, where the installer\n"+
-		"puts it. A running anchor is restarted on the new conflux; a stopped one is left\n"+
-		"stopped, and starts on it next time.\n\n", paths.InstalledExecutable()))
+	fs := verbFlags("update", fmt.Sprintf("Usage: conflux update [--dev [--yes]] [--check]\n\n"+
+		"Download, verify (SHA-256), and install the latest conflux release into %s,\n"+
+		"updating and restarting the boot service if running.\n\n"+
+		"Use --dev to install the latest dev-latest pre-release (pinned to the dev API).\n"+
+		"Release and dev builds use separate trust roots and credentials are not interchangeable.\n\n", paths.InstalledExecutable()))
 
-	check := fs.Bool("check", false, "say whether there is an update, and change nothing")
-	dev := fs.Bool("dev", false, "the newest dev build, the pre-release dev-latest, rather than the release; asked first")
-	yes := fs.Bool("yes", false, "with --dev, install the dev build without asking, at a terminal or off one: for scripts and CI")
+	check := fs.Bool("check", false, "check whether an update is available without modifying files")
+	dev := fs.Bool("dev", false, "install the latest dev-latest pre-release instead of the stable release")
+	yes := fs.Bool("yes", false, "with --dev, skip interactive confirmation (for scripts and CI)")
 
 	if exit, ok := flagsAlone(fs, args); !ok {
 		return exit
@@ -213,7 +200,9 @@ func runUpdate(ctx context.Context, args []string) int {
 	}
 
 	// A Windows image an earlier update moved aside, which nothing runs any more.
-	_ = os.Remove(exe + ".old")
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(exe + ".old")
+	}
 
 	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 		return fail(err)

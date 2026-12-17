@@ -7,7 +7,8 @@ describes the mechanism rather than the wrapper.
 ## An anchor is an identity
 
 An anchor's name *is* its public key. The AnchorID conflux prints —
-`anchor6btpa3gn6w4stipba4hekzho7…` — is derived from a 32-byte seed, and so is the
+`anchor6btpa3gn6w4stipba4hekzho7…` — is derived from a 64-byte seed (32-byte signing
+seed and 32-byte transport secret), and so is the
 overlay IPv6 address beside it. Nothing assigns either; they fall out of the key.
 
 Two consequences run through everything else. The address is stable for as long as the

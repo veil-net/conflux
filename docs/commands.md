@@ -559,7 +559,7 @@ Removes everything conflux put on the machine, and leaves no trace of it:
 - the control group, `conflux-control` (`Conflux Control` on Windows), with whoever was in it,
   but where it is some account's primary group, which would leave the account without its group
   (on Linux `groupdel` refuses it too): once the rest is removed, that is said, naming the account;
-- on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
+- on Linux, the `/run/anchor-router` runtime directory when empty; on macOS the BPF devices' grant, and on Windows the Wintun driver, whether the installation's
   interface or a killed ephemeral run's installed it, which Windows keeps only while no adapter
   uses it, so another program's survives;
 - the installed executable: `/usr/local/bin/conflux` and the `/usr/bin/conflux` link
@@ -584,7 +584,7 @@ Leaves the machine as the install script left it, as if conflux had never been s
 everything `uninstall` removes but the installed executable — the boot service, the whole
 root with the configuration and the credential, the root a killed ephemeral run of the
 account running it left, the accounts conflux made, the control group (but one some account
-lives in), the BPF grant and the Wintun driver —
+lives in), an empty `/run/anchor-router` on Linux, the BPF grant and the Wintun driver —
 while `/usr/local/bin/conflux` and its `/usr/bin` link where the installer made one (or
 `%ProgramFiles%\conflux` and its `Path` entry) stay. One list of what is removed serves both
 verbs, so the two cannot drift. What the service wrote to the journal, syslog or event log

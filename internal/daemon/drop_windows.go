@@ -466,8 +466,8 @@ func grantSID(path string, sid *windows.SID, access windows.ACCESS_MASK) error {
 		return err
 	}
 
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return paths.SetSecurityInfo(path,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, acl)
 }
 
 // ownFile has nothing to do: a file created in the account's directory inherits its

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 	"golang.org/x/sys/unix"
 )
 
@@ -82,7 +83,7 @@ func prepareRouterRecord(p Privilege, report Reporter) {
 	// Tighten directory mode before any handover or chown so the directory is never exposed
 	// under wider or special mode bits, and hand over any root-owned record file while the
 	// directory is still root-owned 0700 (never re-owning inside an account-writable directory).
-	if dirFI.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o700 {
+	if dirFI.Mode()&paths.ModeBits != 0o700 {
 		if err := dirFD.Chmod(0o700); err != nil {
 			report.Warn("could not set mode on %s: %v", routerRecordDir, err)
 
@@ -168,7 +169,7 @@ func handOverRouterRecord(dirFI fs.FileInfo, p Privilege, report Reporter) {
 		return
 	}
 
-	if ffi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0o600 {
+	if ffi.Mode()&paths.ModeBits != 0o600 {
 		if err := f.Chmod(0o600); err != nil {
 			report.Warn("could not set mode on %s/%s: %v", routerRecordDir, routerRecordName, err)
 

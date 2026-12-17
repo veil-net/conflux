@@ -15,6 +15,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // dropState is what the platform keeps between starts: the grants anchord -h has run under.
@@ -139,7 +140,7 @@ func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool,
 		changed = true
 	}
 
-	if fi.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != mode {
+	if fi.Mode()&paths.ModeBits != mode {
 		return true, os.Chmod(path, mode)
 	}
 

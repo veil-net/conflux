@@ -105,21 +105,21 @@ func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) 
 		info |= windows.OWNER_SECURITY_INFORMATION
 	}
 
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, owner, nil, acl, nil)
+	return SetSecurityInfo(path, info, owner, acl)
 }
 
-// SecurityInfo reads path's security descriptor through a handle opened without following
-// reparse points, refusing any reparse point (NTFS junction or symbolic link) so a check
-// cannot be pointed at an Administrators-owned target elsewhere on the machine.
-func SecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+// openNoReparse opens path without following reparse points and refuses any NTFS junction
+// or symbolic link, so reading or writing a security descriptor cannot be redirected to a
+// target elsewhere on the machine.
+func openNoReparse(path string, access uint32) (windows.Handle, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 
 	h, err := windows.CreateFile(
 		p,
-		windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil,
 		windows.OPEN_EXISTING,
@@ -127,18 +127,55 @@ func SecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECU
 		0,
 	)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	defer func() { _ = windows.CloseHandle(h) }()
 
 	var fi windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
-		return nil, err
+		_ = windows.CloseHandle(h)
+
+		return 0, err
 	}
 
 	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return nil, fmt.Errorf("%s is a reparse point", path)
+		_ = windows.CloseHandle(h)
+
+		return 0, fmt.Errorf("%s is a reparse point", path)
 	}
+
+	return h, nil
+}
+
+// SetSecurityInfo writes path's security descriptor through a handle opened without
+// following reparse points, refusing any NTFS junction or symbolic link.
+func SetSecurityInfo(path string, info windows.SECURITY_INFORMATION, owner *windows.SID, dacl *windows.ACL) error {
+	access := uint32(windows.FILE_READ_ATTRIBUTES)
+	if info&windows.DACL_SECURITY_INFORMATION != 0 {
+		access |= windows.WRITE_DAC
+	}
+
+	if info&windows.OWNER_SECURITY_INFORMATION != 0 {
+		access |= windows.WRITE_OWNER
+	}
+
+	h, err := openNoReparse(path, access)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info, owner, nil, dacl, nil)
+}
+
+// SecurityInfo reads path's security descriptor through a handle opened without following
+// reparse points, refusing any reparse point (NTFS junction or symbolic link) so a check
+// cannot be pointed at an Administrators-owned target elsewhere on the machine.
+func SecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+	h, err := openNoReparse(path, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
 
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, info)
 	if err != nil {
@@ -257,12 +294,43 @@ func secure(dir string) error {
 	return Restrict(dir, true)
 }
 
+// secureRunDir ensures RunDir itself has a protected SYSTEM+Administrators DACL when it
+// already existed before EnsureAll ran, without walking into run\anchord (owned by
+// LOCAL SERVICE and replaced at every start).
+func secureRunDir(dir string) error {
+	sd, owner, err := ownership(dir)
+	if err != nil {
+		return fmt.Errorf("read the ownership of %s: %w", dir, err)
+	}
+
+	control, _, err := sd.Control()
+	if err != nil {
+		return fmt.Errorf("read the ownership of %s: %w", dir, err)
+	}
+
+	admin := IsAdmin(owner)
+	if admin && control&windows.SE_DACL_PROTECTED != 0 && grantsAdminsAlone(sd) {
+		return nil
+	}
+
+	if !admin && !isCurrentUser(owner) {
+		account, domain, _, _ := owner.LookupAccount("")
+
+		return fmt.Errorf(
+			"%s belongs to %s\\%s (%s), not to SYSTEM or the Administrators, so conflux did not create it and "+
+				"will not use what is in it.\n  Remove it, then run this again as Administrator",
+			dir, domain, account, owner)
+	}
+
+	return Restrict(dir, true)
+}
+
 // OnlyAdmins reports whether path belongs to SYSTEM or the Administrators and its DACL grants
 // the two of them and nobody else: what Restrict made it, rather than a grant somebody added
 // since, or an owner who could add one.
 func OnlyAdmins(path string) bool {
 	sd, owner, err := ownership(path)
-	if err != nil || !isAdmin(owner) {
+	if err != nil || !IsAdmin(owner) {
 		return false
 	}
 
@@ -271,9 +339,12 @@ func OnlyAdmins(path string) bool {
 	return err == nil && control&windows.SE_DACL_PROTECTED != 0 && grantsAdminsAlone(sd)
 }
 
-func isAdmin(sid *windows.SID) bool {
+// IsAdmin reports whether sid is SYSTEM or the built-in Administrators group.
+func IsAdmin(sid *windows.SID) bool {
 	return sid != nil && (sid.Equals(sidSystem) || sid.Equals(sidAdmins))
 }
+
+func isAdmin(sid *windows.SID) bool { return IsAdmin(sid) }
 
 // grantsAdminsAlone reports whether the DACL in sd grants SYSTEM and the Administrators and
 // nobody else: what Restrict gave it, rather than a grant somebody added beside theirs since,

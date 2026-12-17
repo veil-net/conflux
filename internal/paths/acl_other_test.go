@@ -125,3 +125,49 @@ func TestSecureKeepsThePassThroughGroup(t *testing.T) {
 		t.Errorf("0750 is %#o after secure, want 0700", got)
 	}
 }
+
+// TestSecureClearsSpecialModeBits: setgid or sticky bits on a 0700 or 0710 root must not
+// survive secure (setgid on a 0710 root would make new secrets inherit anchord's group).
+func TestSecureClearsSpecialModeBits(t *testing.T) {
+	for _, m := range []os.FileMode{0o700 | os.ModeSetgid, 0o710 | os.ModeSetgid, 0o700 | os.ModeSticky} {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, m); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := secure(dir); err != nil {
+			t.Fatal(err)
+		}
+
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := fi.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+		if got != 0o700 {
+			t.Errorf("mode %v left %v after secure, want 0700", m, got)
+		}
+	}
+}
+
+// TestEnsureAllSecuresRunDir: a pre-existing RunDir with widened permissions is narrowed
+// to 0700 by EnsureAll, not left open.
+func TestEnsureAllSecuresRunDir(t *testing.T) {
+	d := Dirs{Root: t.TempDir()}
+	if err := os.MkdirAll(d.RunDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(d.RunDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.EnsureAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := mode(t, d.RunDir()); got != 0o700 {
+		t.Errorf("RunDir is %#o after EnsureAll, want 0700", got)
+	}
+}

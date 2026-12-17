@@ -86,12 +86,13 @@ func Ready(d paths.Dirs) bool {
 }
 
 // present reports whether the DLL conflux placed is there. Not re-hashed on the hot
-// path -- the archive digest is what was verified -- but it must be conflux's: a
-// library another account put here first would be loaded by anchord as SYSTEM.
+// path -- the archive digest is what was verified -- but it must belong solely to SYSTEM
+// and Administrators with a protected DACL: a library another account put here or could
+// overwrite would be loaded by anchord as SYSTEM.
 func present(path string) bool {
 	fi, err := os.Lstat(path)
 
-	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.Trusted(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.OnlyAdmins(path)
 }
 
 func download(ctx context.Context) ([]byte, error) {

@@ -46,14 +46,10 @@ func probeHost(cfg *config.Config) hostFacts {
 	}
 
 	h.tun = fileAt("/dev/net/tun")
-	_, err := exec.LookPath("nft")
-	h.nft = err == nil
 
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		switch backend := iptablesBackend(tool); backend {
-		case "":
-		case "nf_tables":
-			h.iptables = true
+		case "", "nf_tables":
 		default:
 			h.legacy = tool
 

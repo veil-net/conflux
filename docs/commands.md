@@ -146,7 +146,7 @@ configuration, and registers the boot service.
 | Flag | Meaning |
 |---|---|
 | `--taint T` | the taint to enrol in; repeat for more than one. On a machine with no credential yet it is the enrolment's request: the first machine of a network omits it, and conflux mints one and prints it; every other machine passes that one to join. Once a machine holds a credential its taints are fixed: the same set is accepted, and any other is refused, naming `conflux reset --yes` and then `conflux up --taint`, which is a new identity. See [concepts.md](concepts.md#taints) and [credentials.md](credentials.md#taints-are-the-credentials). |
-| `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any unicast address outside `198.18.0.0/15`; see below. |
+| `--ipv4 ADDRESS` | this machine's IPv4: an address, or an address and the length of the range routed to peers, `10.128.0.7/24`. Any global unicast IPv4 address; see below. |
 | `--no-ipv4` | no IPv4 of its own, without prompting. It still reaches IPv4 peers. |
 | `--subnet CIDR` | a network this machine forwards for the realm: an interface, a private network with no host bits set, or `'*'` for every private network on every interface, each optionally bound to some of this machine's taints as `SPEC@a+b`; repeat for more. It replaces a list a member's Subnets order set. See [modes.md](modes.md#--subnet-and-what-the-host-has-to-be). |
 | `--no-subnet` | forward nothing for the realm; the way back from `--subnet`, and from a member's Subnets order. |
@@ -225,9 +225,8 @@ changes the address. With nobody at a terminal to answer and neither flag given,
 exits 1 rather than hang, which is what makes it safe in a script.
 
 The address is anchor's to interpret ([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)):
-it never reaches the overlay, which carries it translated, so any unicast address
-works and two machines may share one — except one inside `198.18.0.0/15`, where anchor
-answers the IPv4 peers it translates for, and which it will not send from. A private one is advertised, and peers reach
+anchor encapsulates IPv4 packets inside IPv6 across the overlay, so any global unicast
+address works and two machines may share one. A private one is advertised, and peers reach
 this machine at it; a public one is sent from and not advertised. Without one, the
 machine still reaches IPv4 peers from anchor's shared default and is reached by its
 IPv6 address.

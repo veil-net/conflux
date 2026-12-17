@@ -409,10 +409,10 @@ tool iptables "iptables v1.8.10 (legacy)"
 start
 expect "legacy iptables" "uid=0 caps=* nnp=0 groups=*" "iptables is on the legacy backend"
 
-say "iptables on nf_tables with no nft adds CAP_NET_RAW, for its set match"
+say "iptables on nf_tables with no nft needs CAP_NET_ADMIN alone"
 tool iptables "iptables v1.8.10 (nf_tables)"
 start
-expect "iptables without nft" "uid=$uid caps=$(caps 0x3000) nnp=0 groups=" "CAP_NET_RAW for iptables' set match"
+expect "iptables without nft" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
 docker exec "$NAME" rm /usr/local/sbin/iptables
 
 say "back in userspace, the account starts from root's state, as its own"

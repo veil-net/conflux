@@ -25,6 +25,10 @@ func TestExportRefusesWhatAnchordRefuses(t *testing.T) {
 		says string
 	}{
 		"no port":                       {func(e *Export) { e.Endpoint = "collector" }, "host:port"},
+		"empty host":                    {func(e *Export) { e.Endpoint = ":4317" }, "host:port"},
+		"whitespace in host":            {func(e *Export) { e.Endpoint = " collector:4317" }, "host:port"},
+		"port zero":                     {func(e *Export) { e.Endpoint = "collector:0" }, "valid port"},
+		"non-numeric port":              {func(e *Export) { e.Endpoint = "collector:abc" }, "valid port"},
 		"a URL":                         {func(e *Export) { e.Endpoint = "https://collector:4317" }, "rather than a URL"},
 		"a negative interval":           {func(e *Export) { e.MetricIntervalNanos = -1 }, "negative"},
 		"a negative timeout":            {func(e *Export) { e.ExportTimeoutNanos = -1 }, "negative"},

@@ -160,19 +160,13 @@ func ValidateProxies(specs []string) ([]ProxySpec, error) {
 	return out, nil
 }
 
-// translatePool is anchor's DefaultTranslatePool, where it answers the IPv4 peers it
-// translates for. An anchor refuses to send from inside it, which anchor's own Validate
-// does not catch and its New does, at every start.
-var translatePool = netip.MustParsePrefix("198.18.0.0/15")
-
 // ParseOverlayIPv4 reads this machine's IPv4 the way anchord does: an address, which
 // is a /32, or an address and the length of the range routed into the tunnel.
 //
-// Any unicast address a host could send from, another anchor's included: it never
-// reaches the overlay, which carries everything translated into IPv6 from the
-// identity's own address (anchor's docs/ipv4.md). Refused are the ones anchor refuses
-// -- not IPv4, not unicast, a /0 that would route the whole IPv4 internet into the
-// tunnel, or an address inside the translation pool.
+// Any global unicast address a host could send from works: anchor encapsulates IPv4
+// packets inside IPv6 across the overlay (anchor's docs/ipv4.md). Refused are the ones
+// anchor refuses -- not IPv4, not global unicast, or a /0 that would route the whole
+// IPv4 internet into the tunnel.
 func ParseOverlayIPv4(s string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(s)
 	if err != nil {
@@ -193,9 +187,6 @@ func ParseOverlayIPv4(s string) (netip.Prefix, error) {
 			"%s is not a unicast address a host sends from: loopback, link-local, multicast and broadcast are refused", s)
 	case p.Bits() == 0:
 		return netip.Prefix{}, fmt.Errorf("%s would route the whole IPv4 internet into the tunnel, which is what --use-exit is for", s)
-	case translatePool.Contains(p.Addr()):
-		return netip.Prefix{}, fmt.Errorf(
-			"%s is inside %s, where anchor answers the IPv4 peers it translates for, and it will not send from there", s, translatePool)
 	}
 
 	return p, nil

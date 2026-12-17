@@ -86,6 +86,8 @@ func TestParseOverlayIPv4(t *testing.T) {
 		"10.128.0.7":      32, // an address is a /32
 		"10.128.0.0/24":   24, // anybody's address, the network's included
 		"192.168.1.50/16": 16,
+		"198.18.0.7/24":   24,
+		"198.19.255.1":    32,
 		"198.51.100.7/1":  1, // public, and sent from rather than advertised
 	} {
 		p, err := ParseOverlayIPv4(in)
@@ -115,8 +117,6 @@ func TestParseOverlayIPv4(t *testing.T) {
 		"0.0.0.0/8":          "unspecified",
 		" 10.128.0.7/24":     "surrounding space, which anchord does not trim",
 		"not an address":     "not an address",
-		"198.18.0.7/24":      "inside the translation pool, which anchor will not send from",
-		"198.19.255.1":       "inside the translation pool, bare",
 	} {
 		if got, err := ParseOverlayIPv4(in); err == nil {
 			t.Errorf("ParseOverlayIPv4(%q) = %v, want an error: %s", in, got, why)

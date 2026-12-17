@@ -139,8 +139,13 @@ func (e *Export) Validate() error {
 				"decided by export.insecure", e.Endpoint)
 	}
 
-	if _, _, err := net.SplitHostPort(e.Endpoint); err != nil {
+	host, port, err := net.SplitHostPort(e.Endpoint)
+	if err != nil || host == "" || strings.TrimSpace(host) != host || strings.ContainsAny(host, " \t\r\n") {
 		return fmt.Errorf("export.endpoint is %q and wants a host:port, such as collector:4317", e.Endpoint)
+	}
+
+	if p, perr := strconv.ParseUint(port, 10, 16); perr != nil || p == 0 {
+		return fmt.Errorf("export.endpoint is %q and wants a valid port (1-65535), such as collector:4317", e.Endpoint)
 	}
 
 	if e.MetricIntervalNanos < 0 || e.ExportTimeoutNanos < 0 || e.ShutdownTimeoutNanos < 0 {

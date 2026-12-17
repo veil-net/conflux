@@ -91,32 +91,23 @@ In order of likelihood.
 instantly. Across test runs this took anywhere from 15 to 60 seconds after the second
 machine started — it varies, so do not read the first failed ping as a fault.
 
-**Then check the taints.** Plain `conflux peers` lists only the peers this machine can
-exchange data with, and says on stderr how many it left out and why. `-all` lists every one,
-with a `REALM` column (your own realm starred) and a `DATA` column:
+**Then check the taints.** `conflux peers` lists only the peers this machine can
+exchange data with; all other peers are hidden, and if none can exchange data it prints
+`no peers`:
 
 ```console
 $ sudo conflux peers
 ANCHOR      RELAY  STATE      CONN     IPV4        RTT
 i46dpakhug  yes    connected  out*,in  10.128.0.2  990µs
-1 of 2 peers can exchange data with you. Hidden: 1 blocked (-all shows them).
-
-$ sudo conflux peers -all
-ANCHOR      REALM        DATA     RELAY  STATE      CONN     IPV4        RTT
-i46dpakhug  k3v9qzt2mw*  yes      yes    connected  out*,in  10.128.0.2  990µs
-s5g3oefl2s  k3v9qzt2mw*  blocked  yes    connected  out      -           1.2ms
-* your realm
 ```
 
-`DATA` is `yes`; `blocked`, a peer in your realm that data is refused to; `waiting`, one in
-your realm whose taints are not yet compared; or `-`, a peer in another realm, where data
-never flows. `-wide` shows every column, the overlay address among them, and `-ids` full
-IDs.
+`-wide` adds the overlay address, hardware address, reachability and full realm path;
+`-ids` prints full IDs, and `-long` prints per-peer details below the table.
 
-`DATA blocked` on a peer you expected to reach means taint separation, and it is working as
-designed. Two anchors exchange data only if one carries every taint the other does —
-so `{office,laptop}` and `{office,desktop}` cannot talk despite sharing `office`. Read
-the table in [concepts.md](concepts.md).
+If a peer you expected to reach is missing from `conflux peers`, taint separation may be
+keeping the two machines apart. Two anchors exchange data only if one carries every taint
+the other does — so `{office,laptop}` and `{office,desktop}` cannot talk despite sharing
+`office`. Read the table in [concepts.md](concepts.md).
 
 `conflux status` prints the taints this machine's credential grants. Compare them,
 character for character, with the other machine's. A credential's taints cannot be
@@ -124,14 +115,13 @@ changed, so a machine enrolled in the wrong one needs a new identity:
 `conflux reset --yes`, then `conflux up --taint` with the right one. A member's
 Taints order may also have moved one of them, which `status` does not show.
 
-**No peer that can exchange data** — plain `peers` printing `None of the N peers can exchange
-data with you` — can also mean this machine is blocked: a block leaves the
-anchor running, outside the realm, and every member treats it as an outsider. `conflux blocks` on
-another member lists the blocks in force; see [commands.md](commands.md#realm-control).
+**`conflux peers` printing `no peers`** can also mean this machine is blocked: a block
+leaves the anchor running, outside the realm, and every member treats it as an outsider.
+`conflux blocks` on another member lists the blocks in force; see
+[commands.md](commands.md#realm-control).
 
-**If the peer is not listed at all**, the two are not seeing each other yet. Check that
-both have `peers` greater than zero — if one has none, it has not reached the
-bootstrap node, which is a network problem rather than a conflux one.
+**If `conflux status` reports `peers: 0`**, the machine has not reached the bootstrap
+node yet, which is a network problem rather than a taint mismatch.
 
 ## A peer is connected, has a round-trip time, and every ping times out
 

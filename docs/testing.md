@@ -212,7 +212,7 @@ beside an anchor, and before `uninstall`. Each leg reads anchord's uid, capabili
 | a TUN, `/dev/net/tun` opened up | the account with `CAP_NET_ADMIN` alone |
 | a TUN, `/dev/net/tun` root's | root, in `anchor.root/`, which got the account's file and not its symlink or hard link to a file of root's |
 | stand-ins for firewalld and for legacy iptables | root, naming each |
-| a stand-in for iptables on nf_tables, no nft | the account with `CAP_NET_ADMIN` and `CAP_NET_RAW` |
+| a stand-in for iptables on nf_tables, no nft | the account with `CAP_NET_ADMIN` alone |
 | back to userspace | the account, starting from root's state, as its own |
 | observing alone, enrolling its credential | the account with `CAP_NET_RAW` alone, `no_new_privs`; status shows the capture (`af_packet`) and the records kept here, the inventory a connection to port 443, and `manifest.b64` holds the credential |
 | observing alone, exporting | the same, with every record reaching an OpenTelemetry collector as it is made |
@@ -574,7 +574,7 @@ The shape of the exchange is written down once, in
 - **FreeBSD and OpenBSD's Go suite.** `make cross` vets it and the `bsd` job runs the
   service under `rc.subr` in a VM, but the suite itself does not run there.
 - **What anchord runs as, for the cases no runner has.** A TUN as the account against a
-  real firewalld, or a real legacy iptables, or a router with ipset: CI stands in for the
+  real firewalld or a real legacy iptables: CI stands in for the
   tools to take each decision, and anchor's own suite tests what they do. A kernel without
   an ambient set. These are `decide`'s and `canGive`'s table tests.
 - **macOS Local Network privacy for a LaunchDaemon's child that is `_conflux`.** No runner

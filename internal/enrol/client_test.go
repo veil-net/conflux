@@ -221,7 +221,7 @@ func TestRenew(t *testing.T) {
 			t.Errorf("taints = %v, want the granted set restated, %v", in.Taints, asked)
 		}
 
-		fmt.Fprintf(w, `{"chain":%q,"notAfter":%q,"bootstrap":[%q,%q]}`,
+		fmt.Fprintf(w, `{"chain":%q,"notAfter":%q,"bootstrap":[%q,%q],"fallbackPeers":[]}`,
 			base64.StdEncoding.EncodeToString(chain), expiry.Format(ManifestTime), bootNode, bootAPI)
 	})
 

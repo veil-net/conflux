@@ -269,7 +269,7 @@ each at most 255 bytes, and at most 16 distinct compartments bound across the li
 starts it turns forwarding on, translates the realm's sources, clamps TCP's MSS and lets
 its interface past a firewall that drops forwarded traffic; as it stops it puts each back.
 That needs `nft` (on a kernel with NAT in the inet family, 5.2 or later) or `iptables`
-with `ipset` and `ip6tables`, and a writable `/proc/sys` — a container cannot write one, so
+and `ip6tables` on nf_tables, and a writable `/proc/sys` — a container cannot write one, so
 start it with forwarding already on (`--sysctl net.ipv4.ip_forward=1 --sysctl
 net.ipv6.conf.all.forwarding=1`). A host that will not be set up stops the anchor with the
 reason, before anything is offered, and conflux gives up on it rather than retrying. On

@@ -18,7 +18,10 @@ the why.
   request's run. Without one, run it by hand, against the anchor the build embeds:
   `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, and wait for green.
 - **A release** is of `main`'s tip, once a run of `ci.yml` passed on that commit (where none
-  has, `gh workflow run ci.yml --ref main`, and wait for green). A merge publishes nothing.
+  has, `gh workflow run ci.yml --ref main`, and wait for green). For a breaking-protocol
+  bootstrap release where `genesis` itself needs the new conflux release before `integration`
+  can pass, the owner may explicitly ask for `-f release=true -f force=true` on `main` to skip
+  the passed-CI gate. A merge publishes nothing.
   `VERSION` moves in the pull request (the maintenance pass's step 9); a release that leaves it
   alone replaces what is at that tag. What goes out: the pull requests merged into `main`
   since the previous version's tag.
@@ -30,6 +33,7 @@ the why.
 | Says | Do |
 |---|---|
 | both or neither of `release` and `branch` | ask for one |
+| `force=true` without `release=true` | only valid with `-f release=true` on `main` |
 | `release=true` on a ref other than `main` | run it with `--ref main` |
 | no successful `ci.yml` run on `main`'s tip | run CI on it (above), wait for green, ask again |
 | a dev build asked on a ref other than `main` | run it with `--ref main` |

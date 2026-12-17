@@ -412,7 +412,7 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 	case config.ModeSeed:
 		ui.Field("seed", seedLine(cfg, st.ID, held))
 	case config.ModeTUN:
-		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNInterface(), st.Interface))
+		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNName, st.Interface))
 	default:
 		for _, p := range cfg.Proxies {
 			ui.Field("serving", p)

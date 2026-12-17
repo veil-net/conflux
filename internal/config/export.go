@@ -172,9 +172,8 @@ func (e *Export) Validate() error {
 	// Only over TLS, which is the only place anchord loads the pair: half of one is mTLS
 	// half-written, and it refuses to start on it rather than connect without.
 	//
-	// Whether the material parses is left to anchord, which says so at startup. Asking
-	// here would link in the whole of Go's private-key parsing -- some 370 KB in every
-	// conflux -- to catch a misconfiguration anchord already names.
+	// Whether the PEM material parses is left to anchord, which validates it at startup
+	// with the exact same otelbridge TLS rules it enforces at runtime.
 	if !e.Insecure && e.ClientCert.given() != e.ClientKey.given() {
 		return errors.New("export.clientCert and export.clientKey go together: a certificate needs its key, and a key its certificate")
 	}
@@ -185,7 +184,7 @@ func (e *Export) Validate() error {
 // Signals are the signals the block turns on, as anchorctl's export names them: what a
 // start asks the daemon for, and what status says is being sent.
 func (e *Export) Signals() []string {
-	var out []string
+	out := make([]string, 0, 4)
 
 	for _, s := range []struct {
 		on   bool
@@ -467,7 +466,7 @@ func protoNumber(raw json.RawMessage) (string, error) {
 	}
 
 	var n json.Number
-	if text == strings.TrimSpace(text) && !strings.HasPrefix(text, `"`) && json.Unmarshal([]byte(text), &n) == nil {
+	if text == strings.TrimSpace(text) && !strings.HasPrefix(text, `"`) && json.Unmarshal([]byte(text), &n) == nil && n != "" {
 		return n.String(), nil
 	}
 

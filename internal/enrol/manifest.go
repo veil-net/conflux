@@ -102,6 +102,10 @@ func Decode(env config.Envelope) (*Manifest, error) {
 		}
 	}
 
+	if err := checkKnownFieldTypes(raw); err != nil {
+		return nil, err
+	}
+
 	return m, nil
 }
 
@@ -114,18 +118,91 @@ var anchorFields = []string{
 	"taints", "useExit",
 }
 
+var exactAnchorField = func() map[string]bool {
+	m := make(map[string]bool, len(anchorFields))
+	for _, f := range anchorFields {
+		m[f] = true
+	}
+
+	return m
+}()
+
 // spelledOnce refuses a document that anchorctl would read otherwise than conflux does.
 // encoding/json matches a struct's fields without regard to case, folding ſ to s and K to k, as
 // anchorctl decodes a manifest, where conflux reads each field by its exact name: a key that
 // folds to one of anchor's fields without being it would be read by anchorctl and passed over
 // by every check conflux makes. Two keys that fold together are refused by this alone, since one
 // of them is not anchor's spelling; anchor reads neither of two that are none of its fields, and
-// conflux reads each by its exact name. Keys are taken in order, so the one named is the same each time.
+// conflux reads each by its exact name. Keys are taken in lexicographic order when any fails,
+// so the one named is the same each time.
 func spelledOnce(raw map[string]json.RawMessage) error {
-	for _, k := range slices.Sorted(maps.Keys(raw)) {
+	var badKey, badField string
+
+	for k := range raw {
+		if exactAnchorField[k] {
+			continue
+		}
+
 		for _, f := range anchorFields {
-			if k != f && strings.EqualFold(k, f) {
-				return fmt.Errorf("the credential carries %q, which anchor reads as %q: it is written %q or not at all", k, f, f)
+			if strings.EqualFold(k, f) {
+				if badKey == "" || k < badKey {
+					badKey, badField = k, f
+				}
+
+				break
+			}
+		}
+	}
+
+	if badKey != "" {
+		return fmt.Errorf("the credential carries %q, which anchor reads as %q: it is written %q or not at all", badKey, badField, badField)
+	}
+
+	return nil
+}
+
+// checkKnownFieldTypes verifies that any present, non-null anchor or conflux field in the
+// manifest carries the JSON type anchorctl and conflux expect, rather than letting a wrong
+// type pass Decode and silently read as zero/empty or fail later at anchord startup.
+func checkKnownFieldTypes(raw map[string]json.RawMessage) error {
+	isNull := func(v json.RawMessage) bool {
+		return bytes.Equal(bytes.TrimSpace(v), []byte("null"))
+	}
+
+	for _, name := range []string{"taints", "bootstrap", "fallbackPeers"} {
+		if v, ok := raw[name]; ok && !isNull(v) {
+			var s []string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return fmt.Errorf("the credential's %s field must be a list of strings: %w", name, err)
+			}
+		}
+	}
+
+	if v, ok := raw["listenPort"]; ok && !isNull(v) {
+		var p uint32
+		if err := json.Unmarshal(v, &p); err != nil {
+			return fmt.Errorf("the credential's listenPort field must be a non-negative integer: %w", err)
+		}
+	}
+
+	for _, name := range []string{"exit", "gateway", "useExit", "relay", "lanDiscovery"} {
+		if v, ok := raw[name]; ok && !isNull(v) {
+			var b bool
+			if err := json.Unmarshal(v, &b); err != nil {
+				return fmt.Errorf("the credential's %s field must be a boolean: %w", name, err)
+			}
+		}
+	}
+
+	for _, name := range []string{
+		"realm", "notAfter", "severedAt", "issuedAt",
+		"fallbackListen", "fallbackDomain", "fallbackPath", "fallbackAfter",
+		"renewalUrl", "renewalAuth", "renewalSecret", "ipv4",
+	} {
+		if v, ok := raw[name]; ok && !isNull(v) {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return fmt.Errorf("the credential's %s field must be a string: %w", name, err)
 			}
 		}
 	}

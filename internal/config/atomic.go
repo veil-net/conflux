@@ -61,16 +61,18 @@ func writeAtomicAs(path string, perm fs.FileMode, uid, gid int, chunks ...[]byte
 		}
 	}()
 
-	// Explicitly, and before the write: CreateTemp is 0600 before umask, which is
-	// neither reliably what we want nor reliably narrower.
-	if err = tmp.Chmod(perm); err != nil {
-		return fmt.Errorf("chmod %s: %w", tmpName, err)
-	}
-
+	// Set ownership before widening permissions so the file is never exposed to root's
+	// group before its final gid is applied, and so fchown cannot clear mode bits set by fchmod.
 	if uid >= 0 || gid >= 0 {
 		if err = tmp.Chown(uid, gid); err != nil {
 			return fmt.Errorf("chown %s: %w", tmpName, err)
 		}
+	}
+
+	// Explicitly, and before the write: CreateTemp is 0600 before umask, which is
+	// neither reliably what we want nor reliably narrower.
+	if err = tmp.Chmod(perm); err != nil {
+		return fmt.Errorf("chmod %s: %w", tmpName, err)
 	}
 
 	// On Windows the chmod above is a no-op. Restrict by ownership and DACL instead,

@@ -32,11 +32,15 @@ func TestExportRefusesWhatAnchordRefuses(t *testing.T) {
 		"a URL":                         {func(e *Export) { e.Endpoint = "https://collector:4317" }, "rather than a URL"},
 		"a negative interval":           {func(e *Export) { e.MetricIntervalNanos = -1 }, "negative"},
 		"a negative timeout":            {func(e *Export) { e.ExportTimeoutNanos = -1 }, "negative"},
+		"a negative shutdown timeout":   {func(e *Export) { e.ShutdownTimeoutNanos = -1 }, "negative"},
 		"a header with no name":         {func(e *Export) { e.Headers = map[string]string{"": "x"} }, "no name"},
 		"a certificate without its key": {func(e *Export) { e.ClientCert = &Secret{Path: "client.pem"} }, "go together"},
 		"a key without its certificate": {func(e *Export) { e.ClientKey = &Secret{Inline: []byte("pem")} }, "go together"},
 		"no signal":                     {func(e *Export) { e.Metrics = false }, "export.flows"},
 		"NaN trace sample ratio":        {func(e *Export) { e.TraceSampleRatio = math.NaN() }, "traceSampleRatio"},
+		"negative trace sample ratio":   {func(e *Export) { e.TraceSampleRatio = -0.1 }, "traceSampleRatio"},
+		"high trace sample ratio":       {func(e *Export) { e.TraceSampleRatio = 1.5 }, "traceSampleRatio"},
+		"inf trace sample ratio":        {func(e *Export) { e.TraceSampleRatio = math.Inf(1) }, "traceSampleRatio"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := good()
@@ -158,5 +162,11 @@ func TestProtoInt64ExtremeExponent(t *testing.T) {
 		if allocs > 25 {
 			t.Errorf("protoInt64(%s) did %.0f allocs/run, want <= 25 (must reject before big.Rat)", name, allocs)
 		}
+	}
+}
+
+func TestProtoNumberRejectsQuotedNull(t *testing.T) {
+	if got, err := protoNumber(json.RawMessage(`"null"`)); err == nil {
+		t.Fatalf(`protoNumber("null") = %q, nil; want error`, got)
 	}
 }

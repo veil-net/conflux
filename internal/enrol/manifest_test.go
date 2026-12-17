@@ -530,3 +530,32 @@ func decodeToMap(t *testing.T, env config.Envelope) map[string]json.RawMessage {
 
 	return out
 }
+
+// TestDecodeRejectsWrongFieldTypes: a manifest carrying the wrong JSON type for a known
+// anchor or conflux field is refused by Decode rather than silently read as zero/empty.
+func TestDecodeRejectsWrongFieldTypes(t *testing.T) {
+	base := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ=="`
+
+	for name, extra := range map[string]string{
+		"taints string":        `,"taints":"prod"`,
+		"fallbackPeers string": `,"fallbackPeers":"x"`,
+		"bootstrap string":     `,"bootstrap":"host:4700"`,
+		"listenPort string":    `,"listenPort":"4700"`,
+		"listenPort negative":  `,"listenPort":-1`,
+		"exit string":          `,"exit":"true"`,
+		"gateway int":          `,"gateway":1`,
+		"fallbackAfter int":    `,"fallbackAfter":15`,
+		"renewalUrl int":       `,"renewalUrl":123`,
+		"renewalAuth bool":     `,"renewalAuth":true`,
+		"renewalSecret array":  `,"renewalSecret":[]`,
+		"ipv4 int":             `,"ipv4":10`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := base + extra + "}"
+			env := config.Envelope(base64.StdEncoding.EncodeToString([]byte(doc)))
+			if _, err := Decode(env); err == nil {
+				t.Errorf("Decode accepted %s: %s", name, doc)
+			}
+		})
+	}
+}

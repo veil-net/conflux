@@ -138,8 +138,13 @@ func ParseProxySpec(spec string) (ProxySpec, error) {
 // ValidateProxies parses every spec and refuses a repeated overlay port and network,
 // which anchor refuses at start when the second listener finds the port taken.
 func ValidateProxies(specs []string) ([]ProxySpec, error) {
+	type proxyKey struct {
+		port    int
+		network string
+	}
+
 	out := make([]ProxySpec, 0, len(specs))
-	seen := make(map[string]bool, len(specs))
+	seen := make(map[proxyKey]struct{}, len(specs))
 
 	for _, s := range specs {
 		spec, err := ParseProxySpec(s)
@@ -147,12 +152,12 @@ func ValidateProxies(specs []string) ([]ProxySpec, error) {
 			return nil, err
 		}
 
-		key := strconv.Itoa(spec.Port) + "/" + spec.Network
-		if seen[key] {
-			return nil, fmt.Errorf("overlay port %s is given twice", key)
+		key := proxyKey{port: spec.Port, network: spec.Network}
+		if _, dup := seen[key]; dup {
+			return nil, fmt.Errorf("overlay port %d/%s is given twice", spec.Port, spec.Network)
 		}
 
-		seen[key] = true
+		seen[key] = struct{}{}
 
 		out = append(out, spec)
 	}

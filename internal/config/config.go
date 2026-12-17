@@ -149,12 +149,13 @@ func checkParsedAPIURL(u *url.URL, raw string) error {
 
 // CheckRedirect returns an http.Client CheckRedirect policy that holds every redirect
 // target to CheckAPIURL, caps the chain at max redirects, and -- when sameHost is true --
-// refuses redirects that leave the initial request's host. When cross-host redirects are
-// allowed, Authorization is stripped whenever the host changes so credentials never leak
-// to a subdomain or different port.
+// refuses redirects that leave the initial request's host or scheme. When cross-host
+// redirects are allowed, Authorization is stripped whenever the host or scheme changes
+// so credentials never leak across hosts, ports, or schemes.
 func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		differentHost := len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host)
+		differentScheme := len(via) > 0 && !strings.EqualFold(req.URL.Scheme, via[0].URL.Scheme)
 		if sameHost && differentHost {
 			return fmt.Errorf("refusing a redirect from %s to %s", via[0].URL.Host, req.URL.Host)
 		}
@@ -163,11 +164,16 @@ func CheckRedirect(sameHost bool, max int) func(*http.Request, []*http.Request) 
 			return fmt.Errorf("redirect to %s: %w", req.URL, err)
 		}
 
+		if sameHost && differentScheme {
+			return fmt.Errorf("refusing a redirect from %s://%s to %s://%s",
+				via[0].URL.Scheme, via[0].URL.Host, req.URL.Scheme, req.URL.Host)
+		}
+
 		if len(via) >= max {
 			return errors.New("too many redirects")
 		}
 
-		if !sameHost && differentHost {
+		if !sameHost && (differentHost || differentScheme) {
 			req.Header.Del("Authorization")
 		}
 
@@ -219,8 +225,8 @@ type Config struct {
 	Proxies []string `json:"proxies,omitempty"`
 
 	// Uplink carries layer 1 over a link instead of the host's IP network:
-	// "fd:3" adopts a descriptor the supervisor was handed, "/dev/ttyUSB0" opens
-	// a device, "/dev/ttyUSB0:115200" opens it and sets the line speed. With one
+	// "/dev/ttyUSB0" opens a device, "/dev/ttyUSB0:115200" opens it and sets the line
+	// speed (anchor also accepts "fd:N", which Config.Validate refuses in conflux). With one
 	// set no UDP socket is bound, no host interface is enumerated, and the anchor
 	// advertises no address, because a cable has none.
 	//
@@ -316,6 +322,9 @@ type Config struct {
 	FallbackAfter     string   `json:"fallbackAfter,omitempty"`
 	FallbackAdvertise []string `json:"fallbackAdvertise,omitempty"`
 
+	// TUNName is the interface name to ask for, and empty for none: anchor then names
+	// the interface after itself, `anchor` and the start of its AnchorID, on the platforms
+	// that honour a name asked for (Linux, Windows), and the others number their own.
 	TUNName    string `json:"tunName,omitempty"`
 	APIBaseURL string `json:"apiBaseUrl,omitempty"`
 
@@ -426,13 +435,6 @@ func (c *Config) OverlayIPv4() string {
 	}
 
 	return *c.IPv4
-}
-
-// TUNInterface is the interface name to ask for, and empty for none: anchor then names
-// the interface after itself, `anchor` and the start of its AnchorID, on the platforms
-// that honour a name asked for (Linux, Windows), and the others number their own.
-func (c *Config) TUNInterface() string {
-	return c.TUNName
 }
 
 // APIBase is the enrolment endpoint, defaulted.

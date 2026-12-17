@@ -502,4 +502,21 @@ func TestCheckRedirect(t *testing.T) {
 	if got := upper.Header.Get("Authorization"); got != "Bearer secret" {
 		t.Errorf("case-folded same-host redirect stripped Authorization header: %q", got)
 	}
+
+	// Under CONFLUX_ALLOW_INSECURE_API=1, plain http URLs pass checkParsedAPIURL, so scheme
+	// changes must still be refused on same-host redirects and strip Authorization cross-host.
+	t.Setenv(InsecureAPIEnv, "1")
+
+	if err := sameHost(req("http://api.example.com/v2"), []*http.Request{origin}); err == nil || !strings.Contains(err.Error(), "refusing a redirect") {
+		t.Errorf("same-host policy allowed scheme downgrade under %s=1: %v", InsecureAPIEnv, err)
+	}
+
+	downgraded := req("http://api.example.com/v2")
+	if err := crossHost(downgraded, []*http.Request{origin}); err != nil {
+		t.Fatalf("cross-host policy refused scheme-changing redirect under %s=1: %v", InsecureAPIEnv, err)
+	}
+
+	if got := downgraded.Header.Get("Authorization"); got != "" {
+		t.Errorf("scheme-changing redirect kept Authorization header %q", got)
+	}
 }

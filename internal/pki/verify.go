@@ -218,10 +218,11 @@ func (r *Result) checkRevocation(chain []*x509.Certificate, opts VerifyOptions) 
 			check.CRL = l.Issuer.String()
 			if check.Status != "revoked" {
 				check.Status = "good"
-			}
-
-			if l.Number != nil {
-				check.Number = l.Number.String()
+				if l.Number != nil {
+					check.Number = l.Number.String()
+				} else {
+					check.Number = ""
+				}
 			}
 
 			if opts.At.Before(l.ThisUpdate) || (!l.NextUpdate.IsZero() && opts.At.After(l.NextUpdate)) {
@@ -238,7 +239,14 @@ func (r *Result) checkRevocation(chain []*x509.Certificate, opts VerifyOptions) 
 			for _, e := range l.RevokedCertificateEntries {
 				if e.SerialNumber.Cmp(c.SerialNumber) == 0 {
 					check.Status, check.Reason, check.At = "revoked", ReasonName(e.ReasonCode), e.RevocationTime.UTC()
+					if l.Number != nil {
+						check.Number = l.Number.String()
+					} else {
+						check.Number = ""
+					}
 					r.fail(fmt.Sprintf("%s is revoked (%s, %s)", c.Subject, check.Reason, check.At.Format(time.DateTime)))
+
+					break
 				}
 			}
 		}

@@ -102,7 +102,7 @@ func Decode(env config.Envelope) (*Manifest, error) {
 		}
 	}
 
-	if err := checkKnownFieldTypes(raw); err != nil {
+	if err := m.checkKnownFieldTypes(); err != nil {
 		return nil, err
 	}
 
@@ -164,13 +164,9 @@ func spelledOnce(raw map[string]json.RawMessage) error {
 // checkKnownFieldTypes verifies that any present, non-null anchor or conflux field in the
 // manifest carries the JSON type anchorctl and conflux expect, rather than letting a wrong
 // type pass Decode and silently read as zero/empty or fail later at anchord startup.
-func checkKnownFieldTypes(raw map[string]json.RawMessage) error {
-	isNull := func(v json.RawMessage) bool {
-		return bytes.Equal(bytes.TrimSpace(v), []byte("null"))
-	}
-
+func (m *Manifest) checkKnownFieldTypes() error {
 	for _, name := range []string{"taints", "bootstrap", "fallbackPeers"} {
-		if v, ok := raw[name]; ok && !isNull(v) {
+		if v, ok := m.Raw(name); ok {
 			var s []string
 			if err := json.Unmarshal(v, &s); err != nil {
 				return fmt.Errorf("the credential's %s field must be a list of strings: %w", name, err)
@@ -178,7 +174,7 @@ func checkKnownFieldTypes(raw map[string]json.RawMessage) error {
 		}
 	}
 
-	if v, ok := raw["listenPort"]; ok && !isNull(v) {
+	if v, ok := m.Raw("listenPort"); ok {
 		var p uint32
 		if err := json.Unmarshal(v, &p); err != nil {
 			return fmt.Errorf("the credential's listenPort field must be a non-negative integer: %w", err)
@@ -186,7 +182,7 @@ func checkKnownFieldTypes(raw map[string]json.RawMessage) error {
 	}
 
 	for _, name := range []string{"exit", "gateway", "useExit", "relay", "lanDiscovery"} {
-		if v, ok := raw[name]; ok && !isNull(v) {
+		if v, ok := m.Raw(name); ok {
 			var b bool
 			if err := json.Unmarshal(v, &b); err != nil {
 				return fmt.Errorf("the credential's %s field must be a boolean: %w", name, err)
@@ -199,7 +195,7 @@ func checkKnownFieldTypes(raw map[string]json.RawMessage) error {
 		"fallbackListen", "fallbackDomain", "fallbackPath", "fallbackAfter",
 		"renewalUrl", "renewalAuth", "renewalSecret", "ipv4",
 	} {
-		if v, ok := raw[name]; ok && !isNull(v) {
+		if v, ok := m.Raw(name); ok {
 			var s string
 			if err := json.Unmarshal(v, &s); err != nil {
 				return fmt.Errorf("the credential's %s field must be a string: %w", name, err)

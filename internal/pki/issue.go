@@ -123,7 +123,7 @@ func SignatureAlgorithm(pub crypto.PublicKey, pss bool) (x509.SignatureAlgorithm
 		return x509.PureEd25519, nil
 	}
 
-	return 0, supported(pub)
+	return 0, fmt.Errorf("unsupported public key type %T", pub)
 }
 
 // Issue makes a certificate for pub from t, signed by issuerKey: as issuer when there is one,

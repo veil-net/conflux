@@ -6,8 +6,8 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 ## The split
 
 conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
-`uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus `anchorctl` as an
-escape hatch and a hidden `serve` the boot service runs.
+`uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
+commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
@@ -65,16 +65,14 @@ explicitly. `TestTheCollisionsAreTheDocumentedOnes` reads the set off the embedd
 binary, so a future anchor adding a colliding name fails CI here rather than shadowing
 something silently.
 
-**`help`** is conflux's, always, and is not counted among the five: anchorctl's `help`
-only prints its usage, and conflux's prints that same usage in full, so owning the word
-loses nothing. Bare, it prints conflux's usage and then anchorctl's whole usage beneath
-a rule, so one page covers both surfaces. `conflux help COMMAND` prints that command's
-own usage instead, whichever binary it belongs to, except for the two of conflux's with no
-usage of their own, which get the whole page: `help` itself, and `status`, whose arguments,
-`-h` among them, go to anchorctl's `status` (below). So does `conflux help -h`, which names
-no command and asks for help's own usage. A leading `--` names no command either, and is passed
-over, as `conflux anchorctl` passes it over: `conflux help --` prints the whole page, and
-`conflux help -- up` prints `up`'s usage.
+**`help`** is conflux's, always, and is not counted among the five. Bare, it prints
+conflux's visible commands followed by the curated `Node & Realm Commands` pass-through
+list. `conflux help COMMAND` prints that command's own usage instead, whichever binary it
+belongs to (except `stop` and `restart`, which are refused as below, and `help` and `status`,
+which have no separate flag usage and print the overview). So does `conflux help -h`, which
+names no command and asks for help's own usage. A leading `--` names no command either, and
+is passed over, as `conflux anchorctl` passes it over: `conflux help --` prints the overview,
+and `conflux help -- up` prints `up`'s usage.
 
 **`status`** is resolved by arity. Bare `conflux status` is conflux's, and it prints
 `anchorctl status` underneath — additive, so nothing is lost by conflux owning that
@@ -83,8 +81,9 @@ spelling. Given any argument it forwards, so `conflux status -watch 5s` and
 
 **`proxy`** is resolved by shape, and the ambiguous case is refused rather than
 guessed. Positional `PORT=BACKEND` specs and the flags `conflux proxy -h` lists —
-`--taint`, `--subnet` and the rest — are conflux's, in any order; any other flag prints both
-meanings and exits 2, and so does bare `conflux proxy`, with no spec and no flag. Flags are told
+`--taint`, `--subnet` and the rest — are conflux's, in any order; any other flag is refused
+as an unknown flag for `conflux proxy` (exit 2), and bare `conflux proxy` with no spec and
+no flag prints `conflux proxy` usage and exits 2. Flags are told
 from arguments as Go's flag package tells them by each verb with a flag set of its own — `up`,
 `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
 `update`, `version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
@@ -101,29 +100,31 @@ no signal.
 
 **`renew`** is resolved by shape, like `proxy`. conflux's takes no arguments at all:
 it fetches a fresh credential from the enrolment API and installs it. anchorctl's
-takes `-cred FILE` and installs one the caller already holds. So any flag reaching
-`conflux renew` other than `-h` names anchorctl's, and is answered with the escape
-hatch rather than guessed at.
+takes `-cred FILE` and installs one the caller already holds. Any flag reaching
+`conflux renew` other than `-h` is refused as an unknown flag (exit 2); operators who need
+anchorctl's own form can invoke the hidden `conflux anchorctl renew` escape hatch directly.
 
 **`start`** is resolved by shape, like `renew`. conflux's takes no arguments at all:
 it starts the anchor this machine is already configured for. anchorctl's builds one
-from arguments the caller supplies. So any flag reaching `conflux start` other than
-`-h` names anchorctl's, and is answered with the escape hatch rather than guessed at.
+from arguments the caller supplies. Any flag reaching `conflux start` other than `-h` is
+refused as an unknown flag (exit 2); anchorctl's own form remains reachable via the hidden
+`conflux anchorctl start` escape hatch.
 
 **`observe`** is resolved by shape, like `proxy`. conflux's takes its own flags and no
 argument, and decides what this machine runs from every boot: the observer, and no anchor.
 anchorctl's reports on the observer of the running daemon, and starts or stops it until the
-daemon next starts. Any other flag reaching `conflux observe` names anchorctl's: `-start` and
-`-stop` are answered with conflux's way to say each — `conflux observe`, `conflux down`,
-`--observe` and `--no-observe` — and with the escape hatch, and the rest with the escape hatch
-alone. Bare, it is conflux's, and since anchorctl's bare form only reports, a bare one on a
+daemon next starts. Any other flag reaching `conflux observe` is refused (exit 2): `-start`
+and `-stop` direct the caller to `conflux observe`, `conflux down`, `conflux up --observe`,
+and `conflux up --no-observe`, and other unknown flags point to `conflux observe -h`. Bare,
+it is conflux's, and since anchorctl's bare form only reports, a bare one on a
 machine running an anchor asks before it stops it (`conflux observe`, above). `inventory` is
 anchorctl's alone and passes straight through.
 
-**`stop` and `restart`** are anchorctl's and conflux refuses to pass them through.
-Running them directly would stop an anchor conflux believes is running, or build one
-its configuration does not describe, and the next reboot would silently disagree. The
-refusal names `down` and `start` and the escape hatch.
+**`stop` and `restart`** are anchorctl's and conflux refuses to pass them through (including
+via `conflux help stop` and `conflux help restart`). Running them directly would stop an
+anchor conflux believes is running, or build one its configuration does not describe, and
+the next reboot would silently disagree. The refusal directs the caller to `conflux down`
+and `conflux start`.
 
 ## `conflux up`
 

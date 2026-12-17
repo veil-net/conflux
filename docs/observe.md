@@ -145,9 +145,10 @@ observer, which stays on: `--no-observe` turns it off.
 | `--export-insecure` | `--export-insecure` | reach it without TLS |
 | `--yes` | | stop the anchor this machine runs without asking |
 
-anchorctl's own observe reaches the running observer, and is one word away: `conflux anchorctl
-observe` reports, and `-start` and `-stop` start and stop it until the daemon next starts —
-`conflux observe` answers either flag with where it belongs.
+anchorctl's own observe reaches the running observer via the hidden `conflux anchorctl
+observe` escape hatch (`-start` and `-stop` start and stop it until the daemon next starts);
+passing `-start` or `-stop` to `conflux observe` directs the caller to `conflux observe`,
+`conflux down`, `conflux up --observe`, and `conflux up --no-observe`.
 
 ## What it cannot see
 

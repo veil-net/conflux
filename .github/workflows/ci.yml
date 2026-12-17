@@ -370,7 +370,7 @@ jobs:
           Write-Host $said
           if ($code -ne 3) { throw "install.ps1 in 32-bit PowerShell exited $code, not refusing" }
           if ($said -notmatch 'run this from 64-bit PowerShell') { throw 'its refusal does not say to run it from 64-bit PowerShell' }
-          foreach ($d in (Join-Path ${env:ProgramFiles(x86)} 'conflux'), (Join-Path $env:ProgramFiles 'conflux')) {
+          foreach ($d in (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'conflux'), (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'conflux')) {
             if (Test-Path -LiteralPath $d) { throw "install.ps1 in 32-bit PowerShell made $d" }
           }
 

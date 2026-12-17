@@ -31,7 +31,7 @@ Because the kernel owns the address, a service published on the overlay is an or
 
 A host whose kernel has no IPv6 (Linux booted with `ipv6.disable=1`, a BSD kernel without
 `INET6`) cannot hold the overlay's IPv6 address, which is every overlay address: its
-interface holds the machine's IPv4 alone, which anchor translates into the overlay
+interface holds the machine's IPv4 alone, which anchor encapsulates across the overlay
 ([ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md)), and it serves only IPv4 as a router or an exit. So such a host needs an
 IPv4 of its own. Without one, from `--no-ipv4` or a blank answer to the prompt, anchor refuses
 the start, and `conflux up` fails once the supervisor gives up, saying so and what to

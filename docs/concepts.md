@@ -45,10 +45,9 @@ Every anchor has an IPv6 address computed from its identity and its realm. It ne
 coordination and cannot collide.
 
 IPv4 is different, and that is why conflux asks. Thirty-two bits is too small to
-derive collision-free, so a machine's IPv4 is *operator-assigned*, and it never reaches
-the overlay: anchor translates everything sent from it into IPv6 from the derived
-address. So nothing needs to arbitrate it — two machines may share one, and each gets
-its own replies. A private address is advertised and peers reach the machine at it; a
+derive collision-free, so a machine's IPv4 is *operator-assigned*, and anchor encapsulates
+IPv4 packets inside IPv6 across the overlay rather than routing raw IPv4 on the wire.
+A private address is advertised and peers reach the machine at it; a
 length (`10.128.0.7/24`) routes the rest of that range to the peers answering there.
 See anchor's [ipv4.md](https://github.com/veil-net/anchor/blob/main/docs/ipv4.md).
 

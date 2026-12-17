@@ -4,7 +4,7 @@ conflux connects a host to a VeilNet overlay network with a single command. It h
 
 It also supports host-only cryptographic observation (`conflux observe`), which inventories the services reached by host traffic and reports whether each key exchange is post-quantum.
 
-For self-hosted deployments running a private guardian control plane, machines are commissioned in advance: install the issued credential with `conflux enrol --manifest FILE --api URL`, then start the service with `conflux up`. See [credentials.md](docs/credentials.md).
+For self-hosted deployments running a private guardian control plane, machines are commissioned in advance: install the issued credential with `conflux enrol --manifest FILE [--api URL]`, then start the service with `conflux up`. See [credentials.md](docs/credentials.md).
 
 ## Quick start
 
@@ -151,7 +151,7 @@ Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the o
 ## Operational notes
 
 - **One-time IPv4 prompt.** IPv6 overlay addresses are derived from the host identity. IPv4 addresses are optional (leave blank for IPv6-only) and remembered once set; re-running `conflux up` preserves existing configuration. On kernels without IPv6 support, an IPv4 address is required via `--ipv4` ([modes.md](docs/modes.md#tun--conflux-up)).
-- **Taint isolation.** Hosts without taints join the realm's default compartment. Hosts sharing a taint can communicate; hosts with disjoint taints cannot address each other. Multi-taint access follows containment rules; see [concepts.md](docs/concepts.md).
+- **Taint isolation.** Hosts without taints join the realm's default compartment. Hosts with the same taint set can communicate; hosts with disjoint taints cannot address each other. With multiple taints, access requires containment (one taint set must be a subset of the other), not merely overlap; see [concepts.md](docs/concepts.md).
 - **Fixed taints per identity.** Taints are bound into the issued credential and preserved across renewals. Changing taints requires resetting the identity (`conflux reset --yes`, then `conflux up --taint ...`). See [credentials.md](docs/credentials.md#taints-are-the-credentials).
 - **Exclusive modes.** `up`, `proxy`, `seed`, and `observe` are mutually exclusive per host. Running one replaces the previous mode and reports the change.
 
@@ -165,7 +165,7 @@ Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the o
 | Daemon privilege | Dedicated account + `CAP_NET_ADMIN` (Linux); root (macOS/BSD); SYSTEM (Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated account + capture (`CAP_NET_RAW` on Linux, `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows) |
 | Credential | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) |
 | Windows `wintun.dll` | Required | Not required | Not required | Not required |
-| Subnets / exit | Host forwarding and exit | Userspace forwarding and exit | No exit; member subnet orders cleared on next `conflux seed` | Not supported |
+| Subnets / exit | Host forwarding and exit | Userspace forwarding and exit | No subnets or exit (member subnet orders cleared on next `conflux seed`) | Not supported |
 | Uplink (`--uplink`) | Supported | Supported | Supported | Not supported |
 | Boot service | Yes | Yes | Yes | Yes |
 
@@ -187,14 +187,14 @@ Adding `--observe` to `up`, `proxy`, or `seed` grants capture privileges in addi
 | `conflux start` | Start the node from the saved configuration |
 | `conflux renew` | Fetch a renewed credential and apply it without restarting |
 | `conflux status` | Show conflux configuration, service state, and live daemon status |
-| `conflux install` | Register the boot service and start it if configured |
+| `conflux install` | Register the boot service (starts immediately where the control channel is supported, or when configured) |
 | `conflux reset [--yes]` | Remove the boot service, configuration, and identity; keep the binary |
 | `conflux uninstall [--yes]` | Remove the boot service, configuration, identity, and binary |
 | `conflux version` | Show the conflux version and embedded build metadata |
 | `conflux update [--dev [--yes]] [--check]` | Check for or install the latest verified release (`latest` or `dev-latest`) |
 | `conflux cert <subcommand>` | Certificate toolkit (`genkey`, `req`, `selfsign`, `sign`, `verify`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, `probe`, `serve`) |
-| `peers`, `routes`, `events`, `metrics`, `inventory`, `send`, `inspect`, `keygen` | Node inspection and diagnostics |
-| `block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry` | Realm administration commands |
+| `conflux peers`, `routes`, `events`, `metrics`, `inventory`, `send`, `inspect`, `keygen` | Node inspection and diagnostics |
+| `conflux block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry` | Realm administration commands |
 
 Run `conflux help` or `conflux help <command>` for full flag references.
 

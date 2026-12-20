@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/veil-net/conflux/anchor"
 	"github.com/veil-net/conflux/internal/anchortest"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
@@ -30,7 +31,7 @@ func TestIntactReExtractsWidenedOrUnexecutableMode(t *testing.T) {
 	if err := os.Chmod(tools.Anchord, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := oursInfo(tools.Anchord, len(mustRead(t, tools.Anchord))); !ok {
+	if _, ok := oursInfo(tools.Anchord, len(anchor.Anchord())); !ok {
 		t.Fatal("oursInfo refused 0750, which grantTraverse sets on anchord")
 	}
 
@@ -53,13 +54,4 @@ func TestIntactReExtractsWidenedOrUnexecutableMode(t *testing.T) {
 			t.Errorf("after chmod %#o, Intact left mode %#o, want 0700", bad, got)
 		}
 	}
-}
-
-func mustRead(t *testing.T, path string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }

@@ -122,14 +122,21 @@ func EnsureNamed(name string) (*Account, error) {
 // groupUsers are the accounts the group of that name lets in: the members it lists, and
 // every account it is the primary group of.
 func groupUsers(name, gid string) ([]string, error) {
-	// A bare busybox has no getent, and only the files to ask.
-	if _, err := exec.LookPath("getent"); err != nil && runtime.GOOS != "darwin" {
-		return groupUsersFromFiles(name, gid)
-	}
+	var (
+		groupArgv  []string
+		getentPath string
+	)
 
-	groupArgv := []string{"getent", "group", name}
 	if runtime.GOOS == "darwin" {
 		groupArgv = []string{"dscl", ".", "-read", "/Groups/" + name}
+	} else {
+		// A bare busybox has no getent, and only the files to ask.
+		var err error
+		if getentPath, err = exec.LookPath("getent"); err != nil {
+			return groupUsersFromFiles(name, gid)
+		}
+
+		groupArgv = []string{getentPath, "group", name}
 	}
 
 	group, err := exec.Command(groupArgv[0], groupArgv[1:]...).Output() //nolint:gosec // our own argv
@@ -137,7 +144,7 @@ func groupUsers(name, gid string) ([]string, error) {
 		return nil, fmt.Errorf("%s: %w", shell(groupArgv), err)
 	}
 
-	users, err := userDatabase()
+	users, err := userDatabaseWith(getentPath)
 	if err != nil {
 		return nil, err
 	}
@@ -148,19 +155,27 @@ func groupUsers(name, gid string) ([]string, error) {
 // userDatabase is every account and its primary group: getent's passwd database, dscl's list
 // of each account's PrimaryGroupID, or /etc/passwd where a bare busybox has no getent.
 func userDatabase() (string, error) {
+	if runtime.GOOS == "darwin" {
+		return userDatabaseWith("")
+	}
+
+	getentPath, err := exec.LookPath("getent")
+	if err != nil {
+		b, err := os.ReadFile("/etc/passwd")
+
+		return string(b), err
+	}
+
+	return userDatabaseWith(getentPath)
+}
+
+func userDatabaseWith(getentPath string) (string, error) {
 	var argv []string
 
-	switch {
-	case runtime.GOOS == "darwin":
+	if runtime.GOOS == "darwin" {
 		argv = []string{"dscl", ".", "-list", "/Users", "PrimaryGroupID"}
-	default:
-		if _, err := exec.LookPath("getent"); err != nil {
-			b, err := os.ReadFile("/etc/passwd")
-
-			return string(b), err
-		}
-
-		argv = []string{"getent", "passwd"}
+	} else {
+		argv = []string{getentPath, "passwd"}
 	}
 
 	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // our own argv

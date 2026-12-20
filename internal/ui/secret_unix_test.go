@@ -9,6 +9,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestAskSecretCancelUnblocksRead: cancelling ctx while AskSecret is blocked reading must close
@@ -29,8 +31,8 @@ func TestAskSecretCancelUnblocksRead(t *testing.T) {
 
 	restored := false
 	OpenTerminal = func() (*os.File, error) { return r, nil }
-	setNoEcho = func(uintptr) (func(), error) {
-		return func() { restored = true }, nil
+	setNoEcho = func(uintptr) (func(uintptr), error) {
+		return func(uintptr) { restored = true }, nil
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -46,11 +48,28 @@ func TestAskSecretCancelUnblocksRead(t *testing.T) {
 		t.Error("AskSecret did not restore echo")
 	}
 
-	// Wait briefly for the reader goroutine to unwind after tty.Close(). If tty.Fd() switched
-	// r into blocking mode, read(2) holds r open until a byte arrives, so the very first write
-	// to w succeeds and is swallowed instead of failing with EPIPE.
-	time.Sleep(50 * time.Millisecond)
-	if n, err := w.Write([]byte{'x'}); err == nil {
-		t.Fatalf("wrote %d byte(s) after AskSecret returned on ctx cancel; reader goroutine leaked and held fd open", n)
+	// Poll the write end for POLLERR|POLLHUP (Linux sets POLLERR, macOS/BSD set POLLHUP when
+	// the read end closes) without writing any byte that a leaked blocking read(2) could swallow.
+	deadline := time.Now().Add(2 * time.Second)
+	closed := false
+	for !closed && time.Now().Before(deadline) {
+		var revents int16
+		var pollErr error
+		if err := withFD(w, func(fd uintptr) {
+			pfd := []unix.PollFd{{Fd: int32(fd)}}
+			_, pollErr = unix.Poll(pfd, 50)
+			revents = pfd[0].Revents
+		}); err != nil {
+			t.Fatalf("withFD(w): %v", err)
+		}
+		if pollErr != nil && !errors.Is(pollErr, unix.EINTR) {
+			t.Fatalf("poll: %v", pollErr)
+		}
+		if revents&(unix.POLLERR|unix.POLLHUP) != 0 {
+			closed = true
+		}
+	}
+	if !closed {
+		t.Fatal("pipe read end remained open after AskSecret returned on ctx cancel; reader goroutine leaked")
 	}
 }

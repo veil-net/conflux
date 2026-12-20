@@ -133,8 +133,8 @@ func TestAskSecret(t *testing.T) {
 
 	restored := false
 	OpenTerminal = func() (*os.File, error) { return r, nil }
-	setNoEcho = func(uintptr) (func(), error) {
-		return func() { restored = true }, nil
+	setNoEcho = func(uintptr) (func(uintptr), error) {
+		return func(uintptr) { restored = true }, nil
 	}
 
 	got, err := AskSecret(t.Context(), "Pass: ")

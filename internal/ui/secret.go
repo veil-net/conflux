@@ -35,7 +35,7 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 	defer tty.Close()
 
 	var (
-		restore   func()
+		restore   func(uintptr)
 		noEchoErr error
 	)
 	if err := withFD(tty, func(fd uintptr) { restore, noEchoErr = setNoEcho(fd) }); err != nil {
@@ -45,7 +45,7 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 		return nil, fmt.Errorf("turning the terminal's echo off: %w", noEchoErr)
 	}
 
-	defer restore()
+	defer func() { _ = withFD(tty, restore) }()
 
 	fmt.Fprint(Errw, prompt)
 

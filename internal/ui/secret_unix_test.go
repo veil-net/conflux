@@ -48,15 +48,17 @@ func TestAskSecretCancelUnblocksRead(t *testing.T) {
 		t.Error("AskSecret did not restore echo")
 	}
 
-	// Poll the write end for POLLERR|POLLHUP (Linux sets POLLERR, macOS/BSD set POLLHUP when
-	// the read end closes) without writing any byte that a leaked blocking read(2) could swallow.
+	// Poll the write end with POLLOUT for POLLERR|POLLHUP (Linux sets POLLERR, macOS/BSD set
+	// POLLHUP when the read end closes; XNU's kqueue-backed poll(2) registers no kevent when
+	// Events is 0, so request POLLOUT) without writing any byte that a leaked blocking read(2)
+	// could swallow.
 	deadline := time.Now().Add(2 * time.Second)
 	closed := false
 	for !closed && time.Now().Before(deadline) {
 		var revents int16
 		var pollErr error
 		if err := withFD(w, func(fd uintptr) {
-			pfd := []unix.PollFd{{Fd: int32(fd)}}
+			pfd := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
 			_, pollErr = unix.Poll(pfd, 50)
 			revents = pfd[0].Revents
 		}); err != nil {
@@ -67,6 +69,8 @@ func TestAskSecretCancelUnblocksRead(t *testing.T) {
 		}
 		if revents&(unix.POLLERR|unix.POLLHUP) != 0 {
 			closed = true
+		} else {
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	if !closed {

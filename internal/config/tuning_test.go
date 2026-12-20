@@ -145,7 +145,7 @@ func TestTheObserverIsRefusedWhereThereIsNoCapture(t *testing.T) {
 func TestValidateRefusesAnAPIThatCannotWork(t *testing.T) {
 	t.Setenv(InsecureAPIEnv, "")
 
-	for _, api := range []string{"api-dev.veilnet.com.au", "http://api.veilnet.com.au", "https://", "https://:443", "ftp://x"} {
+	for _, api := range []string{"api.example.com", "http://api.veilnet.com.au", "https://", "https://:443", "ftp://x"} {
 		c := base(ModeProxy)
 		c.APIBaseURL = api
 
@@ -154,7 +154,7 @@ func TestValidateRefusesAnAPIThatCannotWork(t *testing.T) {
 		}
 	}
 
-	for _, api := range []string{"", DefaultAPIBaseURL, "https://api-dev.veilnet.com.au", "https://guardian.example:8443/v1"} {
+	for _, api := range []string{"", DefaultAPIBaseURL, "https://api.example.com", "https://guardian.example:8443/v1"} {
 		c := base(ModeProxy)
 		c.APIBaseURL = api
 

@@ -31,10 +31,10 @@ on:
 permissions:
   contents: read
 
-# Each channel is tested against its own tree: `latest` embeds anchor's release, pinned to the
-# production genesis, and enrols at the production API; `dev-latest` embeds anchor's dev build,
-# pinned to the dev genesis, and enrols at api-dev, which issues under it. A pinned anchord refuses a credential from the other tree, so the two
-# move together (docs/testing.md, "The genesis node").
+# Each channel embeds its matching anchor build from veil-net/anchor-releases (`latest` for
+# pull requests and releases, `dev-latest` when dispatched with channel=dev-latest) and
+# enrols at https://api.veilnet.com.au. A pinned anchord refuses a credential from another
+# tree (docs/testing.md, "The genesis node").
 #
 # GOFIPS140 is the Makefile's, put in every job's environment by the setup action: every
 # conflux built here, by make or by a bare go command, is built against that Go Cryptographic
@@ -50,7 +50,7 @@ permissions:
 # says so, twenty tries at most.
 env:
   ANCHOR_TAG: ${{ inputs.channel || 'latest' }}
-  VEILNET_API: ${{ inputs.channel == 'dev-latest' && 'https://api-dev.veilnet.com.au' || 'https://api.veilnet.com.au' }}
+  VEILNET_API: https://api.veilnet.com.au
   CONFLUX_VERSION: ${{ inputs.channel == 'dev-latest' && 'dev-latest' || '' }}
 
 # A superseded run holds the one self-hosted machine the run that replaced it is
@@ -134,7 +134,7 @@ jobs:
       - name: FIPS 140-3 mode TLS reaches every host conflux talks to
         run: |
           set -euo pipefail
-          for host in api.veilnet.com.au api-dev.veilnet.com.au api.github.com github.com \
+          for host in api.veilnet.com.au api.github.com github.com \
             release-assets.githubusercontent.com objects.githubusercontent.com www.wintun.net; do
             bin/conflux cert probe "$host"
           done

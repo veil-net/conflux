@@ -183,7 +183,7 @@ func runUpdate(ctx context.Context, args []string) int {
 		// Answered: --yes comes only with --dev, refused above otherwise.
 	case *dev:
 		why = "A dev build is the pre-release dev-latest, built from a conflux branch with anchor's\n" +
-			"dev build inside it. Its anchor is pinned to the dev tree (https://api-dev.veilnet.com.au),\n" +
+			"dev build inside it. Its anchor is pinned to the dev tree,\n" +
 			"so a credential from the production tree, which a release enrols in, does not work with it."
 		refused = "update --dev asks before it installs a dev build, and there is no terminal to ask at: pass --yes to say so explicitly"
 	case installedDev:

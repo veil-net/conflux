@@ -52,7 +52,7 @@ func TestObserveRefusesAnchorctlFlags(t *testing.T) {
 func TestObservingTakesATaintAndAnAPI(t *testing.T) {
 	f := newObserveFlags()
 
-	args := []string{"--taint", "t1", "--taint", "t2", "--api", "https://api-dev.veilnet.com.au"}
+	args := []string{"--taint", "t1", "--taint", "t2", "--api", "https://api.example.com"}
 
 	if hint := f.anchorctls(args); hint != "" {
 		t.Fatalf("conflux observe answered its own flags with: %s", hint)
@@ -62,7 +62,7 @@ func TestObservingTakesATaintAndAnAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(f.taints, []string{"t1", "t2"}) || *f.api != "https://api-dev.veilnet.com.au" {
+	if !slices.Equal(f.taints, []string{"t1", "t2"}) || *f.api != "https://api.example.com" {
 		t.Errorf("parsed --taint %v and --api %q", f.taints, *f.api)
 	}
 }

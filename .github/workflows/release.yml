@@ -274,13 +274,13 @@ jobs:
             echo "${pickps}irm https://raw.githubusercontent.com/veil-net/conflux/HEAD/install.ps1 | iex"
             echo '```'
             echo
-            # A dev build's anchor is pinned to the dev tree, which only api-dev enrols in, and
-            # `conflux update --dev` installs the newest `dev-latest`; a plain one asks before it
-            # installs `latest` in place of a dev build, since the release's anchor does not start
-            # on a credential from the dev tree.
+            # A dev build carries anchor's dev build (`dev-latest`), and `conflux update --dev`
+            # installs the newest `dev-latest`; a plain one asks before it installs `latest` in
+            # place of a dev build, since the release's anchor does not start on a credential
+            # from the dev tree.
             # shellcheck disable=SC2016 # Markdown backticks, not a command substitution
             if [ "$CHANNEL" = dev ]; then
-              echo 'Then `sudo conflux up --api https://api-dev.veilnet.com.au`: this build'"'"'s anchor is pinned to the dev tree, which only api-dev enrols in.'
+              echo 'Then `sudo conflux up` (with `--api URL` when enrolling against a custom realm issuer).'
               echo 'Already installed? `sudo conflux update --dev` installs the newest dev build, once asked at a terminal, or without asking given `--yes`, for scripts and CI; a plain `sudo conflux update` asks before it installs the `latest` release, whose anchor does not start on a credential from the dev tree.'
             else
               echo 'Then `sudo conflux up`. Already installed? `sudo conflux update`.'

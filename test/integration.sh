@@ -6,10 +6,9 @@
 # every credential is issued in it, so the nodes sit in a compartment of their own and
 # can exchange data with nobody else in the realm.
 #
-# The API is $VEILNET_API, and production's when that is unset. It has to be the one
-# whose tree the embedded anchord is pinned to, or the anchor refuses the credential:
-# CI names api-dev for a hand-run with channel=dev-latest, whose build embeds anchor's dev-latest
-# (docs/testing.md, "The genesis node").
+# The API is $VEILNET_API, and https://api.veilnet.com.au when that is unset. It has to be
+# the issuer whose tree the embedded anchord is pinned to, or the anchor refuses the
+# credential (docs/testing.md, "The genesis node").
 #
 # The third node is the LAN-discovery control, then the node that bootstraps from the seed
 # and the one reset, and joins late; everything before it is the two-node test this file

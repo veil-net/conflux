@@ -385,7 +385,7 @@ key to anything — see [build.md](build.md).
 
 | job | machine | what it runs |
 |---|---|---|
-| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (both APIs, GitHub's API, web and asset hosts, wintun.net) |
+| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
 | `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j3 -O service-test integration container-test` — `dist` with the size gate for every target, once, then the boot service, three nodes, a seed and an ephemeral fifth, and the published image, against the live API of the channel being tested (`$VEILNET_API`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
@@ -498,24 +498,23 @@ itself as another account rather than needing root to give a file away.
 
 There are two trees, and a build belongs to one of them by the anchor it embeds:
 
-| Build | Embeds | Pinned to | Enrols at | Bootstrap the manifest names |
-|---|---|---|---|---|
-| a release, of `main` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
-| a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `https://api-dev.veilnet.com.au` | `genesis.veilnet.com.au:4701` |
+| Build | Embeds | Pinned to | Enrols at |
+|---|---|---|---|
+| a release, of `main` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` |
+| a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `--api URL` (or `https://api.veilnet.com.au` when both share one tree) |
 
-A dev build cannot join the production tree, nor a release the dev one: each anchord
-refuses a credential under a root other than its pin. conflux's default API is the
-production one in every build, so a dev build is given the dev API with `--api`, as CI's
-live suite does.
+A dev build cannot join the production tree when its anchor carries a different pin, nor a
+release the dev one: each anchord refuses a credential under a root other than its pin.
+conflux's default API is `https://api.veilnet.com.au` in every build.
 
 conflux never names a bootstrap node itself and must never: end users get their
 bootstrap list from the enrolment manifest, which is what lets the API move a node
-without touching a single machine. To exercise `--peers`, point a dev build at the dev
-genesis explicitly, from a run that leaves the machine's own installation alone:
+without touching a single machine. To exercise `--peers`, point a run at a peer
+explicitly, from a run that leaves the machine's own installation alone:
 
 ```console
-$ conflux proxy --ephemeral --api https://api-dev.veilnet.com.au \
-      --peers genesis.veilnet.com.au:4701 8080=127.0.0.1:3000
+$ conflux proxy --ephemeral \
+      --peers ANCHORID@HOST:4700 8080=127.0.0.1:3000
 $ conflux status    # from another terminal: the ephemeral run, peers > 0, up=yes
 ```
 

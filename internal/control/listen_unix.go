@@ -3,14 +3,13 @@
 package control
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
 	"syscall"
 
+	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -31,7 +30,7 @@ func Listen(path, group string) (Listener, error) {
 		return nil, err
 	}
 
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := config.RemoveIfThere(path); err != nil {
 		return nil, fmt.Errorf("remove the socket a supervisor left at %s: %w", path, err)
 	}
 
@@ -94,15 +93,11 @@ func RemoveEndpoint(path string) error {
 		return nil
 	}
 
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := config.RemoveIfThere(path); err != nil {
 		return err
 	}
 
-	if err := os.Remove(filepath.Dir(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-
-	return nil
+	return config.RemoveIfThere(filepath.Dir(path))
 }
 
 type unixListener struct{ ln *net.UnixListener }

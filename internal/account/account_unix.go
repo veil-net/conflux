@@ -204,15 +204,16 @@ func groupUsersFrom(goos, group, users, gid string) []string {
 	if goos == "darwin" {
 		inMembers := false
 		for line := range strings.Lines(group) {
-			if rest, ok := strings.CutPrefix(line, "GroupMembership:"); ok {
-				inMembers = true
-				out = append(out, strings.Fields(rest)...)
-				continue
+			matched := false
+			for _, prefix := range []string{"GroupMembership:", "GroupMembers:", "NestedGroups:"} {
+				if rest, ok := strings.CutPrefix(line, prefix); ok {
+					inMembers = true
+					out = append(out, strings.Fields(rest)...)
+					matched = true
+					break
+				}
 			}
-
-			if rest, ok := strings.CutPrefix(line, "NestedGroups:"); ok {
-				inMembers = true
-				out = append(out, strings.Fields(rest)...)
+			if matched {
 				continue
 			}
 

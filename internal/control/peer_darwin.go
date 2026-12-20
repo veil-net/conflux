@@ -19,24 +19,9 @@ func allowed(c Conn, group string) (bool, error) {
 		return false, errors.New("not a socket")
 	}
 
-	raw, err := uc.SyscallConn()
+	cred, err := peerXucred(uc)
 	if err != nil {
 		return false, err
-	}
-
-	var (
-		cred    *unix.Xucred
-		credErr error
-	)
-
-	if err := raw.Control(func(fd uintptr) {
-		cred, credErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
-	}); err != nil {
-		return false, err
-	}
-
-	if credErr != nil {
-		return false, credErr
 	}
 
 	if cred.Uid == 0 {
@@ -80,11 +65,11 @@ func memberOf(uid, gid uint32) (bool, error) {
 	return slices.Contains(ids, strconv.FormatUint(uint64(gid), 10)), nil
 }
 
-// peerUID is the uid of the process at the other end of c, as the kernel recorded it.
-func peerUID(c unixConn) (uint32, error) {
+// peerXucred reads the kernel peer credentials recorded when c connected.
+func peerXucred(c unixConn) (*unix.Xucred, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	var (
@@ -95,11 +80,21 @@ func peerUID(c unixConn) (uint32, error) {
 	if err := raw.Control(func(fd uintptr) {
 		cred, credErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	}); err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	if credErr != nil {
-		return 0, credErr
+		return nil, credErr
+	}
+
+	return cred, nil
+}
+
+// peerUID is the uid of the process at the other end of c, as the kernel recorded it.
+func peerUID(c unixConn) (uint32, error) {
+	cred, err := peerXucred(c)
+	if err != nil {
+		return 0, err
 	}
 
 	return cred.Uid, nil

@@ -64,7 +64,7 @@ Work through them in this order:
   - reusing the `dist` artifact for the image jobs
   - cancelling superseded runs
   - job ordering suited to the runners: self-hosted `veilnet-dev` for the Linux Go suite, hosted runners for the container suites (they need the live realm's bootstrap node over UDP) and for macOS and Windows
-- Keep the fork guard on every self-hosted job. The only credential stays the read-only anchor GitHub App. A release stays gated to a hand-run on `main` whose tip passed `ci.yml`, a dev build to a hand-run naming a branch whose head holds `main` and passed `ci.yml`, and `branch-flow` to a PR into `main` from this repository, run on `pull_request` (never `pull_request_target`, the owner's choice of 2026-12-12), reading the PR as data and running nothing of it.
+- Keep the fork guard on every self-hosted job. The only credential stays the read-only `veil-net/anchor-releases` GitHub App (`ANCHOR_ACCESS_APP_ID` / `ANCHOR_ACCESS_APP_PRIVATE_KEY`). A release stays gated to a hand-run on `main` whose tip passed `ci.yml`, a dev build to a hand-run naming a branch whose head holds `main` and passed `ci.yml`, and `branch-flow` to a PR into `main` from this repository, run on `pull_request` (never `pull_request_target`, the owner's choice of 2026-12-12), reading the PR as data and running nothing of it.
 - Every external action is pinned to its release's commit, with the tag in a comment, and bumped by moving both. No checkout persists its token.
 - **Release only releases.** The user merges a PR into `main` only when CI is all green, and a build is refused for a commit CI has not passed, so `release.yml` doesn't re-verify anything. Only when the user asks, never on a merge or a push, it builds with the Go `go.mod` names downloaded from go.dev and held to the SHA-256 go.dev publishes (`scripts/go-toolchain.sh`), not the runner's tool cache, from empty `GOCACHE` and `GOMODCACHE` of its own run, the modules downloaded and verified (`go mod verify`) first, fetches the pinned binaries (anchor's `dev-latest` for a dev build, its `latest` for a release), runs `make dist` (the size gate comes with it), attests, and publishes: a dev build at the pre-release `dev-latest`; a release twice, at the `VERSION` tag and at `latest`, each deleted and released again; then `image.yml` makes the container image from what was published (its Linux builds held to `SHA256SUMS` and to their attestation by `release.yml` on `main`), pushes it by digest, runs each platform's `conflux version`, attests it and only then tags it (`VERSION` and `latest`, or `dev-latest`). Jobs or steps that repeat CI's checks are removed; it keeps its guards: the branch gate and the passed-CI check.
 - Validate workflow and composite-action changes with `actionlint` (and `act` if available) before pushing; the PR's own run is what proves them. Name in the summary any change a PR run cannot exercise, such as `release.yml`.
@@ -72,7 +72,7 @@ Work through them in this order:
 ## Threat model
 
 - Anchor nodes are assumed to run genuine, unmodified anchor binaries. Don't raise overlay findings that hold only against a modified peer. The protocol, handshake and credential chain are anchor's threat model, not conflux's.
-- `api.veilnet.com.au` and `api-dev.veilnet.com.au` are assumed to be the genuine traveller deployments. Transport handling is still in scope: TLS only, no plain-http base, no cross-host renewal URLs, bounded response sizes, and malformed responses.
+- `api.veilnet.com.au` is assumed to be the genuine traveller deployment. Transport handling is still in scope: TLS only, no plain-http base, no cross-host renewal URLs, bounded response sizes, and malformed responses.
 - Conflux's own surface is in scope:
   - the executable it writes to disk and runs (a dropper shape)
   - the private key in a file
@@ -82,7 +82,7 @@ Work through them in this order:
 
 ## Design references
 
-Anchor is the reference for overlay behaviour, and the live API for the enrolment and renewal contracts: `api-dev.veilnet.com.au` for `dev`, `api.veilnet.com.au` for the release. Conflux doesn't reimplement or second-guess anchor logic, except to pre-validate input for clear errors, and then it matches anchor exactly. Where conflux's docs describe anchor or the API differently from how they currently behave, fix conflux's docs. Where anchor's own docs and code disagree, or the live schema and live behaviour disagree, flag it rather than guessing.
+Anchor is the reference for overlay behaviour, and the live API (`https://api.veilnet.com.au`) for the enrolment and renewal contracts. Conflux doesn't reimplement or second-guess anchor logic, except to pre-validate input for clear errors, and then it matches anchor exactly. Where conflux's docs describe anchor or the API differently from how they currently behave, fix conflux's docs. Where anchor's own docs and code disagree, or the live schema and live behaviour disagree, flag it rather than guessing.
 
 ## Test rules
 
@@ -96,7 +96,7 @@ Anchor is the reference for overlay behaviour, and the live API for the enrolmen
 ## Invariants (verify every run)
 
 **Embedded binaries**
-- Every `TARGETS` entry embeds exactly its own pinned `anchord` and lockdown `anchorctl`, built from the synced anchor commit and pinned to the genesis of the tree its channel is tested in: for a dev build, the one `api-dev.veilnet.com.au` issues under, as anchor's `dev-latest` is.
+- Every `TARGETS` entry embeds exactly its own pinned `anchord` and lockdown `anchorctl`, built from the synced anchor commit and pinned to the genesis of the tree its channel carries.
 - `make dist` passes the size gate for every target.
 
 **FIPS 140-3**
@@ -116,7 +116,7 @@ Anchor is the reference for overlay behaviour, and the live API for the enrolmen
 - The `show` goldens' fixtures are public material alone; no private key, encrypted or not, is committed.
 - `cert ca`: a CA directory is 0700 and refused when another account owns it or (Unix) others may write it; one command at a time, by `.lock`; a certificate is recorded in `issued/` under its serial, never over another, before it is handed out; a CRL number is recorded before its list is written; no subscriber key is ever in the directory; the CA issues no CA; its keys are encrypted unless `--no-encrypt`.
 - `cert p12` writes PBES2 bags (PBKDF2-HMAC-SHA-256, 600,000 iterations, 16-byte salts, AES-256-CBC) under a PBMAC1 MAC with its key length present, and reads only that profile, the MAC checked before any bag; PKCS#12's own KDF, SHA-1, 3DES, RC2 and keyBags are refused, naming the rewrite line.
-- `cert probe` sends nothing but the handshake, checks the chain itself with `pki.Verify` (the one `InsecureSkipVerify` in conflux, and only so a failing chain is described), and exits 3 for a chain that does not verify or an unmet `--require-pq*`; X25519 is never offered alone. CI's `linux` job probes every host conflux reaches (both APIs, GitHub's API, web and asset hosts, wintun.net); a new host conflux talks to joins that list.
+- `cert probe` sends nothing but the handshake, checks the chain itself with `pki.Verify` (the one `InsecureSkipVerify` in conflux, and only so a failing chain is described), and exits 3 for a chain that does not verify or an unmet `--require-pq*`; X25519 is never offered alone. CI's `linux` job probes every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`); a new host conflux talks to joins that list.
 - A placeholder build reports no anchor pair.
 - No `anchoradmin*` file exists anywhere in conflux.
 - No binary is tracked by git.

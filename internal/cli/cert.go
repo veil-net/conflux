@@ -1294,11 +1294,15 @@ func runCertCRL(ctx context.Context, args []string) int {
 	switch {
 	case *number != "":
 		var ok bool
-		if n, ok = new(big.Int).SetString(*number, 10); !ok {
+		if n, ok = new(big.Int).SetString(*number, 10); !ok || n.Sign() < 0 {
 			return fail(fmt.Errorf("--number is a whole number, not %q", *number))
 		}
 	case n == nil:
 		n = big.NewInt(now.Unix())
+	}
+
+	if err := pki.CheckDays(*days, now); err != nil {
+		return fail(err)
 	}
 
 	k, err := loadKey(ctx, *caKey, pass)

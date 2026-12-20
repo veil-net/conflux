@@ -59,7 +59,7 @@ func TestRestrictToOwnerKeepsTheOwnersAccess(t *testing.T) {
 		}
 	}
 
-	if dacl.AceCount != 3 {
-		t.Errorf("the DACL has %d entries, want 3", dacl.AceCount)
+	if want := uint16(len(allowed)); dacl.AceCount != want {
+		t.Errorf("the DACL has %d entries, want %d", dacl.AceCount, want)
 	}
 }

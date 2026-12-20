@@ -301,12 +301,19 @@ else
   eroot="$(cygpath -u "$(powershell.exe -NoProfile -Command '[IO.Path]::GetTempPath()' | tr -d '\r')")/conflux-ephemeral"
 fi
 eph_start() { # LOG
+  : >"$1"
   "$CONFLUX" proxy --ephemeral --api https://192.0.2.1:9 --no-ipv4 --taint cfx-host 8080=127.0.0.1:1 >"$1" 2>&1 &
   eph=$!
 }
-eph_pid() { # waits for the run's anchord to be recorded, and prints its pid
+eph_pid() { # LOG -- waits for anchord to be serving and recorded, and prints its pid
   for _ in $(seq 60); do
-    if [ -s "$eroot/run/anchord.pid" ]; then head -1 "$eroot/run/anchord.pid" | tr -d '\r'; return 0; fi
+    # Wait until conflux reaches enrolment (after waitReady), not just anchord.pid: killing
+    # conflux before anchord finishes its startup log lines closes its stderr pipe and ends
+    # anchord with SIGPIPE.
+    if [ -s "$eroot/run/anchord.pid" ] && grep -Fq "enrolling, into memory alone" "$1" 2>/dev/null; then
+      head -1 "$eroot/run/anchord.pid" | tr -d '\r'
+      return 0
+    fi
     sleep 1
   done
   return 1
@@ -316,16 +323,16 @@ alive() { # PID
 }
 elog=$(mktemp)
 eph_start "$elog"
-first=$(eph_pid) || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
+first=$(eph_pid "$elog") || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
 if [ "$os" = darwin ]; then
   kill -9 "$eph"
   eph=""
   sleep 2
-  alive "$first" || fail "anchord went with the killed run on macOS, which nothing there arranges"
+  alive "$first" || { cat "$elog" >&2; fail "anchord went with the killed run on macOS, which nothing there arranges"; }
   eph_start "$elog"
   for _ in $(seq 60); do alive "$first" || break; sleep 1; done
   alive "$first" && { cat "$elog" >&2; fail "the next ephemeral run did not stop the anchord a killed one left"; }
-  second=$(eph_pid) || { cat "$elog" >&2; fail "the next ephemeral run never recorded its anchord"; }
+  second=$(eph_pid "$elog") || { cat "$elog" >&2; fail "the next ephemeral run never recorded its anchord"; }
   [ "$second" != "$first" ] || fail "the next run reports the killed one's anchord as its own"
   kill -INT "$eph"
   wait "$eph" 2>/dev/null || true

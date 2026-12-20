@@ -63,8 +63,12 @@ func EnsureNamed(name string) (*Account, error) {
 		return a, err
 	}
 
-	g, err := user.LookupGroup(name)
-	groupExists := err == nil
+	g, err := lookupGroup(name)
+	if err != nil {
+		return nil, err
+	}
+
+	groupExists := g != nil
 
 	// A group of the name is adopted as the account's own only when it lets nobody in: one
 	// conflux left when making the account failed half-way. One that lets anybody in is

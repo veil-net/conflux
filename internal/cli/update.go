@@ -110,7 +110,7 @@ func runUpdate(ctx context.Context, args []string) int {
 	fs := verbFlags("update", fmt.Sprintf("Usage: conflux update [--dev [--yes]] [--check]\n\n"+
 		"Download, verify (SHA-256), and install the latest conflux release into %s,\n"+
 		"updating and restarting the boot service if running.\n\n"+
-		"Use --dev to install the latest dev-latest pre-release (pinned to the dev API).\n"+
+		"Use --dev to install the latest dev-latest pre-release (pinned to the dev tree).\n"+
 		"Release and dev builds use separate trust roots and credentials are not interchangeable.\n\n", paths.InstalledExecutable()))
 
 	check := fs.Bool("check", false, "check whether an update is available without modifying files")

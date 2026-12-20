@@ -36,16 +36,7 @@ func Main(m *testing.M) {
 func Root(tb testing.TB) paths.Dirs {
 	tb.Helper()
 
-	dir := tb.TempDir()
-	tb.Cleanup(func() { _ = os.RemoveAll(dir + "-ephemeral") })
-	tb.Cleanup(paths.UseRoot(dir))
-
-	d := paths.Default()
-	if err := d.EnsureAll(); err != nil {
-		tb.Fatalf("EnsureAll: %v", err)
-	}
-
-	return d
+	return use(tb, tb.TempDir())
 }
 
 // ShortRoot is Root in a short directory rather than tb.TempDir(), which is named after the
@@ -65,12 +56,16 @@ func ShortRoot(tb testing.TB) paths.Dirs {
 		tb.Fatal(err)
 	}
 
-	tb.Cleanup(func() {
-		_ = os.RemoveAll(root)
-		_ = os.RemoveAll(root + "-ephemeral")
-	})
+	tb.Cleanup(func() { _ = os.RemoveAll(root) })
 
-	tb.Cleanup(paths.UseRoot(root))
+	return use(tb, root)
+}
+
+func use(tb testing.TB, dir string) paths.Dirs {
+	tb.Helper()
+
+	tb.Cleanup(func() { _ = os.RemoveAll(dir + "-ephemeral") })
+	tb.Cleanup(paths.UseRoot(dir))
 
 	d := paths.Default()
 	if err := d.EnsureAll(); err != nil {

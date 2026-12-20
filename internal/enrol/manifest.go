@@ -592,8 +592,8 @@ func (m *Manifest) Bootstrap() []string {
 // credential would read as due ever earlier in its life.
 //
 // r.Chain is the raw credential bytes. The API sends base64 and this stores base64,
-// but the file anchorctl -cred reads wants the raw bytes, so exactly one of the two
-// call sites decodes and it is not this one.
+// while anchorctl renew -cred - (and observe -cred -) reads raw bytes on stdin, so
+// exactly one of the two call sites decodes and it is not this one.
 //
 // The result is a copy, so a caller whose write of it fails still holds the
 // document the running anchor was started from.

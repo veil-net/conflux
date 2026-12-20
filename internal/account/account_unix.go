@@ -340,14 +340,26 @@ func RemoveNamed(name string) error {
 
 	for i, c := range removeCommands(runtime.GOOS, name, useraddErr == nil) {
 		// The group, which userdel and pw take with the account where the host is set to,
-		// left alone when another account still uses it.
+		// left alone when another account still uses it. A failed lookup or membership read
+		// is reported rather than silently leaving the group behind.
 		if i > 0 {
-			g, err := user.LookupGroup(name)
+			g, err := lookupGroup(name)
 			if err != nil {
+				errs = append(errs, fmt.Errorf("look up group %s: %w", name, err))
 				continue
 			}
 
-			if others, err := groupUsers(name, g.Gid); err != nil || len(others) > 0 {
+			if g == nil {
+				continue
+			}
+
+			others, err := groupUsers(name, g.Gid)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("read who group %s lets in: %w", name, err))
+				continue
+			}
+
+			if len(others) > 0 {
 				continue
 			}
 		}

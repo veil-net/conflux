@@ -57,7 +57,7 @@ a daemon or a network. Most of conflux can be.
 | `internal/anchorrelease` | fetching pinned anchor binaries from `veil-net/anchor-releases`, verifying `manifest.json` against the release document's SHA-256 and each binary against the manifest's size and SHA-256, ignoring companion assets (`kyberspaced`, `proto.tar.gz`, `mobile.json`), refusing `anchoradmin*`, unfinished assets, bad repos, plain HTTP and oversize responses |
 | `internal/pki` | key generation, PKCS#8 and PBES2 encryption/decryption, X.509 issuance, CRLs, chain verification, `show` goldens, fingerprints, `cert ca` lifecycle and locking, PKCS#12 PBES2/PBMAC1 profile, `tlsprobe`, and the module-wide FIPS 140-3 source scan (`approved_test.go`) |
 | `internal/update` | looking up `latest` and `dev-latest` releases, enforcing `maxRelease+1`, checking asset digests and sizes, atomic replacement, refusing plain HTTP, substituted same-length bytes, and truncated downloads |
-| `internal/version` | `Version` matches the `VERSION` file's `MAJOR.MINOR.PATCH` string, `Dev()`, `String()`, `Anchor()`, and `FIPS()` |
+| `internal/version` | `Version` matches the `VERSION` file's `MAJOR.MINOR.PATCH` string (`TestVersionMatchesFile`), and `fipsLine` formats the FIPS 140-3 status row (`TestFIPSLine`) |
 
 No test reaches the machine's `.conflux`. `anchorctl`, `cli`, `config`, `daemon`, `libexec`
 and `service` each have a `TestMain` that hands the run to `pathstest.Main` (`cli`'s once its

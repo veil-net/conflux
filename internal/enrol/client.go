@@ -83,10 +83,10 @@ var ErrNoTaints = errors.New(
 // Renewal is what the renew route hands back.
 type Renewal struct {
 	// Chain is the raw credential bytes, already base64-decoded. The API sends
-	// base64 and the file `anchorctl renew -cred` reads wants raw bytes, so the
-	// decoding happens here, once, rather than being got backwards at the call
-	// site -- where it presents as a credential the daemon refuses, with nothing
-	// saying the encoding is why.
+	// base64 while `anchorctl renew -cred -` (and `observe -cred -`) reads raw
+	// bytes on stdin, so the decoding happens here, once, rather than being got
+	// backwards at the call site -- where it presents as a credential the daemon
+	// refuses, with nothing saying the encoding is why.
 	Chain []byte
 
 	// NotAfter is when the new chain stops verifying.

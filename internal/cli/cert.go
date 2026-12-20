@@ -318,6 +318,7 @@ func loadCerts(path string) ([]*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	var out []*x509.Certificate
 
@@ -773,16 +774,19 @@ func runCertVerify(_ context.Context, args []string) int {
 
 		for _, o := range objs {
 			if o.Kind != pki.KindCRL {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s holds a %s, not a revocation list", p, o.Kind.Name()))
 			}
 
 			l, err := x509.ParseRevocationList(o.DER)
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			opts.CRLs = append(opts.CRLs, l)
 		}
+		clearSecrets(objs)
 	}
 
 	r := pki.Verify(chain[0], opts)
@@ -828,6 +832,7 @@ func applyCSR(t *pki.Template, path string, n *nameFlags) (*x509.CertificateRequ
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	if objs[0].Kind != pki.KindRequest {
 		return nil, fmt.Errorf("%s is a %s, not a certificate request", path, objs[0].Kind.Name())
@@ -1357,6 +1362,7 @@ func carried(path string, issuer *x509.Certificate) ([]pki.Revoked, *big.Int, er
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clearSecrets(objs)
 
 	if objs[0].Kind != pki.KindCRL {
 		return nil, nil, fmt.Errorf("%s holds a %s, not a revocation list", path, objs[0].Kind.Name())

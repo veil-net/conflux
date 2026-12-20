@@ -222,8 +222,8 @@ func Decode(r io.Reader) (Request, string) {
 		return Request{}, ReasonMalformed
 	}
 
-	var op string
-	if v := raw["op"]; len(v) == 0 || v[0] != '"' || json.Unmarshal(v, &op) != nil {
+	op, ok := str(raw["op"])
+	if !ok {
 		return Request{}, ReasonMalformed
 	}
 

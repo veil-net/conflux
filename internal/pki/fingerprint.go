@@ -131,6 +131,10 @@ func FingerprintOf(o Object, d Digest, spki bool) (Fingerprint, error) {
 
 		of = "public key"
 	case KindCRL:
+		if _, err := x509.ParseRevocationList(o.DER); err != nil {
+			return Fingerprint{}, err
+		}
+
 		if spki {
 			return Fingerprint{}, errors.New("a revocation list has no public key to take the fingerprint of")
 		}
@@ -138,6 +142,8 @@ func FingerprintOf(o Object, d Digest, spki bool) (Fingerprint, error) {
 		b, of = o.DER, "revocation list"
 	case KindEncryptedKey:
 		return Fingerprint{}, errors.New("this key is encrypted: take the fingerprint of its certificate, or decrypt it first")
+	default:
+		return Fingerprint{}, fmt.Errorf("unknown PKI object kind %q", o.Kind)
 	}
 
 	sum := d.Sum(b)

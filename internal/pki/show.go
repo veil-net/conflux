@@ -139,6 +139,8 @@ func Show(o Object, now time.Time) (Shown, error) {
 		}
 
 		s.Encryption = sch.String()
+	default:
+		return s, fmt.Errorf("unknown PKI object kind %q", o.Kind)
 	}
 
 	return s, nil

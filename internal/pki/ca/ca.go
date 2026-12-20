@@ -141,6 +141,9 @@ func Init(dir string, o InitOptions, now time.Time) (*CA, error) {
 			return nil, err
 		}
 	}
+	if err := pki.CheckDays(o.LeafDays, now); err != nil {
+		return nil, err
+	}
 	if err := pki.CheckDays(o.CRLDays, now); err != nil {
 		return nil, err
 	}

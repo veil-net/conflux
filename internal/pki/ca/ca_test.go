@@ -310,6 +310,7 @@ func TestInitPreValidatesBeforeCreatingDir(t *testing.T) {
 		{"IntermediateDays zero", func(o *InitOptions) { o.IntermediateDays = 0 }},
 		{"IntermediateDays > RootDays", func(o *InitOptions) { o.IntermediateDays = o.RootDays + 1 }},
 		{"CRLDays past year 9999", func(o *InitOptions) { o.CRLDays = 5_000_000 }},
+		{"LeafDays past year 9999", func(o *InitOptions) { o.LeafDays = 5_000_000 }},
 		{"RootDays past year 9999", func(o *InitOptions) { o.RootDays = 5_000_000 }},
 		{"invalid RootAlg", func(o *InitOptions) { o.RootAlg = "bogus" }},
 		{"invalid IntermediateAlg", func(o *InitOptions) { o.IntermediateAlg = "bogus" }},

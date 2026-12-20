@@ -313,3 +313,17 @@ func TestAssetNamesAreTheOnesDistBuilds(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestRefusesOversizeReleaseDocument(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"latest","assets":[]}`))
+		_, _ = w.Write([]byte(strings.Repeat(" ", maxRelease)))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	_, err := Latest(context.Background(), Source{API: srv.URL}, ReleaseTag, "linux", "amd64")
+	if err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("Latest oversize = %v, want error mentioning exceeded", err)
+	}
+}

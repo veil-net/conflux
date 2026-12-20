@@ -141,7 +141,16 @@ func Latest(ctx context.Context, src Source, tag, goos, goarch string) (*Release
 		} `json:"assets"`
 	}
 
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRelease)).Decode(&doc); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRelease+1))
+	if err != nil {
+		return nil, fmt.Errorf("looking up conflux's %s release: %w", tag, err)
+	}
+
+	if len(body) > maxRelease {
+		return nil, fmt.Errorf("the %s release document exceeded %d bytes", tag, maxRelease)
+	}
+
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("the release is not the JSON this expects: %w", err)
 	}
 

@@ -277,12 +277,22 @@ func decryptKey(ctx context.Context, der []byte, prompt string, pass passFlags) 
 	return pki.DecryptPrivateKey(der, p)
 }
 
+// clearSecrets wipes any plaintext private-key DER slices in objs.
+func clearSecrets(objs []pki.Object) {
+	for _, o := range objs {
+		if o.Secret() {
+			clear(o.DER)
+		}
+	}
+}
+
 // loadKey reads the private key at path, decrypting it with a passphrase from pass.
 func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, error) {
 	objs, err := pki.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	for _, o := range objs {
 		switch o.Kind {
@@ -940,11 +950,13 @@ func runCertShow(_ context.Context, args []string) int {
 		for _, o := range objs {
 			s, err := pki.Show(o, time.Now())
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			shown = append(shown, s)
 		}
+		clearSecrets(objs)
 	}
 
 	if *asJSON {
@@ -1003,13 +1015,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	defer func() {
-		for _, o := range objs {
-			if o.Secret() {
-				clear(o.DER)
-			}
-		}
-	}()
+	defer clearSecrets(objs)
 
 	if *pubout != "" {
 		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
@@ -1163,6 +1169,7 @@ func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	return publicKeyOf(ctx, objs[0], path, pass)
 }
@@ -1199,11 +1206,13 @@ func runCertFingerprint(_ context.Context, args []string) int {
 		for _, o := range objs {
 			f, err := pki.FingerprintOf(o, d, *spki)
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			all = append(all, entry{p, f})
 		}
+		clearSecrets(objs)
 	}
 
 	if *asJSON {

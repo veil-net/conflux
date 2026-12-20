@@ -182,6 +182,7 @@ func exportInputs(ctx context.Context, in, keyPath, certPath, chainPath string, 
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clearSecrets(objs)
 
 	var (
 		key   crypto.Signer

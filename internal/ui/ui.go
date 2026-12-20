@@ -3,6 +3,7 @@ package ui
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -78,7 +79,7 @@ func Ask(prompt string) (string, error) {
 	}
 
 	line, err := reader.buf.ReadString('\n')
-	if err != nil && line == "" {
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", err
 	}
 

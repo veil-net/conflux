@@ -30,6 +30,28 @@ func TestAskReadsLineByLine(t *testing.T) {
 	}
 }
 
+type partialErrReader struct {
+	data []byte
+	err  error
+}
+
+func (r *partialErrReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, r.err
+}
+
+func TestAskSurfacesNonEOFReadErrorAfterPartialBytes(t *testing.T) {
+	in, out := In, Out
+	wantErr := errors.New("read broke")
+	In, Out = &partialErrReader{data: []byte("y"), err: wantErr}, io.Discard
+	t.Cleanup(func() { In, Out = in, out })
+
+	if got, err := Ask("? "); !errors.Is(err, wantErr) {
+		t.Fatalf("Ask() = %q, %v; want error %v", got, err, wantErr)
+	}
+}
+
 // TestConfirmTakesOnlyAnExplicitYes: [y/N] defaults to no. Enter alone, end of input and any
 // other word are a no; only y or yes, in any case, is a yes -- the question uninstall asks
 // before it deletes the only copy of an identity, and update before it replaces the installed conflux.

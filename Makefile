@@ -311,9 +311,10 @@ image: dist
 	@docker build -q -t $(IMAGE) test/systemd >/dev/null
 	@echo "  built $(IMAGE) from $(DIST)/conflux-linux-amd64"
 
-# The boot service on its own: install registers without starting, uninstall leaves
-# nothing. Cheaper than `integration`, enrolling once, for the observer, so it is the one
-# to run when the question is only about the unit.
+# The boot service on its own: install registers and starts the unit (serving the control
+# channel with nothing configured), uninstall leaves nothing. Cheaper than `integration`,
+# enrolling once, for the observer, so it is the one to run when the question is only about
+# the unit.
 service-test: image
 	@IMAGE=$(IMAGE) ./test/service.sh
 

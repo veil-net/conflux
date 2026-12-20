@@ -312,7 +312,7 @@ See [modes.md](modes.md#seed--conflux-seed).
 ## `conflux observe`
 
 ```
-conflux observe [--taint T] [--api URL] [--loopback] [--hide-names] [--export HOST:PORT [--export-insecure]] [--yes]
+conflux observe [--taint T]... [--api URL] [--loopback] [--hide-names] [--export HOST:PORT [--export-insecure]] [--yes]
 ```
 
 Runs the daemon's observer and no anchor, writes the configuration, and registers the boot

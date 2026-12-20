@@ -141,8 +141,8 @@ jobs:
 
   # The container suites, on a hosted runner: the boot service under a real systemd --
   # with every branch of what anchord runs as taken, the hosts it depends on made inside
-  # the container, and the observer under one credential enrolled at the live API of the
-  # channel being tested ($VEILNET_API above) -- and five nodes against that API, whose anchord is
+  # the container, and the observer under one credential enrolled at $VEILNET_API --
+  # and five nodes against that API, whose anchord is
   # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
   # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
   # gets through to it. A hosted runner is thrown away, so nothing here reaps after the

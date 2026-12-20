@@ -209,8 +209,8 @@ jobs:
       # A dev build carries anchor's dev build, `dev-latest`, for the same reason.
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ needs.asked.outputs.channel == 'release' && 'latest' || 'dev-latest' }}
 
       # The tag is the VERSION file, verbatim: nothing is prepended, and the same string

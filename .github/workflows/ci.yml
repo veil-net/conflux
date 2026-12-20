@@ -83,8 +83,8 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ env.ANCHOR_TAG }}
 
       # The whole suite under -race, once, and none of it skipped. A skip is green, and
@@ -164,8 +164,8 @@ jobs:
       # Every pair, not only linux-amd64: `dist` builds every target, with the size gate.
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ env.ANCHOR_TAG }}
 
       - name: what this runner gives the container suites
@@ -215,8 +215,8 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 
@@ -274,8 +274,8 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 

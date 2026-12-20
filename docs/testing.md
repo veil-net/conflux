@@ -374,13 +374,14 @@ CI verifies that the code builds and runs. The utility checks — `gofmt`, `stat
 `shellcheck`, which it does not since they need the network or tools of their own — run
 on a developer's machine before a push, and not in CI.
 
-Every job fetches the **pinned** release build of `veil-net/anchor` for the channel it runs
-against — `latest` for a pull request, or the channel a hand-run names, `dev-latest` as a dev
-build embeds it — and verifies every digest, with no anchor checkout. It needs a
-credential, since anchor is private: CI stores a GitHub App's Client ID and private key and
-mints an hour-long token per job, so the secret held here is not itself a key to
-anything — see [build.md](build.md) for why the grant is wider than it wants to be and
-why it is nonetheless contained.
+Every job fetches the **pinned** release build from `veil-net/anchor-releases` for the
+channel it runs against — `latest` for a pull request, or the channel a hand-run names,
+`dev-latest` as a dev build embeds it — and verifies every digest, with no anchor
+checkout. It needs a credential, since `veil-net/anchor-releases` is private: CI stores a
+GitHub App's ID (`ANCHOR_ACCESS_APP_ID`) and private key (`ANCHOR_ACCESS_APP_PRIVATE_KEY`),
+scoped solely to `Contents: read` on `veil-net/anchor-releases` (never `veil-net/anchor`'s
+source tree), and mints an hour-long token per job, so the secret held here is not itself a
+key to anything — see [build.md](build.md).
 
 | job | machine | what it runs |
 |---|---|---|

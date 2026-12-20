@@ -1,4 +1,4 @@
-// Command anchor-fetch populates anchor/bin from a release of the anchor repository.
+// Command anchor-fetch populates anchor/bin from a release of veil-net/anchor-releases.
 //
 // Invoked by scripts/anchor-bins.sh when no local anchor checkout is available, which is
 // the state CI is in and the state a fresh clone starts in.

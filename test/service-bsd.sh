@@ -120,7 +120,7 @@ nc -k -l 127.0.0.1 9443 </dev/null >/dev/null 2>&1 &
 silent=$!
 eph=""
 cleanup() {
-  [ -n "$eph" ] && kill "$eph" 2>/dev/null || true
+  [ -z "$eph" ] || kill "$eph" 2>/dev/null || true
   kill "$silent" 2>/dev/null || true
   rm -f /tmp/ephemeral.log
 }

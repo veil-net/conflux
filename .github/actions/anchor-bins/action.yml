@@ -1,19 +1,19 @@
 name: anchor-bins
 description: >
   Populate anchor/bin with the pinned anchor binaries, fetched from a release of
-  veil-net/anchor: `latest` for a release of conflux and what is tested against one,
-  `dev-latest`, anchor's dev build, for a dev build of a branch.
+  veil-net/anchor-releases: `latest` for a release of conflux and what is tested against
+  one, `dev-latest`, anchor's dev build, for a dev build of a branch.
 
 inputs:
   client-id:
     description: >
-      The Client ID of the GitHub App that can read anchor. Pass
-      secrets.ANCHOR_APP_CLIENT_ID.
+      The App ID or Client ID of the GitHub App that can read veil-net/anchor-releases.
+      Pass secrets.ANCHOR_ACCESS_APP_ID.
     required: true
   private-key:
     description: >
       That App's private key, whole, including its BEGIN and END lines. Pass
-      secrets.ANCHOR_APP_PRIVATE_KEY.
+      secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY.
     required: true
   targets:
     description: >
@@ -31,10 +31,9 @@ inputs:
 runs:
   using: composite
   steps:
-    # A GitHub App rather than a personal access token, for three reasons that are all
-    # about the credential rather than about what it can read -- the data is the same
-    # either way, because GitHub has no releases-only scope and Contents: read grants
-    # anchor's source too.
+    # A GitHub App rather than a personal access token, scoped strictly to Contents: read on
+    # veil-net/anchor-releases -- the dedicated distribution repository that carries release
+    # binaries, bindings, proto schemas and docs without veil-net/anchor's Go source tree.
     #
     #   1. What is stored here is not a credential. A PAT in a repository secret *is* the
     #      key; this is a private key that has to be exchanged for one, so the secret on
@@ -44,16 +43,17 @@ runs:
     #
     # owner and repositories are both required to be correct rather than merely present.
     # Without them the action mints a token for the calling repository, which can read
-    # conflux and not anchor, and the failure arrives as a 404 that reads like a
+    # conflux and not anchor-releases, and the failure arrives as a 404 that reads like a
     # missing tag.
-    - name: mint a token that can read anchor
+    - name: mint a token that can read anchor-releases
       id: app
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       with:
         client-id: ${{ inputs.client-id }}
         private-key: ${{ inputs.private-key }}
         owner: veil-net
-        repositories: anchor
+        repositories: anchor-releases
+        permission-contents: read
 
     # The pinned build, which a local `make dist` cannot be: an anchor pinned to the
     # genesis realm refuses to handshake with any other tree.

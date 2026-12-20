@@ -19,7 +19,7 @@ func EnsureControlGroup() error {
 		return nil
 	}
 
-	if found, err := controlGroupExists(name); found || err != nil {
+	if g, err := lookupGroup(name); g != nil || err != nil {
 		return err
 	}
 
@@ -32,7 +32,7 @@ func EnsureControlGroup() error {
 		if err := run(c); err != nil {
 			// A second conflux making it at the same moment fails one of the two on creation.
 			if i == 0 {
-				if found, _ := controlGroupExists(name); found {
+				if g, _ := lookupGroup(name); g != nil {
 					return nil
 				}
 			}
@@ -43,8 +43,8 @@ func EnsureControlGroup() error {
 
 	// macOS's directory service answers for a group a moment after dscl has made it.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		found, err := controlGroupExists(name)
-		if found || err != nil {
+		g, err := lookupGroup(name)
+		if g != nil || err != nil {
 			return err
 		}
 
@@ -64,12 +64,8 @@ func RemoveControlGroup() (livedIn []string, err error) {
 		return nil, nil
 	}
 
-	g, err := user.LookupGroup(name)
-
-	var unknown user.UnknownGroupError
-	if errors.As(err, &unknown) {
-		return nil, nil
-	} else if err != nil {
+	g, err := lookupGroup(name)
+	if err != nil || g == nil {
 		return nil, err
 	}
 
@@ -95,16 +91,16 @@ func RemoveControlGroup() (livedIn []string, err error) {
 	return nil, errors.Join(errs...)
 }
 
-// controlGroupExists reports whether the system knows a group of that name.
-func controlGroupExists(name string) (bool, error) {
-	_, err := user.LookupGroup(name)
+// lookupGroup returns the group of that name, or (nil, nil) if the system knows no such group.
+func lookupGroup(name string) (*user.Group, error) {
+	g, err := user.LookupGroup(name)
 
 	var unknown user.UnknownGroupError
 	if errors.As(err, &unknown) {
-		return false, nil
+		return nil, nil
 	}
 
-	return err == nil, err
+	return g, err
 }
 
 // planControl is controlCreateCommands for this host.

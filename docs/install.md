@@ -59,16 +59,14 @@ $ curl -fsSL https://raw.githubusercontent.com/veil-net/conflux/HEAD/install.sh 
 `CONFLUX_VERSION=dev-latest` installs the newest dev build: the pre-release every dev build of a
 conflux branch replaces, with anchor's own dev build inside it, for trying what the next
 release holds before it is released. Nothing installs it unless asked to by name. Its anchor is
-pinned to the dev tree, which only `https://api-dev.veilnet.com.au` enrols in, so it is brought
-up with `--api https://api-dev.veilnet.com.au`. `conflux update --dev` replaces it with the
+pinned to the dev tree, separate from production. `conflux update --dev` replaces it with the
 newest dev build, once asked at a terminal, or without asking given `--yes`, for scripts and
 CI. `conflux update` replaces it with the `latest` release, once asked at a terminal too: the
 release's anchor is pinned to the production tree, so a credential from the dev tree does not
 work with it ([commands.md](commands.md#conflux-update)). Moving a machine between a dev build
 and the release is a new identity in the other tree, with a new AnchorID and a new overlay
 address: `sudo conflux reset --yes`, then `sudo conflux update --dev` (or `sudo conflux update`,
-for the release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own),
-with `--api https://api-dev.veilnet.com.au` for a dev build.
+for the release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own).
 
 The BSDs have no `curl` in the base system, and the script uses whatever downloader it
 finds, so it can be fetched with theirs:

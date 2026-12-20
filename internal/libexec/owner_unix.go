@@ -7,6 +7,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 func canExec(path string, fi os.FileInfo) bool {
@@ -19,7 +21,15 @@ func trustedOwner(_ string, fi os.FileInfo) bool {
 		return false
 	}
 
+	// Extracted binaries are 0700 (or 0750 for anchord after grantTraverse).
+	// Reject non-executable, group/world-writable, world-accessible, or special-bit modes
+	// so Ensure and Intact re-extract rather than trusting or re-recording a widened file.
+	m := fi.Mode() & paths.ModeBits
+	if m&0o100 == 0 || m&^0o750 != 0 {
+		return false
+	}
+
 	uid := int(st.Uid)
 
-	return uid == os.Geteuid() || uid == 0
+	return uid == 0 || uid == os.Geteuid()
 }

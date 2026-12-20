@@ -1,4 +1,5 @@
-// Package anchorrelease fetches the anchor binaries from a release of the anchor repository.
+// Package anchorrelease fetches the anchor binaries from a release of the
+// veil-net/anchor-releases distribution repository.
 //
 // The binaries are not in git -- fourteen release builds are ~386 MiB -- so a machine
 // with no anchor checkout, which is every CI runner, fetches them from here.
@@ -9,15 +10,14 @@
 //
 // # Why this needs a credential
 //
-// anchor is a private repository, and GitHub has no releases-only read scope: releases
-// live under Contents, the same permission that grants the source. So the token conflux
-// holds to read two binaries could also clone the repository, and that is the trade being
-// made knowingly rather than by accident.
+// veil-net/anchor-releases is a private distribution repository that holds only release
+// binaries, mobile bindings, proto schemas, documentation and release.json -- never
+// veil-net/anchor's Go source tree. Reading its releases still requires a GitHub token
+// with Contents: read on veil-net/anchor-releases.
 //
-// It is acceptable for a reason worth stating rather than re-deriving: GitHub never passes
-// secrets to workflows triggered by fork pull requests, and every conflux job refuses fork
-// pull requests outright, so the token is not reachable by anyone who does not already
-// have write access to conflux.
+// GitHub never passes secrets to workflows triggered by fork pull requests, and every
+// conflux job refuses fork pull requests outright, so the token is not reachable by anyone
+// who does not already have write access to conflux.
 //
 // # Where a fetch can reach, and what vouches for what arrives
 //
@@ -52,14 +52,15 @@ import (
 )
 
 const (
-	// DefaultAPI, DefaultRepo and DefaultTag are the whole of the contract with anchor.
-	// The tag moves: it always names anchor's newest release build, which is the intent
+	// DefaultAPI, DefaultRepo and DefaultTag are the whole of the contract with anchor's
+	// release pipeline. anchor publishes releases into veil-net/anchor-releases; the tag
+	// moves so `latest` always names anchor's newest release build, which is the intent
 	// -- conflux ships the newest anchor, not a remembered one. anchor also releases each
 	// build at a dated tag, YYYYMMDD-HHMMSS, which stays, and a dev build of a branch, asked
 	// for, as the pre-release `dev-latest`, which conflux's dev builds embed; -tag fetches either. A
 	// release is asked for by its tag, so a pre-release is as reachable as any other.
 	DefaultAPI  = "https://api.github.com"
-	DefaultRepo = "veil-net/anchor"
+	DefaultRepo = "veil-net/anchor-releases"
 	DefaultTag  = "latest"
 
 	// TokenEnv carries the credential. An environment variable and never a flag: a flag

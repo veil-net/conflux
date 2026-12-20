@@ -63,8 +63,12 @@ func EnsureNamed(name string) (*Account, error) {
 		return a, err
 	}
 
-	g, err := user.LookupGroup(name)
-	groupExists := err == nil
+	g, err := lookupGroup(name)
+	if err != nil {
+		return nil, err
+	}
+
+	groupExists := g != nil
 
 	// A group of the name is adopted as the account's own only when it lets nobody in: one
 	// conflux left when making the account failed half-way. One that lets anybody in is
@@ -122,14 +126,21 @@ func EnsureNamed(name string) (*Account, error) {
 // groupUsers are the accounts the group of that name lets in: the members it lists, and
 // every account it is the primary group of.
 func groupUsers(name, gid string) ([]string, error) {
-	// A bare busybox has no getent, and only the files to ask.
-	if _, err := exec.LookPath("getent"); err != nil && runtime.GOOS != "darwin" {
-		return groupUsersFromFiles(name, gid)
-	}
+	var (
+		groupArgv  []string
+		getentPath string
+	)
 
-	groupArgv := []string{"getent", "group", name}
 	if runtime.GOOS == "darwin" {
 		groupArgv = []string{"dscl", ".", "-read", "/Groups/" + name}
+	} else {
+		// A bare busybox has no getent, and only the files to ask.
+		var err error
+		if getentPath, err = exec.LookPath("getent"); err != nil {
+			return groupUsersFromFiles(name, gid)
+		}
+
+		groupArgv = []string{getentPath, "group", name}
 	}
 
 	group, err := exec.Command(groupArgv[0], groupArgv[1:]...).Output() //nolint:gosec // our own argv
@@ -137,7 +148,7 @@ func groupUsers(name, gid string) ([]string, error) {
 		return nil, fmt.Errorf("%s: %w", shell(groupArgv), err)
 	}
 
-	users, err := userDatabase()
+	users, err := userDatabaseWith(getentPath)
 	if err != nil {
 		return nil, err
 	}
@@ -148,19 +159,27 @@ func groupUsers(name, gid string) ([]string, error) {
 // userDatabase is every account and its primary group: getent's passwd database, dscl's list
 // of each account's PrimaryGroupID, or /etc/passwd where a bare busybox has no getent.
 func userDatabase() (string, error) {
+	if runtime.GOOS == "darwin" {
+		return userDatabaseWith("")
+	}
+
+	getentPath, err := exec.LookPath("getent")
+	if err != nil {
+		b, err := os.ReadFile("/etc/passwd")
+
+		return string(b), err
+	}
+
+	return userDatabaseWith(getentPath)
+}
+
+func userDatabaseWith(getentPath string) (string, error) {
 	var argv []string
 
-	switch {
-	case runtime.GOOS == "darwin":
+	if runtime.GOOS == "darwin" {
 		argv = []string{"dscl", ".", "-list", "/Users", "PrimaryGroupID"}
-	default:
-		if _, err := exec.LookPath("getent"); err != nil {
-			b, err := os.ReadFile("/etc/passwd")
-
-			return string(b), err
-		}
-
-		argv = []string{"getent", "passwd"}
+	} else {
+		argv = []string{getentPath, "passwd"}
 	}
 
 	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // our own argv
@@ -204,15 +223,16 @@ func groupUsersFrom(goos, group, users, gid string) []string {
 	if goos == "darwin" {
 		inMembers := false
 		for line := range strings.Lines(group) {
-			if rest, ok := strings.CutPrefix(line, "GroupMembership:"); ok {
-				inMembers = true
-				out = append(out, strings.Fields(rest)...)
-				continue
+			matched := false
+			for _, prefix := range []string{"GroupMembership:", "GroupMembers:", "NestedGroups:"} {
+				if rest, ok := strings.CutPrefix(line, prefix); ok {
+					inMembers = true
+					out = append(out, strings.Fields(rest)...)
+					matched = true
+					break
+				}
 			}
-
-			if rest, ok := strings.CutPrefix(line, "NestedGroups:"); ok {
-				inMembers = true
-				out = append(out, strings.Fields(rest)...)
+			if matched {
 				continue
 			}
 
@@ -340,14 +360,26 @@ func RemoveNamed(name string) error {
 
 	for i, c := range removeCommands(runtime.GOOS, name, useraddErr == nil) {
 		// The group, which userdel and pw take with the account where the host is set to,
-		// left alone when another account still uses it.
+		// left alone when another account still uses it. A failed lookup or membership read
+		// is reported rather than silently leaving the group behind.
 		if i > 0 {
-			g, err := user.LookupGroup(name)
+			g, err := lookupGroup(name)
 			if err != nil {
+				errs = append(errs, fmt.Errorf("look up group %s: %w", name, err))
 				continue
 			}
 
-			if others, err := groupUsers(name, g.Gid); err != nil || len(others) > 0 {
+			if g == nil {
+				continue
+			}
+
+			others, err := groupUsers(name, g.Gid)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("read who group %s lets in: %w", name, err))
+				continue
+			}
+
+			if len(others) > 0 {
 				continue
 			}
 		}

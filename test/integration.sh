@@ -6,10 +6,9 @@
 # every credential is issued in it, so the nodes sit in a compartment of their own and
 # can exchange data with nobody else in the realm.
 #
-# The API is $VEILNET_API, and production's when that is unset. It has to be the one
-# whose tree the embedded anchord is pinned to, or the anchor refuses the credential:
-# CI names api-dev for a hand-run with channel=dev-latest, whose build embeds anchor's dev-latest
-# (docs/testing.md, "The genesis node").
+# The API is $VEILNET_API, and https://api.veilnet.com.au when that is unset. It has to be
+# the issuer whose tree the embedded anchord is pinned to, or the anchor refuses the
+# credential (docs/testing.md, "The genesis node").
 #
 # The third node is the LAN-discovery control, then the node that bootstraps from the seed
 # and the one reset, and joins late; everything before it is the two-node test this file
@@ -181,8 +180,9 @@ case $refusal in
   *"conflux reset"*) ;;
   *) printf 'the refusal did not name the way out:\n%s\n' "$refusal" >&2; exit 1 ;;
 esac
-[ "$(anchor_id cfx-a)" = "$A_ID" ] && [ "$(grants cfx-a "$TAINT")" = 1 ] \
-  || { echo "the refused up replaced A's identity or credential" >&2; exit 1; }
+if [ "$(anchor_id cfx-a)" != "$A_ID" ] || [ "$(grants cfx-a "$TAINT")" != 1 ]; then
+  echo "the refused up replaced A's identity or credential" >&2; exit 1
+fi
 
 # The renewal restates the taint, and the running anchor refuses a chain granting any
 # other set: a hot install that succeeds is the proof the two agree.
@@ -199,8 +199,9 @@ docker exec cfx-b conflux up --api "$API" --taint "$TAINT" --ipv4 10.128.0.2/24 
 # on the interface below looks for what B holds rather than for a name assumed here.
 say "B's interface is the anchor's own name"
 B_IF=$(interface cfx-b || true)
-[ -n "$B_IF" ] && [ "$B_IF" = "$(anchor_id cfx-b | cut -c1-15)" ] \
-  || { echo "B holds interface '$B_IF', and its anchor is $(anchor_id cfx-b)" >&2; exit 1; }
+if [ -z "$B_IF" ] || [ "$B_IF" != "$(anchor_id cfx-b | cut -c1-15)" ]; then
+  echo "B holds interface '$B_IF', and its anchor is $(anchor_id cfx-b)" >&2; exit 1
+fi
 docker exec cfx-b ip link show "$B_IF" >/dev/null
 echo "$B_IF"
 

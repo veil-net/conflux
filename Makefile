@@ -93,12 +93,13 @@ MAX_MB := 75
 
 ANCHOR_SRC ?= ../anchor
 
-# FETCH=1 downloads the pinned binaries from anchor's `latest` release when no local
-# anchor build is available. Opt-in, because it needs ANCHOR_RELEASE_TOKEN -- anchor is
-# private -- and a clone with neither a checkout nor a token should still build against
-# placeholders. The three below are empty by default so the values live in
-# internal/anchorrelease rather than being repeated here. ONLY=darwin-arm64 (and so on)
-# narrows a fetch to the pairs one platform needs; DEST moves where it lands.
+# FETCH=1 downloads the pinned binaries from anchor's `latest` release in
+# veil-net/anchor-releases when no local anchor build is available. Opt-in, because it
+# needs ANCHOR_RELEASE_TOKEN -- anchor-releases is private -- and a clone with neither a
+# checkout nor a token should still build against placeholders. The three below are empty
+# by default so the values live in internal/anchorrelease rather than being repeated here.
+# ONLY=darwin-arm64 (and so on) narrows a fetch to the pairs one platform needs; DEST
+# moves where it lands.
 FETCH ?= 0
 ANCHOR_API ?=
 ANCHOR_REPO ?=
@@ -121,10 +122,11 @@ all: fmtcheck lint tidycheck docscheck test cross dist
 # before its first build.
 #
 # Three sources in order: a local release/ (pinned), a local dist/ (unpinned, taken
-# loudly), then with FETCH=1 anchor's `latest` release, which serves the pinned build and
-# needs no checkout -- but does need a token, since anchor is private. With none of them
-# it writes placeholders, which compile and are caught by the size gate in dist. The
-# script takes TARGETS from here, the one list of them, and is run through this alone.
+# loudly), then with FETCH=1 anchor's `latest` release (in veil-net/anchor-releases),
+# which serves the pinned build and needs no checkout -- but does need a token, since
+# anchor-releases is private. With none of them it writes placeholders, which compile and
+# are caught by the size gate in dist. The script takes TARGETS from here, the one list of
+# them, and is run through this alone.
 anchor-bins:
 	@TARGETS='$(subst /,-,$(TARGETS))' ANCHOR_SRC='$(ANCHOR_SRC)' FETCH='$(FETCH)' \
 		ANCHOR_API='$(ANCHOR_API)' ANCHOR_REPO='$(ANCHOR_REPO)' ANCHOR_TAG='$(ANCHOR_TAG)' \
@@ -309,9 +311,10 @@ image: dist
 	@docker build -q -t $(IMAGE) test/systemd >/dev/null
 	@echo "  built $(IMAGE) from $(DIST)/conflux-linux-amd64"
 
-# The boot service on its own: install registers without starting, uninstall leaves
-# nothing. Cheaper than `integration`, enrolling once, for the observer, so it is the one
-# to run when the question is only about the unit.
+# The boot service on its own: install registers and starts the unit (serving the control
+# channel with nothing configured), uninstall leaves nothing. Cheaper than `integration`,
+# enrolling once, for the observer, so it is the one to run when the question is only about
+# the unit.
 service-test: image
 	@IMAGE=$(IMAGE) ./test/service.sh
 
@@ -336,7 +339,7 @@ help:
 	@echo "  make anchor-bins populate anchor/bin (do this first)"
 	@echo "                   ANCHOR_SRC=/path/to/anchor, default ../anchor"
 	@echo "                   FETCH=1 to fetch the pinned binaries from anchor's release"
-	@echo "                   (needs ANCHOR_RELEASE_TOKEN; anchor is private)"
+	@echo "                   (needs ANCHOR_RELEASE_TOKEN; veil-net/anchor-releases is private)"
 	@echo "  make build       build for this machine, stamped, into $(BIN)/"
 	@echo "  make buildcheck  build, then hold it to what ships: its stamped digests, FIPS 140-3 mode"
 	@echo "  make test        run the tests, with the FIPS module refusing what it does not approve"

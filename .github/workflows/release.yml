@@ -209,8 +209,8 @@ jobs:
       # A dev build carries anchor's dev build, `dev-latest`, for the same reason.
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ANCHOR_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
+          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
           tag: ${{ needs.asked.outputs.channel == 'release' && 'latest' || 'dev-latest' }}
 
       # The tag is the VERSION file, verbatim: nothing is prepended, and the same string
@@ -274,13 +274,13 @@ jobs:
             echo "${pickps}irm https://raw.githubusercontent.com/veil-net/conflux/HEAD/install.ps1 | iex"
             echo '```'
             echo
-            # A dev build's anchor is pinned to the dev tree, which only api-dev enrols in, and
-            # `conflux update --dev` installs the newest `dev-latest`; a plain one asks before it
-            # installs `latest` in place of a dev build, since the release's anchor does not start
-            # on a credential from the dev tree.
+            # A dev build carries anchor's dev build (`dev-latest`), and `conflux update --dev`
+            # installs the newest `dev-latest`; a plain one asks before it installs `latest` in
+            # place of a dev build, since the release's anchor does not start on a credential
+            # from the dev tree.
             # shellcheck disable=SC2016 # Markdown backticks, not a command substitution
             if [ "$CHANNEL" = dev ]; then
-              echo 'Then `sudo conflux up --api https://api-dev.veilnet.com.au`: this build'"'"'s anchor is pinned to the dev tree, which only api-dev enrols in.'
+              echo 'Then `sudo conflux up` (with `--api URL` when enrolling against a custom realm issuer).'
               echo 'Already installed? `sudo conflux update --dev` installs the newest dev build, once asked at a terminal, or without asking given `--yes`, for scripts and CI; a plain `sudo conflux update` asks before it installs the `latest` release, whose anchor does not start on a credential from the dev tree.'
             else
               echo 'Then `sudo conflux up`. Already installed? `sudo conflux update`.'
@@ -332,7 +332,7 @@ jobs:
             }
 
       - if: needs.asked.outputs.channel == 'release'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
@@ -353,7 +353,7 @@ jobs:
           script: *delete
 
       - if: needs.asked.outputs.channel == 'release'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: latest
           name: latest (${{ steps.version.outputs.tag }})
@@ -377,7 +377,7 @@ jobs:
           script: *delete
 
       - if: needs.asked.outputs.channel == 'dev'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: dev-latest
           name: dev-latest (${{ steps.version.outputs.tag }}, ${{ steps.version.outputs.short }})

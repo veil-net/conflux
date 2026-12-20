@@ -144,6 +144,27 @@ func TestCRLRefusesHoldAndDuplicates(t *testing.T) {
 		"--from", "hold.crl", "--out", "out.crl")
 }
 
+// TestCRLValidatesNumberAndDaysBeforeLoadingKey: a negative --number or out-of-range --days is
+// refused before loading the CA key (which on an encrypted key prompts for a passphrase).
+func TestCRLValidatesNumberAndDaysBeforeLoadingKey(t *testing.T) {
+	dir := t.TempDir()
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ecdsa-p256", "--out", "root.key")
+	certIn(t, dir, ExitOK, "selfsign", "--key", "root.key", "--subject", "CN=CRL Root", "--out", "root.pem")
+
+	_, errOut := certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "missing.key",
+		"--number", "-1", "--out", "neg.crl")
+	if !strings.Contains(errOut, "--number") {
+		t.Errorf("negative --number should fail before loading missing.key; got: %s", errOut)
+	}
+
+	_, errOut = certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "missing.key",
+		"--days", "0", "--out", "zero.crl")
+	if !strings.Contains(errOut, "validity") {
+		t.Errorf("--days 0 should fail before loading missing.key; got: %s", errOut)
+	}
+}
+
 // TestKeysAreKept: a key is never written over without --force, nor printed in the clear, and
 // a passphrase is asked of nobody when there is no terminal -- it says where one comes from.
 func TestKeysAreKept(t *testing.T) {

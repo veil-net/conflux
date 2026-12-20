@@ -22,7 +22,7 @@ it. Beneath it is Debian (`trixie-slim`) with `ca-certificates`, for the API's T
 |---|---|
 | `latest` | the `latest` release: what `docker pull ghcr.io/veil-net/conflux` takes |
 | `1.2.1`, … | that version, moved only when that version is released again or its image is made again (a hand-run of `image.yml`) |
-| `dev-latest` | the newest dev build, whose anchor is pinned to the dev tree: run it with `--api https://api-dev.veilnet.com.au` |
+| `dev-latest` | the newest dev build, carrying anchor's `dev-latest` pre-release (pinned to the dev tree) |
 
 A tag moves to each newer image; the digest is what to pin. Each image is attested:
 

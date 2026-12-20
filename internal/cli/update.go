@@ -110,7 +110,7 @@ func runUpdate(ctx context.Context, args []string) int {
 	fs := verbFlags("update", fmt.Sprintf("Usage: conflux update [--dev [--yes]] [--check]\n\n"+
 		"Download, verify (SHA-256), and install the latest conflux release into %s,\n"+
 		"updating and restarting the boot service if running.\n\n"+
-		"Use --dev to install the latest dev-latest pre-release (pinned to the dev API).\n"+
+		"Use --dev to install the latest dev-latest pre-release (pinned to the dev tree).\n"+
 		"Release and dev builds use separate trust roots and credentials are not interchangeable.\n\n", paths.InstalledExecutable()))
 
 	check := fs.Bool("check", false, "check whether an update is available without modifying files")
@@ -183,7 +183,7 @@ func runUpdate(ctx context.Context, args []string) int {
 		// Answered: --yes comes only with --dev, refused above otherwise.
 	case *dev:
 		why = "A dev build is the pre-release dev-latest, built from a conflux branch with anchor's\n" +
-			"dev build inside it. Its anchor is pinned to the dev tree (https://api-dev.veilnet.com.au),\n" +
+			"dev build inside it. Its anchor is pinned to the dev tree,\n" +
 			"so a credential from the production tree, which a release enrols in, does not work with it."
 		refused = "update --dev asks before it installs a dev build, and there is no terminal to ask at: pass --yes to say so explicitly"
 	case installedDev:

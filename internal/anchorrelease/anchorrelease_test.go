@@ -150,10 +150,10 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/repos/veil-net/anchor/releases/tags/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/veil-net/anchor-releases/releases/tags/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)
 
-		tag := strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor/releases/tags/")
+		tag := strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-releases/releases/tags/")
 		if tag != f.tag {
 			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `{"message":"Not Found"}`)
@@ -197,11 +197,11 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 		})
 	})
 
-	mux.HandleFunc("/repos/veil-net/anchor/releases/assets/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/veil-net/anchor-releases/releases/assets/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)
 
 		var got int64
-		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor/releases/assets/"), "%d", &got)
+		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-releases/releases/assets/"), "%d", &got)
 
 		name, ok := byID[got]
 		if !ok {
@@ -224,7 +224,7 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 
 	t.Setenv(config.InsecureAPIEnv, "1")
 
-	return srv, Source{API: srv.URL, Repo: "veil-net/anchor", Tag: "latest", Token: "t0ken"}
+	return srv, Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest", Token: "t0ken"}
 }
 
 func quiet(string, ...any) {}
@@ -484,7 +484,7 @@ func TestFetchRefusesAReleaseWithNoManifest(t *testing.T) {
 
 	t.Setenv(config.InsecureAPIEnv, "1")
 
-	src := Source{API: srv.URL, Repo: "veil-net/anchor", Tag: "latest", Token: "t0ken"}
+	src := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest", Token: "t0ken"}
 
 	err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
 	if err == nil || !strings.Contains(err.Error(), manifestName) {
@@ -546,7 +546,7 @@ func TestARefusedTokenSaysSo(t *testing.T) {
 
 	t.Setenv(config.InsecureAPIEnv, "1")
 
-	src := Source{API: srv.URL, Repo: "veil-net/anchor", Tag: "latest", Token: "expired"}
+	src := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest", Token: "expired"}
 
 	err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
 	if err == nil || !strings.Contains(err.Error(), "401") {
@@ -558,7 +558,7 @@ func TestARefusedTokenSaysSo(t *testing.T) {
 // binary is redirected to, which is sent no token, is the signed link's, and saying the token
 // lacks a permission there would send somebody to fix the wrong thing.
 func TestA403SaysWhoRefused(t *testing.T) {
-	src := Source{API: "https://api.github.com", Repo: "veil-net/anchor", Tag: "latest"}
+	src := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
 
 	for host, want := range map[string]string{
 		"api.github.com":                       "Contents: read",
@@ -627,7 +627,7 @@ func TestFetchReportsTheRealmAndCommit(t *testing.T) {
 		t.Fatalf("Fetch: %v", err)
 	}
 
-	for _, s := range []string{testPin, f.commit, "veil-net/anchor", "latest"} {
+	for _, s := range []string{testPin, f.commit, "veil-net/anchor-releases", "latest"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("the log does not mention %q:\n%s", s, out.String())
 		}
@@ -746,7 +746,7 @@ func TestFetchRedirectRules(t *testing.T) {
 	// Downgrade to plain HTTP refused when InsecureAPIEnv is unset.
 	t.Setenv(config.InsecureAPIEnv, "")
 	downgradeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://storage.example.com/bin", nil)
-	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor", nil)
+	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor-releases", nil)
 	if err := httpClient.CheckRedirect(downgradeReq, []*http.Request{originReq}); err == nil || !strings.Contains(err.Error(), "plain http") {
 		t.Errorf("http downgrade error = %v, want plain http refusal", err)
 	}
@@ -854,5 +854,35 @@ func TestFetchPrevalidatesManifestDigestsAndBounds(t *testing.T) {
 	_, src = big.serve(t, testPin, 1)
 	if err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet); err == nil || !strings.Contains(err.Error(), "exceeded") {
 		t.Errorf("oversize manifest: got %v, want error mentioning exceeded", err)
+	}
+}
+
+func TestFetchUsesAnchorReleasesByDefaultAndIgnoresCompanionAssets(t *testing.T) {
+	if DefaultRepo != "veil-net/anchor-releases" {
+		t.Fatalf("DefaultRepo = %q, want %q", DefaultRepo, "veil-net/anchor-releases")
+	}
+
+	files := pair()
+	files["kyberspaced-linux-amd64"] = []byte("kyber")
+	f := newRelease(files)
+	// manifest.json describes binaries (including kyberspaced), while proto.tar.gz and
+	// mobile.json sit alongside them as release assets outside manifest.json.
+	f.manifestJSON = f.manifest(testPin, 1)
+	f.files["proto.tar.gz"] = []byte("proto")
+	f.files["mobile.json"] = []byte(`{"formatVersion":1}`)
+
+	srv, _ := f.serve(t, testPin, 1)
+	src := Source{API: srv.URL, Token: "t0ken"}
+
+	dir := t.TempDir()
+	want := []string{"anchord-linux-amd64", "anchorctl-linux-amd64"}
+	if err := Fetch(context.Background(), src, want, dir, quiet); err != nil {
+		t.Fatalf("Fetch with default repo and companion assets: %v", err)
+	}
+
+	for _, name := range []string{"kyberspaced-linux-amd64", "proto.tar.gz", "mobile.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("companion asset %q should not be downloaded to %s", name, dir)
+		}
 	}
 }

@@ -14,7 +14,7 @@ func openTerminal() (*os.File, error) { return os.OpenFile("CONIN$", os.O_RDWR, 
 
 // noEcho turns the console's echo off, keeping its line input and Ctrl-C, and returns what
 // turns it back on.
-func noEcho(fd uintptr) (func(), error) {
+func noEcho(fd uintptr) (func(uintptr), error) {
 	h := windows.Handle(fd)
 
 	var was uint32
@@ -27,5 +27,5 @@ func noEcho(fd uintptr) (func(), error) {
 		return nil, err
 	}
 
-	return func() { _ = windows.SetConsoleMode(h, was) }, nil
+	return func(fd uintptr) { _ = windows.SetConsoleMode(windows.Handle(fd), was) }, nil
 }

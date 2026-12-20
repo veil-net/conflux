@@ -25,6 +25,7 @@ const nodeCommands = `Node & Realm Commands:
   block      Block a peer in the realm (requires realm capability)
   unblock    Unblock a peer in the realm
   blocks     List active realm blocks
+  refusals   Show recent connection refusals (while flows are exported)
   taints     Inspect or update a peer's realm taints (requires realm capability)
   subnets    Inspect or update a peer's realm subnets (requires realm capability)
   telemetry  Query telemetry from a peer in the realm (requires realm capability)

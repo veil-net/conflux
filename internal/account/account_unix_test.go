@@ -57,6 +57,12 @@ func TestGroupUsersFrom(t *testing.T) {
 			users: "",
 			want:  []string{"ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050"},
 		},
+		"dscl, GroupMembers": {
+			goos: "darwin", gid: "450",
+			group: "GroupMembers: FFFFEEEE-DDDD-CCCC-BBBB-AAAA000001F5\nPrimaryGroupID: 450\n",
+			users: "",
+			want:  []string{"FFFFEEEE-DDDD-CCCC-BBBB-AAAA000001F5"},
+		},
 		"getent, trailing comma": {
 			goos: "linux", group: "conflux:x:997:alice,\n", gid: "997",
 			users: "",

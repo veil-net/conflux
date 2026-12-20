@@ -222,11 +222,12 @@ configuration and then do both. `start` decides nothing, which is exactly what m
 
 ## systemd
 
-Unit at `/etc/systemd/system/conflux.service`, and `conflux install` writes it,
+Unit at `/etc/systemd/system/conflux.service`, and `service.Manager.Install` writes it,
 `daemon-reload`s and `enable`s it — or, finding that exact unit already there and
-enabled, as every re-run of `up`, `proxy`, `seed` and `observe` does, leaves it be. **It does
-not start it**; that is the caller's decision, and it is what lets `conflux install` register a
-service on a machine that has no configuration yet. `ExecStart=` names the copy of conflux
+enabled, as every re-run of `up`, `proxy`, `seed` and `observe` does, leaves it be. The
+registration step itself does not start the unit, and then `conflux install` starts it so
+the supervisor stays up serving the control channel even on a machine with no
+configuration yet. `ExecStart=` names the copy of conflux
 kept in `/var/lib/.conflux`, which only root can change, never the file conflux was run
 from; see [install.md](install.md).
 
@@ -356,12 +357,13 @@ is `Interactive` rather than the `Background` daemons default to, because `Backg
 brings a low-priority I/O class and App Nap eligibility, and a networking daemon the
 scheduler throttles is a support ticket nobody can diagnose.
 
-**`install` writes the plist and loads nothing.** That is what registration means here:
-launchd bootstraps everything in `/Library/LaunchDaemons` at boot, so the file on disk is
-the registration and nothing about coming back after a reboot depends on loading it now.
-Loading would also start it — `bootstrap` honours `RunAtLoad`, and `launchd.plist(5)`
-says `KeepAlive` implies it — so `install` leaving the job unloaded is what makes the
-caller's restart the one start.
+**`service.Manager.Install` writes the plist and loads nothing.** That is what
+registration means here: launchd bootstraps everything in `/Library/LaunchDaemons` at
+boot, so the file on disk is the registration and nothing about coming back after a reboot
+depends on loading it now. Loading would also start it — `bootstrap` honours `RunAtLoad`,
+and `launchd.plist(5)` says `KeepAlive` implies it — so leaving the job unloaded during
+registration is what makes the caller's `Restart` (including `conflux install`'s own start
+of the service to serve the control channel) the one start.
 
 So `restart` asks first whether the job is loaded:
 

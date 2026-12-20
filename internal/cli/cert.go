@@ -277,12 +277,22 @@ func decryptKey(ctx context.Context, der []byte, prompt string, pass passFlags) 
 	return pki.DecryptPrivateKey(der, p)
 }
 
+// clearSecrets wipes any plaintext private-key DER slices in objs.
+func clearSecrets(objs []pki.Object) {
+	for _, o := range objs {
+		if o.Secret() {
+			clear(o.DER)
+		}
+	}
+}
+
 // loadKey reads the private key at path, decrypting it with a passphrase from pass.
 func loadKey(ctx context.Context, path string, pass passFlags) (crypto.Signer, error) {
 	objs, err := pki.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	for _, o := range objs {
 		switch o.Kind {
@@ -308,6 +318,7 @@ func loadCerts(path string) ([]*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	var out []*x509.Certificate
 
@@ -763,16 +774,19 @@ func runCertVerify(_ context.Context, args []string) int {
 
 		for _, o := range objs {
 			if o.Kind != pki.KindCRL {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s holds a %s, not a revocation list", p, o.Kind.Name()))
 			}
 
 			l, err := x509.ParseRevocationList(o.DER)
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			opts.CRLs = append(opts.CRLs, l)
 		}
+		clearSecrets(objs)
 	}
 
 	r := pki.Verify(chain[0], opts)
@@ -818,6 +832,7 @@ func applyCSR(t *pki.Template, path string, n *nameFlags) (*x509.CertificateRequ
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	if objs[0].Kind != pki.KindRequest {
 		return nil, fmt.Errorf("%s is a %s, not a certificate request", path, objs[0].Kind.Name())
@@ -940,11 +955,13 @@ func runCertShow(_ context.Context, args []string) int {
 		for _, o := range objs {
 			s, err := pki.Show(o, time.Now())
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			shown = append(shown, s)
 		}
+		clearSecrets(objs)
 	}
 
 	if *asJSON {
@@ -1003,13 +1020,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	defer func() {
-		for _, o := range objs {
-			if o.Secret() {
-				clear(o.DER)
-			}
-		}
-	}()
+	defer clearSecrets(objs)
 
 	if *pubout != "" {
 		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
@@ -1163,6 +1174,7 @@ func publicKeyAt(ctx context.Context, path string, pass passFlags) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	defer clearSecrets(objs)
 
 	return publicKeyOf(ctx, objs[0], path, pass)
 }
@@ -1199,11 +1211,13 @@ func runCertFingerprint(_ context.Context, args []string) int {
 		for _, o := range objs {
 			f, err := pki.FingerprintOf(o, d, *spki)
 			if err != nil {
+				clearSecrets(objs)
 				return fail(fmt.Errorf("%s: %w", p, err))
 			}
 
 			all = append(all, entry{p, f})
 		}
+		clearSecrets(objs)
 	}
 
 	if *asJSON {
@@ -1294,11 +1308,15 @@ func runCertCRL(ctx context.Context, args []string) int {
 	switch {
 	case *number != "":
 		var ok bool
-		if n, ok = new(big.Int).SetString(*number, 10); !ok {
+		if n, ok = new(big.Int).SetString(*number, 10); !ok || n.Sign() < 0 {
 			return fail(fmt.Errorf("--number is a whole number, not %q", *number))
 		}
 	case n == nil:
 		n = big.NewInt(now.Unix())
+	}
+
+	if err := pki.CheckDays(*days, now); err != nil {
+		return fail(err)
 	}
 
 	k, err := loadKey(ctx, *caKey, pass)
@@ -1344,6 +1362,7 @@ func carried(path string, issuer *x509.Certificate) ([]pki.Revoked, *big.Int, er
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clearSecrets(objs)
 
 	if objs[0].Kind != pki.KindCRL {
 		return nil, nil, fmt.Errorf("%s holds a %s, not a revocation list", path, objs[0].Kind.Name())

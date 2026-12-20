@@ -270,15 +270,19 @@ func copyFile(src, dst *os.Root, name string, p Privilege) error {
 	if err != nil {
 		return nil
 	}
-	defer out.Close()
 
 	if err := ownFile(out, p); err != nil {
+		_ = out.Close()
+
 		return err
 	}
 
-	_, err = io.Copy(out, io.LimitReader(in, copyFileMax))
+	_, copyErr := io.Copy(out, io.LimitReader(in, copyFileMax))
+	if closeErr := out.Close(); copyErr == nil {
+		return closeErr
+	}
 
-	return err
+	return copyErr
 }
 
 // ownName gives what dst names to p's identity, through a descriptor of it.

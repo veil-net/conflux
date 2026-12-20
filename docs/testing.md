@@ -53,7 +53,11 @@ a daemon or a network. Most of conflux can be.
 | `internal/service` | the systemd unit, its `ExecStart=` quoted against splitting and expansion, naming no user and no group, and its protections, with no `ProtectClock` and no device policy; the unit's four drop-in directories in `/etc` and `/run` removed, `system.control`'s included; systemd's `Remove` saying a file it could not remove even with the unit file gone, where systemctl's refusals are forgiven, and FreeBSD's and OpenBSD's an `rc.conf` or `rc.conf.local` line left, refused or not, where `sysrc`'s and `rcctl`'s answers are forgiven once it is gone, each keeping its rc script while the line is left, so a second remove can ask again, and taking `rcctl get`'s exit 2, a service with no script, for no answer, where `rcctl disable`'s own result stands; the launchd plist carrying any path and naming no log file; the rc scripts the BSDs get, FreeBSD's sending the output to syslog after `syslogd`, OpenBSD's naming no `daemon_class` and its login class `conflux` with the open-files limit raised, rendered and parsed by `sh`, and a path they could not match refused; the copy the service runs |
 | `internal/paths` | the machine's root an absolute path to a `.conflux`, with every file and directory conflux keeps inside it; `UseRoot` moving it and putting it back; on Unix, a root another account owns refused before anything is changed, a symlinked one followed only to its owner's directory, and our own narrowed to `0700`; on Windows, the root made Administrators', a DACL somebody widened since taken back, beside what anchord's own account wrote in the two directories it writes, but not beside another account's file in `anchor.root\`, and files restricted to them trusted, and the root and the installed conflux in the known folders whatever `%ProgramData%` and `%ProgramFiles%` say; an ephemeral root never inside the machine's, and always somewhere a reboot empties: root's under the system's runtime directory, a user's under their runtime directory on every Unix that names one, or else their temporary directory, each platform's answer held on any host, a Unix's a Unix path on Windows too |
 | `internal/flock` | a held lock reported as held, not waited for; asked after by `Held` and `HeldUntrusted` alike, held while somebody holds it, free once they let go, and nobody's when it is not there, which asking does not make; asked after without trusting the file, a symlink and a FIFO refused; and on Unix a lock with a second name, which a hard link to root's would be, refused only where it is asked after in a directory anchord's account writes (`HeldUntrusted`, the socket's lock), by either name, while one asked for by its own name (`Held`) is answered whatever its links |
-| `internal/ui` | a prompt asked again reading the next line of the same input, not one its first read buffered away; `[y/N]` taking only an explicit yes -- y or yes, in any case -- and Enter alone, end of input and any other word as a no; the last hour of a credential in minutes |
+| `internal/ui` | a prompt asked again reading the next line of the same input, not one its first read buffered away; non-EOF read errors surfaced even after partial input; `[y/N]` taking only an explicit yes -- y or yes, in any case -- and Enter alone, end of input and any other word as a no; `AskSecret` preserving spaces, restoring echo, and unblocking promptly on context cancellation; the last hour of a credential in minutes |
+| `internal/anchorrelease` | fetching pinned anchor binaries from `veil-net/anchor-releases`, verifying `manifest.json` against the release document's SHA-256 and each binary against the manifest's size and SHA-256, ignoring companion assets (`kyberspaced`, `proto.tar.gz`, `mobile.json`), refusing `anchoradmin*`, unfinished assets, bad repos, plain HTTP and oversize responses |
+| `internal/pki` | key generation, PKCS#8 and PBES2 encryption/decryption, X.509 issuance, CRLs, chain verification, `show` goldens, fingerprints, `cert ca` lifecycle and locking, PKCS#12 PBES2/PBMAC1 profile, `tlsprobe`, and the module-wide FIPS 140-3 source scan (`approved_test.go`) |
+| `internal/update` | looking up `latest` and `dev-latest` releases, enforcing `maxRelease+1`, checking asset digests and sizes, atomic replacement, refusing plain HTTP, substituted same-length bytes, and truncated downloads |
+| `internal/version` | `Version` matches the `VERSION` file's `MAJOR.MINOR.PATCH` string (`TestVersionMatchesFile`), and `fipsLine` formats the FIPS 140-3 status row (`TestFIPSLine`) |
 
 No test reaches the machine's `.conflux`. `anchorctl`, `cli`, `config`, `daemon`, `libexec`
 and `service` each have a `TestMain` that hands the run to `pathstest.Main` (`cli`'s once its
@@ -374,18 +378,19 @@ CI verifies that the code builds and runs. The utility checks — `gofmt`, `stat
 `shellcheck`, which it does not since they need the network or tools of their own — run
 on a developer's machine before a push, and not in CI.
 
-Every job fetches the **pinned** release build of `veil-net/anchor` for the channel it runs
-against — `latest` for a pull request, or the channel a hand-run names, `dev-latest` as a dev
-build embeds it — and verifies every digest, with no anchor checkout. It needs a
-credential, since anchor is private: CI stores a GitHub App's Client ID and private key and
-mints an hour-long token per job, so the secret held here is not itself a key to
-anything — see [build.md](build.md) for why the grant is wider than it wants to be and
-why it is nonetheless contained.
+Every job fetches the **pinned** release build from `veil-net/anchor-releases` for the
+channel it runs against — `latest` for a pull request, or the channel a hand-run names,
+`dev-latest` as a dev build embeds it — and verifies every digest, with no anchor
+checkout. It needs a credential, since `veil-net/anchor-releases` is private: CI stores a
+GitHub App's ID (`ANCHOR_ACCESS_APP_ID`) and private key (`ANCHOR_ACCESS_APP_PRIVATE_KEY`),
+scoped solely to `Contents: read` on `veil-net/anchor-releases` (never `veil-net/anchor`'s
+source tree), and mints an hour-long token per job, so the secret held here is not itself a
+key to anything — see [build.md](build.md).
 
 | job | machine | what it runs |
 |---|---|---|
-| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (both APIs, GitHub's API, web and asset hosts, wintun.net) |
-| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j3 -O service-test integration container-test` — `dist` with the size gate for every target, once, then the boot service, three nodes, a seed and an ephemeral fifth, and the published image, against the live API of the channel being tested (`$VEILNET_API`) side by side |
+| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
+| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j3 -O service-test integration container-test` — `dist` with the size gate for every target, once, then the boot service, three nodes, a seed and an ephemeral fifth, and the published image, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
 
@@ -477,8 +482,7 @@ moves.
 **The binaries CI uses are the pinned ones**, which a locally-built `make dist` cannot
 be: an anchor pinned to the genesis realm refuses to handshake with any other tree. So
 `integration` exercises the binaries that ship, in **the tree they are pinned to** and
-nothing else — the production tree on a pull request, the dev one on a hand-run with
-`channel=dev-latest` ([The genesis node](#the-genesis-node)) — and a join there proves the pin
+nothing else ([The genesis node](#the-genesis-node)) — and a join there proves the pin
 as well as conflux.
 
 **A machine that is not thrown away.** Both container suites reap their fixed container
@@ -497,24 +501,23 @@ itself as another account rather than needing root to give a file away.
 
 There are two trees, and a build belongs to one of them by the anchor it embeds:
 
-| Build | Embeds | Pinned to | Enrols at | Bootstrap the manifest names |
-|---|---|---|---|---|
-| a release, of `main` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` | `genesis.veilnet.com.au:4700` |
-| a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `https://api-dev.veilnet.com.au` | `genesis.veilnet.com.au:4701` |
+| Build | Embeds | Pinned to | Enrols at |
+|---|---|---|---|
+| a release, of `main` | anchor's `latest` | the production genesis | `https://api.veilnet.com.au` |
+| a dev build, of a branch | anchor's `dev-latest` | the dev genesis | `--api URL` (or `https://api.veilnet.com.au` when both share one tree) |
 
-A dev build cannot join the production tree, nor a release the dev one: each anchord
-refuses a credential under a root other than its pin. conflux's default API is the
-production one in every build, so a dev build is given the dev API with `--api`, as CI's
-live suite does.
+A dev build cannot join the production tree when its anchor carries a different pin, nor a
+release the dev one: each anchord refuses a credential under a root other than its pin.
+conflux's default API is `https://api.veilnet.com.au` in every build.
 
 conflux never names a bootstrap node itself and must never: end users get their
 bootstrap list from the enrolment manifest, which is what lets the API move a node
-without touching a single machine. To exercise `--peers`, point a dev build at the dev
-genesis explicitly, from a run that leaves the machine's own installation alone:
+without touching a single machine. To exercise `--peers`, point a run at a peer
+explicitly, from a run that leaves the machine's own installation alone:
 
 ```console
-$ conflux proxy --ephemeral --api https://api-dev.veilnet.com.au \
-      --peers genesis.veilnet.com.au:4701 8080=127.0.0.1:3000
+$ conflux proxy --ephemeral \
+      --peers ANCHORID@HOST:4700 8080=127.0.0.1:3000
 $ conflux status    # from another terminal: the ephemeral run, peers > 0, up=yes
 ```
 
@@ -538,9 +541,9 @@ Two things worth checking deliberately, because neither is obvious from a passin
   from a different root will enrol fine and then never handshake, because the pin is
   what refuses it. That failure is on the anchor side, not conflux's.
 
-  Each genesis node answers only a build carrying its tree's pin — `:4701` a dev build's,
-  `:4700` a release's: `make anchor-bins FETCH=1` prints the realm the binaries it fetched
-  are pinned to, and a local `make release` pins whatever `genesis/genesis.pin` says.
+  Each genesis node answers only a build carrying its tree's pin: `make anchor-bins FETCH=1`
+  prints the realm the binaries it fetched are pinned to, and a local `make release` pins
+  whatever `genesis/genesis.pin` says.
 
 ## The other half of the contract is tested in the other repository
 

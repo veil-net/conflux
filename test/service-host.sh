@@ -35,8 +35,8 @@ esac
 
 LABEL=org.veilnet.conflux
 
-# The API the observing leg enrols its one anonymous alpha credential at: the tree the embedded
-# anchord is pinned to, which CI names by the channel it tests.
+# The API the observing leg enrols its one anonymous alpha credential at,
+# https://api.veilnet.com.au when unset.
 API=${VEILNET_API:-https://api.veilnet.com.au}
 
 # logs prints what the service wrote to the system's log: the unified log, which a logger(1)
@@ -50,11 +50,13 @@ logs() {
   fi
 }
 
-# What a failed check would leave running or behind: the start waiting in the background, and
-# the ephemeral run's log.
+# What a failed check would leave running or behind: the start waiting in the background, an
+# ephemeral run still up, and its log.
 starting=""
+eph=""
 elog=""
 cleanup() {
+  [ -z "$eph" ] || kill "$eph" 2>/dev/null || true
   [ -z "$starting" ] || kill "$starting" 2>/dev/null || true
   [ -z "$elog" ] || rm -f "$elog"
 }
@@ -299,11 +301,19 @@ else
   eroot="$(cygpath -u "$(powershell.exe -NoProfile -Command '[IO.Path]::GetTempPath()' | tr -d '\r')")/conflux-ephemeral"
 fi
 eph_start() { # LOG
+  : >"$1"
   "$CONFLUX" proxy --ephemeral --api https://192.0.2.1:9 --no-ipv4 --taint cfx-host 8080=127.0.0.1:1 >"$1" 2>&1 &
+  eph=$!
 }
-eph_pid() { # waits for the run's anchord to be recorded, and prints its pid
+eph_pid() { # LOG -- waits for anchord to be serving and recorded, and prints its pid
   for _ in $(seq 60); do
-    if [ -s "$eroot/run/anchord.pid" ]; then head -1 "$eroot/run/anchord.pid" | tr -d '\r'; return 0; fi
+    # Wait until conflux reaches enrolment (after waitReady), not just anchord.pid: killing
+    # conflux before anchord finishes its startup log lines closes its stderr pipe and ends
+    # anchord with SIGPIPE.
+    if [ -s "$eroot/run/anchord.pid" ] && grep -Fq "enrolling, into memory alone" "$1" 2>/dev/null; then
+      head -1 "$eroot/run/anchord.pid" | tr -d '\r'
+      return 0
+    fi
     sleep 1
   done
   return 1
@@ -313,21 +323,24 @@ alive() { # PID
 }
 elog=$(mktemp)
 eph_start "$elog"
-first=$(eph_pid) || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
+first=$(eph_pid "$elog") || { cat "$elog" >&2; fail "the ephemeral run never recorded its anchord"; }
 if [ "$os" = darwin ]; then
-  kill -9 $!
+  kill -9 "$eph"
+  eph=""
   sleep 2
-  alive "$first" || fail "anchord went with the killed run on macOS, which nothing there arranges"
+  alive "$first" || { cat "$elog" >&2; fail "anchord went with the killed run on macOS, which nothing there arranges"; }
   eph_start "$elog"
   for _ in $(seq 60); do alive "$first" || break; sleep 1; done
   alive "$first" && { cat "$elog" >&2; fail "the next ephemeral run did not stop the anchord a killed one left"; }
-  second=$(eph_pid) || { cat "$elog" >&2; fail "the next ephemeral run never recorded its anchord"; }
+  second=$(eph_pid "$elog") || { cat "$elog" >&2; fail "the next ephemeral run never recorded its anchord"; }
   [ "$second" != "$first" ] || fail "the next run reports the killed one's anchord as its own"
-  kill -INT $!
-  wait $! 2>/dev/null || true
+  kill -INT "$eph"
+  wait "$eph" 2>/dev/null || true
+  eph=""
 else
   # This run's conflux alone, by its Windows pid: the service's runs as conflux.exe too.
-  taskkill //F //PID "$(cat "/proc/$!/winpid")" >/dev/null
+  taskkill //F //PID "$(cat "/proc/$eph/winpid")" >/dev/null
+  eph=""
   for _ in $(seq 20); do alive "$first" || break; sleep 1; done
   alive "$first" && fail "anchord outlived the ephemeral run that was killed; its job should have ended it"
   wait 2>/dev/null || true

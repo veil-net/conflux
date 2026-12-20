@@ -15,9 +15,8 @@
 # release and verifies every digest -- which is what lets CI, and a fresh
 # clone, have the real ones without a checkout of anchor.
 #
-# That last one needs a credential, because anchor is private and GitHub has no
-# releases-only read scope. See internal/anchorrelease for why holding that token in a public
-# repository is nonetheless contained.
+# That last one needs a credential, because veil-net/anchor-releases is private. See
+# internal/anchorrelease for why holding that token in a public repository is contained.
 #
 # With no source at all it writes placeholders, which is what lets gofmt, vet,
 # staticcheck and the unit tests run on a machine with no access to any of the above. A
@@ -129,8 +128,8 @@ if [ -z "$src" ] && [ "$FETCH" = 1 ]; then
   # remedy is a person setting something up rather than a thing being retried, and it
   # should not arrive looking like a network error.
   if [ -z "${ANCHOR_RELEASE_TOKEN:-}" ]; then
-    echo "anchor-bins: ANCHOR_RELEASE_TOKEN is not set, and anchor is a private repository." >&2
-    echo "anchor-bins: it needs a GitHub token with Contents: read on veil-net/anchor." >&2
+    echo "anchor-bins: ANCHOR_RELEASE_TOKEN is not set, and veil-net/anchor-releases is a private repository." >&2
+    echo "anchor-bins: it needs a GitHub token with Contents: read on veil-net/anchor-releases." >&2
     echo "anchor-bins: CI mints one per job from a GitHub App; locally, export your own." >&2
     echo "anchor-bins: see docs/build.md." >&2
     exit 1

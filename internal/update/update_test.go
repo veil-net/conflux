@@ -235,19 +235,26 @@ func TestSubstitutedBytesAreNeverLeftBehind(t *testing.T) {
 		t.Fatalf("Latest: %v", err)
 	}
 
-	for _, body := range [][]byte{
-		[]byte("\x7fELF somebody else's program, same len"),
-		newBuild[:len(newBuild)-1],
+	sameLen := append([]byte(nil), newBuild...)
+	sameLen[len(sameLen)-1] ^= 1
+
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{"same-length digest mismatch", sameLen, "SHA-256"},
+		{"truncated body", newBuild[:len(newBuild)-1], "bytes"},
 	} {
-		f.served = body
+		f.served = tc.body
 		dir := t.TempDir()
 
-		if _, err := rel.Download(context.Background(), dir); err == nil {
-			t.Errorf("Download accepted %q", body)
+		if _, err := rel.Download(context.Background(), dir); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Download = %v, want error mentioning %q", tc.name, err, tc.want)
 		}
 
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-			t.Errorf("a rejected download left %d file(s) behind", len(entries))
+			t.Errorf("%s: a rejected download left %d file(s) behind", tc.name, len(entries))
 		}
 	}
 }
@@ -311,5 +318,19 @@ func TestAssetNamesAreTheOnesDistBuilds(t *testing.T) {
 		if got := AssetName(goos, "amd64"); got != want {
 			t.Errorf("AssetName(%s, amd64) = %s, want %s", goos, got, want)
 		}
+	}
+}
+
+func TestLatestRefusesOversizeReleaseDocument(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"latest","assets":[]}`))
+		_, _ = w.Write([]byte(strings.Repeat(" ", maxRelease)))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	_, err := Latest(context.Background(), Source{API: srv.URL}, ReleaseTag, "linux", "amd64")
+	if err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("Latest oversize = %v, want error mentioning exceeded", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 var update = flag.Bool("update", false, "rewrite the show goldens (and, where missing, the fixtures they read)")
@@ -182,5 +183,19 @@ func TestFingerprints(t *testing.T) {
 
 	if d, err := ParseDigest("SHA3-512"); err != nil || d != SHA3_512 {
 		t.Errorf("SHA3-512: %s %v", d, err)
+	}
+}
+
+func TestFingerprintAndShowRejectCorruptCRLAndUnknownKind(t *testing.T) {
+	if f, err := FingerprintOf(Object{Kind: KindCRL, DER: []byte("not a CRL")}, SHA256, false); err == nil {
+		t.Errorf("FingerprintOf accepted corrupt CRL DER: %+v", f)
+	}
+
+	if f, err := FingerprintOf(Object{Kind: Kind("bogus"), DER: []byte("x")}, SHA256, false); err == nil {
+		t.Errorf("FingerprintOf accepted unknown Kind: %+v", f)
+	}
+
+	if s, err := Show(Object{Kind: Kind("bogus"), DER: []byte("x")}, time.Now()); err == nil {
+		t.Errorf("Show accepted unknown Kind: %+v", s)
 	}
 }

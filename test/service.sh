@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The boot service, in a container that actually boots systemd.
 #
-# install registers the unit and does not start it; anchord runs as conflux's own account
+# install registers and starts the unit (serving the control channel even with nothing
+# configured); anchord runs as conflux's own account
 # with exactly what each mode and host needs, and as root only where the host demands it;
 # uninstall leaves nothing behind. Until the observer's legs nothing enrols -- the
 # configuration names an API that answers nothing, so anchord stays up while the enrolment
@@ -35,9 +36,8 @@ BARE=${BARE:-$NAME-bare}
 # The collector the observer's records are exported to: anchor's own suite runs this one.
 OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0}
 
-# Where the observer's legs enrol their one credential, production's API when unset: it has to
-# be the tree the embedded anchord is pinned to, which CI names by the channel it tests. The
-# taint is random, so the credential reaches nobody else in the realm.
+# Where the observer's legs enrol their one credential, https://api.veilnet.com.au when unset.
+# The taint is random, so the credential reaches nobody else in the realm.
 API=${VEILNET_API:-https://api.veilnet.com.au}
 TAINT="cfx-svc-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
@@ -113,13 +113,15 @@ if (( (0x$held >> 21) & 1 )); then
   exit 1
 fi
 
+install_ok=1
 install_out=""
 if ! install_out=$(docker exec "$BARE" conflux install 2>&1); then
+  install_ok=0
   echo "conflux install failed in the container that is not privileged:" >&2
   printf '%s\n' "$install_out" >&2
 fi
 active=$(docker exec "$BARE" systemctl is-active conflux.service || true)
-if [ "$active" != active ] || ! docker exec "$BARE" test -S /run/conflux/control.sock; then
+if [ "$install_ok" != 1 ] || [ "$active" != active ] || ! docker exec "$BARE" test -S /run/conflux/control.sock; then
   echo "without privilege the unit is ${active:-unknown}, $(docker exec "$BARE" systemctl show -p ExecMainStatus --value conflux.service 2>/dev/null || true), not conflux serving its channel:" >&2
   docker exec "$BARE" journalctl -u conflux.service -n 40 --no-pager >&2 || true
   exit 1
@@ -272,8 +274,9 @@ expect() { # WHAT WANT ROW
     [ -n "$now" ] && [ "$now" != "$last_record" ] && break
     sleep 0.2
   done
-  [ -n "$now" ] && [ "$now" != "$last_record" ] \
-    || { echo "$1: the supervisor recorded no anchord it started" >&2; journal; exit 1; }
+  if [ -z "$now" ] || [ "$now" = "$last_record" ]; then
+    echo "$1: the supervisor recorded no anchord it started" >&2; journal; exit 1
+  fi
   for _ in $(seq 150); do
     got=$(docker exec "$NAME" creds 2>/dev/null) && break
     sleep 0.2

@@ -16,7 +16,7 @@ func openTerminal() (*os.File, error) { return os.OpenFile("/dev/tty", os.O_RDWR
 
 // noEcho turns the terminal's echo off, keeping its line editing and its signals, and returns
 // what turns it back on.
-func noEcho(fd uintptr) (func(), error) {
+func noEcho(fd uintptr) (func(uintptr), error) {
 	was, err := unix.IoctlGetTermios(int(fd), ioctlReadTermios)
 	if err != nil {
 		return nil, err
@@ -30,5 +30,5 @@ func noEcho(fd uintptr) (func(), error) {
 		return nil, err
 	}
 
-	return func() { _ = unix.IoctlSetTermios(int(fd), ioctlWriteTermios, was) }, nil
+	return func(fd uintptr) { _ = unix.IoctlSetTermios(int(fd), ioctlWriteTermios, was) }, nil
 }

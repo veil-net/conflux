@@ -66,23 +66,24 @@ before downloading anything.
 ### anchor's release
 
 `make anchor-bins FETCH=1` fetches the **pinned** build from the `latest` release of
-`veil-net/anchor`, with no anchor checkout:
+`veil-net/anchor-releases`, with no anchor checkout:
 
 ```console
 $ export ANCHOR_RELEASE_TOKEN=github_pat_…
 $ make anchor-bins FETCH=1
-anchor-fetch: release: veil-net/anchor @ latest
-anchor-fetch: commit:  0e68ba25f3019fdfc331cd8763f40fbdd641538a
-anchor-fetch: realm:   realmtglwuedqqa33e364nv73p46jk3kwi67lxjmnntz2mv3mb3mklasq
-anchor-fetch:   ok   anchord-linux-amd64           36.2 MB  06cc7917c8fc  fetched
+anchor-fetch: release: veil-net/anchor-releases @ latest
+anchor-fetch: commit:  117ac26711f19debc1db762a4d7bb2598e712553
+anchor-fetch: realm:   realmwzns6pmxqoztbuck5utr7lanicw4yhaoioaldhgwosgbz77szzla
+anchor-fetch:   ok   anchord-linux-amd64           40.2 MB  06cc7917c8fc  fetched
   …
 anchor-fetch: 14/14 in place, digests verified
 ```
 
-The `commit:` line is the whole of what "which anchor is this" means here. There is no
-anchor version string anywhere — `conflux version` names the pair by SHA-256 and nothing
-else — so that line, and the digests the fetcher prints beside each file, are the only
-way to say which anchor a given conflux carries.
+The `commit:` line names the release's synced commit in `veil-net/anchor-releases` (whose
+`release.json` records the `veil-net/anchor` source commit). There is no anchor version
+string anywhere — `conflux version` names the pair by SHA-256 and nothing else — so that
+line, and the digests the fetcher prints beside each file, are how a build is traced back
+to the anchor release it carries.
 
 `manifest.json`, which gives the digests, is itself held to the SHA-256 the release
 document lists for it. The binaries and the manifest both arrive through GitHub's
@@ -123,23 +124,25 @@ clone should not have to acquire anything else to become buildable.
 
 #### The token
 
-`ANCHOR_RELEASE_TOKEN` is any GitHub token with **Contents: read** on `veil-net/anchor`.
-The fetcher takes a bearer token and does not care where it came from, so locally you can
-export a personal access token and it works.
+`ANCHOR_RELEASE_TOKEN` is any GitHub token with **Contents: read** on
+`veil-net/anchor-releases`. The fetcher takes a bearer token and does not care where it
+came from, so locally you can export a personal access token and it works.
 
-**CI does not store one.** It stores the private key of a GitHub App and mints a token per
-job — see `.github/actions/anchor-bins`, which passes the result through this same
-variable. The two secrets are:
+**CI does not store one.** It stores the private key of a GitHub App scoped solely to
+`Contents: read` on `veil-net/anchor-releases` and mints a token per job — see
+`.github/actions/anchor-bins`, which passes the result through this same variable. The two
+secrets are:
 
 | secret | what it is |
 |---|---|
-| `ANCHOR_APP_CLIENT_ID` | the App's Client ID, which is public; a secret so the workflows read it from one place |
-| `ANCHOR_APP_PRIVATE_KEY` | its private key, whole, including the BEGIN and END lines |
+| `ANCHOR_ACCESS_APP_ID` | the App's ID (or Client ID), which is public; a secret so the workflows read it from one place |
+| `ANCHOR_ACCESS_APP_PRIVATE_KEY` | its private key, whole, including the BEGIN and END lines |
 
-A credential is needed at all because anchor is private, and GitHub has no releases-only
-read scope — releases live under Contents, the same permission that grants the source. So
-whatever reads two binaries could also clone the repository. There is no narrower grant to
-ask for, in any credential type, and it is worth saying plainly rather than glossing.
+A credential is needed because `veil-net/anchor-releases` is private, and GitHub has no
+releases-only read scope. Publishing releases into a dedicated repository instead of
+`veil-net/anchor` breaks the coupling to anchor's Go source: `veil-net/anchor-releases`
+holds only release binaries, mobile bindings, `.proto` schemas, documentation and
+`release.json`, so conflux's CI never holds read access to anchor's source tree.
 
 What the App changes is not what can be read but what is *kept here*:
 
@@ -205,6 +208,7 @@ A placeholder build is not able to masquerade as a real one:
 ```console
 $ go build -o conflux . && ./conflux version
 conflux 1.0.0 (f47de0fac83d24489664ca15fc6a317ac9c9f683) linux/amd64
+fips140 off, this build carries no frozen Go Cryptographic Module
 no anchor binaries for linux/amd64
 ```
 

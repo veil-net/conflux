@@ -312,7 +312,7 @@ See [modes.md](modes.md#seed--conflux-seed).
 ## `conflux observe`
 
 ```
-conflux observe [--taint T] [--api URL] [--loopback] [--hide-names] [--export HOST:PORT [--export-insecure]] [--yes]
+conflux observe [--taint T]... [--api URL] [--loopback] [--hide-names] [--export HOST:PORT [--export-insecure]] [--yes]
 ```
 
 Runs the daemon's observer and no anchor, writes the configuration, and registers the boot
@@ -706,8 +706,8 @@ when typed: nothing checks on a schedule, so a machine changes version when some
 should.
 
 `--dev` takes the newest dev build instead: the pre-release `dev-latest`, built from a conflux
-branch, asked for, with anchor's dev build inside it. Its anchor is pinned to the dev tree
-(`https://api-dev.veilnet.com.au`), so a credential from the production tree, which a release
+branch, asked for, with anchor's dev build inside it. Its anchor is pinned to the dev tree,
+so a credential from the production tree, which a release
 enrols in, does not work with it ([testing.md](testing.md#the-genesis-node)). So `--dev` asks
 first: at a terminal it says what a dev build is and asks `Install the dev build? [y/N]`, where
 only `y` or `yes` goes on, and anything else, the end of input included, changes nothing and
@@ -733,7 +733,7 @@ other tree's anchor refuses it at every start, which the supervisor gives up on 
 ([troubleshooting.md](troubleshooting.md)). Moving a machine between a dev build and the release
 is a new identity in the other tree, with a new AnchorID and a new overlay address:
 `sudo conflux reset --yes`, then `sudo conflux update --dev` (or `sudo conflux update`, for the
-release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own), with `--api https://api-dev.veilnet.com.au` for a dev build.
+release), and `sudo conflux up --taint T`, `T` the network's taint in that tree (without it conflux mints a network of its own).
 
 "Up to date" is a digest rather than a version string. The installed file is the release's
 binary, byte for byte, or it is not, so a rebuild of the same version (when a release is

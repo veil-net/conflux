@@ -274,15 +274,7 @@ func (s *Supervisor) freshDaemonRun(p Privilege) error {
 		return err
 	}
 
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
-	}
-
-	if p.Account {
-		return os.Lchown(dir, p.UID, p.GID)
-	}
-
-	return nil
+	return makeAnchorDir(dir, p)
 }
 
 // killLeftovers ends whatever runs as the account, which only an anchord that ran as it,
@@ -320,8 +312,8 @@ func anchorDirFor(path string, p Privilege) bool {
 	return ok && int(st.Uid) == want
 }
 
-// makeAnchorDir creates path for p's identity. Its parent is the root, which only root can
-// write, so it is given away by its name.
+// makeAnchorDir creates path for p's identity. Its parent is a root-only directory
+// (the root or run/), so it is given away by its name.
 func makeAnchorDir(path string, p Privilege) error {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return err

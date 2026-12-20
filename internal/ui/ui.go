@@ -3,6 +3,7 @@ package ui
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -78,7 +79,7 @@ func Ask(prompt string) (string, error) {
 	}
 
 	line, err := reader.buf.ReadString('\n')
-	if err != nil && line == "" {
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", err
 	}
 
@@ -105,6 +106,28 @@ func Confirm(prompt string) bool {
 	}
 }
 
+// withFD runs fn on f's raw descriptor via SyscallConn rather than f.Fd(), which would
+// switch f into blocking mode and disable runtime polling and Close/deadline unblocking.
+func withFD(f *os.File, fn func(uintptr)) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+
+	return rc.Control(fn)
+}
+
 // IsTerminalFile reports whether f is a terminal, asking the line discipline: /dev/null,
 // a character device too, is not one.
-func IsTerminalFile(f *os.File) bool { return f != nil && isTerminal(f.Fd()) }
+func IsTerminalFile(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+
+	var ok bool
+	if err := withFD(f, func(fd uintptr) { ok = isTerminal(fd) }); err != nil {
+		return false
+	}
+
+	return ok
+}

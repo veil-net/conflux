@@ -120,7 +120,7 @@ nc -k -l 127.0.0.1 9443 </dev/null >/dev/null 2>&1 &
 silent=$!
 eph=""
 cleanup() {
-  [ -n "$eph" ] && kill "$eph" 2>/dev/null || true
+  [ -z "$eph" ] || kill "$eph" 2>/dev/null || true
   kill "$silent" 2>/dev/null || true
   rm -f /tmp/ephemeral.log
 }
@@ -269,6 +269,7 @@ esac
 say "an ephemeral run killed outright: the next one stops the anchord it left"
 eroot=/var/run/conflux-ephemeral
 eph_start() {
+  : >/tmp/ephemeral.log
   "$CONFLUX" proxy --ephemeral --api https://127.0.0.1:9443 --no-ipv4 --taint cfx-bsd 8080=127.0.0.1:1 \
     >/tmp/ephemeral.log 2>&1 &
   eph=$!
@@ -276,7 +277,13 @@ eph_start() {
 eph_pid() {
   i=0
   while [ "$i" -lt 60 ]; do
-    if [ -s "$eroot/run/anchord.pid" ]; then head -1 "$eroot/run/anchord.pid"; return 0; fi
+    # Wait until conflux reaches enrolment (after waitReady), not just anchord.pid: killing
+    # conflux before anchord finishes its startup log lines closes its stderr pipe and ends
+    # anchord with SIGPIPE.
+    if [ -s "$eroot/run/anchord.pid" ] && grep -Fq "enrolling, into memory alone" /tmp/ephemeral.log 2>/dev/null; then
+      head -1 "$eroot/run/anchord.pid"
+      return 0
+    fi
     sleep 1
     i=$((i + 1))
   done
@@ -287,7 +294,7 @@ first=$(eph_pid) || { cat /tmp/ephemeral.log >&2; fail "the ephemeral run never 
 kill -9 "$eph"
 eph=""
 sleep 2
-kill -0 "$first" 2>/dev/null || fail "anchord went with the killed run, which nothing on $os arranges"
+kill -0 "$first" 2>/dev/null || { cat /tmp/ephemeral.log >&2; fail "anchord went with the killed run, which nothing on $os arranges"; }
 eph_start
 i=0
 while [ "$i" -lt 60 ]; do

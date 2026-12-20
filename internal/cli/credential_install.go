@@ -150,8 +150,8 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 // beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, which
 // enrol installs from root's hand but install-credential, a member's, does not: telemetry sent to
 // a collector of the issuer's (export, the files its TLS names read by root), a stream-fallback
-// listener on any TCP port and the name it answers for, and a UDP port only root may bind (or a
-// malformed value for any of those fields). What it leaves the member's, as the owner chose --
+// listener on any TCP port and the name it answers for, and a UDP port only root may bind (enrol.Decode
+// already rejects malformed types for those fields). What it leaves the member's, as the owner chose --
 // the peers dialled (bootstrap, fallbackPeers, fallbackAfter), a port of 1024 or above, and relay
 // and LAN discovery, which anchorctl reads from the manifest -- opens no privilege.
 func beyondTheIdentity(m *enrol.Manifest) error {
@@ -160,29 +160,23 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 			"a credential an app installs sends no telemetry")
 	}
 
-	for _, field := range []string{"fallbackListen", "fallbackDomain", "fallbackPath"} {
-		raw, ok := m.Raw(field)
-		if !ok {
-			continue
-		}
-
-		var value string
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return fmt.Errorf("the manifest's %s is malformed: %w", field, err)
-		}
-
-		if value != "" {
-			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", field)
+	for _, f := range []struct {
+		name, value string
+	}{
+		{"fallbackListen", m.FallbackListen()},
+		{"fallbackDomain", m.FallbackDomain()},
+		{"fallbackPath", m.FallbackPath()},
+	} {
+		if f.value != "" {
+			return fmt.Errorf("the manifest sets %s, a listener only conflux enrol installs", f.name)
 		}
 	}
 
 	if raw, ok := m.Raw("listenPort"); ok {
-		var port int64
-		if err := json.Unmarshal(raw, &port); err != nil {
-			return fmt.Errorf("the manifest's listenPort is not a valid port number: %w", err)
-		}
+		var port uint32
+		_ = json.Unmarshal(raw, &port) // enrol.Decode already verified listenPort is a uint32
 
-		if port < 0 || port > 65535 {
+		if port > 65535 {
 			return fmt.Errorf("the manifest's listenPort, %d, is out of range (0 or 1024..65535)", port)
 		}
 

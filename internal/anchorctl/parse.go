@@ -199,3 +199,49 @@ func ParseMetric(stdout, name string) (float64, bool) {
 
 	return 0, false
 }
+
+// EventKindCredRenewalDue is the name `anchorctl events` prints for EventCredRenewalDue.
+const EventKindCredRenewalDue = "cred-renewal-due"
+
+// ParseEventLine reads one line from `anchorctl events`:
+// `<HH:MM:SS>  <kind> <shortID> <detail>`. Dropped-event notices (`... N events were dropped`)
+// and malformed/blank lines return ok=false.
+func ParseEventLine(line string) (kind string, ok bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", false
+	}
+
+	// TimeOnly timestamp followed by whitespace and the event kind (or "...").
+	i := strings.IndexAny(trimmed, " \t")
+	if i < 0 || !isTimeOnly(trimmed[:i]) {
+		return "", false
+	}
+
+	rest := strings.TrimLeft(trimmed[i:], " \t")
+	if rest == "" || strings.HasPrefix(rest, "...") {
+		return "", false
+	}
+
+	if j := strings.IndexAny(rest, " \t"); j >= 0 {
+		rest = rest[:j]
+	}
+
+	return rest, rest != ""
+}
+
+// isTimeOnly reports whether s has the exact shape HH:MM:SS (time.TimeOnly).
+func isTimeOnly(s string) bool {
+	if len(s) != 8 || s[2] != ':' || s[5] != ':' {
+		return false
+	}
+
+	for _, i := range []int{0, 1, 3, 4, 6, 7} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+

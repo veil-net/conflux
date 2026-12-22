@@ -1,6 +1,7 @@
 package anchorctl
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -152,3 +153,51 @@ func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchEvents(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Ctl{Bin: bin, Socket: "/tmp/unused.sock", Token: "tok"}
+
+	t.Run("emit-and-exit", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-exit")
+
+		var got []string
+		if err := c.WatchEvents(t.Context(), func(kind string) {
+			got = append(got, kind)
+		}); err != nil {
+			t.Fatalf("WatchEvents: %v", err)
+		}
+
+		want := []string{"peer-connected", EventKindCredRenewalDue}
+		if !slices.Equal(got, want) {
+			t.Errorf("events = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-block")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var got []string
+		err := c.WatchEvents(ctx, func(kind string) {
+			got = append(got, kind)
+			if kind == EventKindCredRenewalDue {
+				cancel()
+			}
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("WatchEvents err = %v, want context.Canceled", err)
+		}
+
+		if !slices.Equal(got, []string{EventKindCredRenewalDue}) {
+			t.Errorf("events = %v, want [%s]", got, EventKindCredRenewalDue)
+		}
+	})
+}
+

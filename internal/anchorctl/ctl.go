@@ -1,10 +1,12 @@
 package anchorctl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -335,3 +337,56 @@ func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
 
 	return Renewed{Ran: true, WorksUntil: ParseRenewed(out)}, nil
 }
+
+// WatchEvents streams `anchorctl events` until ctx is canceled or the process exits, invoking
+// onEvent for each parsed event kind. A clean EOF or context cancellation returns nil or
+// ctx.Err() after waiting for the child process to exit.
+func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error {
+	args := EventsArgs()
+	cmd := exec.CommandContext(ctx, c.Bin, args...)
+	cmd.Env = c.Env()
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+
+	if err := cmd.Start(); err != nil {
+		return &Error{Args: args, Err: err}
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64<<10), 256<<10)
+
+	for scanner.Scan() {
+		if kind, ok := ParseEventLine(scanner.Text()); ok && onEvent != nil {
+			onEvent(kind)
+		}
+	}
+
+	scanErr := scanner.Err()
+	// Drain any remaining output only if context is still active so Wait does not block on a
+	// stuck writer after cancellation; CommandContext kills the process on cancellation.
+	if ctx.Err() == nil && scanErr == nil {
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	if scanErr != nil {
+		return fmt.Errorf("anchorctl events: read: %w", scanErr)
+	}
+
+	if waitErr != nil {
+		return &Error{Args: args, Stderr: errBuf.String(), Err: waitErr}
+	}
+
+	return nil
+}
+

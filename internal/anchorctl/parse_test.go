@@ -263,3 +263,29 @@ func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestParseEventLine(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		kind string
+		ok   bool
+	}{
+		{"10:40:44  cred-renewal-due      this anchor's own credential expires at 2026-10-04T10:40:39Z and is due for renewal", EventKindCredRenewalDue, true},
+		{"10:40:45  canary-hit           abcd123456 rule-1", "canary-hit", true},
+		{"10:40:46  peer-connected       abcd123456", "peer-connected", true},
+		{"10:40:47  ... 4 events were dropped; this watcher is behind", "", false},
+		{"", "", false},
+		{"   ", "", false},
+		{"not-a-time  cred-renewal-due  foo", "", false},
+		{"10:40  cred-renewal-due  foo", "", false},
+		{"10:40:4a  cred-renewal-due  foo", "", false},
+		{"10:40:44", "", false},
+		{"10:40:44   ", "", false},
+	} {
+		kind, ok := ParseEventLine(tc.line)
+		if kind != tc.kind || ok != tc.ok {
+			t.Errorf("ParseEventLine(%q) = (%q, %v), want (%q, %v)", tc.line, kind, ok, tc.kind, tc.ok)
+		}
+	}
+}
+

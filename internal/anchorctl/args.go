@@ -329,6 +329,9 @@ func StatusArgs() []string { return []string{"status"} }
 // the link either.
 func MetricsArgs() []string { return []string{"metrics"} }
 
+// EventsArgs streams node events until the context is canceled or the daemon closes the stream.
+func EventsArgs() []string { return []string{"events"} }
+
 func boolText(v bool) string {
 	if v {
 		return "true"

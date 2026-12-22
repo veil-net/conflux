@@ -10,11 +10,15 @@ conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
-`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
-`taints`, `subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
-`install-link`, `id`, `inspect`, `config`, `mint-realm`, `mint-anchor`. The two `mint-*`
-verbs exist only in the lockdown build, which is the one conflux embeds; `root`, which
-mints a realm root, is not in that build at all, and answers as an unknown command.
+`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
+`rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
+`residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,
+`data`, `data-acl`, `data-freeze`, `quarantine`, `unquarantine`, `quarantines`,
+`jit`, `revoke-jit`, `jits`, `taints`, `subnets`, `send`, `subscribe`, `keygen`,
+`issue`, `delegate`, `renew-link`, `install-link`, `id`, `inspect`, `config`,
+`mint-realm`, `mint-anchor`. The two `mint-*` verbs exist only in the lockdown build,
+which is the one conflux embeds; `root`, which mints a realm root, is not in that build
+at all, and answers as an unknown command.
 
 `export` is worth naming separately now, because there are two ways to set it and they
 do not last equally long. `conflux anchorctl export -endpoint …` configures the running
@@ -26,25 +30,46 @@ one. `conflux status` says which the daemon is currently obeying, and, where tha
 
 ### Realm control
 
-Six of anchorctl's commands are the realm's control over its members. They pass
-through unchanged, none of them is a conflux verb, and `conflux help` names them:
+anchorctl's realm-control, policy, active-defense, incident-response, and data-node
+commands pass through unchanged, none of them is a conflux verb, and `conflux help`
+names them:
 
 | Command | What it does | Needs the capability |
 |---|---|---|
 | `block -target ID [-days N] [-reason TEXT]` | shuts another member out of the realm, on every member, until the block ends or is lifted | `block` |
 | `unblock -target ID` | lifts a block | `block` |
 | `blocks` | lists the blocks in force | none |
+| `quarantine -target ID [-reason TEXT]` | soft-quarantines a member while keeping its control plane reachable | `policy` |
+| `unquarantine -target ID` | lifts a soft quarantine | `policy` |
+| `quarantines` | lists active soft quarantines | none |
+| `jit -id ID -target ID -peer ID [-ttl D] [-proto P] [-port N]` | grants time-bounded JIT access on a member | `policy` |
+| `revoke-jit -id ID -target ID` | revokes an active JIT grant | `policy` |
+| `jits` | lists active JIT grants | none |
 | `taints -peer ID [-set A,B] [-timeout D]` | reads another member's compartments, or moves it to others | `taint` |
 | `subnets -peer ID [-set A,B \| -clear] [-timeout D]` | reads what another member forwards for the realm, or replaces its list | `subnets` |
 | `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` |
+| `kill-flows -target ID [-peer ID] [-proto P] [-port N] [-grant ID] [-timeout D]` | terminates active L4 flows on a member | `policy` |
+| `rekey -target ID [-peer ID] [-timeout D]` | forces immediate ML-KEM session rotation on a member | `policy` |
+| `snapshot -target ID [-cbom] [-max-entries N] [-timeout D]` | pulls a live forensic flow/session/observer snapshot from a member | `telemetry` |
+| `policy-rules [-target ID] [-rule S] [-default-deny] [-outbound-only] [-delete]` | lists, publishes, or deletes L3/L4 policy rules | `policy` (write) |
+| `rate-limits [-target ID] [-pps N] [-flows N] [-syns N] [-ttl D] [-delete]` | lists, publishes, or deletes per-identity L3 rate limits | `policy` (write) |
+| `residency [-target ID] [...]` | lists, publishes, or deletes path-residency policies | `policy` (write) |
+| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `policy` (write) |
+| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `policy` (write) |
+| `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
+| `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
+| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) |
+| `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
+| `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
+| `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
 
-Every one but `blocks` acts on **another** member of the same realm, never on this
-machine, and needs its capability in this machine's credential. Capabilities are the
-issuer's to grant, as taints are: an alpha credential grants none, so on an alpha
-machine these orders are refused with anchor's explanation, and a guardian may grant
-them. They take a full 58-character AnchorID, `anchor…`, as `conflux status` prints it —
-not the ten-character short form in the tables `peers` and `blocks` print. For every
-private network on the member, use `subnets -set '*'`.
+Orders that act on **another** member of the same realm need their capability in this
+machine's credential. Capabilities are the issuer's to grant, as taints are: an alpha
+credential grants none, so on an alpha machine these orders are refused with anchor's
+explanation, and a guardian may grant them. They take a full 58-character AnchorID,
+`anchor…`, as `conflux status` prints it — not the ten-character short form in the
+tables `peers` and `blocks` print. For every private network on the member, use
+`subnets -set '*'`.
 
 A block does not stop anything. A blocked anchor keeps running, outside the realm, and
 can exchange data with no peer, so its plain `peers` lists none; nothing on the blocked machine needs to be done when the
@@ -850,7 +875,7 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
 | 69 | nothing here to act on: nothing running, or no credential to renew |

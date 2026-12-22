@@ -900,13 +900,21 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"block", "unblock", "blocks", "taints", "subnets", "telemetry"} {
+	for _, name := range []string{
+		"block", "unblock", "blocks", "taints", "subnets", "telemetry",
+		"kill-flows", "rekey", "snapshot",
+		"policy-rules", "rate-limits", "residency", "canary",
+		"active-defense", "host-defense", "crypto-gate", "dns",
+		"data", "data-acl", "data-freeze",
+		"quarantine", "unquarantine", "quarantines",
+		"jit", "revoke-jit", "jits",
+	} {
 		if !theirs[name] {
 			t.Errorf("anchorctl has no %q command; docs/commands.md and conflux help name it", name)
 		}
 
 		if _, ours := verbs()[name]; ours {
-			t.Errorf("conflux's %q shadows anchorctl's realm control", name)
+			t.Errorf("conflux's %q shadows anchorctl's realm control or data command", name)
 		}
 
 		if _, refused := anchorLifecycleVerbs[name]; refused {

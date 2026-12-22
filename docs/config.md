@@ -37,7 +37,7 @@ The root holds that and nothing else. At every start the supervisor empties `run
 from the root whatever conflux or anchor did not put there, leaving only a temporary file young
 enough to be another conflux command's write in progress. Before every start of `anchord` it
 removes from both anchor directories, which `anchord`'s account writes in while it runs,
-everything but anchor's `bootstrap.json`, `realmlinks`, `knowledge/`, `subnets.json` and `fallback/`. `bin/`
+everything but anchor's `bootstrap.json`, `realmlinks`, `policy/`, `subnets.json` and `fallback/`. `bin/`
 it keeps to the live set the same way.
 
 Every directory is `0700` — one found wider is narrowed, and one another account owns is refused —

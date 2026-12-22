@@ -435,7 +435,7 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 	eventually(t, "the first identity up", runs("anchoraa"))
 
 	// What the old anchor kept, and a down the replace withdraws.
-	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "knowledge"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
+	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "policy"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
 	for _, f := range kept {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
 			t.Fatal(err)

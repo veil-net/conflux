@@ -24,6 +24,7 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 
 	for _, dir := range []string{
 		d.AnchorDir(), d.RootAnchorDir(),
+		filepath.Join(d.AnchorDir(), "policy"),
 		filepath.Join(d.AnchorDir(), "knowledge"),
 		filepath.Join(d.AnchorDir(), "fallback"),
 	} {
@@ -43,7 +44,8 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 		filepath.Join(d.AnchorDir(), "bootstrap.json"):            true,
 		filepath.Join(d.AnchorDir(), "realmlinks"):                true,
 		filepath.Join(d.AnchorDir(), "subnets.json"):              true,
-		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"):       true,
+		filepath.Join(d.AnchorDir(), "policy", "01-x-y"):          true,
+		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"):       false,
 		filepath.Join(d.AnchorDir(), "fallback", "acme-cert.pem"): true,
 		filepath.Join(d.AnchorDir(), "stray"):                     false,
 		filepath.Join(d.AnchorDir(), ".realmlinks-1.tmp"):         false,

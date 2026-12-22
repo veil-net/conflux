@@ -32,7 +32,7 @@ func TestCopyTreeTakesOnlyTheAnchorsFiles(t *testing.T) {
 	}
 
 	write("bootstrap.json", "peers")
-	write("knowledge/realm.json", "links")
+	write("policy/realm.json", "links")
 
 	if err := os.Symlink(secret, filepath.Join(from, "link")); err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestCopyTreeTakesOnlyTheAnchorsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, want := range map[string]string{"bootstrap.json": "peers", "knowledge/realm.json": "links"} {
+	for name, want := range map[string]string{"bootstrap.json": "peers", "policy/realm.json": "links"} {
 		if b, err := os.ReadFile(filepath.Join(to, name)); err != nil || string(b) != want {
 			t.Errorf("%s = %q, %v; want %q", name, b, err, want)
 		}

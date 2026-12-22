@@ -77,7 +77,7 @@ nothing a restart would have needed since there is none: a realm member's Taints
 refused (`RefusedNoDir`), and so is a Subnets order that replaces the list this run started
 with; ACME outer TLS (`--fallback-domain`) is refused because ACME requires a persistent
 cache directory (pass `--no-fallback-domain` and optionally `--fallback-cert`/`--fallback-key`,
-or run without `--ephemeral`); the realm's knowledge — its blocks and its taint records — is held
+or run without `--ephemeral`); the realm's policy store — its blocks, taint records and rules — is held
 in memory, and anchor says so as it starts.
 
 ## Who runs it, and as what

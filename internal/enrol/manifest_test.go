@@ -577,3 +577,15 @@ func TestManifestOutboundOnly(t *testing.T) {
 		t.Errorf("Decode accepted/misreported case-folded OutboundOnly: %v", err)
 	}
 }
+
+func TestManifestDataNode(t *testing.T) {
+	doc := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","dataNode":true}`
+	if !manifest(t, doc).DataNode() {
+		t.Error("DataNode() = false, want true")
+	}
+
+	bad := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","dataNode":"yes"}`
+	if _, err := Decode(envelope(t, bad)); err == nil {
+		t.Error("Decode accepted non-bool dataNode")
+	}
+}

@@ -181,7 +181,7 @@ func (m *Manifest) checkKnownFieldTypes() error {
 		}
 	}
 
-	for _, name := range []string{"exit", "gateway", "outboundOnly", "useExit", "relay", "lanDiscovery"} {
+	for _, name := range []string{"exit", "gateway", "outboundOnly", "useExit", "relay", "lanDiscovery", "dataNode"} {
 		if v, ok := m.Raw(name); ok {
 			var b bool
 			if err := json.Unmarshal(v, &b); err != nil {
@@ -505,6 +505,18 @@ func (m *Manifest) OutboundOnly() bool {
 	var out bool
 
 	if v, ok := m.raw["outboundOnly"]; ok {
+		_ = json.Unmarshal(v, &out)
+	}
+
+	return out
+}
+
+// DataNode is whether the issuer hinted that this machine should run a PQC RAID DataNode.
+// Like OutboundOnly, it is read only to print a hint in `conflux enrol` and never auto-enabled.
+func (m *Manifest) DataNode() bool {
+	var out bool
+
+	if v, ok := m.raw["dataNode"]; ok {
 		_ = json.Unmarshal(v, &out)
 	}
 

@@ -50,6 +50,7 @@ func runUp(ctx context.Context, args []string) int {
 	registerExits(fs)
 	registerObserver(fs)
 	sec := registerSecurity(fs)
+	df := registerCoLocatedData(fs)
 
 	eph := registerEphemeral(fs)
 
@@ -91,6 +92,10 @@ func runUp(ctx context.Context, args []string) int {
 	}
 
 	if err := chooseSecurity(cfg, fs, typed, sec); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseData(cfg, typed, df, false, run != nil); err != nil {
 		return fail(err)
 	}
 

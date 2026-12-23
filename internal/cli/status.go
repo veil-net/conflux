@@ -88,9 +88,9 @@ func runStatus(ctx context.Context, args []string) int {
 		return ExitNoConfig
 	}
 
-	// The daemon's two answers are forks, so they are asked for first and read last,
+	// The daemon's answers are forks, so they are asked for first and read last,
 	// and the wait for them overlaps everything conflux prints of its own.
-	daemon := askDaemon(ctx, d, true)
+	daemon := askDaemon(ctx, d, true, cfg.DataEnabled())
 
 	st, _ := config.LoadState(d)
 	held, heldErr := heldCredential(d)
@@ -116,6 +116,10 @@ func runStatus(ctx context.Context, args []string) int {
 		reportObserver(cfg, o)
 	}
 
+	if cfg.DataEnabled() {
+		reportDataNode(cfg, daemon)
+	}
+
 	reportPrivilege(d, daemon.asked && daemon.statErr == nil)
 	ui.Println()
 	reportAnchor(daemon)
@@ -131,11 +135,13 @@ type daemonAnswers struct {
 	statErr error
 	export  string
 	expErr  error
+	data    string
+	dataErr error
 }
 
-// askDaemon starts `anchorctl status`, and `anchorctl export` for a caller that reads it, or
-// asks nothing when there is no daemon to ask.
-func askDaemon(ctx context.Context, d paths.Dirs, export bool) *daemonAnswers {
+// askDaemon starts `anchorctl status`, and optionally `anchorctl export` and `anchorctl data`,
+// or asks nothing when there is no daemon to ask.
+func askDaemon(ctx context.Context, d paths.Dirs, export, data bool) *daemonAnswers {
 	a := &daemonAnswers{}
 
 	// No socket, no daemon. The token outlives one, since nothing clears the run directory
@@ -157,6 +163,10 @@ func askDaemon(ctx context.Context, d paths.Dirs, export bool) *daemonAnswers {
 
 	if export {
 		a.wg.Go(func() { a.export, a.expErr = runQuiet(ctx, ctl.Bin, env, []string{"export"}) })
+	}
+
+	if data {
+		a.wg.Go(func() { a.data, a.dataErr = runQuiet(ctx, ctl.Bin, env, anchorctl.DataStatusArgs()) })
 	}
 
 	return a
@@ -189,11 +199,14 @@ func reportEphemeralRun(ctx context.Context) bool {
 		return true
 	}
 
-	daemon := askDaemon(ctx, d, false)
+	daemon := askDaemon(ctx, d, false, true)
 	daemon.wg.Wait()
 
 	ui.Field("running", "from "+d.Root+" — in memory alone; nothing of it outlives the run")
 	reportPrivilege(d, daemon.asked && daemon.statErr == nil)
+	if daemon.asked && daemon.dataErr == nil && anchorctl.ParseDataStatus(daemon.data).Running {
+		reportDataNode(nil, daemon)
+	}
 	reportAnchor(daemon)
 	ui.Println()
 
@@ -240,6 +253,12 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 
 		ui.Field("mode", "seed — userspace, no host interface, "+seedLine(cfg, id, held))
+	case config.ModeDataNode:
+		if cfg.NeedsTUN() {
+			ui.Field("mode", "datanode — tun interface "+interfaceLine(runtime.GOOS, cfg.TUNName, ""))
+		} else {
+			ui.Field("mode", "datanode — userspace, no host interface")
+		}
 	}
 
 	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
@@ -467,6 +486,70 @@ func reportAnchor(a *daemonAnswers) {
 	for line := range strings.SplitSeq(text, "\n") {
 		ui.Printf("  %s\n", line)
 	}
+}
+
+func reportDataNode(cfg *config.Config, a *daemonAnswers) {
+	if !a.asked || a.dataErr != nil {
+		state := "not running"
+		if a.asked && a.dataErr != nil {
+			state = "unavailable: " + a.dataErr.Error()
+		}
+
+		ui.Field("datanode", state)
+
+		if cfg != nil && cfg.Data != nil && cfg.Data.Dir != "" {
+			ui.Field("data dir", cfg.Data.Dir)
+		}
+
+		return
+	}
+
+	st := anchorctl.ParseDataStatus(a.data)
+	if !st.Running {
+		ui.Field("datanode", "not running")
+
+		return
+	}
+
+	attached := "detached"
+	if st.AnchorAttached {
+		attached = "attached"
+	}
+
+	ui.Field("datanode", "running ("+attached+")")
+
+	if st.Dir != "" {
+		ui.Field("data dir", st.Dir)
+	}
+
+	if st.Zone != "" {
+		ui.Field("zone", st.Zone)
+	}
+
+	if st.PQCSuite != "" {
+		ui.Field("pqc suite", st.PQCSuite)
+	}
+
+	if st.S3Listen != "" {
+		s3 := st.S3Listen
+		if st.S3Region != "" {
+			s3 += " (region " + st.S3Region + ")"
+		}
+		if st.S3AccessKeyID != "" {
+			s3 += ", access key " + st.S3AccessKeyID
+		}
+		ui.Field("s3", s3)
+	}
+
+	ui.Field("storage", "buckets "+strconv.FormatUint(st.Buckets, 10)+
+		", objects "+strconv.FormatUint(st.Objects, 10)+
+		", shards "+strconv.FormatUint(st.Shards, 10)+
+		", active streams "+strconv.FormatUint(st.ActiveStreams, 10))
+	ui.Field("ops", strconv.FormatUint(st.TotalOps, 10)+
+		" total, "+strconv.FormatUint(st.TotalRefused, 10)+" refused"+
+		", "+strconv.FormatUint(st.TotalRepairs, 10)+" repairs"+
+		", "+strconv.FormatUint(st.TotalBitrot, 10)+" bitrot"+
+		", "+strconv.FormatUint(st.TotalCanaries, 10)+" canaries")
 }
 
 // clockHint is how to put this machine's clock right, where there is one command for it.

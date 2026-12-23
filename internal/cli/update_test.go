@@ -721,7 +721,7 @@ func TestMoveServiceHandsRunningAnchorToNewConfluxStart(t *testing.T) {
 	withServices(t, lifecycleService{d: paths.Default(), steps: &steps})
 
 	wasAsk := askRunningDaemon
-	askRunningDaemon = func(context.Context, paths.Dirs, bool) *daemonAnswers {
+	askRunningDaemon = func(context.Context, paths.Dirs, bool, bool) *daemonAnswers {
 		return &daemonAnswers{asked: true}
 	}
 	t.Cleanup(func() { askRunningDaemon = wasAsk })

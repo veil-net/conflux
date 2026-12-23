@@ -863,3 +863,26 @@ func TestEnrolOutboundOnlyIsHintOnly(t *testing.T) {
 		t.Errorf("enrol output missing outboundOnly hint:\n%s", out.String())
 	}
 }
+
+func TestEnrolDataNodeIsHintOnly(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "dataNode": true`, 1)
+	d, path := site(t, doc)
+	out, _ := captureUI(t)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.DataEnabled() {
+		t.Errorf("cfg.DataEnabled() = true, want false (enrol must not auto-enable dataNode)")
+	}
+
+	if !strings.Contains(out.String(), "dataNode") || !strings.Contains(out.String(), "Next: sudo conflux datanode") {
+		t.Errorf("enrol output missing dataNode hint:\n%s", out.String())
+	}
+}

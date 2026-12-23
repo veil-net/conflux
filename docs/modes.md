@@ -1,4 +1,4 @@
-# The four modes
+# The five modes
 
 conflux runs an anchor one of two ways, and they are mutually exclusive. Not by
 conflux's choice — anchor refuses a configuration that asks for both, before anything
@@ -7,6 +7,8 @@ bootstrap entry and relay for the realm and nothing else ([Seed](#seed--conflux-
 The fourth runs no anchor at all: the daemon's observer alone, which
 inventories the cryptography of the host's traffic under the machine's credential
 ([Observing](#observing--conflux-observe)). The observer also runs beside any anchor.
+The fifth runs a dedicated PQC RAID data node (`anchor/data/1`) attached to an anchor
+([DataNode](#datanode--conflux-datanode)).
 
 This page is about what the machine gets out of the realm. What the anchor reaches
 the realm *over* is a separate question with its own page — the host's IP network by
@@ -157,6 +159,20 @@ sees, is in the inventory as an interface machine's is.
 What `anchord` is given is the capture and nothing else: `CAP_NET_RAW` on Linux, read
 access to `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows. FreeBSD and OpenBSD have no
 capture, and refuse. [observe.md](observe.md) has the rest.
+
+## DataNode — `conflux datanode`
+
+Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to an anchor
+(userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
+`conflux data ...` stays a transparent pass-through for bucket and object commands.
+A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and `--data-*` /
+`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD.
+
+Default managed storage lives under `<root>/data` when `anchord` drops privileges and
+`<root>/data.root` when it runs as root/SYSTEM; conflux never copies multi-GB shards across
+a privilege flip (it logs a warning if the sibling directory holds shards). Custom `--data-dir`
+directories are validated for ownership and non-symlinked paths and are never deleted by
+`conflux reset` or `conflux uninstall`.
 
 ## Why they cannot be combined
 

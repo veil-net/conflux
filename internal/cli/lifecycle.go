@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -399,7 +400,7 @@ func runUninstall(_ context.Context, args []string) int {
 
 	d := paths.Default()
 
-	if !mayRemove(credentialIn(d), "uninstall", *yes,
+	if !mayRemove(d, credentialIn(d), "uninstall", *yes,
 		"The identity and the overlay address are gone, and conflux with them. Installing conflux\n"+
 			"again and running conflux up draws new ones, and every machine that knew this one by its\n"+
 			"address will not find it.") {
@@ -462,7 +463,7 @@ func runReset(_ context.Context, args []string) int {
 	// What the closing message says of the credential, read before it goes.
 	held := credentialIn(d)
 
-	if !mayRemove(held, "reset", *yes,
+	if !mayRemove(d, held, "reset", *yes,
 		"The identity and the overlay address are gone; conflux stays. Running conflux up again, or\n"+
 			"conflux enrol --manifest FILE, draws new ones, and every machine that knew this one by its\n"+
 			"address will not find it.") {
@@ -576,7 +577,7 @@ func (h heldOnMachine) note(now time.Time) string {
 // mayRemove refuses verb while an ephemeral run is live, since what it removes includes the
 // account the run's anchord runs as, and asks before the credential h describes is destroyed
 // (confirmRemoval); false where verb may not go on, a usage mistake.
-func mayRemove(h heldOnMachine, verb string, yes bool, gone string) bool {
+func mayRemove(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone string) bool {
 	// The run ends itself, with its anchor, when it is stopped.
 	if e, live := liveEphemeral(); live {
 		ui.Errf("an ephemeral anchor is running from %s.\n"+
@@ -585,7 +586,7 @@ func mayRemove(h heldOnMachine, verb string, yes bool, gone string) bool {
 		return false
 	}
 
-	return confirmRemoval(h, verb, yes, gone)
+	return confirmRemoval(d, h, verb, yes, gone)
 }
 
 // removeAllButConflux removes everything conflux put on the machine but conflux itself: what
@@ -671,27 +672,99 @@ func removeEphemeralRoot(e paths.Dirs) error {
 	return errors.Join(reapErr, daemon.RemoveEphemeralRoot(e, unlock))
 }
 
-// confirmRemoval makes the irreversible part of verb explicit before it happens: gone is what
-// is lost, said at a terminal.
-func confirmRemoval(h heldOnMachine, verb string, yes bool, gone string) bool {
-	if yes || !h.held {
+type dataSummary struct {
+	shards int
+	bytes  int64
+}
+
+// localDataSummary counts DataNode shard files and total bytes under <root>/data/shards
+// and <root>/data.root/shards. Custom external cfg.Data.Dir paths are not inside d.Root
+// and are never deleted by reset or uninstall.
+func localDataSummary(d paths.Dirs) dataSummary {
+	var sum dataSummary
+
+	for _, base := range []string{d.DataDir(), d.RootDataDir()} {
+		_ = walkShardDir(filepath.Join(base, "shards"), &sum)
+	}
+
+	return sum
+}
+
+func walkShardDir(dir string, sum *dataSummary) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			_ = walkShardDir(p, sum)
+
+			continue
+		}
+
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+			sum.shards++
+			sum.bytes += fi.Size()
+		}
+	}
+
+	return nil
+}
+
+// confirmRemoval makes the irreversible parts of verb explicit before they happen:
+// deleting the credential and/or local DataNode shards.
+func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone string) bool {
+	ds := localDataSummary(d)
+	if yes || (!h.held && ds.shards == 0) {
 		return true
 	}
 
+	var customDir string
+	if cfg, err := config.Load(d); err == nil && cfg.Data != nil && cfg.Data.Dir != "" {
+		customDir = cfg.Data.Dir
+	}
+
 	if !atTerminal() {
-		ui.Errf("this deletes the credential and there is no other copy.\n"+
-			"  Pass --yes to say so explicitly; a scripted %s will not destroy an identity by default.", verb)
+		if h.held {
+			ui.Errf("this deletes the credential and there is no other copy.")
+		}
+
+		if ds.shards > 0 {
+			ui.Errf("this deletes %d local DataNode shard file(s) (%d bytes) under %s.", ds.shards, ds.bytes, d.Root)
+		}
+
+		if customDir != "" {
+			ui.Errf("note: custom external --data-dir %s is left untouched.", customDir)
+		}
+
+		ui.Errf("  Pass --yes to say so explicitly; a scripted %s will not destroy data or an identity by default.", verb)
 
 		return false
 	}
 
-	ui.Printf("\nThis deletes this machine's credential, and there is no other copy.\n\n")
+	if h.held {
+		ui.Printf("\nThis deletes this machine's credential, and there is no other copy.\n\n")
 
-	if h.anchorID != "" {
-		ui.Field("anchor", h.anchorID)
+		if h.anchorID != "" {
+			ui.Field("anchor", h.anchorID)
+		}
+
+		ui.Printf("\n%s\n\n", gone)
 	}
 
-	ui.Printf("\n%s\n\n", gone)
+	if ds.shards > 0 {
+		ui.Printf("\nWARNING: This deletes %d local DataNode shard file(s) (%d bytes) under %s.\n", ds.shards, ds.bytes, d.Root)
+	}
+
+	if customDir != "" {
+		ui.Printf("Note: custom external --data-dir %s will be left untouched.\n", customDir)
+	}
+
+	if ds.shards > 0 || customDir != "" {
+		ui.Println()
+	}
 
 	return ui.Confirm("Continue?")
 }

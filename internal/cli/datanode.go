@@ -1,0 +1,306 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/ui"
+)
+
+type dataFlags struct {
+	dir           string
+	zone          string
+	dataShards    uint
+	parityShards  uint
+	scrubInterval string
+	s3Listen      string
+	s3Region      string
+	s3CredsFile   string
+}
+
+// registerData registers DataNode storage and S3 gateway flags (intentionally omitting
+// --s3-secret-key so secrets never appear on the command line).
+func registerData(fs *flag.FlagSet) *dataFlags {
+	d := &dataFlags{}
+
+	fs.StringVar(&d.dir, "data-dir", "", "custom absolute storage directory for DataNode shards (refused with --ephemeral)")
+	fs.StringVar(&d.zone, "data-zone", "", "failure-domain zone label for erasure-coded shard placement")
+	fs.UintVar(&d.dataShards, "data-shards", 0, "Reed-Solomon data shard count k (0 = auto; pair with --data-parity-shards)")
+	fs.UintVar(&d.parityShards, "data-parity-shards", 0, "Reed-Solomon parity shard count m (0 = auto; pair with --data-shards)")
+	fs.StringVar(&d.scrubInterval, "data-scrub-interval", "", "periodic local shard scrub interval (Go duration, e.g. 1h)")
+	fs.StringVar(&d.s3Listen, "s3-listen", "", "S3 HTTP gateway listen address: overlay:<port> or <ip>:<port>")
+	fs.Bool("no-s3", false, "disable the S3 HTTP gateway")
+	fs.StringVar(&d.s3Region, "s3-region", "", "S3 SigV4 region name (default: veilnet)")
+	fs.StringVar(&d.s3CredsFile, "s3-credentials-file", "", "absolute path to write a 0600 AWS INI credentials file")
+
+	return d
+}
+
+// registerCoLocatedData registers --data / --no-data plus all DataNode storage/S3 flags
+// for co-located up, proxy, and seed modes.
+func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
+	fs.Bool("data", false, "run the managed PQC RAID DataNode alongside this anchor")
+	fs.Bool("no-data", false, "disable the managed PQC RAID DataNode")
+
+	return registerData(fs)
+}
+
+func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
+	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
+		typed["data-parity-shards"] || typed["data-scrub-interval"] ||
+		typed["s3-listen"] || typed["no-s3"] || typed["s3-region"] || typed["s3-credentials-file"]
+
+	if ephemeral && typed["data-dir"] {
+		return errors.New("--data-dir cannot be used with --ephemeral")
+	}
+
+	if !dedicated {
+		if typed["no-data"] && (typed["data"] || subSet) {
+			return errors.New("--no-data contradicts --data and --data-*/--s3-* flags")
+		}
+
+		if typed["no-data"] {
+			cfg.Data = nil
+
+			return nil
+		}
+
+		if !typed["data"] && !subSet {
+			return nil
+		}
+	}
+
+	if typed["s3-listen"] && typed["no-s3"] {
+		return errors.New("--s3-listen and --no-s3 contradict each other")
+	}
+
+	if df.dataShards > config.MaxDataShards || df.parityShards > config.MaxDataShards {
+		return fmt.Errorf("--data-shards (%d) and --data-parity-shards (%d) must be <= %d",
+			df.dataShards, df.parityShards, config.MaxDataShards)
+	}
+
+	dn := &config.DataNode{}
+	if cfg.Data != nil {
+		*dn = *cfg.Data
+	}
+
+	dn.Enabled = true
+
+	if typed["data-dir"] {
+		dn.Dir = strings.TrimSpace(df.dir)
+	}
+
+	if typed["data-zone"] {
+		dn.Zone = strings.TrimSpace(df.zone)
+	}
+
+	if typed["data-shards"] || typed["data-parity-shards"] {
+		dn.DataShards = uint32(df.dataShards)
+		dn.ParityShards = uint32(df.parityShards)
+	}
+
+	if typed["data-scrub-interval"] {
+		dn.ScrubInterval = strings.TrimSpace(df.scrubInterval)
+	}
+
+	switch {
+	case typed["no-s3"]:
+		dn.S3Listen = ""
+		dn.S3Region = ""
+		dn.S3AccessKeyID = ""
+		dn.S3SecretAccessKey = ""
+		dn.S3CredentialsFile = ""
+	case typed["s3-listen"]:
+		dn.S3Listen = strings.TrimSpace(df.s3Listen)
+	}
+
+	if typed["s3-region"] {
+		dn.S3Region = strings.TrimSpace(df.s3Region)
+	}
+
+	if typed["s3-credentials-file"] {
+		dn.S3CredentialsFile = strings.TrimSpace(df.s3CredsFile)
+	}
+
+	if err := dn.Validate(); err != nil {
+		return err
+	}
+
+	cfg.Data = dn
+
+	if dn.S3Listen != "" && dn.S3CredentialsFile == "" && dn.S3AccessKeyID == "" {
+		ui.Errf("note: --s3-listen is set without --s3-credentials-file or static keys in conflux.json;\n" +
+			"  auto-generated S3 credentials are not logged by the daemon. Pass --s3-credentials-file FILE to retrieve them.")
+	}
+
+	return nil
+}
+
+// runDataNode runs a dedicated decentralized PQC RAID DataNode attached to an anchor
+// (userspace by default, or TUN with --tun). Named `datanode` so `conflux data ...`
+// continues to pass through transparently to `anchorctl data ...`.
+func runDataNode(ctx context.Context, args []string) int {
+	fs := verbFlags("datanode", "Usage: conflux datanode [flags]\n\n"+
+		"Run a dedicated decentralized PQC RAID data node (anchor/data/1) attached to an\n"+
+		"anchor (userspace by default, or with a TUN interface via --tun). Unlike 'conflux data',\n"+
+		"which passes through unchanged to manage buckets and objects, this configures the\n"+
+		"managed service.\n\n")
+
+	var taints repeated
+
+	fs.Bool("tun", false, "create a host TUN interface for this data node (requires root)")
+	fs.Bool("no-tun", false, "run the data node in userspace without a TUN interface")
+	yes := fs.Bool("yes", false, "do not ask before switching off a running overlay node")
+
+	m := registerMedium(fs, portUsage, noPortUsage)
+	registerObserver(fs)
+	sec := registerSeedSecurity(fs)
+	df := registerData(fs)
+	eph := registerEphemeral(fs)
+
+	fs.Var(&taints, "taint", taintUsage)
+
+	if exit, ok := flagsAlone(fs, args); !ok {
+		return exit
+	}
+
+	run, err := eph.prepare()
+	if err != nil {
+		return fail(err)
+	}
+
+	typed := typedFlags(fs)
+	if typed["tun"] && typed["no-tun"] {
+		return fail(errors.New("--tun and --no-tun contradict each other"))
+	}
+
+	wantTUN := typed["tun"]
+	if run == nil {
+		if err := needsRoot("registering the boot service", "datanode", args); err != nil {
+			return fail(err)
+		}
+	} else if wantTUN {
+		if err := needsRoot("bringing up a network interface", "datanode", args); err != nil {
+			return fail(err)
+		}
+	}
+
+	d, cfg, err := machineConfig(run, *m.apiBase, *m.uplink)
+	if err != nil {
+		return fail(err)
+	}
+
+	prev := *cfg
+
+	if err := chooseTuning(cfg, typed, *m.port, *m.lanDisco); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseFallback(cfg, typed, m); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseUplink(cfg, *m.uplink, *m.noUplink); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseObserver(cfg, fs, typed); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseSeedSecurity(cfg, typed, sec); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseData(cfg, typed, df, true, run != nil); err != nil {
+		return fail(err)
+	}
+
+	if typed["tun"] {
+		cfg.Data.TUN = true
+	} else if typed["no-tun"] {
+		cfg.Data.TUN = false
+	}
+
+	if run != nil {
+		if err := run.root("datanode", cfg, args); err != nil {
+			return fail(err)
+		}
+	}
+
+	held, err := runCredential(run, d)
+	if err != nil {
+		return fail(err)
+	}
+
+	if _, err := checkTaints(cfg, taints, held); err != nil {
+		return fail(err)
+	}
+
+	if run == nil && (prev.Mode == config.ModeTUN || prev.Mode == config.ModeProxy) && !confirmDataNodeSwitch(&prev, *yes) {
+		return ExitUsage
+	}
+
+	cfg.Mode = config.ModeDataNode
+	cfg.Proxies = nil
+
+	if err := choosePeers(cfg, m.peers, *m.noPeers); err != nil {
+		return fail(err)
+	}
+
+	if *m.apiBase != "" {
+		cfg.APIBaseURL = *m.apiBase
+	}
+
+	if run != nil {
+		if err := checkEphemeral(cfg); err != nil {
+			return fail(err)
+		}
+	}
+
+	if err := chooseTaints(cfg, taints, held); err != nil {
+		return fail(err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return fail(err)
+	}
+
+	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
+
+	if run != nil {
+		return runEphemeral(ctx, cfg, run)
+	}
+
+	return bring(ctx, d, cfg, "datanode", true)
+}
+
+func confirmDataNodeSwitch(prev *config.Config, yes bool) bool {
+	if yes {
+		return true
+	}
+
+	shape := "a network interface"
+	if prev.Mode == config.ModeProxy {
+		shape = "userspace"
+	}
+
+	what := fmt.Sprintf("this machine runs an overlay node (%s). Switching to 'conflux datanode' stops serving\n"+
+		"  its interface, proxies, subnets, exits, and local DNS stub (proxies are dropped; other settings\n"+
+		"  are kept for the next 'conflux up' or 'conflux proxy').\n"+
+		"  Use 'conflux up --data' or 'conflux proxy --data' to co-locate a DataNode instead.", shape)
+
+	if !atTerminal() {
+		ui.Errf("%s\n  Pass --yes to confirm; a scripted datanode will not switch off a serving node by default.", what)
+
+		return false
+	}
+
+	ui.Printf("\n%s\n\n", strings.Replace(what, "this machine", "This machine", 1))
+
+	return ui.Confirm("Switch to dedicated datanode mode?")
+}

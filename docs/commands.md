@@ -5,7 +5,7 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 
 ## The split
 
-conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
+conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
@@ -348,6 +348,40 @@ shows, until the next `conflux seed`.
 
 Needs root, only to register the boot service; `--ephemeral` needs none, as `proxy`'s.
 See [modes.md](modes.md#seed--conflux-seed).
+
+## `conflux datanode`
+
+```
+conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port]
+                 [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers]
+                 [--api URL] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
+                 [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
+                 [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
+                 [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
+                 [--fallback-after DURATION | --no-fallback-after]
+                 [--cred-renewal-lead D | --no-cred-renewal-lead]
+                 [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+                 [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+                 [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
+                 [--s3-credentials-file FILE]
+                 [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+                 [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
+```
+
+Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to an anchor
+(userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
+`conflux data ...` continues to pass through transparently to manage buckets, objects, and
+key rotation.
+
+`--data`, `--no-data`, and the `--data-*` / `--s3-*` flags above are also available on
+`conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
+`--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
+retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
+`conflux.json`. `--data-dir` is refused with `--ephemeral`.
+
+`conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
+shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when
+`manifest.b64` is absent. External custom `--data-dir` paths are left untouched.
 
 ## `conflux observe`
 

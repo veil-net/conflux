@@ -1,6 +1,6 @@
 # Ephemeral: an anchor that keeps nothing
 
-`--ephemeral` on `conflux up`, `conflux proxy` or `conflux seed` runs one anchor in the
+`--ephemeral` on `conflux up`, `conflux proxy`, `conflux seed` or `conflux datanode` runs one anchor in the
 foreground from a credential held in memory and nowhere else. Nothing of the machine's is read or written:
 no `conflux.json`, no `manifest.b64`, no `state.json`, no boot service. The credential goes
 from conflux's memory to anchorctl's stdin and from there inline to anchord, which keeps
@@ -78,7 +78,9 @@ refused (`RefusedNoDir`), and so is a Subnets order that replaces the list this 
 with; ACME outer TLS (`--fallback-domain`) is refused because ACME requires a persistent
 cache directory (pass `--no-fallback-domain` and optionally `--fallback-cert`/`--fallback-key`,
 or run without `--ephemeral`); the realm's policy store — its blocks, taint records and rules — is held
-in memory, and anchor says so as it starts.
+in memory, and anchor says so as it starts. `--data-dir` is refused with `--ephemeral`;
+an ephemeral DataNode stores its temporary shards inside the run's ephemeral root so they
+are removed when the run ends.
 
 ## Who runs it, and as what
 

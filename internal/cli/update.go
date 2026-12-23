@@ -266,7 +266,7 @@ func moveService(ctx context.Context, exe string) int {
 
 	d := paths.Default()
 
-	a := askRunningDaemon(ctx, d, false)
+	a := askRunningDaemon(ctx, d, false, false)
 	a.wg.Wait()
 
 	if a.asked && a.statErr == nil {

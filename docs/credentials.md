@@ -339,6 +339,9 @@ never consulted again.
 prints a hint suggesting `--outbound-only`, because conflux passes `-outbound-only=true|false`
 explicitly on every start. `install-credential` rejects manifests that set `outboundOnly: true`.
 
+`dataNode` is likewise only a hint: `conflux enrol` prints `Next: sudo conflux datanode`
+(or `--data` beside exit/gateway hints) without enabling the DataNode automatically.
+
 ### Renewal, and what a lapse costs
 
 Renewal is the same exchange with a header on it: `POST` the renewal URL with the same

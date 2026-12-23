@@ -26,6 +26,7 @@ func runSeed(ctx context.Context, args []string) int {
 		"clear saved UDP port override (required when switching to --uplink)")
 	registerObserver(fs)
 	sec := registerSeedSecurity(fs)
+	df := registerCoLocatedData(fs)
 
 	eph := registerEphemeral(fs)
 
@@ -93,6 +94,10 @@ func runSeed(ctx context.Context, args []string) int {
 	}
 
 	if err := chooseSeedSecurity(cfg, typed, sec); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseData(cfg, typed, df, false, run != nil); err != nil {
 		return fail(err)
 	}
 

@@ -1,0 +1,150 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestDataNodeValidation(t *testing.T) {
+	valid := &DataNode{
+		Enabled:           true,
+		Zone:              "rack-a",
+		DataShards:        4,
+		ParityShards:      2,
+		ScrubInterval:     "1h",
+		S3Listen:          "127.0.0.1:9000",
+		S3Region:          "us-west-1",
+		S3AccessKeyID:     "AKIA_EXAMPLE-1",
+		S3SecretAccessKey: "supersecretkey123456",
+		S3CredentialsFile: "/var/lib/conflux/s3.ini",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid DataNode failed: %v", err)
+	}
+
+	overlay := &DataNode{Enabled: true, S3Listen: "overlay:9000"}
+	if err := overlay.Validate(); err != nil {
+		t.Fatalf("overlay s3Listen failed: %v", err)
+	}
+	if got := S3ListenPort(overlay.S3Listen); got != 0 {
+		t.Errorf("S3ListenPort(overlay:9000) = %d, want 0", got)
+	}
+	if got := S3ListenPort("127.0.0.1:9000"); got != 9000 {
+		t.Errorf("S3ListenPort(127.0.0.1:9000) = %d, want 9000", got)
+	}
+
+	for name, mut := range map[string]func(*DataNode){
+		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },
+		"NUL dir":               func(d *DataNode) { d.Dir = "/tmp/a\x00b" },
+		"unpaired dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 4, 0 },
+		"unpaired parityShards": func(d *DataNode) { d.DataShards, d.ParityShards = 0, 2 },
+		"too many dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 17, 2 },
+		"too many parityShards": func(d *DataNode) { d.DataShards, d.ParityShards = 4, 17 },
+		"negative scrub":        func(d *DataNode) { d.ScrubInterval = "-1m" },
+		"bad scrub":             func(d *DataNode) { d.ScrubInterval = "often" },
+		"blank s3Listen":        func(d *DataNode) { d.S3Listen = "   " },
+		"wildcard v4 s3Listen":  func(d *DataNode) { d.S3Listen = "0.0.0.0:9000" },
+		"wildcard v6 s3Listen":  func(d *DataNode) { d.S3Listen = "[::]:9000" },
+		"multicast s3Listen":    func(d *DataNode) { d.S3Listen = "224.0.0.1:9000" },
+		"port zero s3Listen":    func(d *DataNode) { d.S3Listen = "127.0.0.1:0" },
+		"overlay port zero":     func(d *DataNode) { d.S3Listen = "overlay:0" },
+		"s3Region no listen":    func(d *DataNode) { d.S3Listen, d.S3Region = "", "veilnet" },
+		"s3Keys no listen":      func(d *DataNode) { d.S3Listen = "" },
+		"s3CredsFile no listen": func(d *DataNode) { d.S3Listen, d.S3Region, d.S3AccessKeyID, d.S3SecretAccessKey = "", "", "", "" },
+		"bad s3Region":          func(d *DataNode) { d.S3Region = "US_EAST" },
+		"only access key":       func(d *DataNode) { d.S3SecretAccessKey = "" },
+		"only secret key":       func(d *DataNode) { d.S3AccessKeyID = "" },
+		"short access key":      func(d *DataNode) { d.S3AccessKeyID = "abc" },
+		"bad access key char":   func(d *DataNode) { d.S3AccessKeyID = "bad key!" },
+		"short secret key":      func(d *DataNode) { d.S3SecretAccessKey = "tooshort" },
+		"space in secret key":   func(d *DataNode) { d.S3SecretAccessKey = "has space inside key" },
+		"relative creds file":   func(d *DataNode) { d.S3CredentialsFile = "s3.ini" },
+		"NUL creds file":        func(d *DataNode) { d.S3CredentialsFile = "/tmp/a\x00b" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := *valid
+			mut(&d)
+			if err := d.Validate(); err == nil {
+				t.Errorf("%s: expected error, got nil (%s)", name, d)
+			}
+		})
+	}
+}
+
+func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
+	var d DataNode
+	if err := json.Unmarshal([]byte(`{"enabled":true,"unknownField":1}`), &d); err == nil {
+		t.Error("expected error for unknown field")
+	}
+	if err := json.Unmarshal([]byte(`{"enabled":true,"Enabled":false}`), &d); err == nil {
+		t.Error("expected error for duplicate/case-folded field")
+	}
+
+	const secret = "very-secret-s3-value-123456"
+	raw := fmt.Sprintf(`{"enabled":true,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatalf("unmarshal valid: %v", err)
+	}
+
+	for _, formatted := range []string{d.String(), d.GoString(), fmt.Sprintf("%v", d), fmt.Sprintf("%+v", &d), fmt.Sprintf("%#v", d)} {
+		if strings.Contains(formatted, secret) {
+			t.Errorf("secret leaked in formatted output: %s", formatted)
+		}
+		if !strings.Contains(formatted, "<redacted>") {
+			t.Errorf("expected <redacted> in formatted output: %s", formatted)
+		}
+	}
+}
+
+func TestModeDataNodeConfigBehavior(t *testing.T) {
+	ip := "10.0.0.5/24"
+	cfg := &Config{
+		Mode:         ModeDataNode,
+		IPv4:         &ip,
+		Subnets:      []string{"10.1.0.0/24"},
+		ServeExit:    true,
+		OutboundOnly: true,
+		CryptoGate:   &CryptoGate{Mode: "audit", DenyPlaintext: true},
+		DNSListen:    "127.0.0.1:5353",
+	}
+
+	if !cfg.Anchor() {
+		t.Error("ModeDataNode.Anchor() = false, want true")
+	}
+	if !cfg.DataEnabled() {
+		t.Error("ModeDataNode.DataEnabled() = false, want true")
+	}
+	if cfg.NeedsTUN() {
+		t.Error("ModeDataNode without Data.TUN: NeedsTUN() = true, want false")
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("ModeDataNode.Validate(): %v", err)
+	}
+
+	served := cfg.Served()
+	if served.OverlayIPv4() != "" || len(served.Subnets) != 0 || served.ServeExit || served.OutboundOnly || served.CryptoGate != nil || served.DNSListen != "" {
+		t.Errorf("ModeDataNode.Served() leaked served fields: %+v", served)
+	}
+
+	cfg.Data = &DataNode{TUN: true}
+	if !cfg.NeedsTUN() {
+		t.Error("ModeDataNode with Data.TUN=true: NeedsTUN() = false, want true")
+	}
+
+	cfg.Proxies = []string{"8080=127.0.0.1:80"}
+	if err := cfg.Validate(); err == nil {
+		t.Error("ModeDataNode with proxies should fail Validate()")
+	}
+
+	coLocated := &Config{Mode: ModeProxy, Data: &DataNode{Enabled: true}}
+	if !coLocated.DataEnabled() {
+		t.Error("co-located proxy with Data.Enabled=true: DataEnabled() = false")
+	}
+
+	obs := &Config{Mode: ModeObserve, Observer: &Observer{}, Data: &DataNode{Enabled: true}}
+	if obs.DataEnabled() {
+		t.Error("ModeObserve.DataEnabled() = true, want false")
+	}
+}

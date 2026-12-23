@@ -111,6 +111,20 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		{"observe-renew", anchorctl.ObserveRenewArgs()},
 		{"observe-stop", anchorctl.ObserveStopArgs()},
 		{"export", anchorctl.ExportArgs("collector.example:4317", true, []string{"metrics", "flows"})},
+		{"data-start", anchorctl.DataStartArgs("/tmp/data", &config.DataNode{
+			Enabled:           true,
+			Zone:              "zone-a",
+			DataShards:        2,
+			ParityShards:      1,
+			ScrubInterval:     "1h",
+			S3Listen:          "127.0.0.1:9000",
+			S3Region:          "veilnet",
+			S3AccessKeyID:     "AKIAEXAMPLE",
+			S3SecretAccessKey: "0123456789abcdef",
+			S3CredentialsFile: "/tmp/s3.creds",
+		})},
+		{"data-stop", anchorctl.DataStopArgs()},
+		{"data-status", anchorctl.DataStatusArgs()},
 	} {
 		t.Run(sub.name, func(t *testing.T) {
 			have, ok := cache[sub.argv[0]]

@@ -27,5 +27,18 @@ func TestMain(m *testing.M) {
 		}
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "1" {
+		if len(os.Args) > 2 && os.Args[2] == "-stop" {
+			fmt.Fprintln(os.Stderr, "data node is not running")
+			os.Exit(1)
+		}
+		fmt.Println("running:         true")
+		fmt.Println("anchor_attached: true")
+		fmt.Println("dir:             /tmp/data")
+		fmt.Println("buckets:         1  objects: 2  shards: 3  active_streams: 0")
+		fmt.Println("  AWS_SECRET_ACCESS_KEY=super-secret-do-not-return")
+		os.Exit(0)
+	}
+
 	pathstest.Main(m)
 }

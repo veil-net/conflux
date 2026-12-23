@@ -201,3 +201,54 @@ func TestWatchEvents(t *testing.T) {
 	})
 }
 
+func TestErrorRedactsSecrets(t *testing.T) {
+	const secret = "super-secret-key-987654"
+	for name, args := range map[string][]string{
+		"single-dash separate": {"data", "-start", "-s3-secret-key", secret, "-dir", "/tmp/d"},
+		"double-dash separate": {"data", "-start", "--s3-secret-key", secret, "-dir", "/tmp/d"},
+		"single-dash equals":   {"data", "-start", "-s3-secret-key=" + secret, "-dir", "/tmp/d"},
+		"double-dash equals":   {"data", "-start", "--s3-secret-key=" + secret, "-dir", "/tmp/d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &Error{
+				Args:   args,
+				Stderr: "failed\n  AWS_SECRET_ACCESS_KEY=" + secret + "\n",
+				Err:    errors.New("exit status 1"),
+			}
+			msg := e.Error()
+			if strings.Contains(msg, secret) {
+				t.Errorf("secret leaked in Error.Error(): %s", msg)
+			}
+			if !strings.Contains(msg, "<redacted>") {
+				t.Errorf("expected <redacted> in Error.Error(): %s", msg)
+			}
+		})
+	}
+}
+
+func TestDataWrappers(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFLUX_TEST_FAKE_DATA", "1")
+	c := &Ctl{Bin: bin, Socket: "/tmp/unused.sock", Token: "tok"}
+
+	st, err := c.DataStart(t.Context(), "/tmp/data", nil)
+	if err != nil {
+		t.Fatalf("DataStart: %v", err)
+	}
+	if !st.Running || !st.AnchorAttached || st.Shards != 3 {
+		t.Fatalf("unexpected DataStart status: %+v", st)
+	}
+
+	got, err := c.DataStatus(t.Context())
+	if err != nil || !got.Running || got.Objects != 2 {
+		t.Fatalf("DataStatus = %+v, %v", got, err)
+	}
+
+	if err := c.DataStop(t.Context()); err != nil {
+		t.Fatalf("DataStop(not running) should return nil, got: %v", err)
+	}
+}
+

@@ -298,3 +298,36 @@ func TestParseEventLine(t *testing.T) {
 	}
 }
 
+func TestParseDataStatus(t *testing.T) {
+	const running = `running:         true
+anchor_attached: true
+dir:             /var/lib/conflux/data
+zone:            zone-a
+pqc_suite:       ML-KEM-1024+AES-256-GCM
+s3_listen:       127.0.0.1:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+buckets:         2  objects: 10  shards: 40  active_streams: 3
+ops:             55  refused: 2  repairs: 1  bitrot: 4  canaries: 5
+s3_credentials:  auto-generated via crypto/rand (shown once)
+  AWS_ACCESS_KEY_ID=AKIAEXAMPLE
+  AWS_SECRET_ACCESS_KEY=should-never-appear
+`
+	st := ParseDataStatus(running)
+	if !st.Running || !st.AnchorAttached || st.Dir != "/var/lib/conflux/data" || st.Zone != "zone-a" || st.PQCSuite != "ML-KEM-1024+AES-256-GCM" {
+		t.Fatalf("unexpected basic fields: %+v", st)
+	}
+	if st.S3Listen != "127.0.0.1:9000" || st.S3Region != "veilnet" || st.S3AccessKeyID != "AKIAEXAMPLE" {
+		t.Fatalf("unexpected s3 fields: %+v", st)
+	}
+	if st.Buckets != 2 || st.Objects != 10 || st.Shards != 40 || st.ActiveStreams != 3 {
+		t.Fatalf("unexpected storage counts: %+v", st)
+	}
+	if st.TotalOps != 55 || st.TotalRefused != 2 || st.TotalRepairs != 1 || st.TotalBitrot != 4 || st.TotalCanaries != 5 {
+		t.Fatalf("unexpected op counts: %+v", st)
+	}
+
+	stopped := ParseDataStatus("running:         false\nanchor_attached: false\nbuckets:         0  objects: 0  shards: 0  active_streams: 0\n")
+	if stopped.Running || stopped.AnchorAttached {
+		t.Errorf("stopped status = %+v", stopped)
+	}
+}
+

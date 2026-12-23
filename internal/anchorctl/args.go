@@ -103,7 +103,7 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 	c = c.Served()
 
 	m := StartMode{
-		TUN:     c.Mode == config.ModeTUN,
+		TUN:     c.NeedsTUN(),
 		Dir:     anchorDir,
 		Subnets: c.Subnets,
 		Proxies: c.Proxies,
@@ -404,6 +404,53 @@ func MetricsArgs() []string { return []string{"metrics"} }
 
 // EventsArgs streams node events until the context is canceled or the daemon closes the stream.
 func EventsArgs() []string { return []string{"events"} }
+
+// DataStartArgs starts the managed decentralized PQC RAID data node rooted at dir.
+func DataStartArgs(dir string, d *config.DataNode) []string {
+	args := []string{"data", "-start", "-dir", dir}
+	if d == nil {
+		return args
+	}
+
+	if d.Zone != "" {
+		args = append(args, "-zone", d.Zone)
+	}
+
+	if d.DataShards > 0 && d.ParityShards > 0 {
+		args = append(args,
+			"-data-shards", strconv.FormatUint(uint64(d.DataShards), 10),
+			"-parity-shards", strconv.FormatUint(uint64(d.ParityShards), 10),
+		)
+	}
+
+	if d.ScrubInterval != "" {
+		args = append(args, "-scrub-interval", d.ScrubInterval)
+	}
+
+	if d.S3Listen != "" {
+		args = append(args, "-s3-listen", d.S3Listen)
+
+		if d.S3Region != "" {
+			args = append(args, "-s3-region", d.S3Region)
+		}
+
+		if d.S3AccessKeyID != "" && d.S3SecretAccessKey != "" {
+			args = append(args, "-s3-access-key", d.S3AccessKeyID, "-s3-secret-key", d.S3SecretAccessKey)
+		}
+
+		if d.S3CredentialsFile != "" {
+			args = append(args, "-s3-credentials-file", d.S3CredentialsFile)
+		}
+	}
+
+	return args
+}
+
+// DataStopArgs stops the managed data node.
+func DataStopArgs() []string { return []string{"data", "-stop"} }
+
+// DataStatusArgs queries the managed data node state.
+func DataStatusArgs() []string { return []string{"data"} }
 
 func boolText(v bool) string {
 	if v {

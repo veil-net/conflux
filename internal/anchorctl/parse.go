@@ -253,3 +253,95 @@ func isTimeOnly(s string) bool {
 	return true
 }
 
+// DataStatus is what bare `anchorctl data` (or `data -start`) prints, with secrets omitted.
+type DataStatus struct {
+	Running        bool
+	AnchorAttached bool
+	Dir            string
+	Zone           string
+	PQCSuite       string
+	S3Listen       string
+	S3Region       string
+	S3AccessKeyID  string
+	Buckets        uint64
+	Objects        uint64
+	Shards         uint64
+	ActiveStreams  uint64
+	TotalOps       uint64
+	TotalRefused   uint64
+	TotalRepairs   uint64
+	TotalBitrot    uint64
+	TotalCanaries  uint64
+}
+
+// ParseDataStatus reads the output of `anchorctl data` or `anchorctl data -start`.
+// Any one-time AWS_SECRET_ACCESS_KEY line emitted by `-start` is ignored and never stored.
+func ParseDataStatus(stdout string) DataStatus {
+	var st DataStatus
+
+	for line := range strings.Lines(stdout) {
+		if v, ok := cutRow(line, "running:"); ok {
+			st.Running = v == "true"
+		} else if v, ok := cutRow(line, "anchor_attached:"); ok {
+			st.AnchorAttached = v == "true"
+		} else if v, ok := cutRow(line, "dir:"); ok {
+			st.Dir = v
+		} else if v, ok := cutRow(line, "zone:"); ok {
+			st.Zone = v
+		} else if v, ok := cutRow(line, "pqc_suite:"); ok {
+			st.PQCSuite = v
+		} else if v, ok := cutRow(line, "s3_listen:"); ok {
+			fields := strings.Fields(v)
+			if len(fields) > 0 {
+				st.S3Listen = fields[0]
+			}
+
+			for i := 1; i+1 < len(fields); i++ {
+				switch fields[i] {
+				case "region:":
+					st.S3Region = fields[i+1]
+				case "access_key_id:":
+					st.S3AccessKeyID = fields[i+1]
+				}
+			}
+		} else if v, ok := cutRow(line, "buckets:"); ok {
+			parseKVUint(v, map[string]*uint64{
+				"buckets:":        &st.Buckets,
+				"objects:":        &st.Objects,
+				"shards:":         &st.Shards,
+				"active_streams:": &st.ActiveStreams,
+			}, &st.Buckets)
+		} else if v, ok := cutRow(line, "ops:"); ok {
+			parseKVUint(v, map[string]*uint64{
+				"ops:":      &st.TotalOps,
+				"refused:":  &st.TotalRefused,
+				"repairs:":  &st.TotalRepairs,
+				"bitrot:":   &st.TotalBitrot,
+				"canaries:": &st.TotalCanaries,
+			}, &st.TotalOps)
+		}
+	}
+
+	return st
+}
+
+// parseKVUint parses a leading numeric value (assigned to first) followed by "key: N" pairs.
+func parseKVUint(rest string, targets map[string]*uint64, first *uint64) {
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return
+	}
+
+	if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
+		*first = n
+	}
+
+	for i := 1; i+1 < len(fields); i++ {
+		if dst, ok := targets[fields[i]]; ok {
+			if n, err := strconv.ParseUint(fields[i+1], 10, 64); err == nil {
+				*dst = n
+			}
+		}
+	}
+}
+

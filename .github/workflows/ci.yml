@@ -9,17 +9,20 @@ name: ci
 # require a pull request, require these checks and branch-flow's, and require the branch to be
 # up to date before merging.
 #
-# A pull request is tested against the anchor its merge will release with, anchor's `latest`. A
-# hand-run on a branch tests it against the channel it names: `latest` by default, or
-# `dev-latest`, anchor's dev build, as a dev build of the branch embeds it (release.yml). A dev
-# build of a branch is made only of a head a run of this workflow passed, its pull request's or
-# a hand-run's. The install scripts install conflux's own release of the same channel.
+# A pull request is tested against the anchor its merge will release with (`latest`), unless
+# it carries the `anchor-dev` label, which tests it against anchor's `dev-latest` (and re-runs
+# CI when that label is added or removed). A hand-run on a branch tests it against the channel
+# it names: `latest` by default, or `dev-latest`, anchor's dev build, as a dev build of the
+# branch embeds it (release.yml). A dev build of a branch is made only of a head a run of this
+# workflow passed, its pull request's or a hand-run's. The install scripts install conflux's
+# own release of the same channel.
 #
 # CI verifies that the code builds and runs. The utility checks -- gofmt, staticcheck,
 # go mod tidy, govulncheck, the docs links, actionlint, shellcheck -- run on the machine
 # that pushes, before it does, and never here.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
     inputs:
       channel:
@@ -31,10 +34,10 @@ on:
 permissions:
   contents: read
 
-# Each channel embeds its matching anchor build from veil-net/anchor-releases (`latest` for
-# pull requests and releases, `dev-latest` when dispatched with channel=dev-latest) and
-# enrols at https://api.veilnet.com.au. A pinned anchord refuses a credential from another
-# tree (docs/testing.md, "The genesis node").
+# Each channel embeds its matching anchor build from veil-net/anchor-releases (`latest` by
+# default on pull requests and releases, `dev-latest` when labeled `anchor-dev` on a pull
+# request or dispatched with channel=dev-latest) and enrols at https://api.veilnet.com.au. A
+# pinned anchord refuses a credential from another tree (docs/testing.md, "The genesis node").
 #
 # GOFIPS140 is the Makefile's, put in every job's environment by the setup action: every
 # conflux built here, by make or by a bare go command, is built against that Go Cryptographic
@@ -43,21 +46,23 @@ permissions:
 #
 # CONFLUX_VERSION is the install scripts' own setting, and so the release the steps that run
 # them install: empty for `latest`, as a person runs them with nothing set; `dev-latest` for a
-# hand-run that asks for it, the newest dev build asked for, as a person asks for one.
+# run that asks for it (label `anchor-dev` or `channel=dev-latest`), the newest dev build asked
+# for, as a person asks for one.
 # release.yml deletes `dev-latest` and publishes it again at every dev build: for about half a
 # minute there is no release to install, or one whose files are still arriving. The scripts refuse that, saying what they
 # could not download, and in each leg the first run that installs is asked again while it
 # says so, twenty tries at most.
 env:
-  ANCHOR_TAG: ${{ inputs.channel || 'latest' }}
+  ANCHOR_TAG: ${{ inputs.channel || (contains(github.event.pull_request.labels.*.name, 'anchor-dev') && 'dev-latest' || 'latest') }}
   VEILNET_API: https://api.veilnet.com.au
-  CONFLUX_VERSION: ${{ inputs.channel == 'dev-latest' && 'dev-latest' || '' }}
+  CONFLUX_VERSION: ${{ (inputs.channel == 'dev-latest' || contains(github.event.pull_request.labels.*.name, 'anchor-dev')) && 'dev-latest' || '' }}
 
 # A superseded run holds the one self-hosted machine the run that replaced it is
-# waiting for.
+# waiting for. Unrelated label toggles use a separate non-canceling group so they
+# never interrupt an in-flight CI run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'anchor-dev' && 'ignore' || 'run' }}
+  cancel-in-progress: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev' }}
 
 jobs:
   # The Go suite on Linux, on veilnet-dev, in one job: it is one machine and one runner
@@ -70,7 +75,7 @@ jobs:
   # passes no secrets to a fork's pull request, which is the mechanism; this refusal is
   # the belt beside it. The only credential here is the read-only anchor GitHub App.
   linux:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: [self-hosted, linux]
     timeout-minutes: 45
     steps:
@@ -148,7 +153,7 @@ jobs:
   # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
   # suites; the fetch needs the anchor credential, which a fork's pull request is not given.
   integration:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -191,7 +196,7 @@ jobs:
   # is given the built conflux and the script, and nothing comes back from it. A fork's pull
   # request is not given the credential, so it does not run this.
   bsd:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +253,7 @@ jobs:
   # As a release builds: CGO off and paths trimmed, so the suite tests the kind of binary
   # that ships, and the make build after it reuses what the suite compiled.
   platforms:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     strategy:
       fail-fast: false
       matrix:

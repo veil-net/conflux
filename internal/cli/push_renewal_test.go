@@ -1429,4 +1429,3 @@ func TestPushRenewalKeepsNewerChainRenewalDue(t *testing.T) {
 		t.Error("ClearRenewalDue(oldDigest) clobbered renewalDue for newer chain")
 	}
 }
-

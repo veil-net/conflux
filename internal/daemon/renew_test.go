@@ -1341,4 +1341,3 @@ func TestRenewLoopKeepsForcedOnTransientFailure(t *testing.T) {
 	cancel()
 	<-done
 }
-

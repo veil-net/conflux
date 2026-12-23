@@ -1862,4 +1862,3 @@ func currentChainDigest(d paths.Dirs) string {
 
 	return ""
 }
-

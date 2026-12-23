@@ -124,7 +124,8 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 					anchor.ok()
 				}
 			} else {
-				switch s.rebuildAnchor(ctx, cfg, why, link, anchor) {
+				res, rebuiltID := s.rebuildAnchor(ctx, cfg, why, link, anchor, readyID != "")
+				switch res {
 				case respawned:
 					return false
 				case gaveUp:
@@ -137,6 +138,9 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				case kept:
 					// Whatever the state was, it is a fresh anchor now.
 					zeroSince = time.Time{}
+					if readyID != "" && rebuiltID != "" {
+						readyID = rebuiltID
+					}
 
 					if dataKeeping {
 						dataChecked = true
@@ -265,16 +269,16 @@ const (
 )
 
 // rebuildAnchor rebuilds an anchor that is lost, and says what came of it.
-func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why string, link bool, k *keeper) outcome {
+func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why string, link bool, k *keeper, deferReady bool) (outcome, string) {
 	s.clearReady()
 	s.report().Warn("%s; rebuilding the anchor", why)
 
-	err := s.rebuild(ctx, cfg, link)
+	id, err := s.rebuild(ctx, cfg, link, deferReady)
 	if err == nil {
 		s.report().Step("the anchor is back")
 		k.ok()
 
-		return kept
+		return kept, id
 	}
 
 	// A rebuild that comes back once the watcher's ctx has ended -- the service stopping, or the
@@ -284,7 +288,7 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 	// failed: anchord closes its socket before it flushes its export and exits, and a crash can
 	// beat the cycle to it.
 	if ctx.Err() != nil {
-		return retrying
+		return retrying, ""
 	}
 
 	// A rebuild the decision no longer fits -- an uplink's device that has appeared with a
@@ -293,7 +297,7 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 		s.report().Warn("could not rebuild the anchor: %v", err)
 		s.requestRespawn()
 
-		return respawned
+		return respawned, ""
 	}
 
 	if k.failed(err) {
@@ -301,12 +305,12 @@ func (s *Supervisor) rebuildAnchor(ctx context.Context, cfg *config.Config, why 
 		s.report().Warn("this configuration will not build an anchor: %v\n"+
 			"  conflux stops rebuilding it until the service is started again", err)
 
-		return gaveUp
+		return gaveUp, ""
 	}
 
 	s.report().Warn("could not rebuild the anchor: %v", err)
 
-	return retrying
+	return retrying, ""
 }
 
 // restartObserver starts an observer whose capture ended again, under the credential on
@@ -523,7 +527,7 @@ func (s *Supervisor) linkIsDead(ctx context.Context, device string, zeroSince *t
 //
 // cfg is the cycle's, which decides whether Windows' driver is fetched (FetchDriver), before
 // bringUp takes conflux.lock and reads the configuration again under it.
-func (s *Supervisor) rebuild(ctx context.Context, cfg *config.Config, link bool) error {
+func (s *Supervisor) rebuild(ctx context.Context, cfg *config.Config, link, deferReady bool) (string, error) {
 	stopCtx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
 
@@ -538,12 +542,14 @@ func (s *Supervisor) rebuild(ctx context.Context, cfg *config.Config, link bool)
 	// reads it: a machine reopening its anchor every few minutes has a failing cable.
 	started, err := bringUp(ctx, s.Dirs, s.ctl, s.report(), s.priv.Dir, link, driver, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	s.signalReady(started.ID)
+	if !deferReady {
+		s.signalReady(started.ID)
+	}
 
-	return nil
+	return started.ID, nil
 }
 
 // devicePath is the device an uplink spec names, or "" for a spec that names none.

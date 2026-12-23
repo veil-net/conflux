@@ -79,15 +79,13 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		return control.Failed(err.Error())
 	}
 
-	oldDigest := heldChainDigest(h.d)
-
 	p, err := pushRenewal(ctx, h.d, []byte(req.Renewal))
 	if err != nil {
 		return pushRefusal(err)
 	}
 
-	if p.hot {
-		h.sup.ClearRenewalDue(oldDigest)
+	if p.hot && p.oldDigest != "" && p.newDigest != p.oldDigest {
+		h.sup.ClearRenewalDue(p.oldDigest)
 	}
 
 	if p.observerErr != nil {
@@ -111,7 +109,9 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 			}
 		}
 
-		h.sup.ClearRenewalDue(oldDigest)
+		if p.oldDigest != "" && p.newDigest != p.oldDigest {
+			h.sup.ClearRenewalDue(p.oldDigest)
+		}
 	}
 
 	return h.Status(ctx, false)
@@ -163,6 +163,8 @@ type pushed struct {
 	cfg *config.Config
 
 	was, now config.Envelope
+
+	oldDigest, newDigest string
 
 	// The observer's refusal of the chain, beside an anchor that took it.
 	observerErr error
@@ -259,7 +261,12 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	p := pushed{hot: hot, cfg: cfg, was: env}
+	oldDigest := st.ChainTaken
+	if oldDigest == "" {
+		oldDigest = m.ChainDigest()
+	}
+
+	p := pushed{hot: hot, cfg: cfg, was: env, oldDigest: oldDigest, newDigest: enrol.ChainDigest(r.Chain)}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.

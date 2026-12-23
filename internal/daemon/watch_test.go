@@ -211,7 +211,9 @@ func TestTheWatcherGivesUpOnARefusedConfiguration(t *testing.T) {
 	}
 
 	gaveUp := make(chan bool, 1)
-	go func() { gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil, nil, "") }()
+	go func() {
+		gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil, nil, "")
+	}()
 
 	select {
 	case got := <-gaveUp:
@@ -389,7 +391,7 @@ func TestARebuildsRenewalReachesTheObserver(t *testing.T) {
 	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), tail: newRing(tailLines), observing: true}
 	s.priv.Dir = d.RootAnchorDir()
 
-	if err := s.rebuild(t.Context(), cfg, false); err != nil {
+	if _, err := s.rebuild(t.Context(), cfg, false, false); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
 

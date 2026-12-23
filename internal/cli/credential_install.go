@@ -46,8 +46,6 @@ func (h controlHandler) InstallCredential(ctx context.Context, req control.Reque
 		return refusedFor(err)
 	}
 
-	h.sup.ClearRenewalDue("")
-
 	if err := startedUp(ctx, h.d, plan.cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}

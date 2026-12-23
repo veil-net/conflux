@@ -174,7 +174,7 @@ func newObserveFlags() *observeFlags {
 		"Records protocols and key-exchange posture (post-quantum, hybrid, classical, or none).\n"+
 		"View collected records with 'conflux inventory' or stream them via --export.\n\n"+
 		"To observe alongside a running node instead of replacing it, use 'conflux up --observe',\n"+
-		"'conflux proxy --observe', or 'conflux seed --observe'.\n\n")
+		"'conflux proxy --observe', 'conflux seed --observe', or 'conflux datanode --observe'.\n\n")
 
 	f := &observeFlags{fs: fs}
 

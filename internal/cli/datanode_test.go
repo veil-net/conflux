@@ -61,6 +61,16 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("--no-s3 alone enabled DataNode: %+v", empty.Data)
 	}
 
+	// --no-s3 alone must NOT flip a disabled cfg.Data to Enabled=true.
+	disabled := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:9000"}}
+	typed, df = parse(false, "--no-s3")
+	if err := chooseData(disabled, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-s3 on disabled Data: %v", err)
+	}
+	if disabled.Data.Enabled || disabled.Data.S3Listen != "" {
+		t.Fatalf("--no-s3 on disabled Data: got %+v, want Enabled=false S3Listen=\"\"", disabled.Data)
+	}
+
 	// Partial shard update preserves the untyped half of the pair.
 	sharded := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, DataShards: 4, ParityShards: 2}}
 	typed, df = parse(false, "--data-shards", "6")

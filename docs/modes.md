@@ -192,7 +192,7 @@ flag you typed rather than arriving from a child process as a gRPC status.
 ## Finding the realm, in any mode
 
 No mode changes how an anchor finds its realm, and `--lan-discovery` is available on
-`up`, `proxy` and `seed` because of it. Three sources are tried together: the bootstrap
+`up`, `proxy`, `seed` and `datanode` because of it. Three sources are tried together: the bootstrap
 list enrolment supplied (or `--peers`), the addresses that have worked before, and a
 link-scoped probe of the networks this host is attached to. The third is the one that
 setting names.
@@ -212,7 +212,7 @@ from the manifest. A machine configured once and later moved onto a link keeps s
 
 ## Ephemeral, in any mode
 
-`--ephemeral` on `up`, `proxy` or `seed` is not a mode of its own but a way to run any of
+`--ephemeral` on `up`, `proxy`, `seed` or `datanode` is not a mode of its own but a way to run any of
 them: in the foreground, from a credential held in memory, with nothing of the machine's
 read or written, and nothing left when anchord stops. It does not switch the machine's own
 configured mode, which it never touches. See [ephemeral.md](ephemeral.md).
@@ -242,8 +242,8 @@ the kept IPv4, subnets, exits and gateway mode again.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,
-as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy` or
-`seed` starts an anchor beside the observer, which stays on until `--no-observe`.
+as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy`,
+`seed` or `datanode` starts an anchor beside the observer, which stays on until `--no-observe`.
 
 ## Proxy specs
 

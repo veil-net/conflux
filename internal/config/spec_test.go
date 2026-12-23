@@ -67,10 +67,10 @@ func TestParseProxySpec(t *testing.T) {
 		"8080=127.0.0.1", // backend without a port
 		"8080=::1:5432",  // ambiguous v6, must be bracketed
 		"abc=127.0.0.1:80",
-		"8080=127.0.0.1:80;",                             // empty trailing option
-		"8080=127.0.0.1:80;unknown=1",                    // unknown option
-		"8080=127.0.0.1:80;allow-peer=",                  // empty allow-peer
-		"8080=127.0.0.1:80;allow-peer=notanid",           // invalid AnchorID
+		"8080=127.0.0.1:80;",                   // empty trailing option
+		"8080=127.0.0.1:80;unknown=1",          // unknown option
+		"8080=127.0.0.1:80;allow-peer=",        // empty allow-peer
+		"8080=127.0.0.1:80;allow-peer=notanid", // invalid AnchorID
 		"8080=127.0.0.1:80;allow-peer=" + zeroAnchorID(), // zero AnchorID
 		"8080=127.0.0.1:80;allow-realm=notarealm",        // invalid RealmID
 		"8080=127.0.0.1:80;allow-realm=" + zeroRealmID(), // zero RealmID

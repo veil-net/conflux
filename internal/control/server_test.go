@@ -238,4 +238,3 @@ func TestStatusRenewalDueJSON(t *testing.T) {
 		t.Errorf("marshal non-due status = %s, want renewalDue omitted", s)
 	}
 }
-

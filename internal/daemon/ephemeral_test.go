@@ -672,4 +672,3 @@ func TestPrepareDataDirAndSiblingWarning(t *testing.T) {
 		t.Errorf("expected sibling shard warning naming %s, got %v", d.DataDir(), said)
 	}
 }
-

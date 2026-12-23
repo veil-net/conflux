@@ -79,8 +79,11 @@ func CheckDataDir(path string, _ int) error {
 		return fmt.Errorf("data dir %q: cannot read owner SID", clean)
 	}
 
-	var currentSID *windows.SID
-	if tok, terr := windows.OpenCurrentProcessToken(); terr == nil {
+	var (
+		currentSID *windows.SID
+		tok        windows.Token
+	)
+	if terr := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &tok); terr == nil {
 		defer tok.Close()
 		if tu, uerr := tok.GetTokenUser(); uerr == nil {
 			currentSID = tu.User.Sid
@@ -120,10 +123,13 @@ func checkNoReparsePoint(p string) error {
 	return nil
 }
 
+// fileDeleteChild is Win32 FILE_DELETE_CHILD (not exported by x/sys/windows v0.51.0).
+const fileDeleteChild = 0x0040
+
 const untrustedWriteMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
 	windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA |
 	windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
-	windows.FILE_DELETE_CHILD | windows.DELETE |
+	fileDeleteChild | windows.DELETE |
 	windows.WRITE_DAC | windows.WRITE_OWNER
 
 func checkTrustedDACL(dir string, sd *windows.SECURITY_DESCRIPTOR, isTrusted func(*windows.SID) bool) error {
@@ -138,17 +144,18 @@ func checkTrustedDACL(dir string, sd *windows.SECURITY_DESCRIPTOR, isTrusted fun
 			return fmt.Errorf("data dir %q: read ACE %d: %w", dir, i, err)
 		}
 
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-			continue
-		}
+		switch ace.Header.AceType {
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			if uint32(ace.Mask)&untrustedWriteMask == 0 {
+				continue
+			}
 
-		if uint32(ace.Mask)&untrustedWriteMask == 0 {
-			continue
-		}
-
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if !isTrusted(sid) {
-			return fmt.Errorf("data dir %q DACL grants write/delete access to untrusted SID %s", dir, sid)
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if !isTrusted(sid) {
+				return fmt.Errorf("data dir %q DACL grants write/delete access to untrusted SID %s", dir, sid)
+			}
+		case 0x05, 0x09, 0x0B: // ACCESS_ALLOWED_OBJECT, ACCESS_ALLOWED_CALLBACK, ACCESS_ALLOWED_CALLBACK_OBJECT
+			return fmt.Errorf("data dir %q DACL contains unsupported allow ACE type 0x%02x", dir, ace.Header.AceType)
 		}
 	}
 

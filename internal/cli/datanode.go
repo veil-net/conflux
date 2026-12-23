@@ -88,7 +88,9 @@ func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedica
 		*dn = *cfg.Data
 	}
 
-	dn.Enabled = true
+	if dedicated || typed["data"] || subSet {
+		dn.Enabled = true
+	}
 
 	if typed["data-dir"] {
 		dn.Dir = strings.TrimSpace(df.dir)

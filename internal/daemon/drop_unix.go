@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -358,9 +359,17 @@ func checkDataDirAccess(dir string, p Privilege) error {
 		return nil
 	}
 
-	fi, err := os.Stat(dir)
+	fi, err := os.Lstat(dir)
 	if err != nil {
 		return err
+	}
+
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("must not be a symlink")
+	}
+
+	if !fi.IsDir() {
+		return errors.New("is not a directory")
 	}
 
 	st, ok := fi.Sys().(*syscall.Stat_t)

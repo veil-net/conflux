@@ -868,4 +868,3 @@ func TestSupervisorRenewalDueLifecycle(t *testing.T) {
 		t.Error("RenewalDue(ccc) = true after ClearRenewalDue(\"\"), want false")
 	}
 }
-

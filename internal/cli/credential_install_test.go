@@ -767,6 +767,14 @@ func TestBeyondTheIdentityRejectsOutboundOnlyFalse(t *testing.T) {
 	}
 }
 
+func (s *dueSupervisor) ReplaceIdentity(ctx context.Context, write func() error) (time.Time, error) {
+	since, err := s.swapping.ReplaceIdentity(ctx, write)
+	if err == nil {
+		s.ClearRenewalDue("")
+	}
+	return since, err
+}
+
 func TestInstallCredentialClearsRenewalDue(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
 	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: "old-digest"}

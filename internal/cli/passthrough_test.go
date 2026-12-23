@@ -209,4 +209,3 @@ func TestDataPassesThroughUnchanged(t *testing.T) {
 		t.Errorf("forwarded args = %v, want %v", gotArgs, want)
 	}
 }
-

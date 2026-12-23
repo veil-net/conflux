@@ -335,4 +335,3 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 		t.Errorf("empty region parse = %+v, want listen=127.0.0.1:9000 region=\"\" key=AKIA", emptyReg)
 	}
 }
-

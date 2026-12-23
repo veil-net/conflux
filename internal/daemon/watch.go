@@ -81,14 +81,19 @@ const (
 // every is how often it looks: checkInterval(cfg), which only a test shortens. start is the
 // anchor's start that failed beside the observer, or nil: charged to the anchor as a rebuild's
 // failure is, so a start refused for good is one of the refusals that give the anchor up.
-func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.Duration, start error) bool {
+// dataErr is a failed initial DataNode start, charged to the datanode keeper.
+func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.Duration, start, dataErr error) bool {
 	device := devicePath(cfg.Uplink)
 
-	anchor, observer := newKeeper(), newKeeper()
-	anchoring, observing := cfg.Anchor(), cfg.Observer != nil
+	anchor, observer, dataNode := newKeeper(), newKeeper(), newKeeper()
+	anchoring, observing, dataKeeping := cfg.Anchor(), cfg.Observer != nil, cfg.Anchor() && cfg.DataEnabled()
 
 	if start != nil {
 		anchor.failed(start)
+	}
+
+	if dataErr != nil {
+		dataNode.failed(dataErr)
 	}
 
 	// zeroSince is when the connection count was first seen at zero, or the zero
@@ -124,12 +129,37 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 					}
 
 					anchoring = false
+					dataKeeping = false
 				case kept:
 					// Whatever the state was, it is a fresh anchor now.
 					zeroSince = time.Time{}
+
+					if dataKeeping {
+						if err := s.ensureDataNode(ctx, cfg); err != nil {
+							s.handleDataStartErr(ctx, err, dataNode, &dataKeeping)
+						} else {
+							dataNode.ok()
+						}
+					}
 				}
 
 				st = nil
+			}
+		}
+
+		if dataKeeping && anchoring && dataNode.due() {
+			anchorUp := st != nil && st.Running
+			if st == nil {
+				st = s.status(ctx)
+				anchorUp = st != nil && st.Running
+			}
+
+			if anchorUp {
+				if err := s.ensureDataNode(ctx, cfg); err != nil {
+					s.handleDataStartErr(ctx, err, dataNode, &dataKeeping)
+				} else {
+					dataNode.ok()
+				}
 			}
 		}
 
@@ -159,6 +189,39 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			observing = false
 		}
 	}
+}
+
+func (s *Supervisor) ensureDataNode(ctx context.Context, cfg *config.Config) error {
+	dst, err := s.ctl.DataStatus(ctx)
+	if err != nil {
+		return err
+	}
+
+	if dst.Running {
+		s.setDataRunning(true)
+
+		return nil
+	}
+
+	s.setDataRunning(false)
+
+	return s.startDataNode(ctx, cfg, s.priv)
+}
+
+func (s *Supervisor) handleDataStartErr(ctx context.Context, err error, k *keeper, keeping *bool) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	if k.failed(err) {
+		s.report().Warn("this configuration will not start the data node: %v\n"+
+			"  conflux stops restarting it until the service is started again", err)
+		*keeping = false
+
+		return
+	}
+
+	s.report().Warn("could not start the data node: %v", err)
 }
 
 // outcome is what one attempt to bring something back came to.

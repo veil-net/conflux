@@ -116,6 +116,15 @@ func (d Dirs) AnchorDir() string { return filepath.Join(d.Root, "anchor") }
 // anchor keeps there is copied across when the identity anchord runs as changes.
 func (d Dirs) RootAnchorDir() string { return filepath.Join(d.Root, "anchor.root") }
 
+// DataDir is the managed DataNode storage directory when anchord runs as its own
+// unprivileged account. Separate from RootDataDir so privilege flips never re-own or
+// copy multi-gigabyte shard trees in place.
+func (d Dirs) DataDir() string { return filepath.Join(d.Root, "data") }
+
+// RootDataDir is the managed DataNode storage directory when anchord runs as root
+// (SYSTEM on Windows).
+func (d Dirs) RootDataDir() string { return filepath.Join(d.Root, "data.root") }
+
 // SubnetsOrderFile is where an anchor with dir as its -dir keeps a list a member's Subnets
 // order set, which it serves in place of the configured one from every start until the file
 // is removed (anchor's served.go, subnetsFile).

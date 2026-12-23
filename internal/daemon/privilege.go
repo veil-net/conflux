@@ -139,7 +139,7 @@ type fileFacts struct {
 // with what and why, or as the supervisor and why. port is the UDP port anchor binds,
 // 0 for one the kernel picks or none.
 func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
-	tun := cfg.Mode == config.ModeTUN
+	tun := cfg.NeedsTUN()
 
 	// What the configuration runs: an anchor, in any shape, a seed's included, and the
 	// observer, beside one or alone. Observing alone, the anchor's settings are kept for the
@@ -206,6 +206,10 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 
 	if dnsPort := DNSListenPort(cfg); dnsPort > 0 && !slices.Contains(bindPorts, dnsPort) {
 		bindPorts = append(bindPorts, dnsPort)
+	}
+
+	if s3Port := S3ListenPort(cfg); s3Port > 0 && !slices.Contains(bindPorts, s3Port) {
+		bindPorts = append(bindPorts, s3Port)
 	}
 
 	for _, lp := range bindPorts {
@@ -388,6 +392,16 @@ func DNSListenPort(cfg *config.Config) int {
 	}
 
 	return config.DNSListenPort(served.DNSListen)
+}
+
+// S3ListenPort is the host TCP port the DataNode S3 gateway binds, or 0 when disabled,
+// unset, or bound to overlay:<port>.
+func S3ListenPort(cfg *config.Config) int {
+	if !cfg.DataEnabled() || cfg.Data == nil {
+		return 0
+	}
+
+	return config.S3ListenPort(cfg.Data.S3Listen)
 }
 
 // String is the privilege as `conflux status` prints it.

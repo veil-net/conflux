@@ -29,14 +29,14 @@ func probeHost(ctx context.Context, cfg *config.Config) hostFacts {
 				h.unprivilegedPort = n
 			}
 
-			if cfg.Mode != config.ModeTUN {
+			if !cfg.NeedsTUN() {
 				h.rmemMax, _ = sysctlInt("/proc/sys/net/core/rmem_max")
 				h.wmemMax, _ = sysctlInt("/proc/sys/net/core/wmem_max")
 			}
 		}
 	}
 
-	if cfg.Mode != config.ModeTUN {
+	if !cfg.NeedsTUN() {
 		return h
 	}
 

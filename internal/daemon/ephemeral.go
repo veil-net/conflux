@@ -97,7 +97,11 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	// Before anything is started: observing alone is the service's, and a run with no anchor
 	// would start an observer and an export only to refuse after them.
 	if !e.Config.Anchor() {
-		return &permanentError{err: errors.New("an ephemeral run is an anchor: up, proxy or seed")}
+		return &permanentError{err: errors.New("an ephemeral run is an anchor: up, proxy, seed or datanode")}
+	}
+
+	if e.Config.Data != nil && e.Config.Data.Dir != "" {
+		return &permanentError{err: errors.New("--data-dir cannot be used with --ephemeral")}
 	}
 
 	// First, before anything holding the credential can crash: a core dump would put the
@@ -245,6 +249,12 @@ func (e *Ephemeral) Run(ctx context.Context) error {
 	started, err := s.ctl.Start(ctx, startEnv, anchorctl.ModeFromConfig(e.Config, ""))
 	if err != nil {
 		return err
+	}
+
+	if e.Config.DataEnabled() {
+		if err := s.startDataNode(ctx, e.Config, p); err != nil {
+			return err
+		}
 	}
 
 	// Only now may another conflux reach the run, by status or pass-through: before it, the

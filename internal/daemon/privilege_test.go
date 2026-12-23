@@ -319,6 +319,33 @@ func TestDNSListenPortAndPrivilege(t *testing.T) {
 	}
 }
 
+func TestS3ListenPortAndDataNodePrivilege(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		want int
+	}{
+		{"datanode host :80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:80"}}, 80},
+		{"datanode overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "overlay:80"}}, 0},
+		{"co-located proxy disabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:80"}}, 0},
+		{"co-located proxy enabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:443"}}, 443},
+	} {
+		if got := S3ListenPort(tc.cfg); got != tc.want {
+			t.Errorf("%s: S3ListenPort = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	p := decide("linux", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:443"}}, 4700, roomy())
+	if !p.Account || !slices.Equal(p.Caps, []string{capNetBindService}) || !p.NoNewPrivs {
+		t.Errorf("linux userspace datanode s3:443 = %+v, want account+capNetBindService+NoNewPrivs", p)
+	}
+
+	tun := decide("linux", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true}}, 4700, roomy())
+	if !tun.Account || !slices.Contains(tun.Caps, capNetAdmin) || tun.NoNewPrivs {
+		t.Errorf("linux datanode --tun = %+v, want account+capNetAdmin and !NoNewPrivs", tun)
+	}
+}
+
 func TestDecideHonorsUnprivilegedPortThresholds(t *testing.T) {
 	cfg := &config.Config{Mode: config.ModeProxy, Proxies: []string{"8080=127.0.0.1:3000"}, Port: 4700}
 

@@ -345,6 +345,14 @@ func owner(p Privilege) (uid, gid int) {
 	return p.UID, p.GID
 }
 
+func dataAllowedUID(p Privilege) int {
+	if p.Account {
+		return p.UID
+	}
+
+	return os.Getuid()
+}
+
 // releaseDrop is nothing to release here.
 func (s *Supervisor) releaseDrop() {}
 

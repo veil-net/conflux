@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -626,6 +627,49 @@ func TestEphemeralRenewsOnCredRenewalDue(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+}
+
+func TestEphemeralDataNodeRefusesCustomDir(t *testing.T) {
+	e := &Ephemeral{
+		Dirs:   dirs(t),
+		Config: &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{Dir: "/var/lib/custom"}},
+	}
+
+	err := e.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "--data-dir") {
+		t.Fatalf("Ephemeral.Run with custom Data.Dir = %v, want --data-dir refusal", err)
+	}
+}
+
+func TestPrepareDataDirAndSiblingWarning(t *testing.T) {
+	d := dirs(t)
+	// Put a shard file in the sibling (data) directory while running as supervisor (data.root).
+	shardDir := filepath.Join(d.DataDir(), "shards", "ab")
+	if err := os.MkdirAll(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardDir, "01.shard"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &warnings{}
+	s := &Supervisor{Dirs: d, Reporter: w}
+	got, err := s.prepareDataDir(Privilege{Account: false, As: "root"}, &config.Config{Mode: config.ModeDataNode})
+	if err != nil {
+		t.Fatalf("prepareDataDir: %v", err)
+	}
+	if got != d.RootDataDir() {
+		t.Errorf("prepareDataDir = %q, want %q", got, d.RootDataDir())
+	}
+	if hasShards(d.RootDataDir()) {
+		t.Error("prepareDataDir must not copy shards from sibling directory")
+	}
+	w.mu.Lock()
+	said := slices.Clone(w.said)
+	w.mu.Unlock()
+	if len(said) == 0 || !strings.Contains(said[0], d.DataDir()) {
+		t.Errorf("expected sibling shard warning naming %s, got %v", d.DataDir(), said)
 	}
 }
 

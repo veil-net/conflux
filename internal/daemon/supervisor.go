@@ -139,6 +139,9 @@ type Supervisor struct {
 	// before it kills a daemon it cannot signal.
 	observing bool
 
+	// dataRunning is whether the supervisor started the managed DataNode in this cycle.
+	dataRunning bool
+
 	// ephemeral is set by an ephemeral run, which uses the process plumbing below and none
 	// of the persistence: anchord is handed to the ephemeral account rather than the
 	// installation's, ends with this process however this process ends, where the platform
@@ -872,6 +875,19 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		return err
 	}
 
+	var dataErr error
+	if anchorErr == nil && cfg.DataEnabled() {
+		if err := s.startDataNode(ctx, cfg, s.priv); err != nil {
+			var perm *permanentError
+			if cfg.Mode == config.ModeDataNode && errors.As(err, &perm) {
+				return err
+			}
+
+			s.report().Warn("the data node did not come up, and will be retried: %v", err)
+			dataErr = err
+		}
+	}
+
 	switch {
 	case !cfg.Anchor():
 		s.signalReady("observer")
@@ -942,7 +958,7 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	}
 
 	wg.Go(func() {
-		if s.watch(loops, cfg, checkInterval(cfg), anchorErr) {
+		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr) {
 			stopLoops()
 		}
 	})
@@ -1165,7 +1181,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		return nil, nil, err
 	}
 
-	if !s.ephemeral && cfg.Mode == config.ModeTUN {
+	if !s.ephemeral && cfg.NeedsTUN() {
 		prepareRouterRecord(p, s.report())
 	}
 
@@ -1420,6 +1436,7 @@ func (s *Supervisor) shutdown(c *child) {
 	default:
 		s.stop(c)
 	}
+	s.setDataRunning(false)
 
 	// Whatever anchord started that outlived it: its job, on Windows, and on Unix what
 	// still runs as its account.
@@ -1461,6 +1478,13 @@ func (s *Supervisor) stop(c *child) {
 			}
 		}
 
+		if s.isDataRunning() {
+			if err := s.ctl.DataStop(ctx); err != nil {
+				s.report().Warn("could not stop the data node cleanly: %v", err)
+			}
+			s.setDataRunning(false)
+		}
+
 		if err := s.ctl.Stop(ctx); err != nil {
 			s.report().Warn("could not close the anchor cleanly: %v", err)
 		}
@@ -1470,6 +1494,37 @@ func (s *Supervisor) stop(c *child) {
 
 	kill(c.cmd)
 	<-c.exited
+}
+
+func (s *Supervisor) setDataRunning(v bool) {
+	s.mu.Lock()
+	s.dataRunning = v
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) isDataRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.dataRunning
+}
+
+// startDataNode prepares the DataNode storage directory and starts the managed DataNode.
+// It never logs any S3 secret key.
+func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Privilege) error {
+	dataDir, err := s.prepareDataDir(p, cfg)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.ctl.DataStart(ctx, dataDir, cfg.Data); err != nil {
+		return err
+	}
+
+	s.setDataRunning(true)
+	s.report().Step("data node is up (%s)", dataDir)
+
+	return nil
 }
 
 // renewLoop keeps the credential current for as long as the cycle runs: beside an anchor or

@@ -33,7 +33,8 @@ var rootNames = func() map[string]struct{} {
 	d := paths.Dirs{}
 
 	others := []string{
-		d.DaemonConfigFile(), d.Libexec(), d.AnchorDir(), d.RootAnchorDir(), d.RunDir(),
+		d.DaemonConfigFile(), d.Libexec(), d.AnchorDir(), d.RootAnchorDir(),
+		d.DataDir(), d.RootDataDir(), d.RunDir(),
 		// The copy a running Windows service's image was moved aside to, which the next Place
 		// removes once nothing runs it.
 		d.ServiceExecutable() + ".old",

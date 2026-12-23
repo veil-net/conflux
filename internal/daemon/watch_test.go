@@ -211,7 +211,7 @@ func TestTheWatcherGivesUpOnARefusedConfiguration(t *testing.T) {
 	}
 
 	gaveUp := make(chan bool, 1)
-	go func() { gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil) }()
+	go func() { gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil, nil) }()
 
 	select {
 	case got := <-gaveUp:
@@ -324,7 +324,7 @@ func TestTheWatcherStartsAFailedObserverAgain(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 
-			s.watch(ctx, cfg, time.Millisecond, nil)
+			s.watch(ctx, cfg, time.Millisecond, nil, nil)
 
 			if got := slices.Contains(ran(t, log), "observe"); got != want {
 				t.Errorf("an observer that is %s: started again %v, want %v", row, got, want)
@@ -347,7 +347,7 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 
 	gaveUp := make(chan bool, 1)
 	go func() {
-		gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}, time.Millisecond, nil)
+		gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}, time.Millisecond, nil, nil)
 	}()
 
 	select {
@@ -420,7 +420,7 @@ func TestTheObserverOutlivesAnAnchorGivenUpOn(t *testing.T) {
 	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, Observer: &config.Observer{}}
 
 	gaveUp := make(chan bool, 1)
-	stop := inBackground(t, "the watch", func(ctx context.Context) { gaveUp <- s.watch(ctx, cfg, time.Millisecond, nil) })
+	stop := inBackground(t, "the watch", func(ctx context.Context) { gaveUp <- s.watch(ctx, cfg, time.Millisecond, nil, nil) })
 
 	// The last refusal, and then the observer started again after it.
 	afterGivingUp := func() bool {
@@ -488,7 +488,7 @@ func TestTheWatcherCountsTheStartsRefusal(t *testing.T) {
 	s.Reporter = said
 
 	watched := make(chan bool, 1)
-	stop := inBackground(t, "the watch", func(ctx context.Context) { watched <- s.watch(ctx, cfg, time.Millisecond, start) })
+	stop := inBackground(t, "the watch", func(ctx context.Context) { watched <- s.watch(ctx, cfg, time.Millisecond, start, nil) })
 
 	select {
 	case <-said.gaveUp:
@@ -604,3 +604,23 @@ const noIPv6Refusal = "anchorctl: starting: anchor: this host has no IPv6, so it
 	"tundev: opening a control socket: address family not supported by protocol\n" +
 	"  the daemon's host has no IPv6, so its interface can hold only an IPv4: give it one (\"anchorctl start -ipv4 " +
 	"ADDRESS\"), or start it in userspace mode, without -tun (-tun=false where a manifest turns it on)"
+
+func TestWatchRestartsStoppedDataNode(t *testing.T) {
+	d := dirs(t)
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(fakeAnchorctlLogEnv, log)
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t)}
+	cfg := &config.Config{Mode: config.ModeDataNode}
+
+	stop := inBackground(t, "watch-datanode", func(ctx context.Context) {
+		s.watch(ctx, cfg, time.Millisecond, nil, nil)
+	})
+
+	eventually(t, "data restarted", func() bool {
+		return slices.Contains(ran(t, log), "data") && s.isDataRunning()
+	})
+	stop()
+}

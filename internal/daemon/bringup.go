@@ -220,7 +220,7 @@ func bringUp(
 	// Part of the anchor's start, after the observer's: a driver that cannot be had is an anchor
 	// that does not come up, which never takes the observer down. Asked of the configuration read
 	// under the lock, which an edit since the fetch was decided may have taken out of TUN mode.
-	if cfg.Mode == config.ModeTUN && driver != nil {
+	if cfg.NeedsTUN() && driver != nil {
 		return anchorctl.Started{}, driver
 	}
 
@@ -310,7 +310,7 @@ func readExpiry(ctx context.Context, d paths.Dirs, ctl *anchorctl.Ctl, r Reporte
 // takes up to wintun's 90-second timeout, which `conflux renew` and up's save of the
 // configuration would wait out, for a fetch that writes nothing the lock guards.
 func FetchDriver(ctx context.Context, d paths.Dirs, cfg *config.Config) error {
-	if cfg.Mode != config.ModeTUN {
+	if !cfg.NeedsTUN() {
 		return nil
 	}
 

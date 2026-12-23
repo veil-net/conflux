@@ -50,6 +50,7 @@ const (
 	fakeAnchorctlStartSaysEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
 	fakeAnchorctlWorksUntilEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_WORKS_UNTIL"
 	fakeAnchorctlEventsEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS"
+	fakeAnchorctlDataEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_DATA"
 	fakeAnchordEnv             = "CONFLUX_TEST_FAKE_ANCHORD"
 	fakeAnchordListenEnv       = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
 )
@@ -244,6 +245,30 @@ func fakeAnchorctl(args []string) int {
 			_ = os.Stdout.Sync()
 		}
 		time.Sleep(30 * time.Second)
+	case "data":
+		switch {
+		case len(args) > 1 && args[1] == "-stop":
+			return 0
+		case len(args) > 1 && args[1] == "-start":
+			if os.Getenv(fakeAnchorctlDataEnv) == "fail" {
+				fmt.Fprintln(os.Stderr, "data node start failed")
+				return 1
+			}
+			fmt.Println("running:         true")
+			fmt.Println("anchor_attached: true")
+			fmt.Println("buckets:         0  objects: 0  shards: 0  active_streams: 0")
+			return 0
+		default:
+			if os.Getenv(fakeAnchorctlDataEnv) == "stopped" {
+				fmt.Println("running:         false")
+				fmt.Println("anchor_attached: false")
+				return 0
+			}
+			fmt.Println("running:         true")
+			fmt.Println("anchor_attached: true")
+			fmt.Println("buckets:         0  objects: 0  shards: 0  active_streams: 0")
+			return 0
+		}
 	default:
 		return 2
 	}

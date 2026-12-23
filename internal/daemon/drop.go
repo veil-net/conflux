@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -142,6 +143,78 @@ func (s *Supervisor) prepare(p *Privilege) error {
 	p.Dir = dir
 
 	return nil
+}
+
+// prepareDataDir validates or prepares the DataNode storage directory for p's identity.
+// Custom cfg.Data.Dir paths are validated with config.CheckDataDir and never chowned;
+// default managed dirs live under <root>/data (account) or <root>/data.root (root/SYSTEM)
+// and are never copied across privilege flips.
+func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, error) {
+	if s.ephemeral {
+		if cfg.Data != nil && cfg.Data.Dir != "" {
+			return "", &permanentError{err: errors.New("--data-dir cannot be used with --ephemeral")}
+		}
+
+		want := filepath.Join(s.Dirs.Root, "data")
+		if !exists(want) {
+			if err := makeAnchorDir(want, p); err != nil {
+				return "", fmt.Errorf("create %s: %w", want, err)
+			}
+		} else if !anchorDirFor(want, p) {
+			return "", fmt.Errorf("%s is not owned by %s", want, p.As)
+		}
+
+		return want, nil
+	}
+
+	if cfg.Data != nil && cfg.Data.Dir != "" {
+		if err := config.CheckDataDir(cfg.Data.Dir, dataAllowedUID(p)); err != nil {
+			return "", &permanentError{path: cfg.Data.Dir, err: err}
+		}
+
+		return filepath.Clean(cfg.Data.Dir), nil
+	}
+
+	want, sibling := s.Dirs.RootDataDir(), s.Dirs.DataDir()
+	if p.Account {
+		want, sibling = s.Dirs.DataDir(), s.Dirs.RootDataDir()
+	}
+
+	if !exists(want) {
+		if err := makeAnchorDir(want, p); err != nil {
+			return "", fmt.Errorf("create %s: %w", want, err)
+		}
+	} else if !anchorDirFor(want, p) {
+		return "", &permanentError{path: want, err: fmt.Errorf("directory is not owned by %s; refusing to re-own in place", p.As)}
+	}
+
+	if hasShards(sibling) {
+		s.report().Warn("found existing DataNode shards under %s (different privilege identity); not copying them into %s automatically", sibling, want)
+	}
+
+	return want, nil
+}
+
+// hasShards reports whether dir/shards contains at least one entry.
+func hasShards(dir string) bool {
+	shards := filepath.Join(dir, "shards")
+	entries, err := os.ReadDir(shards)
+	if err != nil {
+		return false
+	}
+
+	for _, e := range entries {
+		if !e.IsDir() {
+			return true
+		}
+
+		sub, err := os.ReadDir(filepath.Join(shards, e.Name()))
+		if err == nil && len(sub) > 0 {
+			return true
+		}
+	}
+
+	return false
 }
 
 // anchorDir is the anchor directory for p's identity -- the account's, or root's -- made if

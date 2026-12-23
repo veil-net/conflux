@@ -231,18 +231,20 @@ as `up` does, and keeps everything else, the identity included. Back again, `up`
 
 ## Proxy specs
 
-The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`.
+The grammar is `OVERLAYPORT[/NETWORK]=BACKEND[;allow-peer=ID,...][;allow-realm=REALMID,...][;allow-taint=NAME,...][;proxy-v2[=true|false]]`.
 
 | Spec | Means |
 |---|---|
 | `8080=127.0.0.1:3000` | TCP on overlay port 8080 → `127.0.0.1:3000` |
 | `53/udp=127.0.0.1:53` | UDP on overlay port 53 → `127.0.0.1:53` |
 | `5432=[::1]:5432` | an IPv6 backend, bracketed |
+| `8080=127.0.0.1:3000;allow-taint=prod;proxy-v2` | restrict callers to taint `prod` and prepend a PROXY protocol v2 header carrying verified identity TLVs |
 
 The network defaults to `tcp` and must be `tcp` or `udp`. The port is 1–65535. The
 backend is `host:port`, dialled per connection, so a named port is as good as a number.
-Repeat the argument for more than one; conflux refuses a duplicate overlay port rather
-than silently keeping the last.
+Optional `;`-separated allowlists bound callers by `AnchorID` (up to 256), `RealmID` prefix
+(up to 64), or taint name (up to 32); `proxy-v2` is TCP-only. Repeat the argument for more
+than one; conflux refuses a duplicate overlay port rather than silently keeping the last.
 
 ## `--subnet`, and what the host has to be
 

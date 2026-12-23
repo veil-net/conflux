@@ -7,21 +7,39 @@ import (
 )
 
 func TestParseProxySpec(t *testing.T) {
+	const (
+		peerA  = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+		realmA = "realmaaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+	)
+
 	ok := []struct {
 		in   string
 		want ProxySpec
 	}{
-		{"8080=127.0.0.1:3000", ProxySpec{8080, "tcp", "127.0.0.1:3000"}},
-		{"53/udp=127.0.0.1:53", ProxySpec{53, "udp", "127.0.0.1:53"}},
-		{"53/UDP=127.0.0.1:53", ProxySpec{53, "udp", "127.0.0.1:53"}},
-		{"5432=[::1]:5432", ProxySpec{5432, "tcp", "[::1]:5432"}},
-		{"443=backend.internal:8443", ProxySpec{443, "tcp", "backend.internal:8443"}},
-		{" 80 / tcp = 127.0.0.1:80 ", ProxySpec{80, "tcp", "127.0.0.1:80"}},
-		{"1=127.0.0.1:1", ProxySpec{1, "tcp", "127.0.0.1:1"}},
-		{"65535=127.0.0.1:1", ProxySpec{65535, "tcp", "127.0.0.1:1"}},
+		{"8080=127.0.0.1:3000", ProxySpec{Port: 8080, Network: "tcp", Backend: "127.0.0.1:3000"}},
+		{"53/udp=127.0.0.1:53", ProxySpec{Port: 53, Network: "udp", Backend: "127.0.0.1:53"}},
+		{"53/UDP=127.0.0.1:53", ProxySpec{Port: 53, Network: "udp", Backend: "127.0.0.1:53"}},
+		{"5432=[::1]:5432", ProxySpec{Port: 5432, Network: "tcp", Backend: "[::1]:5432"}},
+		{"443=backend.internal:8443", ProxySpec{Port: 443, Network: "tcp", Backend: "backend.internal:8443"}},
+		{" 80 / tcp = 127.0.0.1:80 ", ProxySpec{Port: 80, Network: "tcp", Backend: "127.0.0.1:80"}},
+		{"1=127.0.0.1:1", ProxySpec{Port: 1, Network: "tcp", Backend: "127.0.0.1:1"}},
+		{"65535=127.0.0.1:1", ProxySpec{Port: 65535, Network: "tcp", Backend: "127.0.0.1:1"}},
 		// The backend is dialled per connection and only split here, as anchor does:
 		// a named port resolves when it is dialled.
-		{"8080=localhost:http", ProxySpec{8080, "tcp", "localhost:http"}},
+		{"8080=localhost:http", ProxySpec{Port: 8080, Network: "tcp", Backend: "localhost:http"}},
+		{
+			fmt.Sprintf("8080=127.0.0.1:3000;allow-peer=%s,%s;allow-realm=%s;allow-taint=prod,api,prod;proxy-v2", peerA, peerA, realmA),
+			ProxySpec{
+				Port: 8080, Network: "tcp", Backend: "127.0.0.1:3000",
+				AllowPeers:  []string{strings.ToLower(peerA)},
+				AllowRealms: []string{strings.ToLower(realmA)},
+				AllowTaints: []string{"prod", "api"},
+				ProxyV2:     true,
+			},
+		},
+		{"8080=127.0.0.1:3000;proxy-v2=yes", ProxySpec{Port: 8080, Network: "tcp", Backend: "127.0.0.1:3000", ProxyV2: true}},
+		{"8080=127.0.0.1:3000;proxy-v2=0", ProxySpec{Port: 8080, Network: "tcp", Backend: "127.0.0.1:3000", ProxyV2: false}},
+		{"53/udp=127.0.0.1:53;allow-taint=dns;proxy-v2=false", ProxySpec{Port: 53, Network: "udp", Backend: "127.0.0.1:53", AllowTaints: []string{"dns"}, ProxyV2: false}},
 	}
 
 	for _, tc := range ok {
@@ -32,7 +50,7 @@ func TestParseProxySpec(t *testing.T) {
 			continue
 		}
 
-		if got != tc.want {
+		if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", tc.want) {
 			t.Errorf("ParseProxySpec(%q) = %+v, want %+v", tc.in, got, tc.want)
 		}
 	}
@@ -49,6 +67,19 @@ func TestParseProxySpec(t *testing.T) {
 		"8080=127.0.0.1", // backend without a port
 		"8080=::1:5432",  // ambiguous v6, must be bracketed
 		"abc=127.0.0.1:80",
+		"8080=127.0.0.1:80;",                             // empty trailing option
+		"8080=127.0.0.1:80;unknown=1",                    // unknown option
+		"8080=127.0.0.1:80;allow-peer=",                  // empty allow-peer
+		"8080=127.0.0.1:80;allow-peer=notanid",           // invalid AnchorID
+		"8080=127.0.0.1:80;allow-peer=" + zeroAnchorID(), // zero AnchorID
+		"8080=127.0.0.1:80;allow-realm=notarealm",        // invalid RealmID
+		"8080=127.0.0.1:80;allow-realm=" + zeroRealmID(), // zero RealmID
+		"8080=127.0.0.1:80;allow-taint=",                 // empty allow-taint
+		"8080=127.0.0.1:80;allow-taint=a+b",              // invalid taint name
+		"8080=127.0.0.1:80;proxy-v2=maybe",               // invalid bool
+		"53/udp=127.0.0.1:53;proxy-v2",                   // proxy-v2 on UDP
+		"8080=127.0.0.1:80;allow-taint=a,,b",             // empty item in list
+		"8080=127.0.0.1:80;allow-taint=" + manyTaints(33),
 	}
 
 	for _, in := range bad {
@@ -58,10 +89,32 @@ func TestParseProxySpec(t *testing.T) {
 	}
 }
 
+func zeroAnchorID() string { return "anchor" + strings.Repeat("a", 52) }
+func zeroRealmID() string  { return "realm" + strings.Repeat("a", 52) }
+
+func manyTaints(n int) string {
+	out := make([]string, n)
+	for i := range n {
+		out[i] = fmt.Sprintf("t%d", i)
+	}
+
+	return strings.Join(out, ",")
+}
+
 // TestProxySpecRoundTrip matters because String() is what reaches the anchorctl
 // argv: a spec that parses but renders differently would publish the wrong port.
 func TestProxySpecRoundTrip(t *testing.T) {
-	for _, in := range []string{"8080=127.0.0.1:3000", "53/udp=127.0.0.1:53", "5432=[::1]:5432"} {
+	const (
+		peerA  = "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+		realmA = "realmaaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq"
+	)
+
+	for _, in := range []string{
+		"8080=127.0.0.1:3000",
+		"53/udp=127.0.0.1:53",
+		"5432=[::1]:5432",
+		fmt.Sprintf("8080=127.0.0.1:3000;allow-peer=%s;allow-realm=%s;allow-taint=prod,api;proxy-v2", peerA, realmA),
+	} {
 		s, err := ParseProxySpec(in)
 		if err != nil {
 			t.Fatalf("ParseProxySpec(%q): %v", in, err)
@@ -72,7 +125,7 @@ func TestProxySpecRoundTrip(t *testing.T) {
 			t.Fatalf("ParseProxySpec(%q): %v", s.String(), err)
 		}
 
-		if again != s {
+		if fmt.Sprintf("%+v", again) != fmt.Sprintf("%+v", s) {
 			t.Errorf("round trip of %q gave %+v then %+v", in, s, again)
 		}
 	}

@@ -288,9 +288,10 @@ With either, the port specs may be left out, and a machine offering none of the 
 is refused: an anchor that serves nothing is a seed, `conflux seed`. `--use-exit` here covers
 only the anchor's own traffic, since nothing else on the host sees the overlay.
 
-The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`: the network defaults to `tcp` and must
-be `tcp` or `udp`, the port is 1–65535, the backend is `host:port`, and a duplicate
-overlay port is refused rather than silently keeping the last. See [modes.md](modes.md) for the spec table, and
+The grammar is `OVERLAYPORT[/NETWORK]=BACKEND[;allow-peer=ID,...][;allow-realm=REALMID,...][;allow-taint=NAME,...][;proxy-v2[=true|false]]`:
+the network defaults to `tcp` and must be `tcp` or `udp`, the port is 1–65535, the backend is
+`host:port`, `proxy-v2` is TCP-only, and a duplicate overlay port is refused rather than silently
+keeping the last. See [modes.md](modes.md) for the spec table, and
 `conflux anchorctl proxy` for adding and removing them on an anchor already running.
 
 Needs root, only to register the boot service.

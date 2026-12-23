@@ -474,6 +474,9 @@ func (s swapping) RestartUnlessDown(context.Context) (time.Time, bool, error) {
 	return time.Now(), !daemon.IsDown(s.d), nil
 }
 
+func (s swapping) RenewalDue(string) bool { return false }
+func (s swapping) ClearRenewalDue()       {}
+
 // TestExitSetsUseExitAndKeepsTheRest: exit, on or off, sets useExit in the app's configuration
 // and restarts the anchor on it, keeping everything else conflux.json says, and answers with the
 // status; on a machine kept down it sets it and starts nothing. With nothing configured it is

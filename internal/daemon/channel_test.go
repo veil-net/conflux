@@ -835,3 +835,26 @@ func TestKeptDownSkipsExtractAndDrainsStaleWake(t *testing.T) {
 		t.Fatalf("extract called %d times after Start, want 1", n)
 	}
 }
+
+func TestSupervisorRenewalDueLifecycle(t *testing.T) {
+	s := &Supervisor{Dirs: dirs(t)}
+
+	if s.RenewalDue("aaa") {
+		t.Fatal("initial RenewalDue = true, want false")
+	}
+
+	s.MarkRenewalDue("aaa")
+	if !s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = false, want true")
+	}
+
+	if s.RenewalDue("bbb") {
+		t.Error("RenewalDue(bbb) = true for another chain, want false")
+	}
+
+	s.ClearRenewalDue()
+	if s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = true after ClearRenewalDue, want false")
+	}
+}
+

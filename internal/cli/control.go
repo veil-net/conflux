@@ -189,6 +189,8 @@ type supervisor interface {
 	Down(ctx context.Context) error
 	ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error)
 	RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error)
+	RenewalDue(chainDigest string) bool
+	ClearRenewalDue()
 }
 
 // startedWait is how the channel waits for a start it asked for: waitFor, but in a test, which
@@ -243,7 +245,7 @@ const lockPoll = 50 * time.Millisecond
 var startsWrites = 5 * time.Second
 
 func (h controlHandler) Status(ctx context.Context, report bool) control.Answer {
-	a := control.Answer{OK: true, Status: machineStatus(h.d)}
+	a := control.Answer{OK: true, Status: machineStatusWith(h.d, h.sup)}
 
 	if report {
 		a.Report, a.ReportExit = statusReport(ctx)
@@ -256,6 +258,10 @@ func (h controlHandler) Status(ctx context.Context, report bool) control.Answer 
 // marker, and the configuration, credential and state root's status reads, each field left out
 // where there is nothing for it to say.
 func machineStatus(d paths.Dirs) *control.Status {
+	return machineStatusWith(d, nil)
+}
+
+func machineStatusWith(d paths.Dirs, sup supervisor) *control.Status {
 	installed, _ := services().Installed()
 
 	st := &control.Status{Installed: installed, Running: daemon.IsReady(d)}
@@ -294,6 +300,14 @@ func machineStatus(d paths.Dirs) *control.Status {
 	switch {
 	case cfg.AppRenewed():
 		st.Renewal = control.RenewalAppPushed
+		if sup != nil {
+			digest := held.ChainDigest()
+			if state != nil && state.ChainTaken != "" {
+				digest = state.ChainTaken
+			}
+
+			st.RenewalDue = sup.RenewalDue(digest)
+		}
 	case !held.Renews():
 		st.Renewal = control.RenewalFixedTerm
 	case state != nil && state.LastRenewalError != "":

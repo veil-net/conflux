@@ -85,8 +85,12 @@ type Status struct {
 	// CredentialExpiry is when the credential held expires. Renewal is how it is kept: ok,
 	// failing (since RenewalFailingSince, the last try), fixed-term, or app-pushed, renewed by
 	// the app that installed it and never by conflux.
+	// RenewalDue is true when an app-renewed credential has received anchor's
+	// cred-renewal-due event and has not yet been replaced by push-renewal or
+	// install-credential. Renewal stays "app-pushed".
 	CredentialExpiry    time.Time `json:"credentialExpiry,omitzero"`
 	Renewal             string    `json:"renewal,omitempty"`
+	RenewalDue          bool      `json:"renewalDue,omitempty"`
 	RenewalFailingSince time.Time `json:"renewalFailingSince,omitzero"`
 
 	// InstalledBy is who installed the configuration: app, install-credential, or admin,

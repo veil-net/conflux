@@ -114,6 +114,11 @@ type Supervisor struct {
 	held, heldOff bool
 	replacing     sync.Mutex
 
+	// renewalDue records that anchor emitted cred-renewal-due for an app-renewed credential,
+	// tied to renewalDueChain (the chain digest it fired on) so a replaced chain clears it.
+	renewalDue      bool
+	renewalDueChain string
+
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
 	tail  *ring
@@ -633,6 +638,7 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 	defer s.mu.Unlock()
 
 	s.held, s.heldOff = false, false
+	s.renewalDue, s.renewalDueChain = false, ""
 
 	if since, err = s.startHeld(); err != nil {
 		// The down is left; the wake starts nothing on it, as a start held off on it would.
@@ -893,24 +899,46 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	}()
 
 	// Beside an anchor and observing alone alike: both run under the credential, unless the app
-	// renews it itself.
+	// renews it itself. Watch anchor events for any running anchor so cred-renewal-due either
+	// wakes renewal immediately or flags renewalDue on the control channel for app-renewed creds.
+	var renewWake chan struct{}
 	if !cfg.AppRenewed() {
-		var renewWake chan struct{}
 		if cfg.Anchor() {
 			renewWake = make(chan struct{}, 1)
-			wg.Go(func() {
-				s.watchEvents(loops, func(kind string) {
-					if kind == anchorctl.EventKindCredRenewalDue {
-						select {
-						case renewWake <- struct{}{}:
-						default:
-						}
-					}
-				})
-			})
 		}
 
 		wg.Go(func() { s.renewLoop(loops, renewWake) })
+	}
+
+	if cfg.Anchor() {
+		if cfg.AppRenewed() {
+			if digest := currentChainDigest(s.Dirs); digest != "" {
+				s.mu.Lock()
+				if s.renewalDue && s.renewalDueChain != "" && s.renewalDueChain != digest {
+					s.renewalDue, s.renewalDueChain = false, ""
+				}
+				s.mu.Unlock()
+			}
+		}
+
+		wg.Go(func() {
+			s.watchEvents(loops, func(kind string) {
+				if kind != anchorctl.EventKindCredRenewalDue {
+					return
+				}
+
+				if cfg.AppRenewed() {
+					s.MarkRenewalDue(currentChainDigest(s.Dirs))
+
+					return
+				}
+
+				select {
+				case renewWake <- struct{}{}:
+				default:
+				}
+			})
+		})
 	}
 
 	wg.Go(func() {
@@ -1715,3 +1743,50 @@ func (r *ring) String() string {
 
 	return b.String()
 }
+
+// MarkRenewalDue records that anchor emitted cred-renewal-due for an app-renewed credential
+// holding chainDigest.
+func (s *Supervisor) MarkRenewalDue(chainDigest string) {
+	s.mu.Lock()
+	s.renewalDue = true
+	s.renewalDueChain = chainDigest
+	s.mu.Unlock()
+}
+
+// RenewalDue reports whether cred-renewal-due was emitted for chainDigest (or for an unknown
+// chain when either digest is empty).
+func (s *Supervisor) RenewalDue(chainDigest string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.renewalDue {
+		return false
+	}
+
+	return s.renewalDueChain == "" || chainDigest == "" || s.renewalDueChain == chainDigest
+}
+
+// ClearRenewalDue clears any pending app-renewed cred-renewal-due flag.
+func (s *Supervisor) ClearRenewalDue() {
+	s.mu.Lock()
+	s.renewalDue = false
+	s.renewalDueChain = ""
+	s.mu.Unlock()
+}
+
+// currentChainDigest returns the SHA-256 digest of the chain anchor last took (state.json),
+// falling back to the stored manifest's chain digest.
+func currentChainDigest(d paths.Dirs) string {
+	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
+		return st.ChainTaken
+	}
+
+	if env, err := config.LoadManifest(d); err == nil {
+		if m, err := enrol.Decode(env); err == nil {
+			return m.ChainDigest()
+		}
+	}
+
+	return ""
+}
+

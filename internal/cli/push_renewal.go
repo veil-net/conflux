@@ -84,6 +84,10 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		return pushRefusal(err)
 	}
 
+	if p.hot {
+		h.sup.ClearRenewalDue()
+	}
+
 	if p.observerErr != nil {
 		return control.Failed(fmt.Sprintf("the anchor runs on the pushed renewal, written for its next start, "+
 			"but the observer beside it refused it: %v", p.observerErr))
@@ -104,6 +108,8 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 				return control.Failed(err.Error())
 			}
 		}
+
+		h.sup.ClearRenewalDue()
 	}
 
 	return h.Status(ctx, false)

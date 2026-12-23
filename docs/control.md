@@ -284,6 +284,7 @@ left out where there is none.
 | `taint` | the configuration's taints, comma-joined |
 | `credentialExpiry` | when the credential held expires, RFC 3339 |
 | `renewal` | `ok`; `failing`, with `renewalFailingSince`, the last try, RFC 3339; `fixed-term`, a credential nothing renews; or `app-pushed`, one the app that installed it renews |
+| `renewalDue` | `true` (omitted otherwise) when an `app-pushed` credential has received anchor's `cred-renewal-due` event and has not yet been replaced by `push-renewal` or `install-credential` |
 | `installedBy` | who installed the configuration: `app`, `install-credential`, or `admin`, anybody else |
 | `wintun` | Windows alone: `ready` or `missing`, whether the Wintun driver a TUN anchor needs is in place |
 

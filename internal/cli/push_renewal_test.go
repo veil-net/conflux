@@ -1365,3 +1365,45 @@ func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 		})
 	}
 }
+
+type dueSupervisor struct {
+	swapping
+	mu  sync.Mutex
+	due bool
+}
+
+func (s *dueSupervisor) RenewalDue(string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.due
+}
+
+func (s *dueSupervisor) ClearRenewalDue() {
+	s.mu.Lock()
+	s.due = false
+	s.mu.Unlock()
+}
+
+func TestControlStatusReportsAndPushClearsRenewalDue(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true}
+	h.sup = sup
+	renewingHot(t)
+
+	st := h.Status(t.Context(), false)
+	if !st.OK || st.Status.Renewal != control.RenewalAppPushed || !st.Status.RenewalDue {
+		t.Fatalf("Status = %+v, want renewal=app-pushed renewalDue=true", st.Status)
+	}
+
+	// Pushing a renewal clears renewalDue.
+	p := h.PushRenewal(t.Context(), control.Request{
+		Op:      control.OpPushRenewal,
+		Renewal: renewalOf(t, "fresh chain", time.Now().Add(48*time.Hour)),
+	})
+	if !p.OK || p.Status.RenewalDue {
+		t.Fatalf("Status after PushRenewal = %+v (ok=%v, reason=%s, detail=%s), want renewalDue=false",
+			p.Status, p.OK, p.Reason, p.Detail)
+	}
+}
+

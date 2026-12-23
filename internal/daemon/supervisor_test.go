@@ -593,7 +593,8 @@ var bringings = map[string]struct {
 	},
 	"a rebuild": {
 		bring: func(ctx context.Context, s *Supervisor, cfg *config.Config) error {
-			return s.rebuild(ctx, cfg, false)
+			_, err := s.rebuild(ctx, cfg, false, false)
+			return err
 		},
 		steps: []string{"stop", "wintun", "start"},
 	},
@@ -825,7 +826,7 @@ func TestAStopThatEndsABringUpIsNoFailure(t *testing.T) {
 	}
 
 	why := "anchord holds no anchor any more"
-	if got := s.rebuildAnchor(ctx, cfg, why, false, newKeeper()); got != retrying {
+	if got, _ := s.rebuildAnchor(ctx, cfg, why, false, newKeeper(), false); got != retrying {
 		t.Errorf("the rebuild, stopped, came to %v, want retrying (%v), which the watcher's stop ends", got, retrying)
 	}
 

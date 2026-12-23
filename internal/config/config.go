@@ -61,6 +61,12 @@ const (
 	// is -- and the anchor's settings stay as they were, unused, for the next up, proxy or
 	// seed to come back to with the same identity.
 	ModeObserve Mode = "observe"
+
+	// ModeDataNode runs a dedicated decentralized PQC RAID data node (anchor/data/1)
+	// attached to an anchor (userspace by default, or TUN when Data.TUN is true).
+	// Like ModeSeed, it serves no proxies, subnets, exits, gateway, IPv4, outbound-only,
+	// crypto-gate, or DNS stub; those fields stay in conflux.json unused.
+	ModeDataNode Mode = "datanode"
 )
 
 // Observer is what the daemon's observer is told when it starts: anchor.v1.ObserverConfig,
@@ -359,6 +365,16 @@ type Config struct {
 	// pushes. Absent, conflux renews the credential itself.
 	RenewedBy string `json:"renewedBy,omitempty"`
 
+	// Local security, rate-limit, crypto-gate, DNS stub, and renewal-lead settings forwarded
+	// explicitly to anchorctl start (outboundOnly is always passed in both directions so a
+	// manifest cannot turn it on silently).
+	OutboundOnly    bool        `json:"outboundOnly,omitempty"`
+	CredRenewalLead string      `json:"credRenewalLead,omitempty"`
+	RateLimit       *RateLimit  `json:"rateLimit,omitempty"`
+	CryptoGate      *CryptoGate `json:"cryptoGate,omitempty"`
+	DNSListen       string      `json:"dnsListen,omitempty"`
+	Data            *DataNode   `json:"data,omitempty"`
+
 	// When conflux first saved the file and when it last did. Absent in one written by hand,
 	// and left absent by the canonical form until a command saves it.
 	CreatedAt time.Time `json:"createdAt,omitzero"`
@@ -406,6 +422,17 @@ func (c *Config) SeedPort(listenPort int) error {
 // and not when it only observes.
 func (c *Config) Anchor() bool { return c.Mode != ModeObserve }
 
+// DataEnabled says whether the managed PQC RAID DataNode should run on this machine:
+// either dedicated ModeDataNode or co-located with Data.Enabled.
+func (c *Config) DataEnabled() bool {
+	return c.Mode == ModeDataNode || (c.Anchor() && c.Data != nil && c.Data.Enabled)
+}
+
+// NeedsTUN says whether this machine's anchor creates a host TUN interface.
+func (c *Config) NeedsTUN() bool {
+	return c.Mode == ModeTUN || (c.Mode == ModeDataNode && c.Data != nil && c.Data.TUN)
+}
+
 // Exports says whether the observer's records go to a collector as they are made: an
 // export that is on and carries the flows signal. Otherwise they stay in the daemon's
 // inventory, which `anchorctl inventory` reads.
@@ -413,17 +440,18 @@ func (c *Config) Exports() bool {
 	return c.Export != nil && c.Export.Enabled && c.Export.Flows
 }
 
-// Served is c as its anchor serves it: c itself, but for a seed, which serves nothing of the
-// machine's, a copy with no IPv4, subnet, exit or gateway -- what conflux.json keeps of them
-// is for the next up or proxy. Its medium -- peers, port, uplink, fallback, tuning -- is a
-// seed's as much as any anchor's.
+// Served is c as its anchor serves it: c itself, except for a seed or dedicated data node,
+// which serve nothing of the machine's (a copy with no IPv4, subnet, proxy, exit, gateway,
+// outbound-only, crypto-gate or DNS stub -- what conflux.json keeps of them is for the next
+// up or proxy). Their medium -- peers, port, uplink, fallback, tuning -- is kept as for any anchor.
 func (c *Config) Served() *Config {
-	if c.Mode != ModeSeed {
+	if c.Mode != ModeSeed && c.Mode != ModeDataNode {
 		return c
 	}
 
 	s := *c
-	s.IPv4, s.Subnets, s.ServeExit, s.UseExit, s.Gateway = nil, nil, false, false, false
+	s.IPv4, s.Subnets, s.Proxies, s.ServeExit, s.UseExit, s.Gateway = nil, nil, nil, false, false, false
+	s.OutboundOnly, s.CryptoGate, s.DNSListen = false, nil, ""
 
 	return &s
 }
@@ -473,6 +501,13 @@ func (c *Config) Validate() error {
 				c.Mode, len(c.Proxies))
 		}
 
+	case ModeDataNode:
+		if len(c.Proxies) > 0 {
+			return fmt.Errorf(
+				"mode is %q and %d proxy spec(s) are set: a dedicated data node serves none; conflux proxy publishes them",
+				c.Mode, len(c.Proxies))
+		}
+
 	case ModeObserve:
 		if c.Observer == nil {
 			return fmt.Errorf("mode is %q and no observer is set: observing with no anchor needs the observer", c.Mode)
@@ -485,7 +520,7 @@ func (c *Config) Validate() error {
 		}
 
 	default:
-		return fmt.Errorf("mode is %q, want %q, %q, %q or %q", c.Mode, ModeTUN, ModeProxy, ModeSeed, ModeObserve)
+		return fmt.Errorf("mode is %q, want %q, %q, %q, %q or %q", c.Mode, ModeTUN, ModeProxy, ModeSeed, ModeObserve, ModeDataNode)
 	}
 
 	if c.InstalledBy != "" && c.InstalledBy != InstalledByApp {
@@ -538,13 +573,35 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if c.Mode == ModeTUN && c.TUNName != "" {
+	if c.NeedsTUN() && c.TUNName != "" {
 		if err := ValidateTUNName(c.TUNName, runtime.GOOS); err != nil {
 			return err
 		}
 	}
 
 	if err := c.Export.Validate(); err != nil {
+		return err
+	}
+
+	if _, err := ParseCredRenewalLead(c.CredRenewalLead); err != nil {
+		return err
+	}
+
+	if err := c.RateLimit.Validate(); err != nil {
+		return err
+	}
+
+	if err := c.CryptoGate.Validate(); err != nil {
+		return err
+	}
+
+	if c.DNSListen != "" {
+		if _, err := ValidateDNSListen(c.DNSListen); err != nil {
+			return err
+		}
+	}
+
+	if err := c.Data.Validate(); err != nil {
 		return err
 	}
 

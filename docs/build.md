@@ -256,13 +256,13 @@ var anchorctl []byte
 ```
 
 A file whose build tag is false is never compiled, so its `//go:embed` never runs — a
-linux/amd64 conflux carries the ~55 MiB pair it needs and not the ~386 MiB in `bin/`.
+linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~475 MiB in `bin/`.
 
 **Never `//go:embed bin`, and never a glob.** That would pull in all fourteen and
-produce a ~395 MiB binary per platform. `make dist` gates every artifact between 50 and
-75 MiB precisely so that mistake fails the build rather than reaching a release. A real
-pair is 53 to 59 MiB, and conflux adds 8 or 9 of its own, so a real artifact is 61 to
-68 MiB. A real `anchord` beside a placeholder `anchorctl` comes to 45 MiB, which the floor
+produce a ~485 MiB binary per platform. `make dist` gates every artifact between 50 and
+90 MiB precisely so that mistake fails the build rather than reaching a release. A real
+pair is 64 to 71 MiB, and conflux adds 8 or 9 of its own, so a real artifact is 72 to
+81 MiB. A real `anchord` beside a placeholder `anchorctl` comes to 48 MiB, which the floor
 refuses as well.
 
 There is also an eighth file with the negation of all seven tags, so that

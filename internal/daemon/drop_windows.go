@@ -478,6 +478,10 @@ func grantSID(path string, sid *windows.SID, access windows.ACCESS_MASK) error {
 // grant, and is owned by the SID the token names.
 func ownFile(*os.File, Privilege) error { return nil }
 
+func dataAllowedUID(Privilege) int { return 0 }
+
+func checkDataDirAccess(string, Privilege) error { return nil }
+
 // writeDaemonFile writes anchord's -config: SYSTEM's and Administrators', and readable by
 // the service SID when anchord runs as its account.
 func writeDaemonFile(path string, data []byte, p Privilege) error {

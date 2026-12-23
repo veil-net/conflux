@@ -14,21 +14,41 @@ Manage this machine's VeilNet overlay connection, boot service, and certificates
 `
 
 const nodeCommands = `Node & Realm Commands:
-  peers      List peers that can exchange data with this node
-  routes     Show overlay routing table
-  events     Stream node events
-  metrics    Print runtime metrics
-  inventory  Show observed traffic cryptography inventory
-  send       Send a message to a peer
-  inspect    Inspect a credential chain
-  keygen     Generate an identity key
-  block      Block a peer in the realm (requires realm capability)
-  unblock    Unblock a peer in the realm
-  blocks     List active realm blocks
-  refusals   Show recent connection refusals (while flows are exported)
-  taints     Inspect or update a peer's realm taints (requires realm capability)
-  subnets    Inspect or update a peer's realm subnets (requires realm capability)
-  telemetry  Query telemetry from a peer in the realm (requires realm capability)
+  peers           List peers that can exchange data with this node
+  routes          Show overlay routing table
+  events          Stream node events
+  metrics         Print runtime metrics
+  inventory       Show observed traffic cryptography inventory
+  send            Send a message to a peer
+  inspect         Inspect a credential chain
+  keygen          Generate an identity key
+  block           Block a peer in the realm (requires realm capability)
+  unblock         Unblock a peer in the realm
+  blocks          List active realm blocks
+  refusals        Show recent connection refusals (while flows are exported)
+  taints          Inspect or update a peer's realm taints (requires realm capability)
+  subnets         Inspect or update a peer's realm subnets (requires realm capability)
+  telemetry       Query telemetry from a peer in the realm (requires realm capability)
+  kill-flows      Terminate active L4 flows on a peer (requires policy capability)
+  rekey           Force ML-KEM session rotation on a peer (requires policy capability)
+  snapshot        Pull a live forensic snapshot from a peer (requires telemetry capability)
+  policy-rules    List, publish, or delete L3/L4 policy rules
+  rate-limits     List, publish, or delete per-identity L3 rate limits
+  residency       List, publish, or delete path-residency policies
+  canary          List, publish, or delete L3/L4 canary decoys
+  active-defense  List, publish, or delete TTL-bounded active defenses
+  host-defense    Manage host/underlay active-defense decoys
+  crypto-gate     List, publish, or delete inline cryptographic policy gates
+  dns             List, publish, or delete split-DNS zones, names, and sinkholes
+  data            Manage the decentralized PQC RAID data node and objects
+  data-acl        List, publish, or delete data-node bucket ACL rules
+  data-freeze     List, publish, or delete data-node WORM/decoy-bucket freezes
+  quarantine      Soft-quarantine a peer (control plane stays up)
+  unquarantine    Lift a soft quarantine on a peer
+  quarantines     List active soft quarantines
+  jit             Grant time-bounded JIT access on a peer
+  revoke-jit      Revoke an active JIT grant on a peer
+  jits            List active JIT grants
 
 Run 'conflux help <command>' or 'conflux <command> -h' for command flags and details.
 `

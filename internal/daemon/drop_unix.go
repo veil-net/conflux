@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -343,6 +344,58 @@ func owner(p Privilege) (uid, gid int) {
 	}
 
 	return p.UID, p.GID
+}
+
+func dataAllowedUID(p Privilege) int {
+	if p.Account {
+		return p.UID
+	}
+
+	return os.Geteuid()
+}
+
+func checkDataDirAccess(dir string, p Privilege) error {
+	if !p.Account {
+		return nil
+	}
+
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("must not be a symlink")
+	}
+
+	if !fi.IsDir() {
+		return errors.New("is not a directory")
+	}
+
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+
+	mode := fi.Mode().Perm()
+	uid, gid := uint32(p.UID), uint32(p.GID)
+
+	var rwx os.FileMode
+	switch {
+	case st.Uid == uid:
+		rwx = (mode >> 6) & 0o7
+	case st.Gid == gid:
+		rwx = (mode >> 3) & 0o7
+	default:
+		rwx = mode & 0o7
+	}
+
+	if rwx&0o7 != 0o7 {
+		return fmt.Errorf("is not accessible (rwx) to %s (mode %04o, owner %d:%d); run 'chown %s %s' or choose another --data-dir",
+			p.As, mode, st.Uid, st.Gid, p.As, dir)
+	}
+
+	return nil
 }
 
 // releaseDrop is nothing to release here.

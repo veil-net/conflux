@@ -185,3 +185,27 @@ func TestHelpReturnsVerbsExitCode(t *testing.T) {
 		t.Errorf("conflux help anchorctl exited %d, want %d:\n%s", code, ExitChildFailed, errOut)
 	}
 }
+
+// TestDataPassesThroughUnchanged proves `conflux data` (and its flags) forwards verbatim to
+// anchorctl without being shadowed by a conflux verb.
+func TestDataPassesThroughUnchanged(t *testing.T) {
+	anchortest.Require(t)
+
+	t.Setenv("ANCHOR_SOCKET", filepath.Join(t.TempDir(), "theirs.sock"))
+	t.Cleanup(paths.UseRoot(filepath.Join(t.TempDir(), "conflux")))
+
+	var gotArgs []string
+	wasExec, wasRun := anchorctlExec, anchorctlRun
+	anchorctlExec = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
+	anchorctlRun = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
+	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+	want := []string{"data", "-put", "-bucket", "logs", "-key", "a/b"}
+	if _, errOut, code := capture(t, want...); code != ExitOK {
+		t.Fatalf("conflux data exited %d:\n%s", code, errOut)
+	}
+
+	if strings.Join(gotArgs, " ") != strings.Join(want, " ") {
+		t.Errorf("forwarded args = %v, want %v", gotArgs, want)
+	}
+}

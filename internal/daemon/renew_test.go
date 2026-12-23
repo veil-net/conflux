@@ -445,7 +445,7 @@ func TestARenewalNothingRunningTakesStands(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
 
-			(&Supervisor{Dirs: d, ctl: ctl}).renewLoop(ctx)
+			(&Supervisor{Dirs: d, ctl: ctl}).renewLoop(ctx, nil)
 
 			if n := is.calls.Load(); n != 1 {
 				t.Errorf("the issuer was asked %d times, want the one renewal", n)
@@ -466,7 +466,7 @@ func TestTheTimerWaitsAfterARenewal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 
-	(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(ctx)
+	(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(ctx, nil)
 
 	if n := is.calls.Load(); n != 1 {
 		t.Errorf("the timer renewed %d times in 500ms, want once, then minSleep", n)
@@ -838,7 +838,7 @@ func TestAnAppRenewedCredentialIsNeverRenewedByConflux(t *testing.T) {
 	go func() {
 		defer close(timer)
 
-		(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(t.Context())
+		(&Supervisor{Dirs: d, ctl: fakeCtl(t)}).renewLoop(t.Context(), nil)
 	}()
 
 	select {
@@ -1251,9 +1251,93 @@ func TestRenewLoopOnCancelledContextReturnsSilently(t *testing.T) {
 
 	w := &warnings{}
 	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: w}
-	s.renewLoop(ctx)
+	s.renewLoop(ctx, nil)
 
 	if len(w.said) != 0 {
 		t.Errorf("renewLoop warned on cancelled context: %q", w.said)
 	}
+}
+
+// TestRenewLoopWakesOnEventAndRespectsMinSleep: a wake signal triggers immediate renewal even
+// when the stored credential is nowhere near 2/3 of its lifetime, and a repeated signal right
+// after does not bypass the minSleep anti-loop floor.
+func TestRenewLoopWakesOnEventAndRespectsMinSleep(t *testing.T) {
+	is := newIssuer(t)
+	// Issued moments ago, expires in 30 days: timer alone would sleep ~6h (maxSleep).
+	d := machine(t, is, time.Now(), time.Now().Add(30*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	wake := make(chan struct{}, 1)
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: &warnings{}}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.renewLoop(ctx, wake)
+	}()
+
+	wake <- struct{}{}
+	eventually(t, "immediate event-driven renewal", func() bool {
+		return is.calls.Load() == 1
+	})
+
+	// Second wake immediately after must be held off by minSleep.
+	wake <- struct{}{}
+	time.Sleep(150 * time.Millisecond)
+	if got := is.calls.Load(); got != 1 {
+		t.Errorf("issuer called %d times within minSleep, want 1", got)
+	}
+
+	cancel()
+	<-done
+}
+
+func TestRenewLoopKeepsForcedOnTransientFailure(t *testing.T) {
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	origMin := minSleep
+	minSleep = 40 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		if n == 1 {
+			http.Error(w, `{"message":"transient"}`, http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chain":     base64.StdEncoding.EncodeToString([]byte("renewed chain")),
+			"notAfter":  time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			"bootstrap": []string{"api.veilnet.com.au:4700"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	// Issued moments ago, expires in 30 days: would sleep ~6h if forced were cleared on failure.
+	d := machine(t, is, time.Now(), time.Now().Add(30*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	wake := make(chan struct{}, 1)
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: &warnings{}}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.renewLoop(ctx, wake)
+	}()
+
+	wake <- struct{}{}
+	eventually(t, "retried forced renewal succeeded", func() bool {
+		return calls.Load() >= 2
+	})
+
+	cancel()
+	<-done
 }

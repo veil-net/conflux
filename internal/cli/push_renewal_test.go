@@ -1365,3 +1365,67 @@ func TestOnlyAWaitingPushedRenewalIsNamed(t *testing.T) {
 		})
 	}
 }
+
+type dueSupervisor struct {
+	swapping
+	mu    sync.Mutex
+	due   bool
+	chain string
+}
+
+func (s *dueSupervisor) RenewalDue(d string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.due && (s.chain == "" || d == "" || s.chain == d)
+}
+
+func (s *dueSupervisor) ClearRenewalDue(expected string) {
+	s.mu.Lock()
+	if expected == "" || s.chain == "" || s.chain == expected {
+		s.due = false
+		s.chain = ""
+	}
+	s.mu.Unlock()
+}
+
+func TestControlStatusReportsAndPushClearsRenewalDue(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: heldChainDigest(d)}
+	h.sup = sup
+	renewingHot(t)
+
+	st := h.Status(t.Context(), false)
+	if !st.OK || st.Status.Renewal != control.RenewalAppPushed || !st.Status.RenewalDue {
+		t.Fatalf("Status = %+v, want renewal=app-pushed renewalDue=true", st.Status)
+	}
+
+	// Pushing a renewal clears renewalDue.
+	p := h.PushRenewal(t.Context(), control.Request{
+		Op:      control.OpPushRenewal,
+		Renewal: renewalOf(t, "fresh chain", time.Now().Add(48*time.Hour)),
+	})
+	if !p.OK || p.Status.RenewalDue {
+		t.Fatalf("Status after PushRenewal = %+v (ok=%v, reason=%s, detail=%s), want renewalDue=false",
+			p.Status, p.OK, p.Reason, p.Detail)
+	}
+}
+
+func TestPushRenewalKeepsNewerChainRenewalDue(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: "newer-chain-digest"}
+	h.sup = sup
+	renewingHot(t)
+
+	p := h.PushRenewal(t.Context(), control.Request{
+		Op:      control.OpPushRenewal,
+		Renewal: renewalOf(t, "fresh chain", time.Now().Add(48*time.Hour)),
+	})
+	if !p.OK {
+		t.Fatalf("PushRenewal failed: ok=%v reason=%s detail=%s", p.OK, p.Reason, p.Detail)
+	}
+
+	if !sup.RenewalDue("newer-chain-digest") {
+		t.Error("ClearRenewalDue(oldDigest) clobbered renewalDue for newer chain")
+	}
+}

@@ -90,6 +90,14 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if err := chooseSecurity(cfg, f.fs, typed, f.sec); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseData(cfg, typed, f.data, false, run != nil); err != nil {
+		return fail(err)
+	}
+
 	if run != nil {
 		if err := run.root("proxy", cfg, args); err != nil {
 			return fail(err)
@@ -155,6 +163,8 @@ type proxyFlags struct {
 	ipv4             *string
 	noIPv4, noSubnet *bool
 	medium           *mediumFlags
+	sec              *securityFlags
+	data             *dataFlags
 	eph              ephemeralFlags
 }
 
@@ -173,6 +183,8 @@ func newProxyFlags() *proxyFlags {
 
 	registerExits(fs)
 	registerObserver(fs)
+	f.sec = registerSecurity(fs)
+	f.data = registerCoLocatedData(fs)
 
 	f.eph = registerEphemeral(fs)
 

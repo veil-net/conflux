@@ -259,29 +259,49 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		noIPv4Hint = " --no-ipv4"
 	}
 
+	outboundHint := ""
+	if m.OutboundOnly() && !cfg.OutboundOnly {
+		ui.Field("outboundOnly", "commissioned as outbound-only; conflux runs outbound-only only when told to")
+		outboundHint = " --outbound-only"
+	}
+
+	dataHint := ""
+	if m.DataNode() && !cfg.DataEnabled() {
+		ui.Field("dataNode", "commissioned as a PQC RAID data node; conflux runs one only when told to")
+		dataHint = " --data"
+	}
+
 	switch {
 	case m.Exit() && m.Gateway() && (!cfg.ServeExit || !cfg.Gateway):
 		ui.Field("exit", "commissioned as a gateway exit; conflux serves an exit and gateway mode only when told to")
-		ui.Printf("\nNext: sudo conflux up --serve-exit --gateway%s\n", noIPv4Hint)
+		ui.Printf("\nNext: sudo conflux up --serve-exit --gateway%s%s%s\n", noIPv4Hint, outboundHint, dataHint)
 
 		return nil
 	case m.Exit() && !cfg.ServeExit:
 		ui.Field("exit", "commissioned as one; conflux serves an exit only when told to")
-		ui.Printf("\nNext: sudo conflux up --serve-exit\n")
+		ui.Printf("\nNext: sudo conflux up --serve-exit%s%s\n", outboundHint, dataHint)
 
 		return nil
 	case m.Gateway() && !cfg.Gateway:
 		ui.Field("gateway", "commissioned as a gateway; conflux runs gateway mode only when told to")
-		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s\n", noIPv4Hint)
+		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s%s%s\n", noIPv4Hint, outboundHint, dataHint)
 
 		return nil
-	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0:
+	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "":
+		if m.FixedTerm() && m.ListenPort() > 0 {
+			ui.Printf("\nNext: sudo conflux datanode  (or: sudo conflux seed --data)\n")
+		} else {
+			ui.Printf("\nNext: sudo conflux datanode\n")
+		}
+
+		return nil
+	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0 && outboundHint == "":
 		ui.Printf("\nNext: sudo conflux seed\n")
 
 		return nil
 	}
 
-	ui.Printf("\nNext: sudo conflux up\n")
+	ui.Printf("\nNext: sudo conflux up%s%s\n", outboundHint, dataHint)
 
 	return nil
 }

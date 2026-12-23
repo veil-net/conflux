@@ -1,4 +1,4 @@
-# The four modes
+# The five modes
 
 conflux runs an anchor one of two ways, and they are mutually exclusive. Not by
 conflux's choice — anchor refuses a configuration that asks for both, before anything
@@ -7,10 +7,12 @@ bootstrap entry and relay for the realm and nothing else ([Seed](#seed--conflux-
 The fourth runs no anchor at all: the daemon's observer alone, which
 inventories the cryptography of the host's traffic under the machine's credential
 ([Observing](#observing--conflux-observe)). The observer also runs beside any anchor.
+The fifth runs a dedicated PQC RAID data node (`anchor/data/1`) attached to an anchor
+([DataNode](#datanode--conflux-datanode)).
 
 This page is about what the machine gets out of the realm. What the anchor reaches
 the realm *over* is a separate question with its own page — the host's IP network by
-default, or a link named by `--uplink`, which works with `up`, `proxy` and `seed` below.
+default, or a link named by `--uplink`, which works with `up`, `proxy`, `seed` and `datanode` below.
 See [uplink.md](uplink.md).
 
 ## TUN — `conflux up`
@@ -123,7 +125,7 @@ socket and needs none; a seed that kept a port moves onto a link with
 machine's AnchorID; the host part is whatever address they reach it at.
 
 What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets,
-the exits and gateway mode stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
+the exits, gateway mode, `outboundOnly`, `cryptoGate` and `dnsListen` stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
 A seed sets the served list to nothing, so a Subnets order an earlier anchor was given goes
 with it ([The last set wins](#the-last-set-wins)). A member's Subnets order still reaches a
 running seed, as it does any anchor, and the seed then forwards what it names, from its own
@@ -158,6 +160,20 @@ What `anchord` is given is the capture and nothing else: `CAP_NET_RAW` on Linux,
 access to `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows. FreeBSD and OpenBSD have no
 capture, and refuse. [observe.md](observe.md) has the rest.
 
+## DataNode — `conflux datanode`
+
+Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to an anchor
+(userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
+`conflux data ...` stays a transparent pass-through for bucket and object commands.
+A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and `--data-*` /
+`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD.
+
+Default managed storage lives under `<root>/data` when `anchord` drops privileges and
+`<root>/data.root` when it runs as root/SYSTEM; conflux never copies multi-GB shards across
+a privilege flip (it logs a warning if the sibling directory holds shards). Custom `--data-dir`
+directories are validated for ownership and non-symlinked paths and are never deleted by
+`conflux reset` or `conflux uninstall`.
+
 ## Why they cannot be combined
 
 A rule of anchor's, and a fact about it:
@@ -176,7 +192,7 @@ flag you typed rather than arriving from a child process as a gRPC status.
 ## Finding the realm, in any mode
 
 No mode changes how an anchor finds its realm, and `--lan-discovery` is available on
-`up`, `proxy` and `seed` because of it. Three sources are tried together: the bootstrap
+`up`, `proxy`, `seed` and `datanode` because of it. Three sources are tried together: the bootstrap
 list enrolment supplied (or `--peers`), the addresses that have worked before, and a
 link-scoped probe of the networks this host is attached to. The third is the one that
 setting names.
@@ -196,7 +212,7 @@ from the manifest. A machine configured once and later moved onto a link keeps s
 
 ## Ephemeral, in any mode
 
-`--ephemeral` on `up`, `proxy` or `seed` is not a mode of its own but a way to run any of
+`--ephemeral` on `up`, `proxy`, `seed` or `datanode` is not a mode of its own but a way to run any of
 them: in the foreground, from a credential held in memory, with nothing of the machine's
 read or written, and nothing left when anchord stops. It does not switch the machine's own
 configured mode, which it never touches. See [ephemeral.md](ephemeral.md).
@@ -226,23 +242,25 @@ the kept IPv4, subnets, exits and gateway mode again.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,
-as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy` or
-`seed` starts an anchor beside the observer, which stays on until `--no-observe`.
+as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy`,
+`seed` or `datanode` starts an anchor beside the observer, which stays on until `--no-observe`.
 
 ## Proxy specs
 
-The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`.
+The grammar is `OVERLAYPORT[/NETWORK]=BACKEND[;allow-peer=ID,...][;allow-realm=REALMID,...][;allow-taint=NAME,...][;proxy-v2[=true|false]]`.
 
 | Spec | Means |
 |---|---|
 | `8080=127.0.0.1:3000` | TCP on overlay port 8080 → `127.0.0.1:3000` |
 | `53/udp=127.0.0.1:53` | UDP on overlay port 53 → `127.0.0.1:53` |
 | `5432=[::1]:5432` | an IPv6 backend, bracketed |
+| `8080=127.0.0.1:3000;allow-taint=prod;proxy-v2` | restrict callers to taint `prod` and prepend a PROXY protocol v2 header carrying verified identity TLVs |
 
 The network defaults to `tcp` and must be `tcp` or `udp`. The port is 1–65535. The
 backend is `host:port`, dialled per connection, so a named port is as good as a number.
-Repeat the argument for more than one; conflux refuses a duplicate overlay port rather
-than silently keeping the last.
+Optional `;`-separated allowlists bound callers by `AnchorID` (up to 256), `RealmID` prefix
+(up to 64), or taint name (up to 32); `proxy-v2` is TCP-only. Repeat the argument for more
+than one; conflux refuses a duplicate overlay port rather than silently keeping the last.
 
 ## `--subnet`, and what the host has to be
 

@@ -62,6 +62,10 @@ type Status struct {
 	// `anchorctl status` reports it on its `fallback` row, or empty when disabled.
 	FallbackListen string
 
+	// DNSListen is the UDP address the local DNS stub bound, as `anchorctl status`
+	// reports it on its `dns` row, or empty when disabled.
+	DNSListen string
+
 	// Observer is the observer's row, which status prints whether or not an anchor
 	// runs: anchord always serves the observer.
 	Observer Observer
@@ -112,6 +116,10 @@ func ParseStatus(stdout string) Status {
 		} else if v, ok := cutTrimmed(trimmed, "fallback"); ok {
 			if singleToken(v) {
 				st.FallbackListen = v
+			}
+		} else if v, ok := cutTrimmed(trimmed, "dns"); ok {
+			if singleToken(v) {
+				st.DNSListen = v
 			}
 		} else if v, ok := cutTrimmed(trimmed, "works until"); ok {
 			if singleToken(v) {
@@ -198,4 +206,138 @@ func ParseMetric(stdout, name string) (float64, bool) {
 	}
 
 	return 0, false
+}
+
+// EventKindCredRenewalDue is the name `anchorctl events` prints for EventCredRenewalDue.
+const EventKindCredRenewalDue = "cred-renewal-due"
+
+// ParseEventLine reads one line from `anchorctl events`:
+// `<HH:MM:SS>  <kind> <shortID> <detail>`. Dropped-event notices (`... N events were dropped`)
+// and malformed/blank lines return ok=false.
+func ParseEventLine(line string) (kind string, ok bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", false
+	}
+
+	// TimeOnly timestamp followed by whitespace and the event kind (or "...").
+	i := strings.IndexAny(trimmed, " \t")
+	if i < 0 || !isTimeOnly(trimmed[:i]) {
+		return "", false
+	}
+
+	rest := strings.TrimLeft(trimmed[i:], " \t")
+	if rest == "" || strings.HasPrefix(rest, "...") {
+		return "", false
+	}
+
+	if j := strings.IndexAny(rest, " \t"); j >= 0 {
+		rest = rest[:j]
+	}
+
+	return rest, rest != ""
+}
+
+// isTimeOnly reports whether s has the exact shape HH:MM:SS (time.TimeOnly).
+func isTimeOnly(s string) bool {
+	if len(s) != 8 || s[2] != ':' || s[5] != ':' {
+		return false
+	}
+
+	for _, i := range []int{0, 1, 3, 4, 6, 7} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// DataStatus is what bare `anchorctl data` (or `data -start`) prints, with secrets omitted.
+type DataStatus struct {
+	Running        bool
+	AnchorAttached bool
+	Dir            string
+	Zone           string
+	PQCSuite       string
+	S3Listen       string
+	S3Region       string
+	S3AccessKeyID  string
+	Buckets        uint64
+	Objects        uint64
+	Shards         uint64
+	ActiveStreams  uint64
+	TotalOps       uint64
+	TotalRefused   uint64
+	TotalRepairs   uint64
+	TotalBitrot    uint64
+	TotalCanaries  uint64
+}
+
+// ParseDataStatus reads the output of `anchorctl data` or `anchorctl data -start`.
+// Any one-time AWS_SECRET_ACCESS_KEY line emitted by `-start` is ignored and never stored.
+func ParseDataStatus(stdout string) DataStatus {
+	var st DataStatus
+
+	for line := range strings.Lines(stdout) {
+		if v, ok := cutRow(line, "running:"); ok {
+			st.Running = v == "true"
+		} else if v, ok := cutRow(line, "anchor_attached:"); ok {
+			st.AnchorAttached = v == "true"
+		} else if v, ok := cutRow(line, "dir:"); ok {
+			st.Dir = v
+		} else if v, ok := cutRow(line, "zone:"); ok {
+			st.Zone = v
+		} else if v, ok := cutRow(line, "pqc_suite:"); ok {
+			st.PQCSuite = v
+		} else if v, ok := cutRow(line, "s3_listen:"); ok {
+			if rest, key, hasKey := strings.Cut(v, "access_key_id:"); hasKey {
+				st.S3AccessKeyID = strings.TrimSpace(key)
+				v = strings.TrimSpace(rest)
+			}
+			if listen, region, hasReg := strings.Cut(v, "region:"); hasReg {
+				st.S3Listen = strings.TrimSpace(listen)
+				st.S3Region = strings.TrimSpace(region)
+			} else {
+				st.S3Listen = strings.TrimSpace(v)
+			}
+		} else if v, ok := cutRow(line, "buckets:"); ok {
+			parseKVUint(v, map[string]*uint64{
+				"buckets:":        &st.Buckets,
+				"objects:":        &st.Objects,
+				"shards:":         &st.Shards,
+				"active_streams:": &st.ActiveStreams,
+			}, &st.Buckets)
+		} else if v, ok := cutRow(line, "ops:"); ok {
+			parseKVUint(v, map[string]*uint64{
+				"ops:":      &st.TotalOps,
+				"refused:":  &st.TotalRefused,
+				"repairs:":  &st.TotalRepairs,
+				"bitrot:":   &st.TotalBitrot,
+				"canaries:": &st.TotalCanaries,
+			}, &st.TotalOps)
+		}
+	}
+
+	return st
+}
+
+// parseKVUint parses a leading numeric value (assigned to first) followed by "key: N" pairs.
+func parseKVUint(rest string, targets map[string]*uint64, first *uint64) {
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return
+	}
+
+	if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
+		*first = n
+	}
+
+	for i := 1; i+1 < len(fields); i++ {
+		if dst, ok := targets[fields[i]]; ok {
+			if n, err := strconv.ParseUint(fields[i+1], 10, 64); err == nil {
+				*dst = n
+			}
+		}
+	}
 }

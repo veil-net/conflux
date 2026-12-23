@@ -49,6 +49,8 @@ func runUp(ctx context.Context, args []string) int {
 
 	registerExits(fs)
 	registerObserver(fs)
+	sec := registerSecurity(fs)
+	df := registerCoLocatedData(fs)
 
 	eph := registerEphemeral(fs)
 
@@ -86,6 +88,14 @@ func runUp(ctx context.Context, args []string) int {
 	}
 
 	if err := chooseObserver(cfg, fs, typed); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseSecurity(cfg, fs, typed, sec); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseData(cfg, typed, df, false, run != nil); err != nil {
 		return fail(err)
 	}
 
@@ -227,7 +237,7 @@ func typedFlags(fs *flag.FlagSet) map[string]bool {
 
 	fs.Visit(func(f *flag.Flag) {
 		if isBoolFlag(f) && f.Value.String() == "false" {
-			if pos, ok := strings.CutPrefix(f.Name, "no-"); ok && fs.Lookup(pos) != nil {
+			if strings.HasPrefix(f.Name, "no-") {
 				return
 			}
 

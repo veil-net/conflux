@@ -114,6 +114,11 @@ type Supervisor struct {
 	held, heldOff bool
 	replacing     sync.Mutex
 
+	// renewalDue records that anchor emitted cred-renewal-due for an app-renewed credential,
+	// tied to renewalDueChain (the chain digest it fired on) so a replaced chain clears it.
+	renewalDue      bool
+	renewalDueChain string
+
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
 	tail  *ring
@@ -133,6 +138,9 @@ type Supervisor struct {
 	// observing is whether the running anchord was started to observe: what shutdown stops
 	// before it kills a daemon it cannot signal.
 	observing bool
+
+	// dataRunning is whether the supervisor started the managed DataNode in this cycle.
+	dataRunning bool
 
 	// ephemeral is set by an ephemeral run, which uses the process plumbing below and none
 	// of the persistence: anchord is handed to the ephemeral account rather than the
@@ -633,6 +641,7 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 	defer s.mu.Unlock()
 
 	s.held, s.heldOff = false, false
+	s.renewalDue, s.renewalDueChain = false, ""
 
 	if since, err = s.startHeld(); err != nil {
 		// The down is left; the wake starts nothing on it, as a start held off on it would.
@@ -866,9 +875,27 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		return err
 	}
 
+	var dataErr error
+	if anchorErr == nil && cfg.DataEnabled() {
+		if err := s.startDataNode(ctx, cfg, s.priv); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+
+			if cfg.Mode == config.ModeDataNode && Permanent(err) {
+				return err
+			}
+
+			s.report().Warn("the data node did not come up, and will be retried: %v", err)
+			dataErr = err
+		}
+	}
+
 	switch {
 	case !cfg.Anchor():
 		s.signalReady("observer")
+	case cfg.Mode == config.ModeDataNode && dataErr != nil:
+		s.signalStarted()
 	case ready != "":
 		s.signalReady(ready)
 	default:
@@ -893,13 +920,55 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	}()
 
 	// Beside an anchor and observing alone alike: both run under the credential, unless the app
-	// renews it itself.
+	// renews it itself. Watch anchor events for any running anchor so cred-renewal-due either
+	// wakes renewal immediately or flags renewalDue on the control channel for app-renewed creds.
+	var renewWake chan struct{}
 	if !cfg.AppRenewed() {
-		wg.Go(func() { s.renewLoop(loops) })
+		if cfg.Anchor() {
+			renewWake = make(chan struct{}, 1)
+		}
+
+		wg.Go(func() { s.renewLoop(loops, renewWake) })
+	}
+
+	if cfg.Anchor() {
+		if cfg.AppRenewed() {
+			if digest := currentChainDigest(s.Dirs); digest != "" {
+				s.mu.Lock()
+				if s.renewalDue && s.renewalDueChain != "" && s.renewalDueChain != digest {
+					s.renewalDue, s.renewalDueChain = false, ""
+				}
+				s.mu.Unlock()
+			}
+		}
+
+		wg.Go(func() {
+			s.watchEvents(loops, func(kind string) {
+				if kind != anchorctl.EventKindCredRenewalDue {
+					return
+				}
+
+				if cfg.AppRenewed() {
+					s.MarkRenewalDue(currentChainDigest(s.Dirs))
+
+					return
+				}
+
+				select {
+				case renewWake <- struct{}{}:
+				default:
+				}
+			})
+		})
+	}
+
+	var dataReady string
+	if cfg.Mode == config.ModeDataNode && dataErr != nil {
+		dataReady = ready
 	}
 
 	wg.Go(func() {
-		if s.watch(loops, cfg, checkInterval(cfg), anchorErr) {
+		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady) {
 			stopLoops()
 		}
 	})
@@ -1122,7 +1191,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 		return nil, nil, err
 	}
 
-	if !s.ephemeral && cfg.Mode == config.ModeTUN {
+	if !s.ephemeral && cfg.NeedsTUN() {
 		prepareRouterRecord(p, s.report())
 	}
 
@@ -1377,6 +1446,7 @@ func (s *Supervisor) shutdown(c *child) {
 	default:
 		s.stop(c)
 	}
+	s.setDataRunning(false)
 
 	// Whatever anchord started that outlived it: its job, on Windows, and on Unix what
 	// still runs as its account.
@@ -1418,6 +1488,13 @@ func (s *Supervisor) stop(c *child) {
 			}
 		}
 
+		if s.isDataRunning() {
+			if err := s.ctl.DataStop(ctx); err != nil {
+				s.report().Warn("could not stop the data node cleanly: %v", err)
+			}
+			s.setDataRunning(false)
+		}
+
 		if err := s.ctl.Stop(ctx); err != nil {
 			s.report().Warn("could not close the anchor cleanly: %v", err)
 		}
@@ -1427,6 +1504,40 @@ func (s *Supervisor) stop(c *child) {
 
 	kill(c.cmd)
 	<-c.exited
+}
+
+func (s *Supervisor) setDataRunning(v bool) {
+	s.mu.Lock()
+	s.dataRunning = v
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) isDataRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.dataRunning
+}
+
+// startDataNode prepares the DataNode storage directory and starts the managed DataNode.
+// It never logs any S3 secret key.
+func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Privilege) error {
+	dataDir, err := s.prepareDataDir(p, cfg)
+	if err != nil {
+		return err
+	}
+
+	startCtx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+
+	if _, err := s.ctl.DataStart(startCtx, dataDir, cfg.Data); err != nil {
+		return err
+	}
+
+	s.setDataRunning(true)
+	s.report().Step("data node is up (%s)", dataDir)
+
+	return nil
 }
 
 // renewLoop keeps the credential current for as long as the cycle runs: beside an anchor or
@@ -1439,7 +1550,15 @@ func (s *Supervisor) stop(c *child) {
 // succeeded with a window already gone is not asked for again at once. A credential that
 // does not renew ends the loop: the manifest cannot change while this process holds it,
 // so asking again would only say the same thing every minute.
-func (s *Supervisor) renewLoop(ctx context.Context) {
+func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
+	var (
+		forced  bool
+		lastTry time.Time
+	)
+
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+
 	for {
 		if ctx.Err() != nil {
 			return
@@ -1449,8 +1568,11 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 
 		switch st, err := config.LoadState(s.Dirs); {
 		case err != nil:
+			lastTry = time.Now()
 			s.report().Warn("%v", err)
-		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+		case forced || dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+			lastTry = time.Now()
+
 			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
 				return
@@ -1462,16 +1584,78 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 				return
 			} else if err != nil {
 				s.report().Warn("renewal failed: %v", err)
+			} else {
+				forced = false
 			}
 		default:
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
 		}
 
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+
+		timer.Reset(wait)
+
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-timer.C:
+		case <-wake:
+			forced = true
+
+			if !lastTry.IsZero() {
+				if rem := minSleep - time.Since(lastTry); rem > 0 {
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+
+					timer.Reset(rem)
+
+					select {
+					case <-ctx.Done():
+						return
+					case <-timer.C:
+					}
+				}
+			}
 		}
+	}
+}
+
+// watchEvents streams `anchorctl events` while ctx is active, reconnecting with exponential
+// backoff (1s..30s) if the stream ends unexpectedly.
+func (s *Supervisor) watchEvents(ctx context.Context, onEvent func(kind string)) {
+	backoff := rebuildBackoffMin
+
+	for ctx.Err() == nil {
+		started := time.Now()
+		_ = s.ctl.WatchEvents(ctx, onEvent)
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		if time.Since(started) >= rebuildBackoffMax {
+			backoff = rebuildBackoffMin
+		}
+
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+
+			return
+		case <-t.C:
+		}
+
+		backoff = min(2*backoff, rebuildBackoffMax)
 	}
 }
 
@@ -1628,4 +1812,53 @@ func (r *ring) String() string {
 	}
 
 	return b.String()
+}
+
+// MarkRenewalDue records that anchor emitted cred-renewal-due for an app-renewed credential
+// holding chainDigest.
+func (s *Supervisor) MarkRenewalDue(chainDigest string) {
+	s.mu.Lock()
+	s.renewalDue = true
+	s.renewalDueChain = chainDigest
+	s.mu.Unlock()
+}
+
+// RenewalDue reports whether cred-renewal-due was emitted for chainDigest (or for an unknown
+// chain when either digest is empty).
+func (s *Supervisor) RenewalDue(chainDigest string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.renewalDue {
+		return false
+	}
+
+	return s.renewalDueChain == "" || chainDigest == "" || s.renewalDueChain == chainDigest
+}
+
+// ClearRenewalDue clears any pending app-renewed cred-renewal-due flag when expectedChain
+// is empty, no chain was recorded, or it matches the recorded chain digest.
+func (s *Supervisor) ClearRenewalDue(expectedChain string) {
+	s.mu.Lock()
+	if expectedChain == "" || s.renewalDueChain == "" || s.renewalDueChain == expectedChain {
+		s.renewalDue = false
+		s.renewalDueChain = ""
+	}
+	s.mu.Unlock()
+}
+
+// currentChainDigest returns the SHA-256 digest of the chain anchor last took (state.json),
+// falling back to the stored manifest's chain digest.
+func currentChainDigest(d paths.Dirs) string {
+	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
+		return st.ChainTaken
+	}
+
+	if env, err := config.LoadManifest(d); err == nil {
+		if m, err := enrol.Decode(env); err == nil {
+			return m.ChainDigest()
+		}
+	}
+
+	return ""
 }

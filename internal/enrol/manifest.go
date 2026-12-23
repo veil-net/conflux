@@ -114,8 +114,8 @@ func Decode(env config.Envelope) (*Manifest, error) {
 var anchorFields = []string{
 	"bootstrap", "chain", "exit", "export", "fallbackAfter", "fallbackDomain", "fallbackListen",
 	"fallbackPath", "fallbackPeers", "formatVersion", "gateway", "genesis", "identity", "issuedAt",
-	"kind", "lanDiscovery", "listenPort", "notAfter", "realm", "relay", "release", "severedAt",
-	"taints", "useExit",
+	"kind", "lanDiscovery", "listenPort", "notAfter", "outboundOnly", "realm", "relay", "release",
+	"severedAt", "taints", "useExit",
 }
 
 var exactAnchorField = func() map[string]bool {
@@ -181,7 +181,7 @@ func (m *Manifest) checkKnownFieldTypes() error {
 		}
 	}
 
-	for _, name := range []string{"exit", "gateway", "useExit", "relay", "lanDiscovery"} {
+	for _, name := range []string{"exit", "gateway", "outboundOnly", "useExit", "relay", "lanDiscovery", "dataNode"} {
 		if v, ok := m.Raw(name); ok {
 			var b bool
 			if err := json.Unmarshal(v, &b); err != nil {
@@ -495,6 +495,32 @@ func (m *Manifest) Gateway() bool {
 	}
 
 	return gateway
+}
+
+// OutboundOnly is whether the issuer commissioned outbound-only endpoint lockdown.
+//
+// **Read to say so, and never obeyed**, like Exit and Gateway: conflux passes -outbound-only
+// itself on every start, and `conflux enrol` reads it only to print a hint.
+func (m *Manifest) OutboundOnly() bool {
+	var out bool
+
+	if v, ok := m.raw["outboundOnly"]; ok {
+		_ = json.Unmarshal(v, &out)
+	}
+
+	return out
+}
+
+// DataNode is whether the issuer hinted that this machine should run a PQC RAID DataNode.
+// Like OutboundOnly, it is read only to print a hint in `conflux enrol` and never auto-enabled.
+func (m *Manifest) DataNode() bool {
+	var out bool
+
+	if v, ok := m.raw["dataNode"]; ok {
+		_ = json.Unmarshal(v, &out)
+	}
+
+	return out
 }
 
 // FallbackPeers is the stream-fallback peer list the issuer supplied.

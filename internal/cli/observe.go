@@ -136,11 +136,16 @@ func confirmObserving(cfg *config.Config, yes bool) bool {
 		shape = "userspace"
 	case config.ModeSeed:
 		shape = "a seed, in userspace"
+	case config.ModeDataNode:
+		shape = "a data node, in userspace"
+		if cfg.Data != nil && cfg.Data.TUN {
+			shape = "a data node, with a network interface"
+		}
 	}
 
 	what := fmt.Sprintf("this machine runs an overlay node (%s). Running 'conflux observe' alone stops it\n"+
-		"  until the next 'conflux up', 'conflux proxy', or 'conflux seed' (identity and settings are kept).\n"+
-		"  Use 'conflux up --observe', 'conflux proxy --observe', or 'conflux seed --observe' to observe alongside it.", shape)
+		"  until the next 'conflux up', 'conflux proxy', 'conflux seed', or 'conflux datanode' (identity and settings are kept).\n"+
+		"  Use 'conflux up --observe', 'conflux proxy --observe', 'conflux seed --observe', or 'conflux datanode --observe' to observe alongside it.", shape)
 
 	if !atTerminal() {
 		ui.Errf("%s\n  Pass --yes to confirm; a scripted observe will not stop a running overlay node by default.", what)
@@ -169,7 +174,7 @@ func newObserveFlags() *observeFlags {
 		"Records protocols and key-exchange posture (post-quantum, hybrid, classical, or none).\n"+
 		"View collected records with 'conflux inventory' or stream them via --export.\n\n"+
 		"To observe alongside a running node instead of replacing it, use 'conflux up --observe',\n"+
-		"'conflux proxy --observe', or 'conflux seed --observe'.\n\n")
+		"'conflux proxy --observe', 'conflux seed --observe', or 'conflux datanode --observe'.\n\n")
 
 	f := &observeFlags{fs: fs}
 

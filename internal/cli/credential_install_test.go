@@ -16,6 +16,7 @@ import (
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
+	"github.com/veil-net/conflux/internal/enrol"
 	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
@@ -204,6 +205,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		"a string listenPort": "listenPort", "a fractional listenPort": "listenPort",
 		"an IPv4 prefix of the issuer's": "the manifest's ipv4", "a bad issuer IPv4": "the manifest's ipv4",
 		"an IPv6 of the issuer's": "the manifest's ipv4", "a loopback of the issuer's": "the manifest's ipv4",
+		"outboundOnly lockdown": "outboundOnly", "outboundOnly by another case": "OutboundOnly",
 	}
 
 	for _, c := range []struct {
@@ -229,6 +231,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"an export block", edit(alphaDoc, map[string]any{"export": map[string]any{
 			"enabled": true, "endpoint": "collector.example:4317", "insecure": true, "logs": true,
 		}}), control.ReasonManifest},
+		{"outboundOnly lockdown", edit(alphaDoc, map[string]any{"outboundOnly": true}), control.ReasonManifest},
 		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
 		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackDomain": "evil.example"}), control.ReasonManifest},
 		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackPath": "/tunnel"}), control.ReasonManifest},
@@ -246,6 +249,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"an export block by another case", edit(alphaDoc, map[string]any{"Export": map[string]any{
 			"enabled": true, "endpoint": "collector.example:4317",
 		}}), control.ReasonManifest},
+		{"outboundOnly by another case", edit(alphaDoc, map[string]any{"OutboundOnly": true}), control.ReasonManifest},
 		{"a listenPort by another case", edit(alphaDoc, map[string]any{"LISTENPORT": 53}), control.ReasonManifest},
 		{"a listenPort folded", edit(alphaDoc, map[string]any{"liſtenPort": 53}), control.ReasonManifest},
 		{"a second identity by another case", edit(alphaDoc, map[string]any{"Identity": "c0ffee"}), control.ReasonManifest},
@@ -473,6 +477,9 @@ func (s swapping) RestartUnlessDown(context.Context) (time.Time, bool, error) {
 
 	return time.Now(), !daemon.IsDown(s.d), nil
 }
+
+func (s swapping) RenewalDue(string) bool { return false }
+func (s swapping) ClearRenewalDue(string) {}
 
 // TestExitSetsUseExitAndKeepsTheRest: exit, on or off, sets useExit in the app's configuration
 // and restarts the anchor on it, keeping everything else conflux.json says, and answers with the
@@ -746,5 +753,47 @@ func TestRootsConfiguringRefusesAnAppsMachine(t *testing.T) {
 
 	if config.HasManifest(d) {
 		t.Error("enrol over the app's configuration installed its credential")
+	}
+}
+
+func TestBeyondTheIdentityRejectsOutboundOnlyFalse(t *testing.T) {
+	doc := strings.Replace(alphaDoc, `"useExit": false,`, `"useExit": false, "outboundOnly": false,`, 1)
+	m, err := enrol.Decode(config.Envelope(b64(doc)))
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if err := beyondTheIdentity(m); err == nil || !strings.Contains(err.Error(), "outboundOnly") {
+		t.Errorf("beyondTheIdentity(outboundOnly=false) = %v, want refusal mentioning outboundOnly", err)
+	}
+}
+
+func (s *dueSupervisor) ReplaceIdentity(ctx context.Context, write func() error) (time.Time, error) {
+	since, err := s.swapping.ReplaceIdentity(ctx, write)
+	if err == nil {
+		s.ClearRenewalDue("")
+	}
+	return since, err
+}
+
+func TestInstallCredentialClearsRenewalDue(t *testing.T) {
+	h, d, asked := appRenewedMachine(t)
+	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: "old-digest"}
+	h.sup = sup
+	// Reset config so InstallCredential is allowed to replace it.
+	cfg, _ := config.Load(d)
+	cfg.InstalledBy = config.InstalledByApp
+	_ = config.Save(d, cfg)
+
+	future := strings.Replace(alphaDoc, "2126-09-13T04:12:00.000Z", time.Now().Add(48*time.Hour).UTC().Format(enrol.ManifestTime), 1)
+	a := h.InstallCredential(t.Context(), control.Request{
+		Op:         control.OpInstallCredential,
+		Manifest:   b64(future),
+		AppRenewed: true,
+	})
+	if !a.OK {
+		t.Fatalf("InstallCredential failed: ok=%v reason=%s detail=%s", a.OK, a.Reason, a.Detail)
+	}
+	if sup.RenewalDue("old-digest") || sup.RenewalDue("") {
+		t.Error("InstallCredential left renewalDue set")
 	}
 }

@@ -435,7 +435,7 @@ func TestAReplacedIdentityIsStartedWithNoOtherBesideIt(t *testing.T) {
 	eventually(t, "the first identity up", runs("anchoraa"))
 
 	// What the old anchor kept, and a down the replace withdraws.
-	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "knowledge"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
+	kept := []string{filepath.Join(s.Dirs.AnchorDir(), "policy"), filepath.Join(s.Dirs.RootAnchorDir(), "realmlinks")}
 	for _, f := range kept {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
 			t.Fatal(err)
@@ -833,5 +833,38 @@ func TestKeptDownSkipsExtractAndDrainsStaleWake(t *testing.T) {
 
 	if n := extracts.Load(); n != 1 {
 		t.Fatalf("extract called %d times after Start, want 1", n)
+	}
+}
+
+func TestSupervisorRenewalDueLifecycle(t *testing.T) {
+	s := &Supervisor{Dirs: dirs(t)}
+
+	if s.RenewalDue("aaa") {
+		t.Fatal("initial RenewalDue = true, want false")
+	}
+
+	s.MarkRenewalDue("aaa")
+	if !s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = false, want true")
+	}
+
+	if s.RenewalDue("bbb") {
+		t.Error("RenewalDue(bbb) = true for another chain, want false")
+	}
+
+	s.ClearRenewalDue("bbb")
+	if !s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = false after ClearRenewalDue(bbb), want true")
+	}
+
+	s.ClearRenewalDue("aaa")
+	if s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = true after ClearRenewalDue(aaa), want false")
+	}
+
+	s.MarkRenewalDue("ccc")
+	s.ClearRenewalDue("")
+	if s.RenewalDue("ccc") {
+		t.Error("RenewalDue(ccc) = true after ClearRenewalDue(\"\"), want false")
 	}
 }

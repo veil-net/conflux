@@ -840,3 +840,86 @@ func TestSeedExportIgnoresNull(t *testing.T) {
 		t.Errorf("cfg.Export = %+v, want nil for manifest with \"export\": null", cfg.Export)
 	}
 }
+
+func TestEnrolOutboundOnlyIsHintOnly(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "outboundOnly": true`, 1)
+	d, path := site(t, doc)
+	out, _ := captureUI(t)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.OutboundOnly {
+		t.Errorf("cfg.OutboundOnly = true, want false (enrol must not auto-obey outboundOnly)")
+	}
+
+	if !strings.Contains(out.String(), "outboundOnly") || !strings.Contains(out.String(), "Next: sudo conflux up --outbound-only") {
+		t.Errorf("enrol output missing outboundOnly hint:\n%s", out.String())
+	}
+}
+
+func TestEnrolDataNodeIsHintOnly(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "dataNode": true`, 1)
+	d, path := site(t, doc)
+	out, _ := captureUI(t)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.DataEnabled() {
+		t.Errorf("cfg.DataEnabled() = true, want false (enrol must not auto-enable dataNode)")
+	}
+
+	if !strings.Contains(out.String(), "dataNode") || !strings.Contains(out.String(), "Next: sudo conflux datanode") {
+		t.Errorf("enrol output missing dataNode hint:\n%s", out.String())
+	}
+}
+
+func TestEnrolDataNodeHintCombinations(t *testing.T) {
+	t.Run("dataNode-and-outboundOnly", func(t *testing.T) {
+		doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "dataNode": true, "outboundOnly": true`, 1)
+		d, path := site(t, doc)
+		out, _ := captureUI(t)
+
+		if err := importCredential(d, path, "", ""); err != nil {
+			t.Fatalf("importCredential: %v", err)
+		}
+
+		got := out.String()
+		if strings.Contains(got, "datanode --outbound-only") {
+			t.Errorf("contradictory hint suggested datanode --outbound-only:\n%s", got)
+		}
+		if !strings.Contains(got, "Next: sudo conflux up --outbound-only --data") {
+			t.Errorf("expected up --outbound-only --data hint, got:\n%s", got)
+		}
+	})
+
+	t.Run("dataNode-fixedTerm-listenPort", func(t *testing.T) {
+		doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "dataNode": true, "listenPort": 4700`, 1)
+		doc = strings.Replace(doc, `"renewalUrl": "https://guardian.example.gov/nodes/abc/credential",`, "", 1)
+		doc = strings.Replace(doc, `"renewalAuth": "node-secret",`, "", 1)
+		doc = strings.Replace(doc, `"renewalSecret": "abc.c2VjcmV0",`, "", 1)
+		d, path := site(t, doc)
+		out, _ := captureUI(t)
+
+		if err := importCredential(d, path, "", ""); err != nil {
+			t.Fatalf("importCredential: %v", err)
+		}
+
+		if got := out.String(); !strings.Contains(got, "Next: sudo conflux datanode  (or: sudo conflux seed --data)") {
+			t.Errorf("expected datanode/seed hint, got:\n%s", got)
+		}
+	})
+}

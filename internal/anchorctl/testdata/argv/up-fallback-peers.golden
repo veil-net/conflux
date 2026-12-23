@@ -7,6 +7,7 @@ start
 -serve-exit=false
 -gateway=false
 -use-exit=false
+-outbound-only=false
 -fallback-peers=anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq@tls://seed.example:443
 -fallback-listen=
 -fallback-domain=

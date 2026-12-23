@@ -1,6 +1,7 @@
 package anchorctl
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/veil-net/conflux/internal/config"
 )
 
 // TestAnErrorSaysWhyNothingRan: an anchorctl that never started writes nothing to
@@ -151,4 +155,129 @@ func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 			t.Errorf("%v is told as a credential not valid yet", err)
 		}
 	}
+}
+
+func TestWatchEvents(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Ctl{Bin: bin, Socket: "/tmp/unused.sock", Token: "tok"}
+
+	t.Run("emit-and-exit", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-exit")
+
+		var got []string
+		if err := c.WatchEvents(t.Context(), func(kind string) {
+			got = append(got, kind)
+		}); err != nil {
+			t.Fatalf("WatchEvents: %v", err)
+		}
+
+		want := []string{"peer-connected", EventKindCredRenewalDue}
+		if !slices.Equal(got, want) {
+			t.Errorf("events = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-block")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var got []string
+		err := c.WatchEvents(ctx, func(kind string) {
+			got = append(got, kind)
+			if kind == EventKindCredRenewalDue {
+				cancel()
+			}
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("WatchEvents err = %v, want context.Canceled", err)
+		}
+
+		if !slices.Equal(got, []string{EventKindCredRenewalDue}) {
+			t.Errorf("events = %v, want [%s]", got, EventKindCredRenewalDue)
+		}
+	})
+}
+
+func TestErrorRedactsSecrets(t *testing.T) {
+	const secret = "super-secret-key-987654"
+	for name, args := range map[string][]string{
+		"single-dash separate": {"data", "-start", "-s3-secret-key", secret, "-dir", "/tmp/d"},
+		"double-dash separate": {"data", "-start", "--s3-secret-key", secret, "-dir", "/tmp/d"},
+		"single-dash equals":   {"data", "-start", "-s3-secret-key=" + secret, "-dir", "/tmp/d"},
+		"double-dash equals":   {"data", "-start", "--s3-secret-key=" + secret, "-dir", "/tmp/d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &Error{
+				Args:   args,
+				Stderr: "failed\n  AWS_SECRET_ACCESS_KEY=" + secret + "\n",
+				Err:    errors.New("exit status 1"),
+			}
+			msg := e.Error()
+			if strings.Contains(msg, secret) {
+				t.Errorf("secret leaked in Error.Error(): %s", msg)
+			}
+			if !strings.Contains(msg, "<redacted>") {
+				t.Errorf("expected <redacted> in Error.Error(): %s", msg)
+			}
+		})
+	}
+}
+
+func TestDataWrappers(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFLUX_TEST_FAKE_DATA", "1")
+	c := &Ctl{Bin: bin, Socket: "/tmp/unused.sock", Token: "tok"}
+
+	st, err := c.DataStart(t.Context(), "/tmp/data", nil)
+	if err != nil {
+		t.Fatalf("DataStart: %v", err)
+	}
+	if !st.Running || !st.AnchorAttached || st.Shards != 3 {
+		t.Fatalf("unexpected DataStart status: %+v", st)
+	}
+
+	got, err := c.DataStatus(t.Context())
+	if err != nil || !got.Running || got.Objects != 2 {
+		t.Fatalf("DataStatus = %+v, %v", got, err)
+	}
+
+	if err := c.DataStop(t.Context()); err != nil {
+		t.Fatalf("DataStop(not running) should return nil, got: %v", err)
+	}
+
+	t.Run("long-line-does-not-deadlock", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "long-line-and-block")
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		err := c.WatchEvents(ctx, nil)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WatchEvents on >256 KiB line = %v, want prompt scanner error", err)
+		}
+	})
+
+	t.Run("datastart-scrubs-stderr-secret", func(t *testing.T) {
+		const secret = "very-secret-stderr-key-12345"
+		t.Setenv("CONFLUX_TEST_FAKE_DATA", "fail-secret")
+		_, err := c.DataStart(t.Context(), "/tmp/data", &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "AKIA1234",
+			S3SecretAccessKey: secret,
+		})
+		if err == nil {
+			t.Fatal("DataStart succeeded, want error")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("secret leaked in DataStart error: %s", err.Error())
+		}
+	})
 }

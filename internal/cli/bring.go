@@ -377,7 +377,7 @@ func report(d paths.Dirs, cfg *config.Config, st anchorctl.Status, verb string) 
 // are its issuer's to grant. One --taint per name: the flag takes one, and a comma inside one
 // is refused.
 func sayReachable(cfg *config.Config, held *enrol.Manifest) {
-	if cfg.Mode == config.ModeSeed || len(cfg.Taints) == 0 || (held != nil && !held.Alpha()) {
+	if cfg.Mode == config.ModeSeed || cfg.Mode == config.ModeDataNode || len(cfg.Taints) == 0 || (held != nil && !held.Alpha()) {
 		return
 	}
 
@@ -411,6 +411,11 @@ func reportAnchorRows(d paths.Dirs, cfg *config.Config, st anchorctl.Status, hel
 	switch cfg.Mode {
 	case config.ModeSeed:
 		ui.Field("seed", seedLine(cfg, st.ID, held))
+	case config.ModeDataNode:
+		if cfg.NeedsTUN() {
+			ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNName, st.Interface))
+		}
+		ui.Field("datanode", "enabled")
 	case config.ModeTUN:
 		ui.Field("interface", interfaceLine(runtime.GOOS, cfg.TUNName, st.Interface))
 	default:
@@ -529,10 +534,13 @@ func reportSubnets(d paths.Dirs, cfg *config.Config) {
 			served = "nothing"
 		}
 
-		// A seed forwards none of conflux.json's, so the order replaces nothing there.
+		// A seed or dedicated datanode forwards none of conflux.json's, so the order replaces nothing there.
 		again := ", in place of conflux.json's; --subnet or --no-subnet sets it again"
-		if cfg.Mode == config.ModeSeed {
+		switch cfg.Mode {
+		case config.ModeSeed:
 			again = ", where a seed forwards nothing of its own; conflux seed run again drops it"
+		case config.ModeDataNode:
+			again = ", where a data node forwards nothing of its own; conflux datanode run again drops it"
 		}
 
 		ui.Field("forwarding", served+" — set by an order from "+o.By+" at "+o.At.Format(time.RFC3339)+again)

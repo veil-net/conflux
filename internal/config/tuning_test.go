@@ -73,7 +73,7 @@ func TestModeRules(t *testing.T) {
 		"a seed with no port":           {ModeSeed, func(c *Config) { c.Port = 0 }, true, ""},
 		"a seed on a link":              {ModeSeed, func(c *Config) { c.Port, c.Uplink = 0, "/dev/ttyUSB0" }, true, ""},
 		"observing beside a seed":       {ModeSeed, func(c *Config) { c.Observer = &Observer{} }, true, ""},
-		"a mode nobody knows":           {"bridge", func(c *Config) {}, false, `want "tun", "proxy", "seed" or "observe"`},
+		"a mode nobody knows":           {"bridge", func(c *Config) {}, false, `want "tun", "proxy", "seed", "observe" or "datanode"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := base(tc.mode)

@@ -32,7 +32,7 @@ func TestCopyTreeTakesOnlyTheAnchorsFiles(t *testing.T) {
 	}
 
 	write("bootstrap.json", "peers")
-	write("knowledge/realm.json", "links")
+	write("policy/realm.json", "links")
 
 	if err := os.Symlink(secret, filepath.Join(from, "link")); err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestCopyTreeTakesOnlyTheAnchorsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, want := range map[string]string{"bootstrap.json": "peers", "knowledge/realm.json": "links"} {
+	for name, want := range map[string]string{"bootstrap.json": "peers", "policy/realm.json": "links"} {
 		if b, err := os.ReadFile(filepath.Join(to, name)); err != nil || string(b) != want {
 			t.Errorf("%s = %q, %v; want %q", name, b, err, want)
 		}
@@ -172,4 +172,23 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 			t.Errorf("unsearchable = %q, want empty", got)
 		}
 	})
+}
+
+func TestCheckDataDirAccessRejectsUnwritableOwnedByOther(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a dropped account whose UID/GID do not match the dir owner (0700).
+	p := Privilege{
+		Account: true,
+		As:      "conflux-test",
+		UID:     os.Geteuid() + 10000,
+		GID:     os.Getegid() + 10000,
+	}
+
+	if err := checkDataDirAccess(dir, p); err == nil {
+		t.Fatal("checkDataDirAccess succeeded on 0700 dir owned by another uid, want error")
+	}
 }

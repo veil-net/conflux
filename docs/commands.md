@@ -5,16 +5,20 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 
 ## The split
 
-conflux's: `up`, `proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
+conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
 anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
-`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `block`, `unblock`, `blocks`,
-`taints`, `subnets`, `send`, `subscribe`, `keygen`, `issue`, `delegate`, `renew-link`,
-`install-link`, `id`, `inspect`, `config`, `mint-realm`, `mint-anchor`. The two `mint-*`
-verbs exist only in the lockdown build, which is the one conflux embeds; `root`, which
-mints a realm root, is not in that build at all, and answers as an unknown command.
+`events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
+`rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
+`residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,
+`data`, `data-acl`, `data-freeze`, `quarantine`, `unquarantine`, `quarantines`,
+`jit`, `revoke-jit`, `jits`, `taints`, `subnets`, `send`, `subscribe`, `keygen`,
+`issue`, `delegate`, `renew-link`, `install-link`, `id`, `inspect`, `config`,
+`mint-realm`, `mint-anchor`. The two `mint-*` verbs exist only in the lockdown build,
+which is the one conflux embeds; `root`, which mints a realm root, is not in that build
+at all, and answers as an unknown command.
 
 `export` is worth naming separately now, because there are two ways to set it and they
 do not last equally long. `conflux anchorctl export -endpoint …` configures the running
@@ -26,25 +30,46 @@ one. `conflux status` says which the daemon is currently obeying, and, where tha
 
 ### Realm control
 
-Six of anchorctl's commands are the realm's control over its members. They pass
-through unchanged, none of them is a conflux verb, and `conflux help` names them:
+anchorctl's realm-control, policy, active-defense, incident-response, and data-node
+commands pass through unchanged, none of them is a conflux verb, and `conflux help`
+names them:
 
 | Command | What it does | Needs the capability |
 |---|---|---|
 | `block -target ID [-days N] [-reason TEXT]` | shuts another member out of the realm, on every member, until the block ends or is lifted | `block` |
 | `unblock -target ID` | lifts a block | `block` |
 | `blocks` | lists the blocks in force | none |
+| `quarantine -target ID [-reason TEXT]` | soft-quarantines a member while keeping its control plane reachable | `policy` |
+| `unquarantine -target ID` | lifts a soft quarantine | `policy` |
+| `quarantines` | lists active soft quarantines | none |
+| `jit -id ID -target ID -peer ID [-ttl D] [-proto P] [-port N]` | grants time-bounded JIT access on a member | `policy` |
+| `revoke-jit -id ID -target ID` | revokes an active JIT grant | `policy` |
+| `jits` | lists active JIT grants | none |
 | `taints -peer ID [-set A,B] [-timeout D]` | reads another member's compartments, or moves it to others | `taint` |
 | `subnets -peer ID [-set A,B \| -clear] [-timeout D]` | reads what another member forwards for the realm, or replaces its list | `subnets` |
 | `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` |
+| `kill-flows -target ID [-peer ID] [-proto P] [-port N] [-grant ID] [-timeout D]` | terminates active L4 flows on a member | `policy` |
+| `rekey -target ID [-peer ID] [-timeout D]` | forces immediate ML-KEM session rotation on a member | `policy` |
+| `snapshot -target ID [-cbom] [-max-entries N] [-timeout D]` | pulls a live forensic flow/session/observer snapshot from a member | `telemetry` |
+| `policy-rules [-target ID] [-rule S] [-default-deny] [-outbound-only] [-delete]` | lists, publishes, or deletes L3/L4 policy rules | `policy` (write) |
+| `rate-limits [-target ID] [-pps N] [-flows N] [-syns N] [-ttl D] [-delete]` | lists, publishes, or deletes per-identity L3 rate limits | `policy` (write) |
+| `residency [-target ID] [...]` | lists, publishes, or deletes path-residency policies | `policy` (write) |
+| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `policy` (write) |
+| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `policy` (write) |
+| `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
+| `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
+| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) |
+| `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
+| `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
+| `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
 
-Every one but `blocks` acts on **another** member of the same realm, never on this
-machine, and needs its capability in this machine's credential. Capabilities are the
-issuer's to grant, as taints are: an alpha credential grants none, so on an alpha
-machine these orders are refused with anchor's explanation, and a guardian may grant
-them. They take a full 58-character AnchorID, `anchor…`, as `conflux status` prints it —
-not the ten-character short form in the tables `peers` and `blocks` print. For every
-private network on the member, use `subnets -set '*'`.
+Orders that act on **another** member of the same realm need their capability in this
+machine's credential. Capabilities are the issuer's to grant, as taints are: an alpha
+credential grants none, so on an alpha machine these orders are refused with anchor's
+explanation, and a guardian may grant them. They take a full 58-character AnchorID,
+`anchor…`, as `conflux status` prints it — not the ten-character short form in the
+tables `peers` and `blocks` print. For every private network on the member, use
+`subnets -set '*'`.
 
 A block does not stop anything. A blocked anchor keeps running, outside the realm, and
 can exchange data with no peer, so its plain `peers` lists none; nothing on the blocked machine needs to be done when the
@@ -138,6 +163,11 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
            [--fallback-after DURATION | --no-fallback-after]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+           [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
+           [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+           [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
+           [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+           [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -180,6 +210,11 @@ configuration, and registers the boot service.
 | `--no-fallback-advertise` | forget custom stream-fallback advertised URLs and let anchor auto-derive them. |
 | `--fallback-after DURATION` | duration without UDP connectivity before dialling configured or gossiped stream-fallback endpoints, e.g. `10s`. Refused beside `--uplink`. |
 | `--no-fallback-after` | forget the stream-fallback delay and go back to anchor's default (`10s`). |
+| `--outbound-only`, `--no-outbound-only` | enable or disable stateful outbound-only endpoint lockdown (refuses unsolicited inbound overlay traffic). Always passed explicitly so a manifest cannot enable it silently. |
+| `--cred-renewal-lead D`, `--no-cred-renewal-lead` | renew this long before credential expiry (e.g. `15m`), or clear back to the default 2/3-window trigger. |
+| `--rate-limit-pps N`, `--rate-limit-flows N`, `--rate-limit-syns N`, `--no-rate-limit` | local per-identity L3 rate limits (packets/sec, new flows/sec, TCP SYNs/sec; each <= `10000000`), or clear them. |
+| `--crypto-gate-mode M`, `--crypto-gate-deny-plaintext`, `--crypto-gate-min-tls V`, `--crypto-gate-require-pqc`, `--crypto-gate-unknown A`, `--crypto-gate-exempt-dns`, `--crypto-gate-allow-ports LIST`, `--crypto-gate-match-taints LIST`, `--no-crypto-gate` | configure or disable the local inline cryptographic policy gate (`audit` or `enforce`, optional plaintext denial, minimum TLS `none`/`1.2`/`1.3`, PQC requirement, unknown-traffic action `allow`/`deny`, DNS exemption, comma-separated allowed ports and matched taints). |
+| `--dns-listen IP:PORT`, `--no-dns-listen` | bind or disable the local DNS stub UDP listener (loopback, RFC 1918, ULA, or CGNAT unicast only). |
 | `--observe` | run the observer beside the anchor: an inventory of the cryptography of this host's traffic. See [observe.md](observe.md#beside-an-anchor). Naming it, or either option below, says what the observer is now, and an option not given is off; naming none keeps what is configured. |
 | `--observe-loopback`, `--observe-hide-names` | observe the loopback interfaces too; leave the names flows were reached by out of the records. Each implies `--observe`. |
 | `--no-observe` | stop observing. |
@@ -246,12 +281,18 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
               [--fallback-after DURATION | --no-fallback-after]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+              [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
+              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+              [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
+              [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+              [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts in userspace mode serving those backends. Same taint, IPv4, subnet, exit, gateway,
-uplink, peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer,
-export and ephemeral flags as `up`, and the IPv4 is asked the same once (never in `--gateway` mode).
+uplink, peers, stream fallback, security, rate-limit, crypto-gate, DNS stub, renewal-lead, API,
+`--port`, `--low-latency`, `--lan-discovery`, observer, export and ephemeral flags as `up`, and the
+IPv4 is asked the same once (never in `--gateway` mode).
 Specs and flags may be written in either order.
 
 With an IPv4 the anchor's own stack holds it, so a peer reaches these ports at it as
@@ -263,9 +304,10 @@ With either, the port specs may be left out, and a machine offering none of the 
 is refused: an anchor that serves nothing is a seed, `conflux seed`. `--use-exit` here covers
 only the anchor's own traffic, since nothing else on the host sees the overlay.
 
-The grammar is `OVERLAYPORT[/NETWORK]=BACKEND`: the network defaults to `tcp` and must
-be `tcp` or `udp`, the port is 1–65535, the backend is `host:port`, and a duplicate
-overlay port is refused rather than silently keeping the last. See [modes.md](modes.md) for the spec table, and
+The grammar is `OVERLAYPORT[/NETWORK]=BACKEND[;allow-peer=ID,...][;allow-realm=REALMID,...][;allow-taint=NAME,...][;proxy-v2[=true|false]]`:
+the network defaults to `tcp` and must be `tcp` or `udp`, the port is 1–65535, the backend is
+`host:port`, `proxy-v2` is TCP-only, and a duplicate overlay port is refused rather than silently
+keeping the last. See [modes.md](modes.md) for the spec table, and
 `conflux anchorctl proxy` for adding and removing them on an anchor already running.
 
 Needs root, only to register the boot service.
@@ -280,16 +322,20 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
              [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
              [--fallback-after DURATION | --no-fallback-after]
+             [--cred-renewal-lead D | --no-cred-renewal-lead]
+             [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+             [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+             [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
 and relay for the realm, which relays as its credential says, or, where that says nothing, unless it is behind a symmetric NAT. Same taint, uplink,
-peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export
-and ephemeral flags as `proxy`. It takes no port spec, subnet, exit, gateway, IPv4 or
-interface, each refused as a usage mistake (exit 2) naming the verb that takes it:
-`--interface` is `up`'s, the IPv4, subnet, exit and gateway flags `up`'s and `proxy`'s, and
+peers, stream fallback, renewal-lead, rate-limit, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export
+and ephemeral flags as `proxy`. It takes no port spec, subnet, exit, gateway, IPv4,
+interface, outbound-only, crypto-gate or DNS stub flags, each refused as a usage mistake (exit 2) naming the verb that takes it:
+`--interface` is `up`'s, the IPv4, subnet, exit, gateway, outbound-only, crypto-gate and DNS stub flags `up`'s and `proxy`'s, and
 a port spec `proxy`'s. What `up` and `proxy` were given of those is kept for them, and its
 proxy specs are dropped.
 
@@ -308,6 +354,42 @@ shows, until the next `conflux seed`.
 
 Needs root, only to register the boot service; `--ephemeral` needs none, as `proxy`'s.
 See [modes.md](modes.md#seed--conflux-seed).
+
+## `conflux datanode`
+
+```
+conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port]
+                 [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers]
+                 [--api URL] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
+                 [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
+                 [--fallback-domain NAME | --no-fallback-domain] [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
+                 [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
+                 [--fallback-after DURATION | --no-fallback-after]
+                 [--cred-renewal-lead D | --no-cred-renewal-lead]
+                 [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+                 [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+                 [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
+                 [--s3-credentials-file FILE]
+                 [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+                 [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
+```
+
+Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to an anchor
+(userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
+`conflux data ...` continues to pass through transparently to manage buckets, objects, and
+key rotation.
+
+`--data`, `--no-data`, and the `--data-*` / `--s3-*` flags above are also available on
+`conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
+`--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
+retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
+`conflux.json` (note that `anchorctl data -start` in anchor `16f8bec` only accepts `-s3-secret-key`
+on argv, so prefer auto-generated keys with `--s3-credentials-file` on multi-user hosts until
+anchor adds file/stdin/env transport). `--data-dir` is refused with `--ephemeral`.
+
+`conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
+shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when
+`manifest.b64` is absent. External custom `--data-dir` paths are left untouched.
 
 ## `conflux observe`
 
@@ -850,7 +932,7 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have (anchorctl has commands of those names, and the line says how to reach them), `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `datanode`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall`, `observe` or `datanode` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
 | 69 | nothing here to act on: nothing running, or no credential to renew |

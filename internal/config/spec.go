@@ -74,24 +74,59 @@ func ValidateTaints(names []string) error {
 	return nil
 }
 
-// ProxySpec is one published service: an overlay port, a network, and the host
-// address conflux's anchor dials when a connection arrives on it.
+// Bounds on per-proxy ACL selectors (anchor/internal/proxyspec).
+const (
+	MaxProxyAllowPeers  = 256
+	MaxProxyAllowRealms = 64
+	MaxProxyAllowTaints = MaxTaints
+)
+
+// ProxySpec is one published service: an overlay port, a network, the host
+// address conflux's anchor dials when a connection arrives on it, and optional
+// ACL allowlists and HAProxy PROXY protocol v2 TLV forwarding.
 type ProxySpec struct {
-	Port    int
-	Network string // "tcp" or "udp"
-	Backend string // host:port, dialled fresh per connection
+	Port        int
+	Network     string // "tcp" or "udp"
+	Backend     string // host:port, dialled fresh per connection
+	AllowPeers  []string
+	AllowRealms []string
+	AllowTaints []string
+	ProxyV2     bool
 }
 
 // String renders the spec in the form anchorctl's -serve-proxy takes.
 func (s ProxySpec) String() string {
+	var b strings.Builder
 	if s.Network == "tcp" {
-		return fmt.Sprintf("%d=%s", s.Port, s.Backend)
+		fmt.Fprintf(&b, "%d=%s", s.Port, s.Backend)
+	} else {
+		fmt.Fprintf(&b, "%d/%s=%s", s.Port, s.Network, s.Backend)
 	}
 
-	return fmt.Sprintf("%d/%s=%s", s.Port, s.Network, s.Backend)
+	if len(s.AllowPeers) > 0 {
+		b.WriteString(";allow-peer=")
+		b.WriteString(strings.Join(s.AllowPeers, ","))
+	}
+
+	if len(s.AllowRealms) > 0 {
+		b.WriteString(";allow-realm=")
+		b.WriteString(strings.Join(s.AllowRealms, ","))
+	}
+
+	if len(s.AllowTaints) > 0 {
+		b.WriteString(";allow-taint=")
+		b.WriteString(strings.Join(s.AllowTaints, ","))
+	}
+
+	if s.ProxyV2 {
+		b.WriteString(";proxy-v2")
+	}
+
+	return b.String()
 }
 
-// ParseProxySpec reads OVERLAYPORT[/NETWORK]=BACKEND.
+// ParseProxySpec reads
+// OVERLAYPORT[/NETWORK]=BACKEND[;allow-peer=ID,...][;allow-realm=REALMID,...][;allow-taint=NAME,...][;proxy-v2[=bool]].
 //
 // Parsed here as well as in anchorctl deliberately: the same grammar checked twice
 // is the difference between "conflux: 8080/tpc is not tcp or udp, at your shell"
@@ -120,7 +155,10 @@ func ParseProxySpec(spec string) (ProxySpec, error) {
 		return ProxySpec{}, fmt.Errorf("%q: %q is not an overlay port (1-65535)", spec, strings.TrimSpace(key))
 	}
 
-	backend := strings.TrimSpace(value)
+	value = strings.TrimSpace(value)
+	backendPart, optsPart, hasOpts := strings.Cut(value, ";")
+
+	backend := strings.TrimSpace(backendPart)
 	if backend == "" {
 		return ProxySpec{}, fmt.Errorf("%q: no backend after the %q", spec, "=")
 	}
@@ -132,7 +170,122 @@ func ParseProxySpec(spec string) (ProxySpec, error) {
 		return ProxySpec{}, fmt.Errorf("%q: backend %q is not host:port: %w", spec, backend, err)
 	}
 
-	return ProxySpec{Port: port, Network: network, Backend: backend}, nil
+	out := ProxySpec{Port: port, Network: network, Backend: backend}
+	if !hasOpts {
+		return out, nil
+	}
+
+	for rawOpt := range strings.SplitSeq(optsPart, ";") {
+		opt := strings.TrimSpace(rawOpt)
+		if opt == "" {
+			return ProxySpec{}, fmt.Errorf("%q: empty option segment", spec)
+		}
+
+		optKey, optVal, hasVal := strings.Cut(opt, "=")
+		optKey = strings.ToLower(strings.TrimSpace(optKey))
+		optVal = strings.TrimSpace(optVal)
+
+		switch optKey {
+		case "proxy-v2":
+			if !hasVal {
+				out.ProxyV2 = true
+			} else {
+				switch strings.ToLower(optVal) {
+				case "true", "1", "yes":
+					out.ProxyV2 = true
+				case "false", "0", "no":
+					out.ProxyV2 = false
+				default:
+					return ProxySpec{}, fmt.Errorf("%q: invalid proxy-v2 value %q", spec, optVal)
+				}
+			}
+		case "allow-peer":
+			list, err := parseProxyAllowList(spec, "allow-peer", optVal, hasVal, MaxProxyAllowPeers, out.AllowPeers, func(item string) (string, error) {
+				decoded, err := validatePrefixedID(item, anchorIDPrefix, "AnchorID")
+				if err != nil {
+					return "", err
+				}
+
+				if decoded == ([32]byte{}) {
+					return "", fmt.Errorf("%q must not be zero", item)
+				}
+
+				return strings.ToLower(item), nil
+			})
+			if err != nil {
+				return ProxySpec{}, err
+			}
+
+			out.AllowPeers = list
+		case "allow-realm":
+			list, err := parseProxyAllowList(spec, "allow-realm", optVal, hasVal, MaxProxyAllowRealms, out.AllowRealms, func(item string) (string, error) {
+				decoded, err := validatePrefixedID(item, realmIDPrefix, "RealmID")
+				if err != nil {
+					return "", err
+				}
+
+				if decoded == ([32]byte{}) {
+					return "", fmt.Errorf("%q must not be zero", item)
+				}
+
+				return strings.ToLower(item), nil
+			})
+			if err != nil {
+				return ProxySpec{}, err
+			}
+
+			out.AllowRealms = list
+		case "allow-taint":
+			list, err := parseProxyAllowList(spec, "allow-taint", optVal, hasVal, MaxProxyAllowTaints, out.AllowTaints, func(item string) (string, error) {
+				if err := ValidateTaint(item); err != nil {
+					return "", err
+				}
+
+				return item, nil
+			})
+			if err != nil {
+				return ProxySpec{}, err
+			}
+
+			out.AllowTaints = list
+		default:
+			return ProxySpec{}, fmt.Errorf("%q: unknown option %q", spec, optKey)
+		}
+	}
+
+	if out.ProxyV2 && out.Network != "tcp" {
+		return ProxySpec{}, fmt.Errorf("%q: proxy-v2 is only supported for tcp proxies", spec)
+	}
+
+	return out, nil
+}
+
+func parseProxyAllowList(spec, name, optVal string, hasVal bool, limit int, dst []string, check func(string) (string, error)) ([]string, error) {
+	if !hasVal || optVal == "" {
+		return nil, fmt.Errorf("%q: %s requires at least one entry", spec, name)
+	}
+
+	for part := range strings.SplitSeq(optVal, ",") {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			return nil, fmt.Errorf("%q: empty entry in %s", spec, name)
+		}
+
+		canon, err := check(item)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %s %q: %w", spec, name, item, err)
+		}
+
+		if !slices.Contains(dst, canon) {
+			dst = append(dst, canon)
+		}
+
+		if len(dst) > limit {
+			return nil, fmt.Errorf("%q: %s exceeds limit %d", spec, name, limit)
+		}
+	}
+
+	return dst, nil
 }
 
 // ValidateProxies parses every spec and refuses a repeated overlay port and network,
@@ -351,10 +504,11 @@ func ValidatePeers(peers []string) error {
 	return nil
 }
 
-// anchorIDPrefix and anchorIDEncoding are how anchor spells an AnchorID
-// (internal/id): the prefix, then 32 bytes in unpadded lower-case base32.
+// anchorIDPrefix, realmIDPrefix, and anchorIDEncoding are how anchor spells an AnchorID
+// and RealmID (internal/id): the prefix, then 32 bytes in unpadded lower-case base32.
 const (
 	anchorIDPrefix     = "anchor"
+	realmIDPrefix      = "realm"
 	anchorIDPayloadLen = 52 // base32.NoPadding encoded length of 32 bytes
 )
 
@@ -364,14 +518,27 @@ var anchorIDEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").Wi
 // spelling per identifier, so a last character setting bits past the 256 the payload
 // holds -- which the decoder alone ignores -- is refused.
 func ValidateAnchorID(s string) error {
-	if len(s) != len(anchorIDPrefix)+anchorIDPayloadLen ||
-		!strings.EqualFold(s[:len(anchorIDPrefix)], anchorIDPrefix) {
-		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
+	_, err := validatePrefixedID(s, anchorIDPrefix, "AnchorID")
+
+	return err
+}
+
+// ValidateRealmID accepts exactly what anchor's id.ParseRealm does.
+func ValidateRealmID(s string) error {
+	_, err := validatePrefixedID(s, realmIDPrefix, "RealmID")
+
+	return err
+}
+
+func validatePrefixedID(s, prefix, kind string) ([32]byte, error) {
+	if len(s) != len(prefix)+anchorIDPayloadLen ||
+		!strings.EqualFold(s[:len(prefix)], prefix) {
+		return [32]byte{}, fmt.Errorf("%q is not a %s, which is %q and 52 base32 characters", s, kind, prefix)
 	}
 
 	var payload [anchorIDPayloadLen]byte
 	for i := range anchorIDPayloadLen {
-		c := s[len(anchorIDPrefix)+i]
+		c := s[len(prefix)+i]
 		if c >= 'A' && c <= 'Z' {
 			c += 'a' - 'A'
 		}
@@ -382,17 +549,17 @@ func ValidateAnchorID(s string) error {
 	var decoded [32]byte
 	n, err := anchorIDEncoding.Decode(decoded[:], payload[:])
 	if err != nil || n != 32 {
-		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
+		return [32]byte{}, fmt.Errorf("%q is not a %s, which is %q and 52 base32 characters", s, kind, prefix)
 	}
 
 	var reencoded [anchorIDPayloadLen]byte
 	anchorIDEncoding.Encode(reencoded[:], decoded[:])
 
 	if reencoded != payload {
-		return fmt.Errorf("%q is not an AnchorID, which is \"anchor\" and 52 base32 characters", s)
+		return [32]byte{}, fmt.Errorf("%q is not a %s, which is %q and 52 base32 characters", s, kind, prefix)
 	}
 
-	return nil
+	return decoded, nil
 }
 
 // privateNetworks is anchor's list of what a subnet router may offer

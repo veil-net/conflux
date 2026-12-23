@@ -1,10 +1,12 @@
 package anchorctl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -111,12 +113,49 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	msg := strings.TrimSpace(e.Stderr)
+	msg := redactSecretLines(strings.TrimSpace(e.Stderr))
 	if msg == "" && e.Err != nil {
 		msg = e.Err.Error()
 	}
 
-	return fmt.Sprintf("anchorctl %s: %s", strings.Join(e.Args, " "), msg)
+	return fmt.Sprintf("anchorctl %s: %s", strings.Join(redactArgs(e.Args), " "), msg)
+}
+
+func redactArgs(args []string) []string {
+	out := slices.Clone(args)
+	for i := 0; i < len(out); i++ {
+		a := out[i]
+		if a == "-s3-secret-key" || a == "--s3-secret-key" {
+			if i+1 < len(out) {
+				out[i+1] = "<redacted>"
+				i++
+			}
+			continue
+		}
+		for _, prefix := range []string{"-s3-secret-key=", "--s3-secret-key="} {
+			if strings.HasPrefix(a, prefix) {
+				out[i] = prefix + "<redacted>"
+				break
+			}
+		}
+	}
+
+	return out
+}
+
+func redactSecretLines(s string) string {
+	if !strings.Contains(s, "AWS_SECRET_ACCESS_KEY=") {
+		return s
+	}
+
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if idx := strings.Index(line, "AWS_SECRET_ACCESS_KEY="); idx >= 0 {
+			lines[i] = line[:idx] + "AWS_SECRET_ACCESS_KEY=<redacted>"
+		}
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 func (e *Error) Unwrap() error { return e.Err }
@@ -201,6 +240,45 @@ func (c *Ctl) Stop(ctx context.Context) error {
 
 	return err
 }
+
+// DataStart starts the managed PQC RAID data node rooted at dir.
+// It returns only the parsed DataStatus; any one-time AWS_SECRET_ACCESS_KEY line emitted
+// by `anchorctl data -start` is discarded and never returned or logged.
+func (c *Ctl) DataStart(ctx context.Context, dir string, d *config.DataNode) (DataStatus, error) {
+	out, err := c.run(ctx, nil, DataStartArgs(dir, d)...)
+	if err != nil {
+		var e *Error
+		if d != nil && d.S3SecretAccessKey != "" && errors.As(err, &e) {
+			e.Stderr = strings.ReplaceAll(e.Stderr, d.S3SecretAccessKey, "<redacted>")
+		}
+
+		return DataStatus{}, err
+	}
+
+	return ParseDataStatus(out), nil
+}
+
+// DataStop stops the managed data node. Calling it when no data node is running is not an error.
+func (c *Ctl) DataStop(ctx context.Context) error {
+	_, err := c.run(ctx, nil, DataStopArgs()...)
+	if said(err, dataNotRunningHint) {
+		return nil
+	}
+
+	return err
+}
+
+// DataStatus queries the managed data node state.
+func (c *Ctl) DataStatus(ctx context.Context) (DataStatus, error) {
+	out, err := c.run(ctx, nil, DataStatusArgs()...)
+	if err != nil {
+		return DataStatus{}, err
+	}
+
+	return ParseDataStatus(out), nil
+}
+
+const dataNotRunningHint = "data node is not running"
 
 // ObserveStart starts the daemon's observer under env, the machine's manifest, or starts it
 // again with o, and returns the AnchorID it observes as: the identity its credential names,
@@ -334,4 +412,59 @@ func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
 	}
 
 	return Renewed{Ran: true, WorksUntil: ParseRenewed(out)}, nil
+}
+
+// WatchEvents streams `anchorctl events` until ctx is canceled or the process exits, invoking
+// onEvent for each parsed event kind. A clean EOF or context cancellation returns nil or
+// ctx.Err() after waiting for the child process to exit.
+func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error {
+	args := EventsArgs()
+	cmd := exec.CommandContext(ctx, c.Bin, args...)
+	cmd.Env = c.Env()
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+
+	if err := cmd.Start(); err != nil {
+		return &Error{Args: args, Err: err}
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64<<10), 256<<10)
+
+	for scanner.Scan() {
+		if kind, ok := ParseEventLine(scanner.Text()); ok && onEvent != nil {
+			onEvent(kind)
+		}
+	}
+
+	scanErr := scanner.Err()
+	if scanErr != nil && ctx.Err() == nil {
+		_ = cmd.Process.Kill()
+	}
+	// Drain any remaining output only if context is still active so Wait does not block on a
+	// stuck writer after cancellation; CommandContext kills the process on cancellation.
+	if ctx.Err() == nil && scanErr == nil {
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	if scanErr != nil {
+		return fmt.Errorf("anchorctl events: read: %w", scanErr)
+	}
+
+	if waitErr != nil {
+		return &Error{Args: args, Stderr: errBuf.String(), Err: waitErr}
+	}
+
+	return nil
 }

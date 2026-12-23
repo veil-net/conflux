@@ -9,6 +9,7 @@ genesis.veilnet.com.au:4700
 -serve-exit=false
 -gateway=false
 -use-exit=false
+-outbound-only=false
 -fallback-listen=
 -fallback-domain=
 -fallback-path=

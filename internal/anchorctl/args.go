@@ -87,6 +87,14 @@ type StartMode struct {
 	FallbackPath      string
 	FallbackAfter     string
 	FallbackAdvertise []string
+
+	// OutboundOnly is always passed explicitly in both directions so a manifest's
+	// outboundOnly field cannot take effect silently.
+	OutboundOnly    bool
+	CredRenewalLead string
+	RateLimit       *config.RateLimit
+	CryptoGate      *config.CryptoGate
+	DNSListen       string
 }
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
@@ -95,7 +103,7 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 	c = c.Served()
 
 	m := StartMode{
-		TUN:     c.Mode == config.ModeTUN,
+		TUN:     c.NeedsTUN(),
 		Dir:     anchorDir,
 		Subnets: c.Subnets,
 		Proxies: c.Proxies,
@@ -117,6 +125,11 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 		FallbackPath:      c.FallbackPath,
 		FallbackAfter:     c.FallbackAfter,
 		FallbackAdvertise: c.FallbackAdvertise,
+		OutboundOnly:      c.OutboundOnly,
+		CredRenewalLead:   c.CredRenewalLead,
+		RateLimit:         c.RateLimit,
+		CryptoGate:        c.CryptoGate,
+		DNSListen:         c.DNSListen,
 	}
 
 	if m.TUN {
@@ -208,7 +221,67 @@ func (m StartMode) Args() []string {
 		"-serve-exit="+boolText(m.ServeExit),
 		"-gateway="+boolText(m.Gateway),
 		"-use-exit="+boolText(m.UseExit),
+		"-outbound-only="+boolText(m.OutboundOnly),
 	)
+
+	if m.CredRenewalLead != "" {
+		args = append(args, "-cred-renewal-lead", m.CredRenewalLead)
+	}
+
+	if m.RateLimit != nil {
+		if m.RateLimit.PacketsPerSec > 0 {
+			args = append(args, "-rate-limit-pps", strconv.FormatUint(uint64(m.RateLimit.PacketsPerSec), 10))
+		}
+
+		if m.RateLimit.NewFlowsPerSec > 0 {
+			args = append(args, "-rate-limit-flows", strconv.FormatUint(uint64(m.RateLimit.NewFlowsPerSec), 10))
+		}
+
+		if m.RateLimit.SYNsPerSec > 0 {
+			args = append(args, "-rate-limit-syns", strconv.FormatUint(uint64(m.RateLimit.SYNsPerSec), 10))
+		}
+	}
+
+	if m.CryptoGate != nil {
+		args = append(args, "-crypto-gate-mode", m.CryptoGate.Mode)
+
+		if m.CryptoGate.DenyPlaintext {
+			args = append(args, "-crypto-gate-deny-plaintext=true")
+		}
+
+		if m.CryptoGate.MinTLSVersion != "" {
+			args = append(args, "-crypto-gate-min-tls", m.CryptoGate.MinTLSVersion)
+		}
+
+		if m.CryptoGate.RequirePQC {
+			args = append(args, "-crypto-gate-require-pqc=true")
+		}
+
+		if m.CryptoGate.UnknownAction != "" {
+			args = append(args, "-crypto-gate-unknown", m.CryptoGate.UnknownAction)
+		}
+
+		if m.CryptoGate.ExemptDNS {
+			args = append(args, "-crypto-gate-exempt-dns=true")
+		}
+
+		if len(m.CryptoGate.AllowPorts) > 0 {
+			ports := make([]string, len(m.CryptoGate.AllowPorts))
+			for i, p := range m.CryptoGate.AllowPorts {
+				ports[i] = strconv.FormatUint(uint64(p), 10)
+			}
+
+			args = append(args, "-crypto-gate-allow-ports", strings.Join(ports, ","))
+		}
+
+		if len(m.CryptoGate.MatchTaints) > 0 {
+			args = append(args, "-crypto-gate-match-taints", strings.Join(m.CryptoGate.MatchTaints, ","))
+		}
+	}
+
+	if m.DNSListen != "" {
+		args = append(args, "-dns-listen", m.DNSListen)
+	}
 
 	// FallbackPeers follows -peers: omitted when unset so the manifest's own
 	// fallbackPeers stays in play across renewals, except beside an uplink where an
@@ -328,6 +401,56 @@ func StatusArgs() []string { return []string{"status"} }
 // uplink binds no socket, so it reports no underlay address and nothing else about
 // the link either.
 func MetricsArgs() []string { return []string{"metrics"} }
+
+// EventsArgs streams node events until the context is canceled or the daemon closes the stream.
+func EventsArgs() []string { return []string{"events"} }
+
+// DataStartArgs starts the managed decentralized PQC RAID data node rooted at dir.
+func DataStartArgs(dir string, d *config.DataNode) []string {
+	args := []string{"data", "-start", "-dir", dir}
+	if d == nil {
+		return args
+	}
+
+	if d.Zone != "" {
+		args = append(args, "-zone", d.Zone)
+	}
+
+	if d.DataShards > 0 && d.ParityShards > 0 {
+		args = append(args,
+			"-data-shards", strconv.FormatUint(uint64(d.DataShards), 10),
+			"-parity-shards", strconv.FormatUint(uint64(d.ParityShards), 10),
+		)
+	}
+
+	if d.ScrubInterval != "" {
+		args = append(args, "-scrub-interval", d.ScrubInterval)
+	}
+
+	if d.S3Listen != "" {
+		args = append(args, "-s3-listen", d.S3Listen)
+
+		if d.S3Region != "" {
+			args = append(args, "-s3-region", d.S3Region)
+		}
+
+		if d.S3AccessKeyID != "" && d.S3SecretAccessKey != "" {
+			args = append(args, "-s3-access-key", d.S3AccessKeyID, "-s3-secret-key", d.S3SecretAccessKey)
+		}
+
+		if d.S3CredentialsFile != "" {
+			args = append(args, "-s3-credentials-file", d.S3CredentialsFile)
+		}
+	}
+
+	return args
+}
+
+// DataStopArgs stops the managed data node.
+func DataStopArgs() []string { return []string{"data", "-stop"} }
+
+// DataStatusArgs queries the managed data node state.
+func DataStatusArgs() []string { return []string{"data"} }
 
 func boolText(v bool) string {
 	if v {

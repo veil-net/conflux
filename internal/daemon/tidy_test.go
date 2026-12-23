@@ -24,6 +24,8 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 
 	for _, dir := range []string{
 		d.AnchorDir(), d.RootAnchorDir(),
+		d.DataDir(), d.RootDataDir(),
+		filepath.Join(d.AnchorDir(), "policy"),
 		filepath.Join(d.AnchorDir(), "knowledge"),
 		filepath.Join(d.AnchorDir(), "fallback"),
 	} {
@@ -37,13 +39,16 @@ func TestTidyKeepsOnlyWhatIsConfluxsAndAnchors(t *testing.T) {
 		d.PrivilegeFile(): true, d.LockFile(): true, d.ServeLockFile(): true, d.ServiceExecutable(): true,
 		d.DownFile():                                              true,
 		d.ServiceExecutable() + ".old":                            true,
+		filepath.Join(d.DataDir(), "wal.log"):                     true,
+		filepath.Join(d.RootDataDir(), "wal.log"):                 true,
 		filepath.Join(d.Root, "stray"):                            false,
 		filepath.Join(d.Root, ".tmp-123"):                         true,
 		filepath.Join(d.Root, ".conflux-123"):                     true,
 		filepath.Join(d.AnchorDir(), "bootstrap.json"):            true,
 		filepath.Join(d.AnchorDir(), "realmlinks"):                true,
 		filepath.Join(d.AnchorDir(), "subnets.json"):              true,
-		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"):       true,
+		filepath.Join(d.AnchorDir(), "policy", "01-x-y"):          true,
+		filepath.Join(d.AnchorDir(), "knowledge", "01-x-y"):       false,
 		filepath.Join(d.AnchorDir(), "fallback", "acme-cert.pem"): true,
 		filepath.Join(d.AnchorDir(), "stray"):                     false,
 		filepath.Join(d.AnchorDir(), ".realmlinks-1.tmp"):         false,

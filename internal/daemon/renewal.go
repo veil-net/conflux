@@ -22,10 +22,9 @@ const fallbackLead = 48 * time.Hour
 // wakes with a timer that was armed against a wall clock from another era; waking at
 // least every six hours to recompute means it renews within six hours of resuming
 // instead of never. The floor stops a pathological window becoming a busy loop.
-const (
-	minSleep = time.Minute
-	maxSleep = 6 * time.Hour
-)
+var minSleep = time.Minute
+
+const maxSleep = 6 * time.Hour
 
 // renewAt is the moment a credential should be replaced.
 func renewAt(issuedAt, notAfter time.Time) time.Time {

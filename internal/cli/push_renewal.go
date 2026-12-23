@@ -84,6 +84,10 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		return pushRefusal(err)
 	}
 
+	if p.hot && p.oldDigest != "" && p.newDigest != p.oldDigest {
+		h.sup.ClearRenewalDue(p.oldDigest)
+	}
+
 	if p.observerErr != nil {
 		return control.Failed(fmt.Sprintf("the anchor runs on the pushed renewal, written for its next start, "+
 			"but the observer beside it refused it: %v", p.observerErr))
@@ -103,6 +107,10 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 
 				return control.Failed(err.Error())
 			}
+		}
+
+		if p.oldDigest != "" && p.newDigest != p.oldDigest {
+			h.sup.ClearRenewalDue(p.oldDigest)
 		}
 	}
 
@@ -155,6 +163,8 @@ type pushed struct {
 	cfg *config.Config
 
 	was, now config.Envelope
+
+	oldDigest, newDigest string
 
 	// The observer's refusal of the chain, beside an anchor that took it.
 	observerErr error
@@ -251,7 +261,12 @@ func pushRenewal(ctx context.Context, d paths.Dirs, renewal []byte) (pushed, err
 		return pushed{}, err
 	}
 
-	p := pushed{hot: hot, cfg: cfg, was: env}
+	oldDigest := st.ChainTaken
+	if oldDigest == "" {
+		oldDigest = m.ChainDigest()
+	}
+
+	p := pushed{hot: hot, cfg: cfg, was: env, oldDigest: oldDigest, newDigest: enrol.ChainDigest(r.Chain)}
 
 	// A marker left by an anchor that has just gone is no anchor: then nothing took the chain,
 	// and it is started on, as with none running.
@@ -328,4 +343,18 @@ func (p pushed) restore(d paths.Dirs) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// heldChainDigest returns the chain digest of the credential currently stored on d,
+// preferring state.json's ChainTaken when present.
+func heldChainDigest(d paths.Dirs) string {
+	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
+		return st.ChainTaken
+	}
+
+	if held, _ := heldCredential(d); held != nil {
+		return held.ChainDigest()
+	}
+
+	return ""
 }

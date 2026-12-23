@@ -83,13 +83,13 @@ STAMP = sum() { { sha256sum "$$1" 2>/dev/null || shasum -a 256 "$$1"; } | cut -d
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 \
            windows/amd64 windows/arm64 freebsd/amd64 openbsd/amd64
 
-# The size gate, in MiB. A real conflux is its anchor pair, ~52 to 59 MiB, and ~8 to 10 of its
-# own, so the smallest is ~61 MiB and the largest ~68. One outside this range is either
-# missing its binaries -- one of the two is enough to fall under the floor, since a real
-# anchord beside a placeholder anchorctl comes to ~48 MiB -- or, far more likely, embedded
-# all fourteen because somebody wrote //go:embed bin instead of naming the two files.
+# The size gate, in MiB. A real conflux is its anchor pair, ~64 to 71 MiB (with DataNode and
+# security additions), and ~8 to 10 of its own, so the binaries run ~72 to 81 MiB. One outside
+# this range is either missing its binaries -- one of the two is enough to fall under the floor,
+# since a real anchord beside a placeholder anchorctl comes to ~48 MiB -- or, far more likely,
+# embedded all fourteen because somebody wrote //go:embed bin instead of naming the two files.
 MIN_MB := 50
-MAX_MB := 75
+MAX_MB := 90
 
 ANCHOR_SRC ?= ../anchor
 

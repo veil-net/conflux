@@ -157,21 +157,21 @@ Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the o
 
 ## Operating modes
 
-| Property | `conflux up` | `conflux proxy` | `conflux seed` | `conflux observe` |
-|---|---|---|---|---|
-| Host effect | Creates a TUN interface | None | None | Records host traffic cryptography |
-| Overlay role | Reachable host at overlay IP | Publishes local backends on overlay ports | Bootstrap and relay node on a fixed port | None (no overlay node) |
-| CLI privilege | Root / Administrator (boot service) | Root / Administrator (boot service) | Root / Administrator (boot service) | Root / Administrator (boot service) |
-| Daemon privilege | Dedicated account + `CAP_NET_ADMIN` (Linux); root (macOS/BSD); SYSTEM (Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated account + capture (`CAP_NET_RAW` on Linux, `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows) |
-| Credential | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) |
-| Windows `wintun.dll` | Required | Not required | Not required | Not required |
-| Subnets / exit | Host forwarding and exit | Userspace forwarding and exit | No subnets or exit (member subnet orders cleared on next `conflux seed`) | Not supported |
-| Uplink (`--uplink`) | Supported | Supported | Supported | Not supported |
-| Boot service | Yes | Yes | Yes | Yes |
+| Property | `conflux up` | `conflux proxy` | `conflux seed` | `conflux datanode` | `conflux observe` |
+|---|---|---|---|---|---|
+| Host effect | Creates a TUN interface | None | None | None by default (`--tun` creates TUN) | Records host traffic cryptography |
+| Overlay role | Reachable host at overlay IP | Publishes local backends on overlay ports | Bootstrap and relay node on a fixed port | Decentralized PQC RAID data node (`anchor/data/1`) | None (no overlay node) |
+| CLI privilege | Root / Administrator (boot service) | Root / Administrator (boot service) | Root / Administrator (boot service) | Root / Administrator (boot service) | Root / Administrator (boot service) |
+| Daemon privilege | Dedicated account + `CAP_NET_ADMIN` (Linux); root (macOS/BSD); SYSTEM (Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated unprivileged account (`LOCAL SERVICE` on Windows) | Dedicated unprivileged account (+ `CAP_NET_ADMIN` with `--tun`, `CAP_NET_BIND_SERVICE` for low host S3 port) | Dedicated account + capture (`CAP_NET_RAW` on Linux, `/dev/bpf*` on macOS, `LOCAL SERVICE` on Windows) |
+| Credential | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) | Required (enrolled or installed) |
+| Windows `wintun.dll` | Required | Not required | Not required | Only with `--tun` | Not required |
+| Subnets / exit | Host forwarding and exit | Userspace forwarding and exit | No subnets or exit (member subnet orders cleared on next `conflux seed`) | None served (kept unused) | Not supported |
+| Uplink (`--uplink`) | Supported | Supported | Supported | Supported | Not supported |
+| Boot service | Yes | Yes | Yes | Yes | Yes |
 
-Adding `--observe` to `up`, `proxy`, or `seed` grants capture privileges in addition to the mode's own privileges.
+Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privileges in addition to the mode's own privileges. Adding `--data` (or `--data-*` / `--s3-*`) to `up`, `proxy`, or `seed` co-locates a DataNode.
 
-- **Ephemeral runs (`--ephemeral`).** Available on `up`, `proxy`, and `seed`. Runs in the foreground with the credential held only in memory (enrolled automatically or read via `--manifest -`), writes no persistent state, and registers no service. `proxy --ephemeral` and `seed --ephemeral` run without root. See [ephemeral.md](docs/ephemeral.md).
+- **Ephemeral runs (`--ephemeral`).** Available on `up`, `proxy`, `seed`, and `datanode`. Runs in the foreground with the credential held only in memory (enrolled automatically or read via `--manifest -`), writes no persistent state, and registers no service. `proxy --ephemeral`, `seed --ephemeral`, and userspace `datanode --ephemeral` run without root (`--data-dir` is refused with `--ephemeral`). See [ephemeral.md](docs/ephemeral.md).
 - **Post-quantum certificates (`conflux cert`).** Generates and verifies ML-DSA (default ML-DSA-87), ECDSA, RSA, and Ed25519 keys, CSRs, certificates, CRLs, PKCS#12 bundles, managed CAs, and TLS probes/servers using Go's FIPS 140-3 cryptographic module. Output is interoperable with OpenSSL 3.5. See [cert.md](docs/cert.md).
 
 ## Commands
@@ -181,6 +181,7 @@ Adding `--observe` to `up`, `proxy`, or `seed` grants capture privileges in addi
 | `conflux up [flags]` | Enrol if needed, start in TUN mode, and register the boot service |
 | `conflux proxy SPEC... [flags]` | Enrol if needed, start in userspace reverse-proxy mode, and register the boot service |
 | `conflux seed [flags]` | Enrol if needed, start as a bootstrap/relay seed, and register the boot service |
+| `conflux datanode [flags]` | Enrol if needed, start as a dedicated PQC RAID data node, and register the boot service |
 | `conflux observe [flags]` | Run the cryptographic observer without an overlay node |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | Install a pre-issued credential manifest |
 | `conflux down` | Stop the running node and keep it stopped across restarts until `conflux start` |

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -589,4 +590,85 @@ func driverLibraryIn(d paths.Dirs) string {
 	}
 
 	return found[0]
+}
+
+// TestEphemeralRenewsOnCredRenewalDue: an ephemeral run whose credential is far from 2/3 of its
+// lifetime renews promptly when `anchorctl events` emits cred-renewal-due, and a repeated event
+// right after is held off by minSleep.
+func TestEphemeralRenewsOnCredRenewalDue(t *testing.T) {
+	is := newIssuer(t)
+	t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-repeat")
+
+	m, err := enrol.Decode(handed(t, is, time.Now(), time.Now().Add(30*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, APIBaseURL: is.srv.URL}
+	s := &Supervisor{ctl: fakeCtl(t), tail: newRing(tailLines), Reporter: &warnings{}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour)
+	}()
+
+	eventually(t, "ephemeral cred-renewal-due renewal", func() bool {
+		return is.calls.Load() == 1
+	})
+
+	time.Sleep(150 * time.Millisecond)
+	if got := is.calls.Load(); got != 1 {
+		t.Errorf("issuer called %d times within minSleep, want 1", got)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+}
+
+func TestEphemeralDataNodeRefusesCustomDir(t *testing.T) {
+	e := &Ephemeral{
+		Dirs:   dirs(t),
+		Config: &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{Dir: "/var/lib/custom"}},
+	}
+
+	err := e.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "--data-dir") {
+		t.Fatalf("Ephemeral.Run with custom Data.Dir = %v, want --data-dir refusal", err)
+	}
+}
+
+func TestPrepareDataDirAndSiblingWarning(t *testing.T) {
+	d := dirs(t)
+	// Put a shard file in the sibling (data) directory while running as supervisor (data.root).
+	shardDir := filepath.Join(d.DataDir(), "shards", "ab")
+	if err := os.MkdirAll(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardDir, "01.shard"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &warnings{}
+	s := &Supervisor{Dirs: d, Reporter: w}
+	got, err := s.prepareDataDir(Privilege{Account: false, As: "root"}, &config.Config{Mode: config.ModeDataNode})
+	if err != nil {
+		t.Fatalf("prepareDataDir: %v", err)
+	}
+	if got != d.RootDataDir() {
+		t.Errorf("prepareDataDir = %q, want %q", got, d.RootDataDir())
+	}
+	if hasShards(d.RootDataDir()) {
+		t.Error("prepareDataDir must not copy shards from sibling directory")
+	}
+	w.mu.Lock()
+	said := slices.Clone(w.said)
+	w.mu.Unlock()
+	if len(said) == 0 || !strings.Contains(said[0], d.DataDir()) {
+		t.Errorf("expected sibling shard warning naming %s, got %v", d.DataDir(), said)
+	}
 }

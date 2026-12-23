@@ -1,0 +1,310 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Anchor's bounds for local DataNode and S3 gateway configuration
+// (internal/dataspec and cmd/anchorctl/data.go).
+const (
+	MaxDataShards = 16
+	MaxS3Region   = 64
+)
+
+// DataNode holds the configuration for the managed decentralized PQC RAID data node
+// (anchor/data/1) and its optional SigV4 S3 HTTP gateway.
+type DataNode struct {
+	Enabled           bool   `json:"enabled,omitempty"`
+	TUN               bool   `json:"tun,omitempty"`
+	Dir               string `json:"dir,omitempty"`
+	Zone              string `json:"zone,omitempty"`
+	DataShards        uint32 `json:"dataShards,omitempty"`
+	ParityShards      uint32 `json:"parityShards,omitempty"`
+	ScrubInterval     string `json:"scrubInterval,omitempty"`
+	S3Listen          string `json:"s3Listen,omitempty"`
+	S3Region          string `json:"s3Region,omitempty"`
+	S3AccessKeyID     string `json:"s3AccessKeyId,omitempty"`
+	S3SecretAccessKey string `json:"s3SecretAccessKey,omitempty"`
+	S3CredentialsFile string `json:"s3CredentialsFile,omitempty"`
+}
+
+var dataNodeNames = map[string]string{
+	"enabled":           "enabled",
+	"tun":               "tun",
+	"dir":               "dir",
+	"zone":              "zone",
+	"dataShards":        "dataShards",
+	"parityShards":      "parityShards",
+	"scrubInterval":     "scrubInterval",
+	"s3Listen":          "s3Listen",
+	"s3Region":          "s3Region",
+	"s3AccessKeyId":     "s3AccessKeyId",
+	"s3SecretAccessKey": "s3SecretAccessKey",
+	"s3CredentialsFile": "s3CredentialsFile",
+}
+
+// String redacts S3SecretAccessKey so formatting a DataNode or Config never leaks it.
+func (d DataNode) String() string {
+	secret := ""
+	if d.S3SecretAccessKey != "" {
+		secret = "<redacted>"
+	}
+
+	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
+		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.ScrubInterval,
+		d.S3Listen, d.S3Region, d.S3AccessKeyID, secret, d.S3CredentialsFile)
+}
+
+// GoString redacts S3SecretAccessKey for %#v formatting.
+func (d DataNode) GoString() string { return d.String() }
+
+// UnmarshalJSON decodes DataNode strictly, refusing unknown or duplicate fields.
+func (d *DataNode) UnmarshalJSON(b []byte) error {
+	fields, err := protoFields(b, dataNodeNames)
+	if err != nil {
+		return fmt.Errorf("data: %w", err)
+	}
+
+	*d = DataNode{}
+
+	for name, raw := range fields {
+		var err error
+
+		switch name {
+		case "enabled":
+			err = json.Unmarshal(raw, &d.Enabled)
+		case "tun":
+			err = json.Unmarshal(raw, &d.TUN)
+		case "dir":
+			err = json.Unmarshal(raw, &d.Dir)
+		case "zone":
+			err = json.Unmarshal(raw, &d.Zone)
+		case "dataShards":
+			err = json.Unmarshal(raw, &d.DataShards)
+		case "parityShards":
+			err = json.Unmarshal(raw, &d.ParityShards)
+		case "scrubInterval":
+			err = json.Unmarshal(raw, &d.ScrubInterval)
+		case "s3Listen":
+			err = json.Unmarshal(raw, &d.S3Listen)
+		case "s3Region":
+			err = json.Unmarshal(raw, &d.S3Region)
+		case "s3AccessKeyId":
+			err = json.Unmarshal(raw, &d.S3AccessKeyID)
+		case "s3SecretAccessKey":
+			err = json.Unmarshal(raw, &d.S3SecretAccessKey)
+		case "s3CredentialsFile":
+			err = json.Unmarshal(raw, &d.S3CredentialsFile)
+		}
+
+		if err != nil {
+			return fmt.Errorf("data.%s: %w", name, err)
+		}
+	}
+
+	return nil
+}
+
+// Validate checks DataNode against anchor's internal/dataspec and cmd/anchorctl/data.go rules.
+func (d *DataNode) Validate() error {
+	if d == nil {
+		return nil
+	}
+
+	if d.Dir != "" {
+		if strings.ContainsRune(d.Dir, 0) {
+			return errors.New("data.dir must not contain NUL bytes")
+		}
+
+		if !filepath.IsAbs(d.Dir) {
+			return fmt.Errorf("data.dir %q must be an absolute path", d.Dir)
+		}
+	}
+
+	if (d.DataShards == 0) != (d.ParityShards == 0) {
+		return errors.New("data.dataShards and data.parityShards must both be 0 or both be non-zero")
+	}
+
+	if d.DataShards > MaxDataShards || d.ParityShards > MaxDataShards {
+		return fmt.Errorf("data.dataShards (%d) and data.parityShards (%d) must be <= %d", d.DataShards, d.ParityShards, MaxDataShards)
+	}
+
+	if d.ScrubInterval != "" {
+		dur, err := time.ParseDuration(d.ScrubInterval)
+		if err != nil {
+			return fmt.Errorf("data.scrubInterval %q is not a duration: %w", d.ScrubInterval, err)
+		}
+
+		if dur < 0 {
+			return fmt.Errorf("data.scrubInterval %q must not be negative", d.ScrubInterval)
+		}
+	}
+
+	if d.S3CredentialsFile != "" {
+		if strings.ContainsRune(d.S3CredentialsFile, 0) {
+			return errors.New("data.s3CredentialsFile must not contain NUL bytes")
+		}
+
+		p := d.S3CredentialsFile
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", d.S3CredentialsFile)
+		}
+
+		if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+			return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", d.S3CredentialsFile)
+		}
+
+		if base := filepath.Base(p); base == "." || base == ".." {
+			return fmt.Errorf("data.s3CredentialsFile %q must name a file", d.S3CredentialsFile)
+		}
+	}
+
+	s3Listen := strings.TrimSpace(d.S3Listen)
+	if s3Listen == "" {
+		if d.S3Listen != "" {
+			return errors.New("data.s3Listen must not be blank")
+		}
+
+		if d.S3Region != "" {
+			return errors.New("data.s3Region requires data.s3Listen")
+		}
+
+		if d.S3AccessKeyID != "" || d.S3SecretAccessKey != "" {
+			return errors.New("data.s3AccessKeyId and data.s3SecretAccessKey require data.s3Listen")
+		}
+
+		if d.S3CredentialsFile != "" {
+			return errors.New("data.s3CredentialsFile requires data.s3Listen")
+		}
+
+		return nil
+	}
+
+	if _, _, err := ValidateS3Listen(s3Listen); err != nil {
+		return err
+	}
+
+	if err := ValidateS3Region(d.S3Region); err != nil {
+		return err
+	}
+
+	if err := ValidateS3Credentials(d.S3AccessKeyID, d.S3SecretAccessKey); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ValidateS3Listen validates an S3 HTTP gateway listen address, matching
+// anchor/internal/dataspec.ValidateS3Listen:
+//   - "overlay:<1..65535>" binds on the attached Anchor's userspace overlay IPv6 address;
+//   - "<ip>:<1..65535>" explicit unicast or loopback IP (never wildcard or multicast).
+func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, netip.AddrPort{}, errors.New("data.s3Listen must not be empty")
+	}
+
+	if portStr, ok := strings.CutPrefix(strings.ToLower(raw), "overlay:"); ok {
+		p, perr := strconv.ParseUint(portStr, 10, 16)
+		if perr != nil || p == 0 {
+			return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen overlay port %q must be 1..65535", portStr)
+		}
+
+		return uint16(p), netip.AddrPort{}, nil
+	}
+
+	ap, err := netip.ParseAddrPort(raw)
+	if err != nil {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must be overlay:<port> or <ip>:<port>: %w", raw, err)
+	}
+
+	if ap.Port() == 0 {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must specify a non-zero port", raw)
+	}
+
+	addr := ap.Addr().Unmap()
+	if addr.IsUnspecified() {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not bind an unspecified wildcard address", raw)
+	}
+
+	if addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not be multicast", raw)
+	}
+
+	return 0, netip.AddrPortFrom(addr, ap.Port()), nil
+}
+
+// S3ListenPort returns the host TCP port for a host-bound s3Listen address, or 0 for empty,
+// invalid, or overlay:<port> addresses.
+func S3ListenPort(raw string) int {
+	_, ap, err := ValidateS3Listen(raw)
+	if err != nil || !ap.IsValid() {
+		return 0
+	}
+
+	return int(ap.Port())
+}
+
+// ValidateS3Region validates an optional SigV4 region name (empty defaults to veilnet).
+func ValidateS3Region(region string) error {
+	if region == "" {
+		return nil
+	}
+
+	if len(region) > MaxS3Region {
+		return fmt.Errorf("data.s3Region length %d exceeds %d", len(region), MaxS3Region)
+	}
+
+	for i := range len(region) {
+		c := region[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return fmt.Errorf("data.s3Region %q contains invalid byte %q (want [a-z0-9-])", region, c)
+		}
+	}
+
+	return nil
+}
+
+// ValidateS3Credentials validates an optional SigV4 (accessKey, secretKey) pair.
+// Both empty triggers automatic crypto/rand generation at startup.
+func ValidateS3Credentials(accessKey, secretKey string) error {
+	if accessKey == "" && secretKey == "" {
+		return nil
+	}
+
+	if accessKey == "" || secretKey == "" {
+		return errors.New("data.s3AccessKeyId and data.s3SecretAccessKey must both be set or both be omitted")
+	}
+
+	if len(accessKey) < 4 || len(accessKey) > 128 {
+		return fmt.Errorf("data.s3AccessKeyId length %d out of range [4, 128]", len(accessKey))
+	}
+
+	for i := range len(accessKey) {
+		c := accessKey[i]
+		ok := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+		if !ok {
+			return fmt.Errorf("data.s3AccessKeyId contains invalid character %q", c)
+		}
+	}
+
+	if len(secretKey) < 16 || len(secretKey) > 256 {
+		return fmt.Errorf("data.s3SecretAccessKey length %d out of range [16, 256]", len(secretKey))
+	}
+
+	for i := range len(secretKey) {
+		if secretKey[i] <= 0x20 || secretKey[i] >= 0x7f {
+			return fmt.Errorf("data.s3SecretAccessKey contains invalid byte 0x%02x", secretKey[i])
+		}
+	}
+
+	return nil
+}

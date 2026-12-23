@@ -122,6 +122,15 @@ func TestParseStatusReadsTheAnchor(t *testing.T) {
 	if got := ParseStatus(spaced).Interface; got != "My VeilNet" {
 		t.Errorf("ParseStatus(spaced interface).Interface = %q, want %q", got, "My VeilNet")
 	}
+
+	if st.DNSListen != "" {
+		t.Errorf("ParseStatus(statusOutput).DNSListen = %q, want empty", st.DNSListen)
+	}
+
+	withDNS := strings.Replace(statusOutput, "  fallback        [::]:443\n", "  fallback        [::]:443\n  dns             127.0.0.1:5353\n", 1)
+	if got := ParseStatus(withDNS).DNSListen; got != "127.0.0.1:5353" {
+		t.Errorf("ParseStatus(withDNS).DNSListen = %q, want 127.0.0.1:5353", got)
+	}
 }
 
 func TestParseStatusReadsTheObserver(t *testing.T) {
@@ -261,5 +270,68 @@ func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
 		if got := ParseRenewed(out); !got.IsZero() {
 			t.Errorf("ParseRenewed(%q) = %s, want none", out, got)
 		}
+	}
+}
+
+func TestParseEventLine(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		kind string
+		ok   bool
+	}{
+		{"10:40:44  cred-renewal-due      this anchor's own credential expires at 2026-10-04T10:40:39Z and is due for renewal", EventKindCredRenewalDue, true},
+		{"10:40:45  canary-hit           abcd123456 rule-1", "canary-hit", true},
+		{"10:40:46  peer-connected       abcd123456", "peer-connected", true},
+		{"10:40:47  ... 4 events were dropped; this watcher is behind", "", false},
+		{"", "", false},
+		{"   ", "", false},
+		{"not-a-time  cred-renewal-due  foo", "", false},
+		{"10:40  cred-renewal-due  foo", "", false},
+		{"10:40:4a  cred-renewal-due  foo", "", false},
+		{"10:40:44", "", false},
+		{"10:40:44   ", "", false},
+	} {
+		kind, ok := ParseEventLine(tc.line)
+		if kind != tc.kind || ok != tc.ok {
+			t.Errorf("ParseEventLine(%q) = (%q, %v), want (%q, %v)", tc.line, kind, ok, tc.kind, tc.ok)
+		}
+	}
+}
+
+func TestParseDataStatus(t *testing.T) {
+	const running = `running:         true
+anchor_attached: true
+dir:             /var/lib/conflux/data
+zone:            zone-a
+pqc_suite:       ML-KEM-1024+AES-256-GCM
+s3_listen:       127.0.0.1:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+buckets:         2  objects: 10  shards: 40  active_streams: 3
+ops:             55  refused: 2  repairs: 1  bitrot: 4  canaries: 5
+s3_credentials:  auto-generated via crypto/rand (shown once)
+  AWS_ACCESS_KEY_ID=AKIAEXAMPLE
+  AWS_SECRET_ACCESS_KEY=should-never-appear
+`
+	st := ParseDataStatus(running)
+	if !st.Running || !st.AnchorAttached || st.Dir != "/var/lib/conflux/data" || st.Zone != "zone-a" || st.PQCSuite != "ML-KEM-1024+AES-256-GCM" {
+		t.Fatalf("unexpected basic fields: %+v", st)
+	}
+	if st.S3Listen != "127.0.0.1:9000" || st.S3Region != "veilnet" || st.S3AccessKeyID != "AKIAEXAMPLE" {
+		t.Fatalf("unexpected s3 fields: %+v", st)
+	}
+	if st.Buckets != 2 || st.Objects != 10 || st.Shards != 40 || st.ActiveStreams != 3 {
+		t.Fatalf("unexpected storage counts: %+v", st)
+	}
+	if st.TotalOps != 55 || st.TotalRefused != 2 || st.TotalRepairs != 1 || st.TotalBitrot != 4 || st.TotalCanaries != 5 {
+		t.Fatalf("unexpected op counts: %+v", st)
+	}
+
+	stopped := ParseDataStatus("running:         false\nanchor_attached: false\nbuckets:         0  objects: 0  shards: 0  active_streams: 0\n")
+	if stopped.Running || stopped.AnchorAttached {
+		t.Errorf("stopped status = %+v", stopped)
+	}
+
+	emptyReg := ParseDataStatus("running: true\ns3_listen: 127.0.0.1:9000  region:   access_key_id: AKIA\n")
+	if emptyReg.S3Listen != "127.0.0.1:9000" || emptyReg.S3Region != "" || emptyReg.S3AccessKeyID != "AKIA" {
+		t.Errorf("empty region parse = %+v, want listen=127.0.0.1:9000 region=\"\" key=AKIA", emptyReg)
 	}
 }

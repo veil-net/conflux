@@ -2,8 +2,10 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -214,5 +216,25 @@ func TestServeClosesListenerAtMostOnce(t *testing.T) {
 
 	if got := ln.closes.Load(); got != 1 {
 		t.Fatalf("Listener.Close called %d times, want 1", got)
+	}
+}
+
+func TestStatusRenewalDueJSON(t *testing.T) {
+	due, err := json.Marshal(Status{Renewal: RenewalAppPushed, RenewalDue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := string(due); !strings.Contains(s, `"renewal":"app-pushed"`) || !strings.Contains(s, `"renewalDue":true`) {
+		t.Errorf("marshal due status = %s, want renewal app-pushed and renewalDue true", s)
+	}
+
+	notDue, err := json.Marshal(Status{Renewal: RenewalAppPushed})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := string(notDue); strings.Contains(s, "renewalDue") {
+		t.Errorf("marshal non-due status = %s, want renewalDue omitted", s)
 	}
 }

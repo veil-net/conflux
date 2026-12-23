@@ -51,6 +51,7 @@ func init() {
 		"enrol":     {run: runEnrol, summary: "Install a pre-issued credential manifest"},
 		"proxy":     {run: runProxy, summary: "Publish local services in userspace without a TUN interface"},
 		"seed":      {run: runSeed, summary: "Run a userspace bootstrap and relay node"},
+		"datanode":  {run: runDataNode, summary: "Run a dedicated PQC RAID data node"},
 		"observe":   {run: runObserve, summary: "Monitor host traffic cryptography without joining the overlay"},
 		"start":     {run: runStart, summary: "Start the overlay node from the saved configuration"},
 		"down":      {run: runDown, summary: "Stop the overlay node (keep configuration and service)"},
@@ -71,10 +72,11 @@ func init() {
 func verbs() map[string]verb { return verbTable }
 
 // configureHint is how a machine is given a configuration, for every message that finds it
-// has none: the four commands that decide what it runs.
+// has none: the commands that decide what it runs.
 const configureHint = "  conflux up                          Join with a TUN network interface\n" +
 	"  conflux proxy 8080=127.0.0.1:3000   Publish a local port in userspace\n" +
 	"  conflux seed --port 4700            Run a bootstrap and relay node\n" +
+	"  conflux datanode                    Run a dedicated PQC RAID data node\n" +
 	"  conflux observe                     Monitor host traffic cryptography"
 
 // anchorLifecycleVerbs are anchorctl commands conflux refuses to pass through

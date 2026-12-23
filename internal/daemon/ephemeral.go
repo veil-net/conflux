@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/veil-net/conflux/internal/anchorctl"
@@ -370,6 +371,44 @@ func (s *Supervisor) keepEphemeral(
 	renewal := time.NewTimer(0)
 	defer renewal.Stop()
 
+	evCtx, stopEvents := context.WithCancel(ctx)
+	var evWG sync.WaitGroup
+	defer func() {
+		stopEvents()
+		evWG.Wait()
+	}()
+
+	var renewWake chan struct{}
+	if m.Renews() {
+		renewWake = make(chan struct{}, 1)
+		evWG.Go(func() {
+			s.watchEvents(evCtx, func(kind string) {
+				if kind == anchorctl.EventKindCredRenewalDue {
+					select {
+					case renewWake <- struct{}{}:
+					default:
+					}
+				}
+			})
+		})
+	}
+
+	var (
+		forced  bool
+		lastTry time.Time
+	)
+
+	resetRenewal := func(d time.Duration) {
+		if !renewal.Stop() {
+			select {
+			case <-renewal.C:
+			default:
+			}
+		}
+
+		renewal.Reset(d)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -380,6 +419,22 @@ func (s *Supervisor) keepEphemeral(
 			if why, _, _, _ := s.lost(ctx, cfg.Uplink, device, &zeroSince); why != "" {
 				return fmt.Errorf("%s, and an ephemeral run does not bring one back", why)
 			}
+		case <-renewWake:
+			if !m.Renews() {
+				continue
+			}
+
+			forced = true
+
+			if !lastTry.IsZero() {
+				if rem := minSleep - time.Since(lastTry); rem > 0 {
+					resetRenewal(rem)
+
+					continue
+				}
+			}
+
+			resetRenewal(0)
 		case <-renewal.C:
 			now := time.Now()
 
@@ -387,13 +442,16 @@ func (s *Supervisor) keepEphemeral(
 			case !m.Renews() && !m.NotAfter().IsZero() && !now.Before(m.NotAfter()):
 				return &permanentError{err: fmt.Errorf("the credential ran out at %s, and it names nowhere to renew it",
 					m.NotAfter().UTC().Format(time.RFC3339))}
-			case !m.Renews() || !dueAt(m.IssuedAt(), m.NotAfter(), now):
+			case !m.Renews() || (!forced && !dueAt(m.IssuedAt(), m.NotAfter(), now)):
 				// Woken early by the clamp, to look at the clock again rather than trust a
 				// timer set hours ago.
-				renewal.Reset(untilRenewal(m))
+				resetRenewal(untilRenewal(m))
 
 				continue
 			}
+
+			forced = false
+			lastTry = now
 
 			next, chain, err := renewChain(ctx, client, m, id)
 			if err == nil {
@@ -410,14 +468,14 @@ func (s *Supervisor) keepEphemeral(
 				}
 
 				s.report().Warn("renewal failed; trying again in %s: %v", minSleep, err)
-				renewal.Reset(minSleep)
+				resetRenewal(minSleep)
 
 				continue
 			}
 
 			m = next
 			s.report().Step("renewed, in memory; valid until %s", m.NotAfter().UTC().Format(time.RFC3339))
-			renewal.Reset(untilRenewal(m))
+			resetRenewal(untilRenewal(m))
 		}
 	}
 }

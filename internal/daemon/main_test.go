@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/paths"
@@ -48,6 +49,7 @@ const (
 	fakeAnchorctlByIDEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_ID_BY_IDENTITY"
 	fakeAnchorctlStartSaysEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
 	fakeAnchorctlWorksUntilEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_WORKS_UNTIL"
+	fakeAnchorctlEventsEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS"
 	fakeAnchordEnv             = "CONFLUX_TEST_FAKE_ANCHORD"
 	fakeAnchordListenEnv       = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
 )
@@ -229,6 +231,19 @@ func fakeAnchorctl(args []string) int {
 		case "failed":
 			fmt.Println("  observer  not observing: capture: reading the ring: network is down")
 		}
+	case "events":
+		switch os.Getenv(fakeAnchorctlEventsEnv) {
+		case "cred-renewal-due-once":
+			fmt.Println("10:40:46  cred-renewal-due      expires soon")
+			_ = os.Stdout.Sync()
+		case "cred-renewal-due-repeat":
+			fmt.Println("10:40:46  cred-renewal-due      expires soon")
+			_ = os.Stdout.Sync()
+			time.Sleep(50 * time.Millisecond)
+			fmt.Println("10:40:46  cred-renewal-due      expires soon")
+			_ = os.Stdout.Sync()
+		}
+		time.Sleep(30 * time.Second)
 	default:
 		return 2
 	}

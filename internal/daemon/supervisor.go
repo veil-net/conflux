@@ -895,7 +895,22 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	// Beside an anchor and observing alone alike: both run under the credential, unless the app
 	// renews it itself.
 	if !cfg.AppRenewed() {
-		wg.Go(func() { s.renewLoop(loops) })
+		var renewWake chan struct{}
+		if cfg.Anchor() {
+			renewWake = make(chan struct{}, 1)
+			wg.Go(func() {
+				s.watchEvents(loops, func(kind string) {
+					if kind == anchorctl.EventKindCredRenewalDue {
+						select {
+						case renewWake <- struct{}{}:
+						default:
+						}
+					}
+				})
+			})
+		}
+
+		wg.Go(func() { s.renewLoop(loops, renewWake) })
 	}
 
 	wg.Go(func() {
@@ -1439,7 +1454,15 @@ func (s *Supervisor) stop(c *child) {
 // succeeded with a window already gone is not asked for again at once. A credential that
 // does not renew ends the loop: the manifest cannot change while this process holds it,
 // so asking again would only say the same thing every minute.
-func (s *Supervisor) renewLoop(ctx context.Context) {
+func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
+	var (
+		forced  bool
+		lastTry time.Time
+	)
+
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+
 	for {
 		if ctx.Err() != nil {
 			return
@@ -1450,7 +1473,10 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 		switch st, err := config.LoadState(s.Dirs); {
 		case err != nil:
 			s.report().Warn("%v", err)
-		case dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+		case forced || dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+			forced = false
+			lastTry = time.Now()
+
 			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
 				return
@@ -1467,11 +1493,71 @@ func (s *Supervisor) renewLoop(ctx context.Context) {
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
 		}
 
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+
+		timer.Reset(wait)
+
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-timer.C:
+		case <-wake:
+			forced = true
+
+			if !lastTry.IsZero() {
+				if rem := minSleep - time.Since(lastTry); rem > 0 {
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+
+					timer.Reset(rem)
+
+					select {
+					case <-ctx.Done():
+						return
+					case <-timer.C:
+					}
+				}
+			}
 		}
+	}
+}
+
+// watchEvents streams `anchorctl events` while ctx is active, reconnecting with exponential
+// backoff (1s..30s) if the stream ends unexpectedly.
+func (s *Supervisor) watchEvents(ctx context.Context, onEvent func(kind string)) {
+	backoff := rebuildBackoffMin
+
+	for ctx.Err() == nil {
+		started := time.Now()
+		_ = s.ctl.WatchEvents(ctx, onEvent)
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		if time.Since(started) >= rebuildBackoffMax {
+			backoff = rebuildBackoffMin
+		}
+
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+
+			return
+		case <-t.C:
+		}
+
+		backoff = min(2*backoff, rebuildBackoffMax)
 	}
 }
 

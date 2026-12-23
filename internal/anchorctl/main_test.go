@@ -24,7 +24,22 @@ func TestMain(m *testing.M) {
 			_ = os.Stdout.Sync()
 			time.Sleep(30 * time.Second)
 			os.Exit(0)
+		case "long-line-and-block":
+			buf := make([]byte, 300<<10)
+			for i := range buf {
+				buf[i] = 'x'
+			}
+			_, _ = os.Stdout.Write(buf)
+			_, _ = os.Stdout.Write([]byte{'\n'})
+			_ = os.Stdout.Sync()
+			time.Sleep(30 * time.Second)
+			os.Exit(0)
 		}
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "fail-secret" {
+		fmt.Fprintln(os.Stderr, "failed with literal secret: very-secret-stderr-key-12345")
+		os.Exit(1)
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "1" {

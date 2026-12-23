@@ -329,5 +329,10 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 	if stopped.Running || stopped.AnchorAttached {
 		t.Errorf("stopped status = %+v", stopped)
 	}
+
+	emptyReg := ParseDataStatus("running: true\ns3_listen: 127.0.0.1:9000  region:   access_key_id: AKIA\n")
+	if emptyReg.S3Listen != "127.0.0.1:9000" || emptyReg.S3Region != "" || emptyReg.S3AccessKeyID != "AKIA" {
+		t.Errorf("empty region parse = %+v, want listen=127.0.0.1:9000 region=\"\" key=AKIA", emptyReg)
+	}
 }
 

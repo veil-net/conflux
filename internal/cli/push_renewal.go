@@ -79,13 +79,15 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 		return control.Failed(err.Error())
 	}
 
+	oldDigest := heldChainDigest(h.d)
+
 	p, err := pushRenewal(ctx, h.d, []byte(req.Renewal))
 	if err != nil {
 		return pushRefusal(err)
 	}
 
 	if p.hot {
-		h.sup.ClearRenewalDue()
+		h.sup.ClearRenewalDue(oldDigest)
 	}
 
 	if p.observerErr != nil {
@@ -109,7 +111,7 @@ func (h controlHandler) PushRenewal(ctx context.Context, req control.Request) co
 			}
 		}
 
-		h.sup.ClearRenewalDue()
+		h.sup.ClearRenewalDue(oldDigest)
 	}
 
 	return h.Status(ctx, false)
@@ -334,4 +336,18 @@ func (p pushed) restore(d paths.Dirs) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// heldChainDigest returns the chain digest of the credential currently stored on d,
+// preferring state.json's ChainTaken when present.
+func heldChainDigest(d paths.Dirs) string {
+	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
+		return st.ChainTaken
+	}
+
+	if held, _ := heldCredential(d); held != nil {
+		return held.ChainDigest()
+	}
+
+	return ""
 }

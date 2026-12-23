@@ -717,13 +717,18 @@ func walkShardDir(dir string, sum *dataSummary) error {
 // deleting the credential and/or local DataNode shards.
 func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone string) bool {
 	ds := localDataSummary(d)
-	if yes || (!h.held && ds.shards == 0) {
-		return true
-	}
 
 	var customDir string
 	if cfg, err := config.Load(d); err == nil && cfg.Data != nil && cfg.Data.Dir != "" {
 		customDir = cfg.Data.Dir
+	}
+
+	if yes || (!h.held && ds.shards == 0) {
+		if customDir != "" {
+			ui.Errf("note: custom external --data-dir %s is left untouched.", customDir)
+		}
+
+		return true
 	}
 
 	if !atTerminal() {

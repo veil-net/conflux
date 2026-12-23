@@ -155,7 +155,7 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 			return "", &permanentError{err: errors.New("--data-dir cannot be used with --ephemeral")}
 		}
 
-		want := filepath.Join(s.Dirs.Root, "data")
+		want := s.Dirs.DataDir()
 		if !exists(want) {
 			if err := makeAnchorDir(want, p); err != nil {
 				return "", fmt.Errorf("create %s: %w", want, err)
@@ -168,11 +168,16 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 	}
 
 	if cfg.Data != nil && cfg.Data.Dir != "" {
-		if err := config.CheckDataDir(cfg.Data.Dir, dataAllowedUID(p)); err != nil {
+		clean := filepath.Clean(cfg.Data.Dir)
+		if err := config.CheckDataDir(clean, dataAllowedUID(p)); err != nil {
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}
 
-		return filepath.Clean(cfg.Data.Dir), nil
+		if err := checkDataDirAccess(clean, p); err != nil {
+			return "", &permanentError{path: cfg.Data.Dir, err: err}
+		}
+
+		return clean, nil
 	}
 
 	want, sibling := s.Dirs.RootDataDir(), s.Dirs.DataDir()
@@ -195,10 +200,20 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 	return want, nil
 }
 
-// hasShards reports whether dir/shards contains at least one entry.
+// hasShards reports whether dir/shards contains at least one entry without following symlinks.
 func hasShards(dir string) bool {
-	shards := filepath.Join(dir, "shards")
-	entries, err := os.ReadDir(shards)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+
+	f, err := root.Open("shards")
+	if err != nil {
+		return false
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
 	if err != nil {
 		return false
 	}
@@ -208,7 +223,12 @@ func hasShards(dir string) bool {
 			return true
 		}
 
-		sub, err := os.ReadDir(filepath.Join(shards, e.Name()))
+		sf, err := root.Open(filepath.Join("shards", e.Name()))
+		if err != nil {
+			continue
+		}
+		sub, err := sf.ReadDir(1)
+		_ = sf.Close()
 		if err == nil && len(sub) > 0 {
 			return true
 		}

@@ -247,6 +247,11 @@ func (c *Ctl) Stop(ctx context.Context) error {
 func (c *Ctl) DataStart(ctx context.Context, dir string, d *config.DataNode) (DataStatus, error) {
 	out, err := c.run(ctx, nil, DataStartArgs(dir, d)...)
 	if err != nil {
+		var e *Error
+		if d != nil && d.S3SecretAccessKey != "" && errors.As(err, &e) {
+			e.Stderr = strings.ReplaceAll(e.Stderr, d.S3SecretAccessKey, "<redacted>")
+		}
+
 		return DataStatus{}, err
 	}
 
@@ -439,6 +444,9 @@ func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error 
 	}
 
 	scanErr := scanner.Err()
+	if scanErr != nil && ctx.Err() == nil {
+		_ = cmd.Process.Kill()
+	}
 	// Drain any remaining output only if context is still active so Wait does not block on a
 	// stuck writer after cancellation; CommandContext kills the process on cancellation.
 	if ctx.Err() == nil && scanErr == nil {

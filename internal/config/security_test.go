@@ -38,6 +38,11 @@ func TestCryptoGateUnmarshalAndValidate(t *testing.T) {
 		t.Fatalf("validate valid: %v", err)
 	}
 
+	norm := &CryptoGate{Mode: " Enforce ", MinTLSVersion: " 1.3 ", UnknownAction: " DENY ", DenyPlaintext: true}
+	if err := norm.Validate(); err != nil {
+		t.Fatalf("validate normalized CryptoGate: %v", err)
+	}
+
 	if err := json.Unmarshal([]byte(`{"mode":"enforce","unknownField":true}`), &g); err == nil {
 		t.Error("unmarshal unknown field succeeded, want error")
 	}

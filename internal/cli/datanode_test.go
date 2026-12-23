@@ -51,6 +51,40 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("expected S3 fields cleared: %+v", cfg.Data)
 	}
 
+	// --no-s3 alone must NOT enable DataNode when cfg.Data is nil.
+	empty := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--no-s3")
+	if err := chooseData(empty, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-s3 on nil Data: %v", err)
+	}
+	if empty.Data != nil {
+		t.Fatalf("--no-s3 alone enabled DataNode: %+v", empty.Data)
+	}
+
+	// Partial shard update preserves the untyped half of the pair.
+	sharded := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, DataShards: 4, ParityShards: 2}}
+	typed, df = parse(false, "--data-shards", "6")
+	if err := chooseData(sharded, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData partial --data-shards: %v", err)
+	}
+	if sharded.Data.DataShards != 6 || sharded.Data.ParityShards != 2 {
+		t.Fatalf("partial shard merge clobbered parity: %+v", sharded.Data)
+	}
+
+	// --no-s3=false, --no-rate-limit=false, --no-crypto-gate=false are ignored by typedFlags.
+	fs := flag.NewFlagSet("neg", flag.ContinueOnError)
+	registerSecurity(fs)
+	registerCoLocatedData(fs)
+	if err := fs.Parse([]string{"--no-s3=false", "--no-rate-limit=false", "--no-crypto-gate=false"}); err != nil {
+		t.Fatalf("parse no-*=false: %v", err)
+	}
+	negTyped := typedFlags(fs)
+	for _, k := range []string{"no-s3", "no-rate-limit", "no-crypto-gate"} {
+		if negTyped[k] {
+			t.Errorf("typedFlags[%q] = true for --%s=false, want false", k, k)
+		}
+	}
+
 	// --no-data clears cfg.Data.
 	typed, df = parse(false, "--no-data")
 	if err := chooseData(cfg, typed, df, false, false); err != nil {

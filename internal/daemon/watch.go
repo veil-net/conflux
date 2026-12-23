@@ -82,7 +82,8 @@ const (
 // anchor's start that failed beside the observer, or nil: charged to the anchor as a rebuild's
 // failure is, so a start refused for good is one of the refusals that give the anchor up.
 // dataErr is a failed initial DataNode start, charged to the datanode keeper.
-func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.Duration, start, dataErr error) bool {
+// readyID is non-empty when dedicated ModeDataNode deferred signalReady until DataNode comes up.
+func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.Duration, start, dataErr error, readyID string) bool {
 	device := devicePath(cfg.Uplink)
 
 	anchor, observer, dataNode := newKeeper(), newKeeper(), newKeeper()
@@ -109,7 +110,10 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 		// What status said this look, so the observer is read off the call the anchor's
 		// check already made; nil where none was made or it was not answered.
-		var st *anchorctl.Status
+		var (
+			st          *anchorctl.Status
+			dataChecked bool
+		)
 
 		if anchoring && anchor.due() {
 			why, link, confirmed, read := s.lost(ctx, cfg.Uplink, device, &zeroSince)
@@ -135,10 +139,17 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 					zeroSince = time.Time{}
 
 					if dataKeeping {
+						dataChecked = true
 						if err := s.ensureDataNode(ctx, cfg); err != nil {
-							s.handleDataStartErr(ctx, err, dataNode, &dataKeeping)
+							if s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing) {
+								return true
+							}
 						} else {
 							dataNode.ok()
+							if readyID != "" {
+								s.signalReady(readyID)
+								readyID = ""
+							}
 						}
 					}
 				}
@@ -147,7 +158,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			}
 		}
 
-		if dataKeeping && anchoring && dataNode.due() {
+		if !dataChecked && dataKeeping && anchoring && dataNode.due() {
 			anchorUp := st != nil && st.Running
 			if st == nil {
 				st = s.status(ctx)
@@ -156,9 +167,15 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 			if anchorUp {
 				if err := s.ensureDataNode(ctx, cfg); err != nil {
-					s.handleDataStartErr(ctx, err, dataNode, &dataKeeping)
+					if s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing) {
+						return true
+					}
 				} else {
 					dataNode.ok()
+					if readyID != "" {
+						s.signalReady(readyID)
+						readyID = ""
+					}
 				}
 			}
 		}
@@ -192,7 +209,10 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 }
 
 func (s *Supervisor) ensureDataNode(ctx context.Context, cfg *config.Config) error {
-	dst, err := s.ctl.DataStatus(ctx)
+	statusCtx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+
+	dst, err := s.ctl.DataStatus(statusCtx)
 	if err != nil {
 		return err
 	}
@@ -208,20 +228,30 @@ func (s *Supervisor) ensureDataNode(ctx context.Context, cfg *config.Config) err
 	return s.startDataNode(ctx, cfg, s.priv)
 }
 
-func (s *Supervisor) handleDataStartErr(ctx context.Context, err error, k *keeper, keeping *bool) {
+func (s *Supervisor) handleDataStartErr(ctx context.Context, cfg *config.Config, err error, k *keeper, keeping *bool, observing bool) bool {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 
 	if k.failed(err) {
-		s.report().Warn("this configuration will not start the data node: %v\n"+
-			"  conflux stops restarting it until the service is started again", err)
+		msg := fmt.Errorf("this configuration will not start the data node: %w", err)
 		*keeping = false
 
-		return
+		if cfg.Mode == config.ModeDataNode {
+			s.refused(msg)
+			s.report().Warn("%v\n  conflux stops restarting it until the service is started again", msg)
+
+			return !observing
+		}
+
+		s.report().Warn("%v\n  conflux stops restarting it until the service is started again", msg)
+
+		return false
 	}
 
 	s.report().Warn("could not start the data node: %v", err)
+
+	return false
 }
 
 // outcome is what one attempt to bring something back came to.

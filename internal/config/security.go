@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -155,26 +156,29 @@ func (g *CryptoGate) Validate() error {
 		return nil
 	}
 
-	switch g.Mode {
+	mode := strings.ToLower(strings.TrimSpace(g.Mode))
+	switch mode {
 	case "audit", "enforce":
 	default:
 		return fmt.Errorf("cryptoGate.mode %q must be audit or enforce", g.Mode)
 	}
 
-	switch g.MinTLSVersion {
+	minTLS := strings.ToLower(strings.TrimSpace(g.MinTLSVersion))
+	switch minTLS {
 	case "", "none", "0", "1.2", "tls1.2", "tls12", "0x0303", "1.3", "tls1.3", "tls13", "0x0304":
 	default:
 		return fmt.Errorf("cryptoGate.minTlsVersion %q must be none, 1.2, or 1.3", g.MinTLSVersion)
 	}
 
-	switch g.UnknownAction {
+	unknown := strings.ToLower(strings.TrimSpace(g.UnknownAction))
+	switch unknown {
 	case "", "allow", "deny":
 	default:
 		return fmt.Errorf("cryptoGate.unknownAction %q must be allow or deny", g.UnknownAction)
 	}
 
-	minTLSActive := g.MinTLSVersion != "" && g.MinTLSVersion != "none" && g.MinTLSVersion != "0"
-	if !g.DenyPlaintext && !minTLSActive && !g.RequirePQC && g.UnknownAction != "deny" {
+	minTLSActive := minTLS != "" && minTLS != "none" && minTLS != "0"
+	if !g.DenyPlaintext && !minTLSActive && !g.RequirePQC && unknown != "deny" {
 		return errors.New("cryptoGate requires at least one constraint (denyPlaintext, minTlsVersion, requirePqc, or unknownAction=deny)")
 	}
 

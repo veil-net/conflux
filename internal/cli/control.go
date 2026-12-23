@@ -190,7 +190,7 @@ type supervisor interface {
 	ReplaceIdentity(ctx context.Context, write func() error) (since time.Time, err error)
 	RestartUnlessDown(ctx context.Context) (since time.Time, started bool, err error)
 	RenewalDue(chainDigest string) bool
-	ClearRenewalDue()
+	ClearRenewalDue(expectedChain string)
 }
 
 // startedWait is how the channel waits for a start it asked for: waitFor, but in a test, which
@@ -351,5 +351,5 @@ func (h controlHandler) Down(ctx context.Context) control.Answer {
 		return control.Failed(err.Error())
 	}
 
-	return control.Answer{OK: true, Status: machineStatus(h.d)}
+	return control.Answer{OK: true, Status: machineStatusWith(h.d, h.sup)}
 }

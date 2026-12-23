@@ -152,8 +152,17 @@ func (d *DataNode) Validate() error {
 			return errors.New("data.s3CredentialsFile must not contain NUL bytes")
 		}
 
-		if !filepath.IsAbs(d.S3CredentialsFile) {
+		p := d.S3CredentialsFile
+		if !filepath.IsAbs(p) {
 			return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", d.S3CredentialsFile)
+		}
+
+		if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+			return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", d.S3CredentialsFile)
+		}
+
+		if base := filepath.Base(p); base == "." || base == ".." {
+			return fmt.Errorf("data.s3CredentialsFile %q must name a file", d.S3CredentialsFile)
 		}
 	}
 

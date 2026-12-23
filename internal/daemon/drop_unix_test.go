@@ -173,3 +173,22 @@ func TestUnsearchableFollowsPOSIXPrecedence(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckDataDirAccessRejectsUnwritableOwnedByOther(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a dropped account whose UID/GID do not match the dir owner (0700).
+	p := Privilege{
+		Account: true,
+		As:      "conflux-test",
+		UID:     os.Geteuid() + 10000,
+		GID:     os.Getegid() + 10000,
+	}
+
+	if err := checkDataDirAccess(dir, p); err == nil {
+		t.Fatal("checkDataDirAccess succeeded on 0700 dir owned by another uid, want error")
+	}
+}

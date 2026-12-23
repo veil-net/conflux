@@ -460,7 +460,6 @@ func (s *Supervisor) keepEphemeral(
 				continue
 			}
 
-			forced = false
 			lastTry = now
 
 			next, chain, err := renewChain(ctx, client, m, id)
@@ -483,6 +482,7 @@ func (s *Supervisor) keepEphemeral(
 				continue
 			}
 
+			forced = false
 			m = next
 			s.report().Step("renewed, in memory; valid until %s", m.NotAfter().UTC().Format(time.RFC3339))
 			resetRenewal(untilRenewal(m))

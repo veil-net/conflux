@@ -237,7 +237,7 @@ func typedFlags(fs *flag.FlagSet) map[string]bool {
 
 	fs.Visit(func(f *flag.Flag) {
 		if isBoolFlag(f) && f.Value.String() == "false" {
-			if pos, ok := strings.CutPrefix(f.Name, "no-"); ok && fs.Lookup(pos) != nil {
+			if strings.HasPrefix(f.Name, "no-") {
 				return
 			}
 

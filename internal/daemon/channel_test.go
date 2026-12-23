@@ -852,9 +852,20 @@ func TestSupervisorRenewalDueLifecycle(t *testing.T) {
 		t.Error("RenewalDue(bbb) = true for another chain, want false")
 	}
 
-	s.ClearRenewalDue()
+	s.ClearRenewalDue("bbb")
+	if !s.RenewalDue("aaa") {
+		t.Error("RenewalDue(aaa) = false after ClearRenewalDue(bbb), want true")
+	}
+
+	s.ClearRenewalDue("aaa")
 	if s.RenewalDue("aaa") {
-		t.Error("RenewalDue(aaa) = true after ClearRenewalDue, want false")
+		t.Error("RenewalDue(aaa) = true after ClearRenewalDue(aaa), want false")
+	}
+
+	s.MarkRenewalDue("ccc")
+	s.ClearRenewalDue("")
+	if s.RenewalDue("ccc") {
+		t.Error("RenewalDue(ccc) = true after ClearRenewalDue(\"\"), want false")
 	}
 }
 

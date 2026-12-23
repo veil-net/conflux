@@ -46,6 +46,8 @@ func (h controlHandler) InstallCredential(ctx context.Context, req control.Reque
 		return refusedFor(err)
 	}
 
+	h.sup.ClearRenewalDue("")
+
 	if err := startedUp(ctx, h.d, plan.cfg, since); err != nil {
 		return control.Failed(err.Error())
 	}
@@ -160,7 +162,7 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 			"a credential an app installs sends no telemetry")
 	}
 
-	if m.OutboundOnly() {
+	if _, ok := m.Raw("outboundOnly"); ok {
 		return errors.New("the manifest sets outboundOnly, a policy only conflux enrol installs")
 	}
 

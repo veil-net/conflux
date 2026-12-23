@@ -508,6 +508,10 @@ func reportDataNode(cfg *config.Config, a *daemonAnswers) {
 	if !st.Running {
 		ui.Field("datanode", "not running")
 
+		if cfg != nil && cfg.Data != nil && cfg.Data.Dir != "" {
+			ui.Field("data dir", cfg.Data.Dir)
+		}
+
 		return
 	}
 

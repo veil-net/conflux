@@ -878,8 +878,11 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	var dataErr error
 	if anchorErr == nil && cfg.DataEnabled() {
 		if err := s.startDataNode(ctx, cfg, s.priv); err != nil {
-			var perm *permanentError
-			if cfg.Mode == config.ModeDataNode && errors.As(err, &perm) {
+			if ctx.Err() != nil {
+				return nil
+			}
+
+			if cfg.Mode == config.ModeDataNode && Permanent(err) {
 				return err
 			}
 
@@ -891,6 +894,8 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 	switch {
 	case !cfg.Anchor():
 		s.signalReady("observer")
+	case cfg.Mode == config.ModeDataNode && dataErr != nil:
+		s.signalStarted()
 	case ready != "":
 		s.signalReady(ready)
 	default:
@@ -957,8 +962,13 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		})
 	}
 
+	var dataReady string
+	if cfg.Mode == config.ModeDataNode && dataErr != nil {
+		dataReady = ready
+	}
+
 	wg.Go(func() {
-		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr) {
+		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady) {
 			stopLoops()
 		}
 	})
@@ -1517,7 +1527,10 @@ func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Pr
 		return err
 	}
 
-	if _, err := s.ctl.DataStart(ctx, dataDir, cfg.Data); err != nil {
+	startCtx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+
+	if _, err := s.ctl.DataStart(startCtx, dataDir, cfg.Data); err != nil {
 		return err
 	}
 
@@ -1555,9 +1568,9 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 
 		switch st, err := config.LoadState(s.Dirs); {
 		case err != nil:
+			lastTry = time.Now()
 			s.report().Warn("%v", err)
 		case forced || dueAt(st.IssuedAt, st.NotAfter, time.Now()):
-			forced = false
 			lastTry = time.Now()
 
 			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
@@ -1571,6 +1584,8 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 				return
 			} else if err != nil {
 				s.report().Warn("renewal failed: %v", err)
+			} else {
+				forced = false
 			}
 		default:
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
@@ -1821,11 +1836,14 @@ func (s *Supervisor) RenewalDue(chainDigest string) bool {
 	return s.renewalDueChain == "" || chainDigest == "" || s.renewalDueChain == chainDigest
 }
 
-// ClearRenewalDue clears any pending app-renewed cred-renewal-due flag.
-func (s *Supervisor) ClearRenewalDue() {
+// ClearRenewalDue clears any pending app-renewed cred-renewal-due flag when expectedChain
+// is empty, no chain was recorded, or it matches the recorded chain digest.
+func (s *Supervisor) ClearRenewalDue(expectedChain string) {
 	s.mu.Lock()
-	s.renewalDue = false
-	s.renewalDueChain = ""
+	if expectedChain == "" || s.renewalDueChain == "" || s.renewalDueChain == expectedChain {
+		s.renewalDue = false
+		s.renewalDueChain = ""
+	}
 	s.mu.Unlock()
 }
 

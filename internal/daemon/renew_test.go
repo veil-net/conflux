@@ -1294,3 +1294,51 @@ func TestRenewLoopWakesOnEventAndRespectsMinSleep(t *testing.T) {
 	<-done
 }
 
+func TestRenewLoopKeepsForcedOnTransientFailure(t *testing.T) {
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	origMin := minSleep
+	minSleep = 40 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		if n == 1 {
+			http.Error(w, `{"message":"transient"}`, http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chain":     base64.StdEncoding.EncodeToString([]byte("renewed chain")),
+			"notAfter":  time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			"bootstrap": []string{"api.veilnet.com.au:4700"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	// Issued moments ago, expires in 30 days: would sleep ~6h if forced were cleared on failure.
+	d := machine(t, is, time.Now(), time.Now().Add(30*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	wake := make(chan struct{}, 1)
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: &warnings{}}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.renewLoop(ctx, wake)
+	}()
+
+	wake <- struct{}{}
+	eventually(t, "retried forced renewal succeeded", func() bool {
+		return calls.Load() >= 2
+	})
+
+	cancel()
+	<-done
+}
+

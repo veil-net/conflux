@@ -52,14 +52,14 @@ func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
 func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
 	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
 		typed["data-parity-shards"] || typed["data-scrub-interval"] ||
-		typed["s3-listen"] || typed["no-s3"] || typed["s3-region"] || typed["s3-credentials-file"]
+		typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]
 
 	if ephemeral && typed["data-dir"] {
 		return errors.New("--data-dir cannot be used with --ephemeral")
 	}
 
 	if !dedicated {
-		if typed["no-data"] && (typed["data"] || subSet) {
+		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"]) {
 			return errors.New("--no-data contradicts --data and --data-*/--s3-* flags")
 		}
 
@@ -69,7 +69,7 @@ func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedica
 			return nil
 		}
 
-		if !typed["data"] && !subSet {
+		if !typed["data"] && !subSet && !(typed["no-s3"] && cfg.Data != nil) {
 			return nil
 		}
 	}
@@ -98,8 +98,11 @@ func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedica
 		dn.Zone = strings.TrimSpace(df.zone)
 	}
 
-	if typed["data-shards"] || typed["data-parity-shards"] {
+	if typed["data-shards"] {
 		dn.DataShards = uint32(df.dataShards)
+	}
+
+	if typed["data-parity-shards"] {
 		dn.ParityShards = uint32(df.parityShards)
 	}
 
@@ -220,11 +223,11 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if typed["tun"] {
-		cfg.Data.TUN = true
-	} else if typed["no-tun"] {
-		cfg.Data.TUN = false
+	tun, err := chooseToggle("tun", typed, cfg.Data.TUN)
+	if err != nil {
+		return fail(err)
 	}
+	cfg.Data.TUN = tun
 
 	if run != nil {
 		if err := run.root("datanode", cfg, args); err != nil {

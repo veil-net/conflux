@@ -291,18 +291,15 @@ func ParseDataStatus(stdout string) DataStatus {
 		} else if v, ok := cutRow(line, "pqc_suite:"); ok {
 			st.PQCSuite = v
 		} else if v, ok := cutRow(line, "s3_listen:"); ok {
-			fields := strings.Fields(v)
-			if len(fields) > 0 {
-				st.S3Listen = fields[0]
+			if rest, key, hasKey := strings.Cut(v, "access_key_id:"); hasKey {
+				st.S3AccessKeyID = strings.TrimSpace(key)
+				v = strings.TrimSpace(rest)
 			}
-
-			for i := 1; i+1 < len(fields); i++ {
-				switch fields[i] {
-				case "region:":
-					st.S3Region = fields[i+1]
-				case "access_key_id:":
-					st.S3AccessKeyID = fields[i+1]
-				}
+			if listen, region, hasReg := strings.Cut(v, "region:"); hasReg {
+				st.S3Listen = strings.TrimSpace(listen)
+				st.S3Region = strings.TrimSpace(region)
+			} else {
+				st.S3Listen = strings.TrimSpace(v)
 			}
 		} else if v, ok := cutRow(line, "buckets:"); ok {
 			parseKVUint(v, map[string]*uint64{

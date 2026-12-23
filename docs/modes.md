@@ -12,7 +12,7 @@ The fifth runs a dedicated PQC RAID data node (`anchor/data/1`) attached to an a
 
 This page is about what the machine gets out of the realm. What the anchor reaches
 the realm *over* is a separate question with its own page — the host's IP network by
-default, or a link named by `--uplink`, which works with `up`, `proxy` and `seed` below.
+default, or a link named by `--uplink`, which works with `up`, `proxy`, `seed` and `datanode` below.
 See [uplink.md](uplink.md).
 
 ## TUN — `conflux up`

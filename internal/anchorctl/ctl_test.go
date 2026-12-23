@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/veil-net/conflux/internal/config"
 )
 
 // TestAnErrorSaysWhyNothingRan: an anchorctl that never started writes nothing to
@@ -250,5 +253,32 @@ func TestDataWrappers(t *testing.T) {
 	if err := c.DataStop(t.Context()); err != nil {
 		t.Fatalf("DataStop(not running) should return nil, got: %v", err)
 	}
+
+	t.Run("long-line-does-not-deadlock", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "long-line-and-block")
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		err := c.WatchEvents(ctx, nil)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WatchEvents on >256 KiB line = %v, want prompt scanner error", err)
+		}
+	})
+
+	t.Run("datastart-scrubs-stderr-secret", func(t *testing.T) {
+		const secret = "very-secret-stderr-key-12345"
+		t.Setenv("CONFLUX_TEST_FAKE_DATA", "fail-secret")
+		_, err := c.DataStart(t.Context(), "/tmp/data", &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "AKIA1234",
+			S3SecretAccessKey: secret,
+		})
+		if err == nil {
+			t.Fatal("DataStart succeeded, want error")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("secret leaked in DataStart error: %s", err.Error())
+		}
+	})
 }
 

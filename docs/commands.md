@@ -166,6 +166,8 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
            [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
            [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
+           [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+           [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -282,6 +284,8 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
               [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
               [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
+              [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+              [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -320,6 +324,8 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--fallback-after DURATION | --no-fallback-after]
              [--cred-renewal-lead D | --no-cred-renewal-lead]
              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+             [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
+             [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
@@ -377,7 +383,9 @@ key rotation.
 `conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
 `--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
-`conflux.json`. `--data-dir` is refused with `--ephemeral`.
+`conflux.json` (note that `anchorctl data -start` in anchor `16f8bec` only accepts `-s3-secret-key`
+on argv, so prefer auto-generated keys with `--s3-credentials-file` on multi-user hosts until
+anchor adds file/stdin/env transport). `--data-dir` is refused with `--ephemeral`.
 
 `conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
 shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when
@@ -924,7 +932,7 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `datanode`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall` or `observe` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
 | 69 | nothing here to act on: nothing running, or no credential to renew |

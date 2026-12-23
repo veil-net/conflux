@@ -148,3 +148,12 @@ func TestModeDataNodeConfigBehavior(t *testing.T) {
 		t.Error("ModeObserve.DataEnabled() = true, want false")
 	}
 }
+
+func TestS3CredentialsFileRejections(t *testing.T) {
+	for _, bad := range []string{"/tmp/dir/", "/tmp/s3.ini.", "/tmp/s3.ini ", "/tmp/..", "/tmp/."} {
+		dn := &DataNode{Enabled: true, S3Listen: "127.0.0.1:9000", S3CredentialsFile: bad}
+		if err := dn.Validate(); err == nil {
+			t.Errorf("S3CredentialsFile %q validated, want error", bad)
+		}
+	}
+}

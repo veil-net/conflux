@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestDataNodeValidation(t *testing.T) {
 		S3Region:          "us-west-1",
 		S3AccessKeyID:     "AKIA_EXAMPLE-1",
 		S3SecretAccessKey: "supersecretkey123456",
-		S3CredentialsFile: "/var/lib/conflux/s3.ini",
+		S3CredentialsFile: filepath.Join(t.TempDir(), "s3.ini"),
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid DataNode failed: %v", err)
@@ -150,7 +151,14 @@ func TestModeDataNodeConfigBehavior(t *testing.T) {
 }
 
 func TestS3CredentialsFileRejections(t *testing.T) {
-	for _, bad := range []string{"/tmp/dir/", "/tmp/s3.ini.", "/tmp/s3.ini ", "/tmp/..", "/tmp/."} {
+	base := t.TempDir()
+	for _, bad := range []string{
+		base + string(filepath.Separator),
+		filepath.Join(base, "s3.ini."),
+		filepath.Join(base, "s3.ini "),
+		base + string(filepath.Separator) + "..",
+		base + string(filepath.Separator) + ".",
+	} {
 		dn := &DataNode{Enabled: true, S3Listen: "127.0.0.1:9000", S3CredentialsFile: bad}
 		if err := dn.Validate(); err == nil {
 			t.Errorf("S3CredentialsFile %q validated, want error", bad)

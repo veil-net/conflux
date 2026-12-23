@@ -34,7 +34,8 @@ func TestChooseDataFlags(t *testing.T) {
 
 	// Implicit enable via sub-flag on co-located mode.
 	cfg := &config.Config{Mode: config.ModeProxy}
-	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", "/etc/conflux/s3.ini")
+	credsFile := filepath.Join(t.TempDir(), "s3.ini")
+	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
 	if err := chooseData(cfg, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
 	}

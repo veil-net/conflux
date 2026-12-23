@@ -7,6 +7,7 @@ start
 -serve-exit=true
 -gateway=false
 -use-exit=false
+-outbound-only=false
 -fallback-listen=
 -fallback-domain=
 -fallback-path=

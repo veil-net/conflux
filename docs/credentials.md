@@ -335,6 +335,10 @@ other people. These are a suggestion made at commissioning time by the operator 
 about to run the collector anyway, recorded where they can see it and change it, and
 never consulted again.
 
+`outboundOnly` is never copied either: like `exit` and `gateway`, `conflux enrol` only
+prints a hint suggesting `--outbound-only`, because conflux passes `-outbound-only=true|false`
+explicitly on every start. `install-credential` rejects manifests that set `outboundOnly: true`.
+
 ### Renewal, and what a lapse costs
 
 Renewal is the same exchange with a header on it: `POST` the renewal URL with the same

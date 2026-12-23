@@ -204,6 +204,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		"a string listenPort": "listenPort", "a fractional listenPort": "listenPort",
 		"an IPv4 prefix of the issuer's": "the manifest's ipv4", "a bad issuer IPv4": "the manifest's ipv4",
 		"an IPv6 of the issuer's": "the manifest's ipv4", "a loopback of the issuer's": "the manifest's ipv4",
+		"outboundOnly lockdown": "outboundOnly", "outboundOnly by another case": "OutboundOnly",
 	}
 
 	for _, c := range []struct {
@@ -229,6 +230,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"an export block", edit(alphaDoc, map[string]any{"export": map[string]any{
 			"enabled": true, "endpoint": "collector.example:4317", "insecure": true, "logs": true,
 		}}), control.ReasonManifest},
+		{"outboundOnly lockdown", edit(alphaDoc, map[string]any{"outboundOnly": true}), control.ReasonManifest},
 		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
 		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackDomain": "evil.example"}), control.ReasonManifest},
 		{"a stream-fallback path", edit(alphaDoc, map[string]any{"fallbackPath": "/tunnel"}), control.ReasonManifest},
@@ -246,6 +248,7 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"an export block by another case", edit(alphaDoc, map[string]any{"Export": map[string]any{
 			"enabled": true, "endpoint": "collector.example:4317",
 		}}), control.ReasonManifest},
+		{"outboundOnly by another case", edit(alphaDoc, map[string]any{"OutboundOnly": true}), control.ReasonManifest},
 		{"a listenPort by another case", edit(alphaDoc, map[string]any{"LISTENPORT": 53}), control.ReasonManifest},
 		{"a listenPort folded", edit(alphaDoc, map[string]any{"liſtenPort": 53}), control.ReasonManifest},
 		{"a second identity by another case", edit(alphaDoc, map[string]any{"Identity": "c0ffee"}), control.ReasonManifest},

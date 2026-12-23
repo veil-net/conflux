@@ -122,6 +122,15 @@ func TestParseStatusReadsTheAnchor(t *testing.T) {
 	if got := ParseStatus(spaced).Interface; got != "My VeilNet" {
 		t.Errorf("ParseStatus(spaced interface).Interface = %q, want %q", got, "My VeilNet")
 	}
+
+	if st.DNSListen != "" {
+		t.Errorf("ParseStatus(statusOutput).DNSListen = %q, want empty", st.DNSListen)
+	}
+
+	withDNS := strings.Replace(statusOutput, "  fallback        [::]:443\n", "  fallback        [::]:443\n  dns             127.0.0.1:5353\n", 1)
+	if got := ParseStatus(withDNS).DNSListen; got != "127.0.0.1:5353" {
+		t.Errorf("ParseStatus(withDNS).DNSListen = %q, want 127.0.0.1:5353", got)
+	}
 }
 
 func TestParseStatusReadsTheObserver(t *testing.T) {

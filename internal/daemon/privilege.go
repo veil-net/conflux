@@ -204,6 +204,10 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 		bindPorts = append(bindPorts, fbPort)
 	}
 
+	if dnsPort := DNSListenPort(cfg); dnsPort > 0 && !slices.Contains(bindPorts, dnsPort) {
+		bindPorts = append(bindPorts, dnsPort)
+	}
+
 	for _, lp := range bindPorts {
 		switch goos {
 		case "linux":
@@ -374,6 +378,16 @@ func FallbackListenPort(cfg *config.Config) int {
 	}
 
 	return config.FallbackListenPort(cfg.FallbackListen)
+}
+
+// DNSListenPort is the UDP port the local DNS stub binds, or 0 when unset or not serving.
+func DNSListenPort(cfg *config.Config) int {
+	served := cfg.Served()
+	if !served.Anchor() {
+		return 0
+	}
+
+	return config.DNSListenPort(served.DNSListen)
 }
 
 // String is the privilege as `conflux status` prints it.

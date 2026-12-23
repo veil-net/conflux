@@ -297,6 +297,28 @@ func TestFallbackListenPort(t *testing.T) {
 	}
 }
 
+func TestDNSListenPortAndPrivilege(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		want int
+	}{
+		{"proxy 127.0.0.1:53", &config.Config{Mode: config.ModeProxy, DNSListen: "127.0.0.1:53"}, 53},
+		{"tun [::1]:5353", &config.Config{Mode: config.ModeTUN, DNSListen: "[::1]:5353"}, 5353},
+		{"seed ignores dnsListen", &config.Config{Mode: config.ModeSeed, DNSListen: "127.0.0.1:53"}, 0},
+		{"observe ignores dnsListen", &config.Config{Mode: config.ModeObserve, DNSListen: "127.0.0.1:53"}, 0},
+	} {
+		if got := DNSListenPort(tc.cfg); got != tc.want {
+			t.Errorf("%s: DNSListenPort = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	p := decide("linux", &config.Config{Mode: config.ModeProxy, DNSListen: "127.0.0.1:53"}, 4700, roomy())
+	if !p.Account || !slices.Equal(p.Caps, []string{capNetBindService}) || !strings.Contains(p.Why, "port 53") {
+		t.Errorf("linux proxy dnsListen 127.0.0.1:53 = %+v, want account with %s for port 53", p, capNetBindService)
+	}
+}
+
 func TestDecideHonorsUnprivilegedPortThresholds(t *testing.T) {
 	cfg := &config.Config{Mode: config.ModeProxy, Proxies: []string{"8080=127.0.0.1:3000"}, Port: 4700}
 

@@ -25,6 +25,7 @@ func runSeed(ctx context.Context, args []string) int {
 		"fixed UDP port to bind on all interfaces for peers to bootstrap from (persisted unless --ephemeral)",
 		"clear saved UDP port override (required when switching to --uplink)")
 	registerObserver(fs)
+	sec := registerSeedSecurity(fs)
 
 	eph := registerEphemeral(fs)
 
@@ -91,6 +92,10 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if err := chooseSeedSecurity(cfg, typed, sec); err != nil {
+		return fail(err)
+	}
+
 	if run != nil {
 		if err := run.root("seed", cfg, args); err != nil {
 			return fail(err)
@@ -145,8 +150,21 @@ var servedBy = map[string]string{
 	"no-serve-exit": upAndProxy,
 	"gateway":       upAndProxy,
 	"no-gateway":    upAndProxy,
-	"use-exit":      upAndProxy,
-	"no-use-exit":   upAndProxy,
+	"use-exit":                   upAndProxy,
+	"no-use-exit":                upAndProxy,
+	"outbound-only":              upAndProxy,
+	"no-outbound-only":           upAndProxy,
+	"crypto-gate-mode":           upAndProxy,
+	"crypto-gate-deny-plaintext": upAndProxy,
+	"crypto-gate-min-tls":        upAndProxy,
+	"crypto-gate-require-pqc":    upAndProxy,
+	"crypto-gate-unknown":        upAndProxy,
+	"crypto-gate-exempt-dns":     upAndProxy,
+	"crypto-gate-allow-ports":    upAndProxy,
+	"crypto-gate-match-taints":   upAndProxy,
+	"no-crypto-gate":             upAndProxy,
+	"dns-listen":                 upAndProxy,
+	"no-dns-listen":              upAndProxy,
 }
 
 const upAndProxy = "conflux up's and conflux proxy's"

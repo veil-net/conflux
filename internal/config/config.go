@@ -359,6 +359,15 @@ type Config struct {
 	// pushes. Absent, conflux renews the credential itself.
 	RenewedBy string `json:"renewedBy,omitempty"`
 
+	// Local security, rate-limit, crypto-gate, DNS stub, and renewal-lead settings forwarded
+	// explicitly to anchorctl start (outboundOnly is always passed in both directions so a
+	// manifest cannot turn it on silently).
+	OutboundOnly    bool        `json:"outboundOnly,omitempty"`
+	CredRenewalLead string      `json:"credRenewalLead,omitempty"`
+	RateLimit       *RateLimit  `json:"rateLimit,omitempty"`
+	CryptoGate      *CryptoGate `json:"cryptoGate,omitempty"`
+	DNSListen       string      `json:"dnsListen,omitempty"`
+
 	// When conflux first saved the file and when it last did. Absent in one written by hand,
 	// and left absent by the canonical form until a command saves it.
 	CreatedAt time.Time `json:"createdAt,omitzero"`
@@ -424,6 +433,7 @@ func (c *Config) Served() *Config {
 
 	s := *c
 	s.IPv4, s.Subnets, s.ServeExit, s.UseExit, s.Gateway = nil, nil, false, false, false
+	s.OutboundOnly, s.CryptoGate, s.DNSListen = false, nil, ""
 
 	return &s
 }
@@ -546,6 +556,24 @@ func (c *Config) Validate() error {
 
 	if err := c.Export.Validate(); err != nil {
 		return err
+	}
+
+	if _, err := ParseCredRenewalLead(c.CredRenewalLead); err != nil {
+		return err
+	}
+
+	if err := c.RateLimit.Validate(); err != nil {
+		return err
+	}
+
+	if err := c.CryptoGate.Validate(); err != nil {
+		return err
+	}
+
+	if c.DNSListen != "" {
+		if _, err := ValidateDNSListen(c.DNSListen); err != nil {
+			return err
+		}
 	}
 
 	if ip := c.OverlayIPv4(); ip != "" {

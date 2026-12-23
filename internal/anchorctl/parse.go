@@ -62,6 +62,10 @@ type Status struct {
 	// `anchorctl status` reports it on its `fallback` row, or empty when disabled.
 	FallbackListen string
 
+	// DNSListen is the UDP address the local DNS stub bound, as `anchorctl status`
+	// reports it on its `dns` row, or empty when disabled.
+	DNSListen string
+
 	// Observer is the observer's row, which status prints whether or not an anchor
 	// runs: anchord always serves the observer.
 	Observer Observer
@@ -112,6 +116,10 @@ func ParseStatus(stdout string) Status {
 		} else if v, ok := cutTrimmed(trimmed, "fallback"); ok {
 			if singleToken(v) {
 				st.FallbackListen = v
+			}
+		} else if v, ok := cutTrimmed(trimmed, "dns"); ok {
+			if singleToken(v) {
+				st.DNSListen = v
 			}
 		} else if v, ok := cutTrimmed(trimmed, "works until"); ok {
 			if singleToken(v) {

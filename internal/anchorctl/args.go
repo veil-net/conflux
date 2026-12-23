@@ -87,6 +87,14 @@ type StartMode struct {
 	FallbackPath      string
 	FallbackAfter     string
 	FallbackAdvertise []string
+
+	// OutboundOnly is always passed explicitly in both directions so a manifest's
+	// outboundOnly field cannot take effect silently.
+	OutboundOnly    bool
+	CredRenewalLead string
+	RateLimit       *config.RateLimit
+	CryptoGate      *config.CryptoGate
+	DNSListen       string
 }
 
 // ModeFromConfig reads the operator's intent into the shape Args needs.
@@ -117,6 +125,11 @@ func ModeFromConfig(c *config.Config, anchorDir string) StartMode {
 		FallbackPath:      c.FallbackPath,
 		FallbackAfter:     c.FallbackAfter,
 		FallbackAdvertise: c.FallbackAdvertise,
+		OutboundOnly:      c.OutboundOnly,
+		CredRenewalLead:   c.CredRenewalLead,
+		RateLimit:         c.RateLimit,
+		CryptoGate:        c.CryptoGate,
+		DNSListen:         c.DNSListen,
 	}
 
 	if m.TUN {
@@ -208,7 +221,67 @@ func (m StartMode) Args() []string {
 		"-serve-exit="+boolText(m.ServeExit),
 		"-gateway="+boolText(m.Gateway),
 		"-use-exit="+boolText(m.UseExit),
+		"-outbound-only="+boolText(m.OutboundOnly),
 	)
+
+	if m.CredRenewalLead != "" {
+		args = append(args, "-cred-renewal-lead", m.CredRenewalLead)
+	}
+
+	if m.RateLimit != nil {
+		if m.RateLimit.PacketsPerSec > 0 {
+			args = append(args, "-rate-limit-pps", strconv.FormatUint(uint64(m.RateLimit.PacketsPerSec), 10))
+		}
+
+		if m.RateLimit.NewFlowsPerSec > 0 {
+			args = append(args, "-rate-limit-flows", strconv.FormatUint(uint64(m.RateLimit.NewFlowsPerSec), 10))
+		}
+
+		if m.RateLimit.SYNsPerSec > 0 {
+			args = append(args, "-rate-limit-syns", strconv.FormatUint(uint64(m.RateLimit.SYNsPerSec), 10))
+		}
+	}
+
+	if m.CryptoGate != nil {
+		args = append(args, "-crypto-gate-mode", m.CryptoGate.Mode)
+
+		if m.CryptoGate.DenyPlaintext {
+			args = append(args, "-crypto-gate-deny-plaintext=true")
+		}
+
+		if m.CryptoGate.MinTLSVersion != "" {
+			args = append(args, "-crypto-gate-min-tls", m.CryptoGate.MinTLSVersion)
+		}
+
+		if m.CryptoGate.RequirePQC {
+			args = append(args, "-crypto-gate-require-pqc=true")
+		}
+
+		if m.CryptoGate.UnknownAction != "" {
+			args = append(args, "-crypto-gate-unknown", m.CryptoGate.UnknownAction)
+		}
+
+		if m.CryptoGate.ExemptDNS {
+			args = append(args, "-crypto-gate-exempt-dns=true")
+		}
+
+		if len(m.CryptoGate.AllowPorts) > 0 {
+			ports := make([]string, len(m.CryptoGate.AllowPorts))
+			for i, p := range m.CryptoGate.AllowPorts {
+				ports[i] = strconv.FormatUint(uint64(p), 10)
+			}
+
+			args = append(args, "-crypto-gate-allow-ports", strings.Join(ports, ","))
+		}
+
+		if len(m.CryptoGate.MatchTaints) > 0 {
+			args = append(args, "-crypto-gate-match-taints", strings.Join(m.CryptoGate.MatchTaints, ","))
+		}
+	}
+
+	if m.DNSListen != "" {
+		args = append(args, "-dns-listen", m.DNSListen)
+	}
 
 	// FallbackPeers follows -peers: omitted when unset so the manifest's own
 	// fallbackPeers stays in play across renewals, except beside an uplink where an

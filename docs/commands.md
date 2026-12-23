@@ -163,6 +163,9 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
            [--fallback-after DURATION | --no-fallback-after]
            [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+           [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
+           [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+           [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -205,6 +208,11 @@ configuration, and registers the boot service.
 | `--no-fallback-advertise` | forget custom stream-fallback advertised URLs and let anchor auto-derive them. |
 | `--fallback-after DURATION` | duration without UDP connectivity before dialling configured or gossiped stream-fallback endpoints, e.g. `10s`. Refused beside `--uplink`. |
 | `--no-fallback-after` | forget the stream-fallback delay and go back to anchor's default (`10s`). |
+| `--outbound-only`, `--no-outbound-only` | enable or disable stateful outbound-only endpoint lockdown (refuses unsolicited inbound overlay traffic). Always passed explicitly so a manifest cannot enable it silently. |
+| `--cred-renewal-lead D`, `--no-cred-renewal-lead` | renew this long before credential expiry (e.g. `15m`), or clear back to the default 2/3-window trigger. |
+| `--rate-limit-pps N`, `--rate-limit-flows N`, `--rate-limit-syns N`, `--no-rate-limit` | local per-identity L3 rate limits (packets/sec, new flows/sec, TCP SYNs/sec; each <= `10000000`), or clear them. |
+| `--crypto-gate-mode M`, `--crypto-gate-deny-plaintext`, `--crypto-gate-min-tls V`, `--crypto-gate-require-pqc`, `--crypto-gate-unknown A`, `--crypto-gate-exempt-dns`, `--crypto-gate-allow-ports LIST`, `--crypto-gate-match-taints LIST`, `--no-crypto-gate` | configure or disable the local inline cryptographic policy gate (`audit` or `enforce`, optional plaintext denial, minimum TLS `none`/`1.2`/`1.3`, PQC requirement, unknown-traffic action `allow`/`deny`, DNS exemption, comma-separated allowed ports and matched taints). |
+| `--dns-listen IP:PORT`, `--no-dns-listen` | bind or disable the local DNS stub UDP listener (loopback, RFC 1918, ULA, or CGNAT unicast only). |
 | `--observe` | run the observer beside the anchor: an inventory of the cryptography of this host's traffic. See [observe.md](observe.md#beside-an-anchor). Naming it, or either option below, says what the observer is now, and an option not given is off; naming none keeps what is configured. |
 | `--observe-loopback`, `--observe-hide-names` | observe the loopback interfaces too; leave the names flows were reached by out of the records. Each implies `--observe`. |
 | `--no-observe` | stop observing. |
@@ -271,12 +279,16 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
               [--fallback-after DURATION | --no-fallback-after]
               [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
+              [--outbound-only | --no-outbound-only] [--cred-renewal-lead D | --no-cred-renewal-lead]
+              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
+              [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts in userspace mode serving those backends. Same taint, IPv4, subnet, exit, gateway,
-uplink, peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer,
-export and ephemeral flags as `up`, and the IPv4 is asked the same once (never in `--gateway` mode).
+uplink, peers, stream fallback, security, rate-limit, crypto-gate, DNS stub, renewal-lead, API,
+`--port`, `--low-latency`, `--lan-discovery`, observer, export and ephemeral flags as `up`, and the
+IPv4 is asked the same once (never in `--gateway` mode).
 Specs and flags may be written in either order.
 
 With an IPv4 the anchor's own stack holds it, so a peer reaches these ports at it as
@@ -306,16 +318,18 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--fallback-cert FILE --fallback-key FILE | --no-fallback-cert]
              [--fallback-path PATH | --no-fallback-path] [--fallback-advertise URL... | --no-fallback-advertise]
              [--fallback-after DURATION | --no-fallback-after]
+             [--cred-renewal-lead D | --no-cred-renewal-lead]
+             [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
 Starts an anchor in userspace that serves nothing of this machine's: a bootstrap entry
 and relay for the realm, which relays as its credential says, or, where that says nothing, unless it is behind a symmetric NAT. Same taint, uplink,
-peers, stream fallback, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export
-and ephemeral flags as `proxy`. It takes no port spec, subnet, exit, gateway, IPv4 or
-interface, each refused as a usage mistake (exit 2) naming the verb that takes it:
-`--interface` is `up`'s, the IPv4, subnet, exit and gateway flags `up`'s and `proxy`'s, and
+peers, stream fallback, renewal-lead, rate-limit, API, `--port`, `--low-latency`, `--lan-discovery`, observer, export
+and ephemeral flags as `proxy`. It takes no port spec, subnet, exit, gateway, IPv4,
+interface, outbound-only, crypto-gate or DNS stub flags, each refused as a usage mistake (exit 2) naming the verb that takes it:
+`--interface` is `up`'s, the IPv4, subnet, exit, gateway, outbound-only, crypto-gate and DNS stub flags `up`'s and `proxy`'s, and
 a port spec `proxy`'s. What `up` and `proxy` were given of those is kept for them, and its
 proxy specs are dropped.
 

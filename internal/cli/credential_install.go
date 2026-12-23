@@ -160,6 +160,10 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 			"a credential an app installs sends no telemetry")
 	}
 
+	if m.OutboundOnly() {
+		return errors.New("the manifest sets outboundOnly, a policy only conflux enrol installs")
+	}
+
 	for _, f := range []struct {
 		name, value string
 	}{

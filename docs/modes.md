@@ -123,7 +123,7 @@ socket and needs none; a seed that kept a port moves onto a link with
 machine's AnchorID; the host part is whatever address they reach it at.
 
 What a seed does not serve, `up` and `proxy` were given and kept: the IPv4, the subnets,
-the exits and gateway mode stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
+the exits, gateway mode, `outboundOnly`, `cryptoGate` and `dnsListen` stay in `conflux.json` for the next of them. Its proxy specs go, as `up` drops them.
 A seed sets the served list to nothing, so a Subnets order an earlier anchor was given goes
 with it ([The last set wins](#the-last-set-wins)). A member's Subnets order still reaches a
 running seed, as it does any anchor, and the seed then forwards what it names, from its own

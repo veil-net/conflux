@@ -49,6 +49,7 @@ func runUp(ctx context.Context, args []string) int {
 
 	registerExits(fs)
 	registerObserver(fs)
+	sec := registerSecurity(fs)
 
 	eph := registerEphemeral(fs)
 
@@ -86,6 +87,10 @@ func runUp(ctx context.Context, args []string) int {
 	}
 
 	if err := chooseObserver(cfg, fs, typed); err != nil {
+		return fail(err)
+	}
+
+	if err := chooseSecurity(cfg, fs, typed, sec); err != nil {
 		return fail(err)
 	}
 

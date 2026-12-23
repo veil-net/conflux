@@ -257,6 +257,26 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 	for _, p := range cfg.Proxies {
 		ui.Field("serving", p)
 	}
+
+	if served.OutboundOnly {
+		ui.Field("outbound", "only (unsolicited inbound overlay traffic refused)")
+	}
+
+	if cfg.CredRenewalLead != "" {
+		ui.Field("renew lead", cfg.CredRenewalLead)
+	}
+
+	if rl := cfg.RateLimit; rl != nil {
+		ui.Field("rate limit", "configured")
+	}
+
+	if g := served.CryptoGate; g != nil {
+		ui.Field("crypto gate", g.Mode)
+	}
+
+	if served.DNSListen != "" {
+		ui.Field("dns stub", served.DNSListen)
+	}
 }
 
 func reportCredentialWith(cfg *config.Config, st *config.State, held *enrol.Manifest, err error) {

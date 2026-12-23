@@ -549,6 +549,7 @@ func TestDecodeRejectsWrongFieldTypes(t *testing.T) {
 		"renewalAuth bool":     `,"renewalAuth":true`,
 		"renewalSecret array":  `,"renewalSecret":[]`,
 		"ipv4 int":             `,"ipv4":10`,
+		"outboundOnly string":  `,"outboundOnly":"true"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := base + extra + "}"
@@ -557,5 +558,22 @@ func TestDecodeRejectsWrongFieldTypes(t *testing.T) {
 				t.Errorf("Decode accepted %s: %s", name, doc)
 			}
 		})
+	}
+}
+
+func TestManifestOutboundOnly(t *testing.T) {
+	doc := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","outboundOnly":true}`
+	if !manifest(t, doc).OutboundOnly() {
+		t.Error("OutboundOnly() = false, want true")
+	}
+
+	plain := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ=="}`
+	if manifest(t, plain).OutboundOnly() {
+		t.Error("OutboundOnly() = true when absent, want false")
+	}
+
+	folded := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ==","OutboundOnly":true}`
+	if _, err := Decode(envelope(t, folded)); err == nil || !strings.Contains(err.Error(), `"OutboundOnly"`) {
+		t.Errorf("Decode accepted/misreported case-folded OutboundOnly: %v", err)
 	}
 }

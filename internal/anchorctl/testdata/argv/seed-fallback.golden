@@ -9,6 +9,7 @@ start
 -serve-exit=false
 -gateway=false
 -use-exit=false
+-outbound-only=false
 -fallback-listen=:443
 -fallback-domain=
 -fallback-path=/anchor

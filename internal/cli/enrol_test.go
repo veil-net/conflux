@@ -840,3 +840,26 @@ func TestSeedExportIgnoresNull(t *testing.T) {
 		t.Errorf("cfg.Export = %+v, want nil for manifest with \"export\": null", cfg.Export)
 	}
 }
+
+func TestEnrolOutboundOnlyIsHintOnly(t *testing.T) {
+	doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "outboundOnly": true`, 1)
+	d, path := site(t, doc)
+	out, _ := captureUI(t)
+
+	if err := importCredential(d, path, "", ""); err != nil {
+		t.Fatalf("importCredential: %v", err)
+	}
+
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.OutboundOnly {
+		t.Errorf("cfg.OutboundOnly = true, want false (enrol must not auto-obey outboundOnly)")
+	}
+
+	if !strings.Contains(out.String(), "outboundOnly") || !strings.Contains(out.String(), "Next: sudo conflux up --outbound-only") {
+		t.Errorf("enrol output missing outboundOnly hint:\n%s", out.String())
+	}
+}

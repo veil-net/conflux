@@ -122,9 +122,9 @@ func TestWhatIsPermanent(t *testing.T) {
 			"serve Config.ServeSubnets"),
 		// What a live anchorctl said to `observe -start` against an anchord with no CAP_NET_RAW.
 		"a host that will not let the daemon capture": anchorctlSaid("anchorctl: capture: not permitted: open a packet " +
-			"socket: operation not permitted (it needs CAP_NET_RAW)\n  capturing needs CAP_NET_RAW for the daemon on " +
-			"Linux, read access to /dev/bpf* on macOS, Administrators or Performance Log Users on Windows; give the daemon " +
-			"that, then \"anchorctl observe -start\" again"),
+			"socket: operation not permitted (it needs CAP_NET_RAW)\n  packet capture requires CAP_NET_RAW (Linux), " +
+			"/dev/bpf* read access (macOS), or Administrators / Performance Log Users (Windows); grant access and re-run " +
+			"\"anchorctl observe -start\""),
 		"a usage error": func() error {
 			// The stand-in answers exit 2, anchorctl's usage error, to a status it was
 			// not told how to give.

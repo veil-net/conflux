@@ -340,8 +340,8 @@ func fakeObserve(args []string) int {
 	// What anchorctl says of a host that will not let the daemon capture, on stderr.
 	if os.Getenv(fakeAnchorctlCaptureEnv) != "" {
 		fmt.Fprintln(os.Stderr, "anchorctl: capture: not permitted: open a packet socket: operation not permitted (it needs CAP_NET_RAW)\n"+
-			"  capturing needs CAP_NET_RAW for the daemon on Linux, read access to /dev/bpf* on macOS, "+
-			"Administrators or Performance Log Users on Windows; give the daemon that, then \"anchorctl observe -start\" again")
+			"  packet capture requires CAP_NET_RAW (Linux), /dev/bpf* read access (macOS), or Administrators / "+
+			"Performance Log Users (Windows); grant access and re-run \"anchorctl observe -start\"")
 
 		return 1
 	}

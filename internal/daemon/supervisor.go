@@ -1730,7 +1730,7 @@ func Permanent(err error) bool {
 		// A host that will not let the daemon capture, or a platform with no capture:
 		// anchorctl's hint for REASON_CAPTURE_UNAVAILABLE, which no retry changes. The
 		// privilege is the supervisor's to give at a spawn, and it gave what it could.
-		"capturing needs cap_net_raw",
+		"packet capture requires cap_net_raw",
 		// A list a member's Subnets order wrote in the anchor directory that anchor cannot
 		// read: it will not start until the file goes, which `conflux up --subnet` or
 		// `--no-subnet` does (dropSubnetsOrder).

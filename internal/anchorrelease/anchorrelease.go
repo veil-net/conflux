@@ -1,7 +1,7 @@
 // Package anchorrelease fetches the anchor binaries from a release of the
 // veil-net/anchor-releases distribution repository.
 //
-// The binaries are not in git -- fourteen release builds are ~386 MiB -- so a machine
+// The binaries are not in git -- fourteen release builds are ~477 MiB -- so a machine
 // with no anchor checkout, which is every CI runner, fetches them from here.
 //
 // What is fetched is the *pinned* build. An anchor pinned to the genesis realm refuses to
@@ -78,7 +78,7 @@ const (
 	formatVersion = 1
 
 	// maxManifest bounds the JSON; maxBinary bounds one download. An anchord is about
-	// 37 MB and anchorctl about 16, so 200 MB is far above anything real and far below
+	// 45-50 MiB and anchorctl about 20-22 MiB, so 200 MiB is far above anything real and far below
 	// anything that could fill a disk before the write fails.
 	maxManifest = 1 << 20
 	maxBinary   = 200 << 20

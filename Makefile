@@ -260,7 +260,7 @@ dist:
 	@# artifact left over from a target that has since been dropped would be
 	@# checksummed and published alongside the real ones.
 	@rm -f $(DIST)/conflux-* $(DIST)/SHA256SUMS
-	@# Every target at once: each is its own link of a 60 MB binary, and one after another
+	@# Every target at once: each is its own link of an 80 MB binary, and one after another
 	@# they take seven times as long for nothing. Each build's output waits in a log and the
 	@# gate reads them in TARGETS order, so a failure reads as it would have alone.
 	@rm -rf $(DIST)/.build && mkdir -p $(DIST)/.build

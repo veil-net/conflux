@@ -16,7 +16,7 @@ build fails.
 
 ## Where the anchor binaries come from
 
-**They are not in git.** Fourteen release builds are about 386 MiB, and committing that
+**They are not in git.** Fourteen release builds are about 477 MiB, and committing that
 costs it permanently — on every clone, for every contributor, every time they are
 refreshed. So `anchor/bin/` is ignored, and a build populates it:
 
@@ -224,7 +224,7 @@ skip, and `make dist` refuses:
 
 ### Why not committed, or LFS
 
-**Committed**, the fourteen cost about 386 MiB per refresh, permanently, on every clone.
+**Committed**, the fourteen cost about 477 MiB per refresh, permanently, on every clone.
 
 **Git LFS** is worse than it looks. The Go module proxy serves LFS *pointer files*, so
 `go install github.com/veil-net/conflux@latest` would embed 130 bytes of text and ship
@@ -256,12 +256,12 @@ var anchorctl []byte
 ```
 
 A file whose build tag is false is never compiled, so its `//go:embed` never runs — a
-linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~475 MiB in `bin/`.
+linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~477 MiB in `bin/`.
 
 **Never `//go:embed bin`, and never a glob.** That would pull in all fourteen and
-produce a ~485 MiB binary per platform. `make dist` gates every artifact between 50 and
+produce a ~487 MiB binary per platform. `make dist` gates every artifact between 50 and
 90 MiB precisely so that mistake fails the build rather than reaching a release. A real
-pair is 64 to 71 MiB, and conflux adds 8 or 9 of its own, so a real artifact is 72 to
+pair is 65 to 71 MiB, and conflux adds 8 to 10 of its own, so a real artifact is 73 to
 81 MiB. A real `anchord` beside a placeholder `anchorctl` comes to 48 MiB, which the floor
 refuses as well.
 
@@ -277,7 +277,7 @@ $ make cross
   ok   linux/amd64
   …
 $ make dist
-  ok   dist/conflux-linux-amd64  60 MB  GOFIPS140=v1.26.0
+  ok   dist/conflux-linux-amd64  80 MB  GOFIPS140=v1.26.0
   …
   wrote dist/SHA256SUMS
 ```

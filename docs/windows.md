@@ -70,7 +70,7 @@ at all, userspace mode is a complete way to use the overlay.
 
 ## Defender and SmartScreen
 
-A 60 MB binary that writes a 35 MB executable to disk and immediately runs it with
+An 80 MB binary that writes a 50 MB executable to disk and immediately runs it with
 elevated privileges is, structurally, a textbook dropper. Expect the first releases to
 be flagged, and know the mitigations:
 

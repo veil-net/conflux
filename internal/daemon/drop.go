@@ -151,10 +151,6 @@ func (s *Supervisor) prepare(p *Privilege) error {
 // and are never copied across privilege flips.
 func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, error) {
 	if s.ephemeral {
-		if cfg.Data != nil && cfg.Data.Dir != "" {
-			return "", &permanentError{err: errors.New("--data-dir cannot be used with --ephemeral")}
-		}
-
 		want := s.Dirs.DataDir()
 		if !exists(want) {
 			if err := makeAnchorDir(want, p); err != nil {

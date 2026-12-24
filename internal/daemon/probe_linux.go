@@ -15,24 +15,28 @@ import (
 // probeHost answers decide's questions about this host. The firewall's are asked only for
 // a TUN, which is the only mode that changes one; each is a command anchor itself runs,
 // asked the way anchor asks it.
+func unprivilegedPortStart(cfg *config.Config, path string) int {
+	if cfg.Anchor() && (cfg.Uplink == "" || S3ListenPort(cfg) > 0 || DNSListenPort(cfg) > 0) {
+		if n, ok := sysctlInt(path); ok && n >= 0 {
+			return n
+		}
+	}
+
+	return 1024
+}
+
 func probeHost(ctx context.Context, cfg *config.Config) hostFacts {
 	h := hostFacts{
 		ambient:          ambientSupported(),
-		unprivilegedPort: 1024,
+		unprivilegedPort: unprivilegedPortStart(cfg, "/proc/sys/net/ipv4/ip_unprivileged_port_start"),
 	}
 
 	if cfg.Anchor() {
 		if cfg.Uplink != "" {
 			h.device = deviceFacts(cfg.Uplink)
-		} else {
-			if n, ok := sysctlInt("/proc/sys/net/ipv4/ip_unprivileged_port_start"); ok && n >= 0 {
-				h.unprivilegedPort = n
-			}
-
-			if !cfg.NeedsTUN() {
-				h.rmemMax, _ = sysctlInt("/proc/sys/net/core/rmem_max")
-				h.wmemMax, _ = sysctlInt("/proc/sys/net/core/wmem_max")
-			}
+		} else if !cfg.NeedsTUN() {
+			h.rmemMax, _ = sysctlInt("/proc/sys/net/core/rmem_max")
+			h.wmemMax, _ = sysctlInt("/proc/sys/net/core/wmem_max")
 		}
 	}
 

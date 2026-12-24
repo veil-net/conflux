@@ -143,6 +143,7 @@ func runProxy(ctx context.Context, args []string) int {
 
 	return finishAnchor(ctx, d, cfg, run, "proxy", f.taints, *f.ipv4, *f.noIPv4, len(f.subnets) > 0 || *f.noSubnet, func() {
 		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+		sayS3WithoutCredentials(cfg)
 
 		if prevMode == config.ModeTUN {
 			ui.Errf("this machine was running in TUN mode.\n" +

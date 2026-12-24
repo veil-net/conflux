@@ -134,6 +134,7 @@ func runSeed(ctx context.Context, args []string) int {
 
 	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
 	sayServingNothing(&prev)
+	sayS3WithoutCredentials(cfg)
 
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)

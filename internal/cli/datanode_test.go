@@ -300,3 +300,43 @@ ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 		t.Errorf("S3 secret leaked in status output:\n%s", s)
 	}
 }
+
+func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
+	t.Run("S3 note suppressed when confirmDataNodeSwitch refuses", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode", "--s3-listen", "127.0.0.1:9000")
+		if code != ExitUsage {
+			t.Fatalf("datanode exited %d, want %d:\n%s", code, ExitUsage, errOut)
+		}
+		if strings.Contains(errOut, "note: --s3-listen is set without") {
+			t.Errorf("S3 note was emitted before confirmDataNodeSwitch refused:\n%s", errOut)
+		}
+	})
+
+	t.Run("confirmDataNodeSwitch with --yes prints dropped proxies notice", func(t *testing.T) {
+		_, errOut := captureUI(t)
+		prev := &config.Config{
+			Mode:    config.ModeProxy,
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}
+		if !confirmDataNodeSwitch(prev, true) {
+			t.Fatal("confirmDataNodeSwitch returned false with --yes")
+		}
+		if got := errOut.String(); !strings.Contains(got, "1 proxied service(s)") || !strings.Contains(got, "dropped") {
+			t.Errorf("expected dropped-proxies notice under --yes, got:\n%s", got)
+		}
+	})
+}

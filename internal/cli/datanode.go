@@ -137,12 +137,16 @@ func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedica
 
 	cfg.Data = dn
 
-	if dn.S3Listen != "" && dn.S3CredentialsFile == "" && dn.S3AccessKeyID == "" {
+	return nil
+}
+
+// sayS3WithoutCredentials warns when S3 is enabled without a credentials file or static keys.
+// Called after validation and confirmations succeed so refused runs never print stale notes.
+func sayS3WithoutCredentials(cfg *config.Config) {
+	if cfg.DataEnabled() && cfg.Data.S3Listen != "" && cfg.Data.S3CredentialsFile == "" && cfg.Data.S3AccessKeyID == "" {
 		ui.Errf("note: --s3-listen is set without --s3-credentials-file or static keys in conflux.json;\n" +
 			"  auto-generated S3 credentials are not logged by the daemon. Pass --s3-credentials-file FILE to retrieve them.")
 	}
-
-	return nil
 }
 
 // runDataNode runs a dedicated decentralized PQC RAID DataNode attached to an anchor
@@ -276,6 +280,7 @@ func runDataNode(ctx context.Context, args []string) int {
 	}
 
 	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
+	sayS3WithoutCredentials(cfg)
 
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)
@@ -286,6 +291,11 @@ func runDataNode(ctx context.Context, args []string) int {
 
 func confirmDataNodeSwitch(prev *config.Config, yes bool) bool {
 	if yes {
+		if prev.Mode == config.ModeProxy && len(prev.Proxies) > 0 {
+			ui.Errf("the %d proxied service(s) this machine served are dropped: switching to 'conflux datanode'\n"+
+				"  drops reverse proxies. Use 'conflux proxy --data' to co-locate a DataNode instead.", len(prev.Proxies))
+		}
+
 		return true
 	}
 

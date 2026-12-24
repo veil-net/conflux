@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -627,6 +628,61 @@ func TestEphemeralRenewsOnCredRenewalDue(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+}
+
+func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
+	t.Setenv(config.InsecureAPIEnv, "1")
+	t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-repeat")
+
+	origMin := minSleep
+	minSleep = 40 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			// Hold renewal #1 open long enough for the second cred-renewal-due (50ms) to buffer.
+			time.Sleep(100 * time.Millisecond)
+		}
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chain":     base64.StdEncoding.EncodeToString([]byte("renewed chain")),
+			"notAfter":  time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			"bootstrap": []string{"api.veilnet.com.au:4700"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	m, err := enrol.Decode(handed(t, is, time.Now(), time.Now().Add(30*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, APIBaseURL: srv.URL}
+	s := &Supervisor{ctl: fakeCtl(t), tail: newRing(tailLines), Reporter: &warnings{}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour)
+	}()
+
+	eventually(t, "ephemeral first renewal", func() bool {
+		return calls.Load() >= 1
+	})
+
+	time.Sleep(250 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("issuer called %d times after stale in-flight wake, want 1", got)
 	}
 }
 

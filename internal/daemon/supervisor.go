@@ -1600,6 +1600,13 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 				s.report().Warn("renewal failed: %v", err)
 			} else {
 				forced = false
+
+				// Drop any cred-renewal-due buffered while this renewal was in flight
+				// so it does not immediately re-renew the brand-new credential.
+				select {
+				case <-wake:
+				default:
+				}
 			}
 		default:
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())

@@ -322,14 +322,12 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 
 	wg.Wait()
 
-	for dest, tmp := range staged {
-		if first == nil {
-			if err := os.Rename(tmp, dest); err != nil {
-				first = err
-			}
+	if first == nil {
+		first = commitStaged(dir, staged)
+	} else {
+		for _, tmp := range staged {
+			_ = os.Remove(tmp) // what is left of a failed fetch
 		}
-
-		_ = os.Remove(tmp) // gone once moved; what is left of a failed fetch otherwise
 	}
 
 	if first == nil {
@@ -337,6 +335,104 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	}
 
 	return first
+}
+
+// commitStaged moves every staged temp file onto its destination in sorted order. Each
+// existing non-directory target is backed up in dir before being replaced; if any step
+// fails, previously moved targets are restored (or removed when newly created) before
+// returning the error. Backups are deleted only after every target is in place.
+func commitStaged(dir string, staged map[string]string) error {
+	dests := make([]string, 0, len(staged))
+	for dest := range staged {
+		dests = append(dests, dest)
+	}
+	sort.Strings(dests)
+
+	type applied struct {
+		dest   string
+		backup string // empty when dest did not exist before
+	}
+
+	var (
+		done     []applied
+		firstErr error
+	)
+
+	for _, dest := range dests {
+		tmp := staged[dest]
+
+		fi, statErr := os.Lstat(dest)
+		switch {
+		case statErr == nil && fi.IsDir():
+			firstErr = fmt.Errorf("rename %s to %s: destination is a directory", tmp, dest)
+		case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
+			firstErr = statErr
+		}
+		if firstErr != nil {
+			break
+		}
+
+		var backup string
+		if statErr == nil {
+			bf, err := os.CreateTemp(dir, ".anchor-bak-*")
+			if err != nil {
+				firstErr = err
+				break
+			}
+
+			backup = bf.Name()
+			_ = bf.Close()
+
+			if err := os.Rename(dest, backup); err != nil {
+				_ = os.Remove(backup)
+				firstErr = err
+				break
+			}
+		}
+
+		if err := os.Rename(tmp, dest); err != nil {
+			if backup != "" {
+				if rerr := os.Rename(backup, dest); rerr != nil {
+					err = errors.Join(err, fmt.Errorf("restore %s from %s: %w", dest, backup, rerr))
+				}
+			}
+			firstErr = err
+			break
+		}
+
+		delete(staged, dest)
+		done = append(done, applied{dest: dest, backup: backup})
+	}
+
+	for _, tmp := range staged {
+		_ = os.Remove(tmp)
+	}
+
+	if firstErr != nil {
+		for i := len(done) - 1; i >= 0; i-- {
+			e := done[i]
+			if e.backup == "" {
+				if rerr := os.Remove(e.dest); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+					firstErr = errors.Join(firstErr, fmt.Errorf("remove %s during rollback: %w", e.dest, rerr))
+				}
+				continue
+			}
+
+			if rerr := os.Rename(e.backup, e.dest); rerr != nil {
+				firstErr = errors.Join(firstErr, fmt.Errorf("restore %s from %s: %w", e.dest, e.backup, rerr))
+			}
+		}
+
+		return firstErr
+	}
+
+	for _, e := range done {
+		if e.backup != "" {
+			_ = os.Remove(e.backup)
+		}
+	}
+
+	return nil
 }
 
 // matches reports whether path already holds exactly the binary b describes.

@@ -396,6 +396,76 @@ func TestARefusedFetchWritesNothing(t *testing.T) {
 	}
 }
 
+// TestFetchRollsBackRenamedTargetsOnRenameFailure: if moving one fetched binary into place
+// fails after another has already replaced an existing binary (or created a new one), Fetch
+// restores the previous file and removes the new one rather than leaving a mixed pair.
+func TestFetchRollsBackRenamedTargetsOnRenameFailure(t *testing.T) {
+	names := []string{"anchord-linux-amd64", "anchorctl-linux-amd64", "anchord-linux-arm64"}
+	files := map[string][]byte{
+		"anchord-linux-amd64":   []byte("new-anchord-amd64"),
+		"anchorctl-linux-amd64": []byte("new-anchorctl-amd64"),
+		"anchord-linux-arm64":   []byte("new-anchord-arm64"),
+	}
+
+	f := newRelease(files)
+	_, src := f.serve(t, testPin, 1)
+
+	for i, badName := range names {
+		t.Run("fail-"+badName, func(t *testing.T) {
+			existingName := names[(i+1)%len(names)]
+			newName := names[(i+2)%len(names)]
+			oldBytes := []byte("previous-version-" + existingName)
+
+			dir := t.TempDir()
+
+			if err := os.WriteFile(filepath.Join(dir, existingName), oldBytes, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			badDir := filepath.Join(dir, badName)
+			if err := os.Mkdir(badDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(badDir, "keep"), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			err := Fetch(context.Background(), src, names, dir, quiet)
+			if err == nil {
+				t.Fatal("want rename failure, got nil")
+			}
+
+			got, rerr := os.ReadFile(filepath.Join(dir, existingName))
+			if rerr != nil {
+				t.Fatalf("existing binary %s missing after rollback: %v", existingName, rerr)
+			}
+			if string(got) != string(oldBytes) {
+				t.Errorf("%s bytes = %q, want restored %q", existingName, got, oldBytes)
+			}
+
+			if _, statErr := os.Stat(filepath.Join(dir, newName)); !os.IsNotExist(statErr) {
+				t.Errorf("newly created %s still present after rollback (stat err: %v)", newName, statErr)
+			}
+
+			if _, statErr := os.Stat(filepath.Join(badDir, "keep")); statErr != nil {
+				t.Errorf("existing directory %s was damaged: %v", badDir, statErr)
+			}
+
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 2 {
+				var gotNames []string
+				for _, e := range entries {
+					gotNames = append(gotNames, e.Name())
+				}
+				t.Errorf("unexpected leftover entries in %s: %v", dir, gotNames)
+			}
+		})
+	}
+}
+
 // anchoradmin mints realm roots. Refused on sight in the release, before anything is
 // downloaded -- not merely left unselected.
 func TestFetchRefusesAnchoradminInTheRelease(t *testing.T) {

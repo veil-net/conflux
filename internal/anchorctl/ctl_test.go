@@ -280,4 +280,46 @@ func TestDataWrappers(t *testing.T) {
 			t.Errorf("secret leaked in DataStart error: %s", err.Error())
 		}
 	})
+
+	t.Run("datastart-passes-secret-via-env-not-argv", func(t *testing.T) {
+		const secret = "env-secret-key-67890"
+		args := DataStartArgs("/tmp/data", &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "AKIA1234",
+			S3SecretAccessKey: secret,
+		})
+		if slices.Contains(args, "-s3-secret-key") || slices.Contains(args, secret) {
+			t.Fatalf("DataStartArgs leaked secret flag or value on argv: %q", args)
+		}
+		if !slices.Contains(args, "-s3-access-key") || !slices.Contains(args, "AKIA1234") {
+			t.Fatalf("DataStartArgs dropped -s3-access-key: %q", args)
+		}
+
+		// Ambient ANCHOR_S3_SECRET_KEY (any case) must be stripped from Ctl.Env() and from DataStart when unset.
+		const s3SecretEnv = "ANCHOR_S3_SECRET_KEY"
+		t.Setenv(s3SecretEnv, "ambient-leak")
+		t.Setenv("anchor_s3_secret_key", "ambient-leak-lower")
+		for _, kv := range c.Env() {
+			if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, s3SecretEnv) {
+				t.Fatalf("Ctl.Env() kept ambient %s: %q", s3SecretEnv, kv)
+			}
+		}
+
+		t.Setenv("CONFLUX_TEST_FAKE_DATA", "check-env")
+		t.Setenv("CONFLUX_TEST_EXPECT_S3_SECRET", "")
+		if _, err := c.DataStart(t.Context(), "/tmp/data", nil); err != nil {
+			t.Fatalf("DataStart(nil) with ambient %s: %v", s3SecretEnv, err)
+		}
+
+		t.Setenv("CONFLUX_TEST_EXPECT_S3_SECRET", secret)
+		if _, err := c.DataStart(t.Context(), "/tmp/data", &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "AKIA1234",
+			S3SecretAccessKey: secret,
+		}); err != nil {
+			t.Fatalf("DataStart with secret: %v", err)
+		}
+	})
 }

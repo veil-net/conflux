@@ -3,6 +3,7 @@ package anchorctl_test
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,29 @@ func TestMain(m *testing.M) {
 			time.Sleep(30 * time.Second)
 			os.Exit(0)
 		}
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "check-env" {
+		for _, a := range os.Args[2:] {
+			if strings.Contains(a, "s3-secret-key") {
+				fmt.Fprintf(os.Stderr, "secret flag on argv: %s\n", a)
+				os.Exit(2)
+			}
+		}
+		if got, ok := os.LookupEnv("ANCHOR_S3_SECRET_KEY"); ok {
+			if want := os.Getenv("CONFLUX_TEST_EXPECT_S3_SECRET"); want == "" || got != want {
+				fmt.Fprintf(os.Stderr, "unexpected ANCHOR_S3_SECRET_KEY=%q (want %q)\n", got, want)
+				os.Exit(3)
+			}
+		} else if want := os.Getenv("CONFLUX_TEST_EXPECT_S3_SECRET"); want != "" {
+			fmt.Fprintf(os.Stderr, "missing ANCHOR_S3_SECRET_KEY (want %q)\n", want)
+			os.Exit(4)
+		}
+		fmt.Println("running:         true")
+		fmt.Println("anchor_attached: true")
+		fmt.Println("dir:             /tmp/data")
+		fmt.Println("buckets:         0  objects: 0  shards: 0  active_streams: 0")
+		os.Exit(0)
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "fail-secret" {

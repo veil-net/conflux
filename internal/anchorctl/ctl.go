@@ -25,8 +25,9 @@ import (
 // user typed still wins over conflux's environment, and conflux never has to
 // rewrite an argv it did not construct.
 const (
-	SocketEnv = "ANCHOR_SOCKET"
-	TokenEnv  = "ANCHORD_TOKEN"
+	SocketEnv   = "ANCHOR_SOCKET"
+	TokenEnv    = "ANCHORD_TOKEN"
+	S3SecretEnv = "ANCHOR_S3_SECRET_KEY"
 )
 
 // Ctl runs the extracted anchorctl against one daemon.
@@ -49,7 +50,7 @@ func (c *Ctl) Env() []string { return c.env(true) }
 // `ANCHOR_SOCKET=... conflux peers` talks to the daemon they named.
 func (c *Ctl) PassthroughEnv() []string { return c.env(false) }
 
-func (c *Ctl) env(override bool) []string {
+func (c *Ctl) env(override bool, extra ...string) []string {
 	// Filtered in place: os.Environ returns a copy of its own each call, and every call conflux
 	// makes to anchorctl comes through here, so a second slice would be one per call.
 	env := os.Environ()
@@ -59,6 +60,10 @@ func (c *Ctl) env(override bool) []string {
 
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
+		if override && strings.EqualFold(k, S3SecretEnv) {
+			continue
+		}
+
 		if !connection(k) {
 			kept = append(kept, kv)
 
@@ -88,7 +93,7 @@ func (c *Ctl) env(override bool) []string {
 		env = append(env, TokenEnv+"="+c.Token)
 	}
 
-	return env
+	return append(env, extra...)
 }
 
 // connection reports whether an environment variable is one of the two Env replaces. Windows
@@ -162,8 +167,12 @@ func (e *Error) Unwrap() error { return e.Err }
 
 // run invokes anchorctl and returns its stdout.
 func (c *Ctl) run(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	return c.runWithEnv(ctx, stdin, nil, args...)
+}
+
+func (c *Ctl) runWithEnv(ctx context.Context, stdin []byte, extraEnv []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
-	cmd.Env = c.Env()
+	cmd.Env = c.env(true, extraEnv...)
 
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -243,9 +252,15 @@ func (c *Ctl) Stop(ctx context.Context) error {
 
 // DataStart starts the managed PQC RAID data node rooted at dir.
 // It returns only the parsed DataStatus; any one-time AWS_SECRET_ACCESS_KEY line emitted
-// by `anchorctl data -start` is discarded and never returned or logged.
+// by `anchorctl data -start` is discarded and never returned or logged. Any static S3 secret
+// access key is passed via ANCHOR_S3_SECRET_KEY in the child environment rather than argv.
 func (c *Ctl) DataStart(ctx context.Context, dir string, d *config.DataNode) (DataStatus, error) {
-	out, err := c.run(ctx, nil, DataStartArgs(dir, d)...)
+	var extraEnv []string
+	if d != nil && d.S3Listen != "" && d.S3AccessKeyID != "" && d.S3SecretAccessKey != "" {
+		extraEnv = []string{S3SecretEnv + "=" + d.S3SecretAccessKey}
+	}
+
+	out, err := c.runWithEnv(ctx, nil, extraEnv, DataStartArgs(dir, d)...)
 	if err != nil {
 		var e *Error
 		if d != nil && d.S3SecretAccessKey != "" && errors.As(err, &e) {

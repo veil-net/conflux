@@ -406,6 +406,8 @@ func MetricsArgs() []string { return []string{"metrics"} }
 func EventsArgs() []string { return []string{"events"} }
 
 // DataStartArgs starts the managed decentralized PQC RAID data node rooted at dir.
+// When S3 static credentials are configured, only -s3-access-key is placed on argv;
+// Ctl.DataStart passes the secret access key via ANCHOR_S3_SECRET_KEY in the child env.
 func DataStartArgs(dir string, d *config.DataNode) []string {
 	args := []string{"data", "-start", "-dir", dir}
 	if d == nil {
@@ -435,7 +437,7 @@ func DataStartArgs(dir string, d *config.DataNode) []string {
 		}
 
 		if d.S3AccessKeyID != "" && d.S3SecretAccessKey != "" {
-			args = append(args, "-s3-access-key", d.S3AccessKeyID, "-s3-secret-key", d.S3SecretAccessKey)
+			args = append(args, "-s3-access-key", d.S3AccessKeyID)
 		}
 
 		if d.S3CredentialsFile != "" {

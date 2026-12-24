@@ -383,9 +383,8 @@ key rotation.
 `conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
 `--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
-`conflux.json` (note that `anchorctl data -start` in anchor `16f8bec` only accepts `-s3-secret-key`
-on argv, so prefer auto-generated keys with `--s3-credentials-file` on multi-user hosts until
-anchor adds file/stdin/env transport). `--data-dir` is refused with `--ephemeral`.
+`conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
+`--data-dir` is refused with `--ephemeral`.
 
 `conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
 shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when

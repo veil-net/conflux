@@ -123,8 +123,9 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 		// What status said this look, so the observer is read off the call the anchor's
 		// check already made; nil where none was made or it was not answered.
 		var (
-			st          *anchorctl.Status
-			dataChecked bool
+			st              *anchorctl.Status
+			anchorConfirmed bool
+			dataChecked     bool
 		)
 
 		if anchoring && anchor.due() {
@@ -132,6 +133,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			st = read
 
 			if why == "" {
+				anchorConfirmed = confirmed
 				if confirmed {
 					anchor.ok()
 				}
@@ -175,8 +177,8 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 		}
 
 		if !dataChecked && dataKeeping && anchoring && dataNode.due() {
-			anchorUp := st != nil && st.Running
-			if st == nil {
+			anchorUp := anchorConfirmed || (st != nil && st.Running)
+			if !anchorUp && st == nil {
 				st = s.status(ctx)
 				anchorUp = st != nil && st.Running
 			}

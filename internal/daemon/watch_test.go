@@ -716,6 +716,31 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 	})
 }
 
+func TestWatchUplinkWithDataNodeSkipsRedundantStatus(t *testing.T) {
+	d := dirs(t)
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(fakeAnchorctlLogEnv, log)
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t)}
+	cfg := &config.Config{Mode: config.ModeDataNode, Uplink: "fd:3"}
+
+	stop := inBackground(t, "watch-uplink-datanode", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, time.Millisecond, nil, nil, "")
+	})
+
+	eventually(t, "metrics and data checked", func() bool {
+		cmds := ran(t, log)
+		return slices.Contains(cmds, "metrics") && slices.Contains(cmds, "data")
+	})
+	stop()
+
+	if cmds := ran(t, log); slices.Contains(cmds, "status") {
+		t.Errorf("watch called status on a healthy uplink tick with DataNode; calls=%v", cmds)
+	}
+}
+
 func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
 	target := t.TempDir()
 	if err := os.WriteFile(filepath.Join(target, "secret.shard"), []byte("x"), 0o600); err != nil {

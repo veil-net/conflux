@@ -215,10 +215,6 @@ func checkEphemeral(cfg *config.Config) error {
 
 // runEphemeral runs cfg in the foreground until it is stopped or anchord ends, and says so.
 func runEphemeral(ctx context.Context, cfg *config.Config, run *ephemeralRun) int {
-	if err := cfg.Validate(); err != nil {
-		return fail(err)
-	}
-
 	if err := checkEphemeral(cfg); err != nil {
 		return fail(err)
 	}

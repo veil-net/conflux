@@ -254,13 +254,9 @@ func (h controlHandler) Status(ctx context.Context, report bool) control.Answer 
 	return a
 }
 
-// machineStatus is what the channel's status says of d's machine: the service, the readiness
+// machineStatusWith is what the channel's status says of d's machine: the service, the readiness
 // marker, and the configuration, credential and state root's status reads, each field left out
 // where there is nothing for it to say.
-func machineStatus(d paths.Dirs) *control.Status {
-	return machineStatusWith(d, nil)
-}
-
 func machineStatusWith(d paths.Dirs, sup supervisor) *control.Status {
 	installed, _ := services().Installed()
 

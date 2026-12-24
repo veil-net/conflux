@@ -361,7 +361,7 @@ func TestAnAdminsConfigurationIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if st := machineStatus(d); st.InstalledBy != control.InstalledByAdmin {
+	if st := machineStatusWith(h.d, h.sup); st.InstalledBy != control.InstalledByAdmin {
 		t.Errorf("an enrolled machine's configuration is installed by %q", st.InstalledBy)
 	}
 

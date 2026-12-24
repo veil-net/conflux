@@ -264,3 +264,13 @@ func (d Dirs) CheckSocketLen() error {
 			"an ephemeral run keeps it under $XDG_RUNTIME_DIR, or $TMPDIR where that is unset: point it at a shorter directory",
 		len(sock), sockPathMax-1, sock)
 }
+
+// SyncDir makes a rename or link in dir durable, as far as the platform lets it. Best
+// effort: the entry is already in place, and a directory some filesystems refuse to fsync
+// -- and NTFS, which orders its metadata itself -- is not worth losing the write over.
+func SyncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
+}

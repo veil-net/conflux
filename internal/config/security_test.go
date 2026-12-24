@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,8 @@ func TestRateLimitUnmarshalAndValidate(t *testing.T) {
 
 	if err := json.Unmarshal([]byte(`{"packetsPerSec":10,"bogus":1}`), &rl); err == nil {
 		t.Error("unmarshal unknown field succeeded, want error")
+	} else if !strings.Contains(err.Error(), "is not a known field") || strings.Contains(err.Error(), "anchord") {
+		t.Errorf("unexpected unknown-field error: %v", err)
 	}
 
 	if err := (&RateLimit{}).Validate(); err == nil {
@@ -45,6 +48,8 @@ func TestCryptoGateUnmarshalAndValidate(t *testing.T) {
 
 	if err := json.Unmarshal([]byte(`{"mode":"enforce","unknownField":true}`), &g); err == nil {
 		t.Error("unmarshal unknown field succeeded, want error")
+	} else if !strings.Contains(err.Error(), "is not a known field") || strings.Contains(err.Error(), "anchord") {
+		t.Errorf("unexpected unknown-field error: %v", err)
 	}
 
 	for name, bad := range map[string]*CryptoGate{

@@ -12,8 +12,8 @@ beneath it, and most of what follows is a way of reading that output.
 | `this host has no IPv6, so its interface can hold only an IPv4`, in anchor's refusal, and `conflux up`, `start` or `install` names `--ipv4` | a TUN on a host whose kernel has no IPv6 (`ipv6.disable=1`), and the machine has no IPv4: `--no-ipv4`, or a blank answer to the prompt. No retry changes it, so the supervisor gives up after three | `sudo conflux up --ipv4 ADDRESS`, or `conflux proxy`, which needs no IPv6 from the host; see [modes.md](modes.md#tun--conflux-up) |
 | `is not a unicast address a host sends from` | a loopback, link-local, multicast or broadcast IPv4 | pick an address a host could send from; any other is accepted |
 | `a reverse proxy needs userspace mode` | a proxy spec in a `tun` configuration | the modes are exclusive; see [modes.md](modes.md) |
-| `"-add" is not one of conflux proxy's flags` | anchorctl's proxy was meant | `conflux anchorctl proxy -add …` |
-| `"-identity" is anchorctl's start` | anchorctl's flags given to `conflux start`, which takes none | `conflux anchorctl start …` |
+| `unknown flag "-add" for 'conflux proxy'` | anchorctl's proxy was meant | `conflux anchorctl proxy -add …` |
+| `unknown flag "-identity": 'conflux start' takes no flags` | anchorctl's flags given to `conflux start`, which takes none | `conflux anchorctl start …` |
 | `the anchor binaries … will not run` | `noexec`, or SELinux | see below |
 | `wintun.dll, and it could not be fetched` | Windows, offline | see [windows.md](windows.md) |
 | `taint … contains a comma` | a comma-separated list was passed to `--taint` | use `--taint` twice |
@@ -34,7 +34,7 @@ beneath it, and most of what follows is a way of reading that output.
 | `anchor has no way to open a link on Windows` | `--uplink` on Windows | anchor opens a link on unix only; see [uplink.md](uplink.md) |
 | an uplink machine is up and reaches nothing | usually the far end, the line speed, or an enrolment that never happened | see below |
 | `capturing needs CAP_NET_RAW for the daemon …`, and observing stops | the host would not let `anchord` capture | see below |
-| `"-start" is anchorctl's observe` (or `"-stop"`) | anchorctl's observe was meant | `conflux anchorctl observe -start`; or `conflux observe` to observe from every boot, `conflux down` or `--no-observe` to stop |
+| `unknown flag "-start" for 'conflux observe'` (or `"-stop"`) | anchorctl's observe was meant | `conflux anchorctl observe -start`; or `conflux observe` to observe from every boot, `conflux down` or `--no-observe` to stop |
 | `this machine runs an anchor … Pass --yes` | `conflux observe` in a script on a machine running an anchor, which it would stop | pass `--yes` if that is meant; `conflux up --observe` observes beside it |
 | `update asks before it installs the release in place of a dev build, and there is no terminal to ask at` | `conflux update` in a script, on a machine whose installed conflux is a dev build: the release's anchor does not start on a credential from the dev tree | run it at a terminal, where it says so and asks; no flag gets past it |
 | `update --dev asks before it installs a dev build, and there is no terminal to ask at` | `conflux update --dev` in a script | pass `--yes` if that is meant: it answers the question, for scripts and CI |

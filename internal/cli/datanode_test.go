@@ -340,3 +340,97 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 		}
 	})
 }
+
+func TestRunDataNode(t *testing.T) {
+	t.Run("tun and no-tun contradict", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, true)
+		_, errOut, code := capture(t, "datanode", "--tun", "--no-tun")
+		if code == ExitOK || !strings.Contains(errOut, "--tun and --no-tun contradict") {
+			t.Errorf("datanode --tun --no-tun exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ephemeral gating", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, false)
+
+		_, errOut, code := capture(t, "datanode", "--ephemeral", "--tun")
+		if code != ExitDenied || !strings.Contains(errOut, "bringing up a network interface") {
+			t.Errorf("unprivileged datanode --ephemeral --tun exited %d, want %d:\n%s", code, ExitDenied, errOut)
+		}
+
+		_, errOut, code = capture(t, "datanode", "--ephemeral", "--data-dir", t.TempDir())
+		if code == ExitOK || !strings.Contains(errOut, "--ephemeral") {
+			t.Errorf("datanode --ephemeral --data-dir exited %d:\n%s", code, errOut)
+		}
+
+		_, errOut, code = capture(t, "datanode", "--ephemeral", "--fallback-domain", "example.com")
+		if code == ExitOK || !strings.Contains(errOut, "--no-fallback-domain") {
+			t.Errorf("datanode --ephemeral --fallback-domain exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ModeTUN switch refused without yes and succeeds with yes", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeTUN,
+			Taints:  []string{"edge"},
+			Subnets: []string{"10.10.0.0/24"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode")
+		if code != ExitUsage || !strings.Contains(errOut, "Pass --yes to confirm") {
+			t.Fatalf("datanode from ModeTUN without --yes exited %d, want %d:\n%s", code, ExitUsage, errOut)
+		}
+
+		// Stand-in boot service fails install after conflux.json is saved.
+		capture(t, "datanode", "--yes", "--data-zone", "z1")
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.Mode != config.ModeDataNode || !cfg.DataEnabled() || cfg.Data.Zone != "z1" {
+			t.Errorf("unexpected config after ModeTUN -> ModeDataNode: %+v (data=%+v)", cfg, cfg.Data)
+		}
+		if len(cfg.Subnets) != 1 || cfg.Subnets[0] != "10.10.0.0/24" {
+			t.Errorf("expected subnets kept unused across switch, got %v", cfg.Subnets)
+		}
+	})
+
+	t.Run("ModeProxy switch drops proxies and notifies under yes", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, _ := capture(t, "datanode", "--yes")
+		if !strings.Contains(errOut, "1 proxied service(s)") || !strings.Contains(errOut, "dropped") {
+			t.Errorf("expected dropped-proxies notice on stderr, got:\n%s", errOut)
+		}
+
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.Mode != config.ModeDataNode || !cfg.DataEnabled() || len(cfg.Proxies) != 0 {
+			t.Errorf("unexpected config after ModeProxy -> ModeDataNode: %+v (data=%+v)", cfg, cfg.Data)
+		}
+	})
+}

@@ -495,8 +495,8 @@ func runReset(_ context.Context, args []string) int {
 		ui.Printf("\n%s", note)
 	}
 
-	ui.Printf("\n  conflux up, proxy, seed or observe   start again, with a new identity\n" +
-		"  conflux enrol --manifest FILE       install a credential an issuer gave this machine\n")
+	ui.Printf("\n  conflux up, proxy, seed, datanode or observe   start again, with a new identity\n" +
+		"  conflux enrol --manifest FILE                 install a credential an issuer gave this machine\n")
 
 	return ExitOK
 }

@@ -153,7 +153,7 @@ Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the o
 - **One-time IPv4 prompt.** IPv6 overlay addresses are derived from the host identity. IPv4 addresses are optional (leave blank for IPv6-only) and remembered once set; re-running `conflux up` preserves existing configuration. On kernels without IPv6 support, an IPv4 address is required via `--ipv4` ([modes.md](docs/modes.md#tun--conflux-up)).
 - **Taint isolation.** Hosts without taints join the realm's default compartment. Hosts with the same taint set can communicate; hosts with disjoint taints cannot address each other. With multiple taints, access requires containment (one taint set must be a subset of the other), not merely overlap; see [concepts.md](docs/concepts.md).
 - **Fixed taints per identity.** Taints are bound into the issued credential and preserved across renewals. Changing taints requires resetting the identity (`conflux reset --yes`, then `conflux up --taint ...`). See [credentials.md](docs/credentials.md#taints-are-the-credentials).
-- **Exclusive modes.** `up`, `proxy`, `seed`, and `observe` are mutually exclusive per host. Running one replaces the previous mode and reports the change.
+- **Exclusive modes.** `up`, `proxy`, `seed`, `datanode`, and `observe` are mutually exclusive per host. Running one replaces the previous mode and reports the change.
 
 ## Operating modes
 

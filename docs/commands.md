@@ -9,7 +9,7 @@ conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `start`, `down
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
-anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
+anchorctl's, reached by typing them: `peers`, `nodes`, `route`, `routes`, `connect`, `punch`,
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
 `rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
 `residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,

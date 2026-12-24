@@ -15,6 +15,7 @@ Manage this machine's VeilNet overlay connection, boot service, and certificates
 
 const nodeCommands = `Node & Realm Commands:
   peers           List peers that can exchange data with this node
+  nodes           List all known anchors (including non-data peers)
   routes          Show overlay routing table
   events          Stream node events
   metrics         Print runtime metrics

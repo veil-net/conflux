@@ -78,6 +78,12 @@ func TestChooseSecurityFlags(t *testing.T) {
 		"rate pps overflow":      {args: []string{"--rate-limit-pps", "4294967297"}}, // > 2^32, would truncate to 1 without uint check
 		"rate flows overflow":    {args: []string{"--rate-limit-flows", "10000001"}},
 		"rate syns overflow":     {args: []string{"--rate-limit-syns", "10000001"}},
+		"empty port element":     {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-allow-ports", "22,,443"}, want: "empty element"},
+		"leading empty port":     {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-allow-ports", ",22"}, want: "empty element"},
+		"trailing empty port":    {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-allow-ports", "22,"}, want: "empty element"},
+		"empty taint element":    {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-match-taints", "prod,,ops"}, want: "empty element"},
+		"leading empty taint":    {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-match-taints", ",prod"}, want: "empty element"},
+		"trailing empty taint":   {args: []string{"--crypto-gate-mode", "enforce", "--crypto-gate-deny-plaintext", "--crypto-gate-match-taints", "prod,"}, want: "empty element"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs, typed, s := parse(tc.args...)

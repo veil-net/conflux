@@ -140,6 +140,11 @@ func chooseSecurity(cfg *config.Config, fs *flag.FlagSet, typed map[string]bool,
 			return fmt.Errorf("--crypto-gate-allow-ports: %w", err)
 		}
 
+		taints, err := splitCSV(s.cryptoTaints)
+		if err != nil {
+			return fmt.Errorf("--crypto-gate-match-taints: %w", err)
+		}
+
 		g := &config.CryptoGate{
 			Mode:          strings.ToLower(strings.TrimSpace(s.cryptoMode)),
 			DenyPlaintext: on("crypto-gate-deny-plaintext"),
@@ -148,7 +153,7 @@ func chooseSecurity(cfg *config.Config, fs *flag.FlagSet, typed map[string]bool,
 			UnknownAction: strings.ToLower(strings.TrimSpace(s.cryptoUnknown)),
 			ExemptDNS:     on("crypto-gate-exempt-dns"),
 			AllowPorts:    ports,
-			MatchTaints:   splitNonEmptyCSV(s.cryptoTaints),
+			MatchTaints:   taints,
 		}
 		if err := g.Validate(); err != nil {
 			return err
@@ -174,7 +179,11 @@ func chooseSecurity(cfg *config.Config, fs *flag.FlagSet, typed map[string]bool,
 }
 
 func parsePortCSV(raw string) ([]uint32, error) {
-	items := splitNonEmptyCSV(raw)
+	items, err := splitCSV(raw)
+	if err != nil {
+		return nil, err
+	}
+
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -192,13 +201,21 @@ func parsePortCSV(raw string) ([]uint32, error) {
 	return out, nil
 }
 
-func splitNonEmptyCSV(raw string) []string {
-	var out []string
-	for part := range strings.SplitSeq(raw, ",") {
-		if s := strings.TrimSpace(part); s != "" {
-			out = append(out, s)
-		}
+func splitCSV(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
 	}
 
-	return out
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		s := strings.TrimSpace(p)
+		if s == "" {
+			return nil, fmt.Errorf("empty element in comma-separated list %q", raw)
+		}
+
+		out = append(out, s)
+	}
+
+	return out, nil
 }

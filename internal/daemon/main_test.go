@@ -295,8 +295,7 @@ func fakeObserve(args []string) int {
 		if os.Getenv(fakeAnchorctlObserverEnv) == "stopped" {
 			fmt.Fprintln(os.Stderr, "anchorctl: not observing, so there is no credential to renew; "+
 				"start the observer with the credential\n"+
-				"  the observer is not running, so it has no credential to renew; start it under one: "+
-				"anchorctl observe -start -identity FILE -root FILE -cred FILE")
+				"  observer not running; start with: anchorctl observe -start -identity FILE -root FILE -cred FILE")
 
 			return 1
 		}

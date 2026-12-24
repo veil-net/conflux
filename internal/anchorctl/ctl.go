@@ -321,9 +321,9 @@ func (c *Ctl) ObserveRenew(ctx context.Context, chain []byte) error {
 	return err
 }
 
-// notObservingHint is how anchorctl explains REASON_NOT_OBSERVING: a renewal for an observer
+// notObservingHint is how anchord refuses REASON_NOT_OBSERVING: a renewal for an observer
 // that is not running.
-const notObservingHint = "the observer is not running, so it has no credential to renew"
+const notObservingHint = "not observing, so there is no credential to renew"
 
 // notRunning is anchord's refusal for REASON_NOT_RUNNING, which every one of its services
 // gives in these words: a call that needs an anchor, where the daemon holds none.

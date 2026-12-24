@@ -89,20 +89,47 @@ jobs:
             const branch = (process.env.BRANCH || '').trim().replace(/^refs\/heads\//, '');
 
             const release = String(process.env.RELEASE) === 'true';
-            const passed = async (sha) => (await github.rest.actions.listWorkflowRuns({
-              owner, repo, workflow_id: 'ci.yml', head_sha: sha, status: 'success', per_page: 1,
-            })).data.workflow_runs[0];
+            // A pull request run triggered by an unrelated label skips every job and still ends
+            // with status 'success', so require a run whose real jobs all succeeded.
+            const passed = async (sha) => {
+              const runs = (await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: 'ci.yml', head_sha: sha, status: 'success', per_page: 20,
+              })).data.workflow_runs;
+              for (const r of runs) {
+                const jobs = (await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: r.id, per_page: 100,
+                })).data.jobs;
+                const byName = new Map(jobs.map((j) => [j.name, j.conclusion]));
+                const bsd = jobs.filter((j) => j.name.startsWith('bsd ('));
+                const platforms = jobs.filter((j) => j.name.startsWith('platforms ('));
+                if (
+                  byName.get('linux') === 'success'
+                  && byName.get('integration') === 'success'
+                  && bsd.length >= 2 && bsd.every((j) => j.conclusion === 'success')
+                  && platforms.length >= 3 && platforms.every((j) => j.conclusion === 'success')
+                ) {
+                  return r;
+                }
+              }
+              return null;
+            };
 
             if (release === (branch !== '')) {
               core.setFailed('ask for one thing: -f release=true (on main) for a release, or -f branch=<name> for a dev build');
               return;
             }
 
+            // Asked from main, as every build is: the workflows that run, this one and image.yml,
+            // are then main's, which CI passed, and image.yml holds the binaries' attestation to it.
+            if (context.ref !== 'refs/heads/main') {
+              const cmd = release
+                ? 'gh workflow run release.yml --ref main -f release=true'
+                : `gh workflow run release.yml --ref main -f branch=${branch}`;
+              core.setFailed(`a ${release ? 'release' : 'dev build'} is asked from main, and this run is on ${context.ref}. Run it on main: ${cmd}`);
+              return;
+            }
+
             if (release) {
-              if (context.ref !== 'refs/heads/main') {
-                core.setFailed(`a release is of main, and this run is on ${context.ref}. Run it on main: gh workflow run release.yml --ref main -f release=true`);
-                return;
-              }
               const sha = context.sha;
               const run = await passed(sha);
               if (!run) {
@@ -115,11 +142,6 @@ jobs:
             }
 
             const no = (why) => core.setFailed(`no dev build of ${branch}: ${why}`);
-            // Asked from main, as every build is: the workflows that run, this one and image.yml,
-            // are then main's, which CI passed, and image.yml holds the binaries' attestation to it.
-            if (context.ref !== 'refs/heads/main') {
-              return no(`a dev build is asked from main, and this run is on ${context.ref}. Run it on main: gh workflow run release.yml --ref main -f branch=${branch}`);
-            }
             if (branch === 'main') {
               return no('main is released (-f release=true), not dev-built');
             }

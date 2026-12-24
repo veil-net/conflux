@@ -38,11 +38,8 @@ rc() { # VERB
 # client -- curl and wget, where a package put them, are set aside for the leg -- so FreeBSD's
 # fetch or OpenBSD's ftp downloads, and the base system's own tool checks the digest. Run
 # again, it finds the release's conflux already there. The build under test goes over it below.
-#
-# The first run is asked again while it says it could not download the release: a dev build
-# deletes dev-latest and publishes it again, and for half a minute there is none to install,
-# or one whose files are still arriving. Twenty tries at most, fifteen seconds apart; any
-# other refusal fails the leg at once.
+# The retry loop for transient download failures while a dev build republishes dev-latest lives
+# in test/install-check.sh.
 tag=${CONFLUX_VERSION:-latest}
 say "install.sh installs the $tag release with the base system's own tools"
 installer=$(dirname "$0")/../install.sh

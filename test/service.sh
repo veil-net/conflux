@@ -34,7 +34,7 @@ OTEL=${OTEL:-$NAME-otel}
 BARE=${BARE:-$NAME-bare}
 
 # The collector the observer's records are exported to: anchor's own suite runs this one.
-OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0}
+OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83}
 
 # Where the observer's legs enrol their one credential, https://api.veilnet.com.au when unset.
 # The taint is random, so the credential reaches nobody else in the realm.

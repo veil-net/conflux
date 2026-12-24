@@ -29,6 +29,26 @@ func TestRateLimitUnmarshalAndValidate(t *testing.T) {
 	if err := (&RateLimit{PacketsPerSec: MaxRateLimitValue + 1}).Validate(); err == nil {
 		t.Error("oversized packetsPerSec validated, want error")
 	}
+
+	both := &RateLimit{
+		PacketsPerSec:  MaxRateLimitValue + 1,
+		NewFlowsPerSec: MaxRateLimitValue + 1,
+		SYNsPerSec:     MaxRateLimitValue + 1,
+	}
+	for range 20 {
+		err := both.Validate()
+		if err == nil || !strings.Contains(err.Error(), "packetsPerSec") {
+			t.Fatalf("deterministic Validate() = %v, want error naming packetsPerSec", err)
+		}
+	}
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		if err := rl.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}); allocs != 0 {
+		t.Errorf("valid RateLimit.Validate() allocated %v times, want 0", allocs)
+	}
 }
 
 func TestCryptoGateUnmarshalAndValidate(t *testing.T) {

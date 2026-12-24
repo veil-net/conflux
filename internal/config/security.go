@@ -75,13 +75,16 @@ func (r *RateLimit) Validate() error {
 		return errors.New("rateLimit requires at least one of packetsPerSec, newFlowsPerSec, or synsPerSec > 0")
 	}
 
-	for name, v := range map[string]uint32{
-		"packetsPerSec":  r.PacketsPerSec,
-		"newFlowsPerSec": r.NewFlowsPerSec,
-		"synsPerSec":     r.SYNsPerSec,
+	for _, f := range [3]struct {
+		name string
+		v    uint32
+	}{
+		{"packetsPerSec", r.PacketsPerSec},
+		{"newFlowsPerSec", r.NewFlowsPerSec},
+		{"synsPerSec", r.SYNsPerSec},
 	} {
-		if v > MaxRateLimitValue {
-			return fmt.Errorf("rateLimit.%s %d exceeds limit %d", name, v, MaxRateLimitValue)
+		if f.v > MaxRateLimitValue {
+			return fmt.Errorf("rateLimit.%s %d exceeds limit %d", f.name, f.v, MaxRateLimitValue)
 		}
 	}
 

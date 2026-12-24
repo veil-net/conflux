@@ -677,13 +677,31 @@ type dataSummary struct {
 	bytes  int64
 }
 
-// localDataSummary counts DataNode shard files and total bytes under <root>/data/shards
-// and <root>/data.root/shards. Custom external cfg.Data.Dir paths are not inside d.Root
-// and are never deleted by reset or uninstall.
-func localDataSummary(d paths.Dirs) dataSummary {
+// localDataSummary counts DataNode shard files and total bytes under <root>/data/shards,
+// <root>/data.root/shards, and customDir/shards when customDir is contained within d.Root
+// (deduplicated against the two default directories). Custom external cfg.Data.Dir paths
+// outside d.Root are never deleted by reset or uninstall.
+func localDataSummary(d paths.Dirs, customDir string) dataSummary {
 	var sum dataSummary
 
-	for _, base := range []string{d.DataDir(), d.RootDataDir()} {
+	bases := []string{d.DataDir(), d.RootDataDir()}
+	if customDir != "" && paths.Contains(d.Root, customDir) {
+		dup := false
+
+		for _, b := range bases {
+			if paths.Contains(b, customDir) && paths.Contains(customDir, b) {
+				dup = true
+
+				break
+			}
+		}
+
+		if !dup {
+			bases = append(bases, customDir)
+		}
+	}
+
+	for _, base := range bases {
 		_ = walkShardDir(filepath.Join(base, "shards"), &sum)
 	}
 
@@ -716,16 +734,21 @@ func walkShardDir(dir string, sum *dataSummary) error {
 // confirmRemoval makes the irreversible parts of verb explicit before they happen:
 // deleting the credential and/or local DataNode shards.
 func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone string) bool {
-	ds := localDataSummary(d)
-
 	var customDir string
 	if cfg, err := config.Load(d); err == nil && cfg.Data != nil && cfg.Data.Dir != "" {
 		customDir = cfg.Data.Dir
 	}
 
+	ds := localDataSummary(d, customDir)
+
+	var externalDir string
+	if customDir != "" && !paths.Contains(d.Root, customDir) {
+		externalDir = customDir
+	}
+
 	if yes || (!h.held && ds.shards == 0) {
-		if customDir != "" {
-			ui.Errf("note: custom external --data-dir %s is left untouched.", customDir)
+		if externalDir != "" {
+			ui.Errf("note: custom external --data-dir %s is left untouched.", externalDir)
 		}
 
 		return true
@@ -740,8 +763,8 @@ func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone s
 			ui.Errf("this deletes %d local DataNode shard file(s) (%d bytes) under %s.", ds.shards, ds.bytes, d.Root)
 		}
 
-		if customDir != "" {
-			ui.Errf("note: custom external --data-dir %s is left untouched.", customDir)
+		if externalDir != "" {
+			ui.Errf("note: custom external --data-dir %s is left untouched.", externalDir)
 		}
 
 		ui.Errf("  Pass --yes to say so explicitly; a scripted %s will not destroy data or an identity by default.", verb)
@@ -763,11 +786,11 @@ func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone s
 		ui.Printf("\nWARNING: This deletes %d local DataNode shard file(s) (%d bytes) under %s.\n", ds.shards, ds.bytes, d.Root)
 	}
 
-	if customDir != "" {
-		ui.Printf("Note: custom external --data-dir %s will be left untouched.\n", customDir)
+	if externalDir != "" {
+		ui.Printf("Note: custom external --data-dir %s will be left untouched.\n", externalDir)
 	}
 
-	if ds.shards > 0 || customDir != "" {
+	if ds.shards > 0 || externalDir != "" {
 		ui.Println()
 	}
 

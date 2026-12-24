@@ -142,7 +142,7 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 		}
 	}
 
-	sum := localDataSummary(d)
+	sum := localDataSummary(d, "")
 	if sum.shards != 2 || sum.bytes != 10 {
 		t.Fatalf("localDataSummary = %+v, want 2 shards / 10 bytes", sum)
 	}
@@ -163,6 +163,108 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 	if !confirmRemoval(d, heldOnMachine{held: false}, "reset", true, "gone") {
 		t.Error("confirmRemoval refused with --yes")
 	}
+}
+
+func TestConfirmRemovalCustomDataDirInsideRoot(t *testing.T) {
+	d := pathstest.Root(t)
+	_, errOut := captureUI(t)
+
+	customDir := filepath.Join(d.Root, "custom-data")
+	shardDir := filepath.Join(customDir, "shards", "aa")
+	if err := os.MkdirAll(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardDir, "s1.shard"), []byte("1234567"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := config.Save(d, &config.Config{
+		Mode: config.ModeDataNode,
+		Data: &config.DataNode{Enabled: true, Dir: customDir},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	was := atTerminal
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { atTerminal = was })
+
+	// No manifest.b64, non-interactive without --yes: MUST refuse and count the shard.
+	if confirmRemoval(d, heldOnMachine{held: false}, "reset", false, "gone") {
+		t.Fatal("confirmRemoval allowed non-interactive removal with custom --data-dir shards inside d.Root and no --yes")
+	}
+
+	got := errOut.String()
+	if !strings.Contains(got, "1 local DataNode shard file(s) (7 bytes)") {
+		t.Errorf("expected shard count in stderr, got:\n%s", got)
+	}
+	if strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+		t.Errorf("must not claim internal custom --data-dir is external/left untouched, got:\n%s", got)
+	}
+
+	// With --yes: allowed, and still must not claim external/left untouched.
+	errOut.Reset()
+	if !confirmRemoval(d, heldOnMachine{held: false}, "reset", true, "gone") {
+		t.Error("confirmRemoval refused with --yes")
+	}
+	if got := errOut.String(); strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+		t.Errorf("with --yes, must not claim internal custom --data-dir is external/left untouched, got:\n%s", got)
+	}
+
+	// Dedup case: custom --data-dir equal to d.DataDir() must not double-count or warn external.
+	t.Run("dedup default DataDir", func(t *testing.T) {
+		d2 := pathstest.Root(t)
+		_, errOut2 := captureUI(t)
+		sDir := filepath.Join(d2.DataDir(), "shards", "bb")
+		if err := os.MkdirAll(sDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sDir, "s2.shard"), []byte("1234"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Save(d2, &config.Config{
+			Mode: config.ModeDataNode,
+			Data: &config.DataNode{Enabled: true, Dir: d2.DataDir()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if confirmRemoval(d2, heldOnMachine{held: false}, "reset", false, "gone") {
+			t.Fatal("confirmRemoval allowed removal with shards")
+		}
+		got := errOut2.String()
+		if !strings.Contains(got, "1 local DataNode shard file(s) (4 bytes)") {
+			t.Errorf("expected deduped count 1 shard (4 bytes), got:\n%s", got)
+		}
+		if strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+			t.Errorf("must not claim DataDir() is external/left untouched, got:\n%s", got)
+		}
+	})
+
+	// External custom --data-dir outside d.Root: still left untouched and noted.
+	t.Run("external custom dir", func(t *testing.T) {
+		d3 := pathstest.Root(t)
+		_, errOut3 := captureUI(t)
+		extDir := t.TempDir()
+		sDir := filepath.Join(extDir, "shards", "cc")
+		if err := os.MkdirAll(sDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sDir, "s3.shard"), []byte("123456"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Save(d3, &config.Config{
+			Mode: config.ModeDataNode,
+			Data: &config.DataNode{Enabled: true, Dir: extDir},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !confirmRemoval(d3, heldOnMachine{held: false}, "reset", false, "gone") {
+			t.Fatal("confirmRemoval refused when only external shards exist and no manifest")
+		}
+		if got := errOut3.String(); !strings.Contains(got, "custom external --data-dir") || !strings.Contains(got, "left untouched") {
+			t.Errorf("expected external note, got:\n%s", got)
+		}
+	})
 }
 
 func TestReportDataNodeOmitsSecrets(t *testing.T) {

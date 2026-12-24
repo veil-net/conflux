@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,5 +50,55 @@ func TestUseRootMovesDefaultAndPutsItBack(t *testing.T) {
 
 	if got := Default().Root; got != platformRoot() {
 		t.Errorf("Default().Root = %q after restore, want the platform's %q", got, platformRoot())
+	}
+}
+
+func TestContains(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "custom-data")
+	missing := filepath.Join(root, "does-not-exist", "nested")
+	sibling := root + "-other"
+	outside := t.TempDir()
+
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	linkInside := filepath.Join(root, "link-out")
+	if err := os.Symlink(outside, linkInside); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	linkToRoot := filepath.Join(outside, "link-root")
+	if err := os.Symlink(root, linkToRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		root   string
+		target string
+		want   bool
+	}{
+		{"empty root", "", child, false},
+		{"empty target", root, "", false},
+		{"same dir", root, root, true},
+		{"child dir", root, child, true},
+		{"missing nested child", root, missing, true},
+		{"dotdot escape", root, filepath.Join(root, "..", filepath.Base(outside)), false},
+		{"sibling prefix", root, sibling, false},
+		{"outside dir", root, outside, false},
+		{"symlink escaping root", root, linkInside, false},
+		{"symlink escaping root missing child", root, filepath.Join(linkInside, "sub"), false},
+		{"target via symlink to root", root, filepath.Join(linkToRoot, "custom-data"), true},
+		{"root via symlink", linkToRoot, child, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Contains(tc.root, tc.target); got != tc.want {
+				t.Errorf("Contains(%q, %q) = %v, want %v", tc.root, tc.target, got, tc.want)
+			}
+		})
 	}
 }

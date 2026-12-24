@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -263,6 +264,73 @@ func (d Dirs) CheckSocketLen() error {
 		"the control socket path is %d bytes and the kernel allows %d:\n  %s\n"+
 			"an ephemeral run keeps it under $XDG_RUNTIME_DIR, or $TMPDIR where that is unset: point it at a shorter directory",
 		len(sock), sockPathMax-1, sock)
+}
+
+// Contains reports whether target is root or lies within root after resolving
+// absolute paths, cleaning them, and following symlinks when the paths (or their
+// nearest existing ancestors) exist. Comparisons are case-insensitive on Windows.
+func Contains(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+
+	r, ok := canonicalPath(root)
+	if !ok {
+		return false
+	}
+
+	t, ok := canonicalPath(target)
+	if !ok {
+		return false
+	}
+
+	if runtime.GOOS == "windows" {
+		r = strings.ToLower(r)
+		t = strings.ToLower(t)
+	}
+
+	rel, err := filepath.Rel(r, t)
+	if err != nil {
+		return false
+	}
+
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func canonicalPath(p string) (string, bool) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", false
+	}
+
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved), true
+	}
+
+	// Walk up until an existing ancestor can have symlinks resolved, then re-join
+	// the non-existent suffix so a missing child under a symlinked root (such as
+	// /var -> /private/var) still compares cleanly.
+	cur := abs
+	var suffix []string
+
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, true
+		}
+
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+
+			return filepath.Clean(resolved), true
+		}
+	}
 }
 
 // SyncDir makes a rename or link in dir durable, as far as the platform lets it. Best

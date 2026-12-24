@@ -1055,3 +1055,54 @@ func TestProbeIsFatalReturnsPermanent(t *testing.T) {
 		t.Errorf("probeIsFatal(transient) = %v, want nil", err)
 	}
 }
+
+// TestModeDataNodeInitialPermanentFailureKeepsObserver: when ModeDataNode has an observer
+// co-located, a permanent DataNode startup failure must not tear down the observer or exit
+// the cycle; it records the failure for the watcher and keeps the observer running.
+func TestModeDataNodeInitialPermanentFailureKeepsObserver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	s, log := supervised(t, "serve")
+	s.Ready = make(chan struct{})
+
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Taints:   []string{"t"},
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true, Dir: filepath.Join(t.TempDir(), "missing")},
+	}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { done <- s.cycle(ctx) }()
+
+	select {
+	case err := <-done:
+		t.Fatalf("cycle exited early instead of keeping observer alive: %v", err)
+	case <-s.Ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("cycle neither signaled ready nor exited; ran=%v", ran(t, log))
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("cycle exited with error while observer should stay alive: %v", err)
+	}
+
+	if cmds := ran(t, log); !slices.Contains(cmds, "observe") {
+		t.Errorf("observer was not started; anchorctl ran %v", cmds)
+	}
+}

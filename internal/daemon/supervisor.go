@@ -825,6 +825,11 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		// seconds and in five hours. Give up after a few so the service manager
 		// shows a failed unit rather than a hot loop nobody is watching.
 		if Permanent(err) {
+			var dataRefused *dataNodeRefusedError
+			if errors.As(err, &dataRefused) {
+				return fmt.Errorf("anchord will not start with this configuration: %w", err)
+			}
+
 			permanentFailures++
 			if permanentFailures >= 3 {
 				return fmt.Errorf("anchord will not start with this configuration: %w", err)
@@ -882,7 +887,7 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 				return nil
 			}
 
-			if cfg.Mode == config.ModeDataNode && Permanent(err) {
+			if cfg.Mode == config.ModeDataNode && cfg.Observer == nil && Permanent(err) {
 				return err
 			}
 
@@ -967,8 +972,15 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		dataReady = ready
 	}
 
+	watchErr := make(chan error, 1)
+
 	wg.Go(func() {
-		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady) {
+		gaveUp, err := s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady)
+		if err != nil {
+			watchErr <- err
+		}
+
+		if gaveUp {
 			stopLoops()
 		}
 	})
@@ -980,6 +992,8 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		return c.gone("unexpectedly", s.tail)
 	case <-s.respawn:
 		return errRespawn
+	case err := <-watchErr:
+		return err
 	}
 }
 

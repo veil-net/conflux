@@ -3,11 +3,13 @@ name: ci
 # Pull requests, and a hand-run. Nothing else.
 #
 # This is where a change is tested: on the branch, before it is merged. Work goes into main,
-# the one branch, by a pull request (branch-flow.yml), which runs this in full. GitHub tests
-# refs/pull/N/merge, the branch already merged into main, so a green pull request is a green
-# merge result. What makes that a guarantee rather than a hope is branch protection on main:
-# require a pull request, require these checks and branch-flow's, and require the branch to be
-# up to date before merging.
+# the one branch, by a pull request (branch-flow.yml), which runs this in full for branches
+# of this repository, or runs the hosted `fork-check` job (unit tests under -race, `make cross`,
+# `make buildcheck`, no secrets, no live API, never the self-hosted runner) for community fork
+# pull requests. GitHub tests refs/pull/N/merge, the branch already merged into main, so a
+# green pull request is a green merge result. What makes that a guarantee rather than a hope is
+# branch protection on main: require a pull request, require these checks and branch-flow's,
+# and require the branch to be up to date before merging.
 #
 # A pull request is tested against the anchor its merge will release with (`latest`), unless
 # it carries the `anchor-dev` label, which tests it against anchor's `dev-latest` (and re-runs
@@ -87,7 +89,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -246,7 +249,8 @@ jobs:
           cache-key: integration
 
       # Every pair, not only linux-amd64: `dist` builds every target, with the size gate.
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -295,7 +299,8 @@ jobs:
         with:
           cache-key: bsd-${{ matrix.os }}
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -353,7 +358,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -487,3 +493,38 @@ jobs:
           Write-Host $out
           $tag = if ($env:CONFLUX_VERSION) { $env:CONFLUX_VERSION } else { 'latest' }
           if (-not $out.Contains("is already the $tag release")) { throw "the second run did not find the $tag release already installed" }
+
+  # Offline verification for community fork pull requests on a hosted runner: no secrets, no
+  # live API calls, and never touches the self-hosted runner. Full self-hosted and live-API CI
+  # stays maintainer-run on a branch of this repository before merge.
+  fork-check:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: fork-check
+      - name: anchor-bins (latest)
+        uses: ./.github/actions/anchor-bins
+        with:
+          token: ${{ github.token }}
+          tag: latest
+          targets: linux-amd64
+      - name: the suite under -race, with the real binaries, nothing skipped
+        run: |
+          set -euo pipefail
+          go test -exec 'env GODEBUG=fips140=only' -race -count=1 -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
+          if grep -q -- '--- SKIP' test.log; then
+            echo "::error::a test skipped in the job that provides the anchor binaries" >&2
+            grep -B1 -- '--- SKIP' test.log >&2
+            exit 1
+          fi
+          ./scripts/tests-ran.sh test.log PASS
+      - name: every target vets, test files included
+        run: make cross
+      - name: the stamped build is the pair's own, and runs in FIPS 140-3 mode
+        run: make buildcheck

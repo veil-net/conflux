@@ -89,8 +89,11 @@ jobs:
             const branch = (process.env.BRANCH || '').trim().replace(/^refs\/heads\//, '');
 
             const release = String(process.env.RELEASE) === 'true';
+            const wantChannel = release ? 'latest' : 'dev-latest';
+            const wantStep = 'anchor-bins (' + wantChannel + ')';
             // A pull request run triggered by an unrelated label skips every job and still ends
-            // with status 'success', so require a run whose exact required jobs all succeeded.
+            // with status 'success', so require a run whose exact required jobs all succeeded
+            // against the matching anchor channel.
             const requiredJobs = [
               'linux',
               'integration',
@@ -110,8 +113,11 @@ jobs:
                   const jobs = (await github.rest.actions.listJobsForWorkflowRun({
                     owner, repo, run_id: r.id, per_page: 100,
                   })).data.jobs;
-                  const byName = new Map(jobs.map((j) => [j.name, j.conclusion]));
-                  if (requiredJobs.every((name) => byName.get(name) === 'success')) {
+                  const byName = new Map(jobs.map((j) => [j.name, j]));
+                  if (requiredJobs.every((name) => {
+                    const j = byName.get(name);
+                    return j && j.conclusion === 'success' && (j.steps || []).some((s) => s.name === wantStep && s.conclusion === 'success');
+                  })) {
                     return r;
                   }
                 }
@@ -140,10 +146,10 @@ jobs:
               const sha = context.sha;
               const run = await passed(sha);
               if (!run) {
-                core.setFailed(`no run of ci.yml succeeded on main's tip, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref main), and once it is green, ask again`);
+                core.setFailed(`no run of ci.yml succeeded on main's tip, ${sha.slice(0, 12)}, testing anchor channel ${wantChannel}. Run it (gh workflow run ci.yml --ref main -f channel=${wantChannel}), and once it is green, ask again`);
                 return;
               }
-              core.info(`main at ${sha.slice(0, 12)}, which passed ${run.html_url}`);
+              core.info(`main at ${sha.slice(0, 12)}, which passed ${run.html_url} (${wantChannel})`);
               set({ channel: 'release', sha, branch: 'main' });
               return;
             }
@@ -172,9 +178,9 @@ jobs:
             }
             const run = await passed(sha);
             if (!run) {
-              return no(`no run of ci.yml succeeded on its head, ${sha.slice(0, 12)}. Run it (gh workflow run ci.yml --ref ${branch} -f channel=dev-latest), or open the branch's pull request, and once it is green, ask again`);
+              return no(`no run of ci.yml succeeded on its head, ${sha.slice(0, 12)}, testing anchor channel ${wantChannel}. Run it (gh workflow run ci.yml --ref ${branch} -f channel=${wantChannel}), or open the branch's pull request with the anchor-dev label, and once it is green, ask again`);
             }
-            core.info(`${branch}: its head ${sha.slice(0, 12)} holds main's tip and passed ${run.html_url}`);
+            core.info(`${branch}: its head ${sha.slice(0, 12)} holds main's tip and passed ${run.html_url} (${wantChannel})`);
             set({ channel: 'dev', sha, branch });
 
   build:

@@ -408,6 +408,7 @@ API rate limits — see [build.md](build.md).
 | `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j3 -O service-test integration container-test` — `dist` with the size gate for every target, once, then the boot service, three nodes, a seed and an ephemeral fifth, and the published image, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
+| `fork-check` | GitHub Ubuntu | for community fork pull requests only: the suite under `-race` and `fips140=only` with `latest`'s `linux-amd64` pair, nothing skipped and every test the source declares for Linux passing; `make cross`; `make buildcheck`. No secrets, no live API calls, and never touches veilnet-dev |
 
 `linux` is one job because veilnet-dev is one machine with one runner process: separate
 jobs would queue anyway, each paying a checkout and a fetch. Its fetch goes through the
@@ -420,11 +421,13 @@ run where the suite itself takes seconds. The hosted jobs start empty and do use
 same runner image and would otherwise share setup-go's one. The container
 suites run on a hosted runner instead, because the third integration node reaches the
 realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
-gets through to it. Every CI job refuses a fork's pull request — a machine that survives the job does not run
-a stranger's code, and hosted jobs run against the live API —
-so a fork's pull request runs nothing but `branch-flow`, which runs on `pull_request` on a
-hosted runner with read-only permissions and no secrets, checking the pull request's base
-and head repository from the event without building conflux or running its tests. No checkout leaves its
+gets through to it. Every self-hosted and live-API CI job refuses a fork's pull request — a
+machine that survives the job does not run a stranger's code, and hosted integration/BSD/platform
+jobs run against the live API — so a fork's pull request runs `branch-flow` (hosted, read-only,
+checking the target base from the event) and `fork-check` (hosted, no secrets, no live API,
+running the unit suite under `-race`, `make cross`, and `make buildcheck` against `latest`'s
+`linux-amd64` pair). Full self-hosted and live-API CI stays maintainer-run on a branch of this
+repository before merge. No checkout leaves its
 token in `.git/config`,
 and every action outside this repository is pinned to its release's commit, with the
 tag beside it in a comment.
@@ -457,7 +460,8 @@ One long-lived branch, `main`, and every change reaches it the same way:
 
 **`branch-flow.yml` holds the branch to that** (`scripts/branch-flow.sh`), on every pull
 request and every edit of one — moving a pull request's base fires only `edited`: one into any
-base but `main` fails, and so does one from a fork. It runs on `pull_request`, so the workflow
+base but `main` fails, while pull requests from branches of this repository and from community
+forks targeting `main` both pass. It runs on `pull_request`, so the workflow
 and the script are the pull request's own copy, which it could rewrite to pass: CI green and the
 owner's merge are what hold `main`. It moved off `pull_request_target` on 2026-12-12, which
 GitHub blocks by default on public repositories and which runs the base's copy whatever the pull
@@ -470,9 +474,11 @@ token that reads contents and nothing more, and no secret.
 **The release** runs only when asked for, by hand: neither a merge nor a push publishes
 anything. Its first job, `asked`, decides, and refuses a run that asks for both or neither: `-f
 release=true` publishes `main`'s tip, only from a run on `main` and only where a run of
-`ci.yml` succeeded on that commit; `-f branch=<name>` builds that branch's head, only where the
+`ci.yml` succeeded on that commit with every required job's `anchor-bins (latest)` step
+succeeding; `-f branch=<name>` builds that branch's head, only where the
 branch is this repository's and not `main`, its head holds `main`'s tip, and a run of
-`ci.yml` succeeded on that head. It only releases: it does not re-run any of the above. It fetches anchor's `latest` for a release and its
+`ci.yml` succeeded on that head with every required job's `anchor-bins (dev-latest)` step
+succeeding. It only releases: it does not re-run any of the above. It fetches anchor's `latest` for a release and its
 `dev-latest` for a dev build, runs `make dist`, attests
 the artifacts and writes one set of notes. It builds on veilnet-dev, but from nothing another
 build left there, all of it under the job's temporary directory: the Go toolchain `go.mod`

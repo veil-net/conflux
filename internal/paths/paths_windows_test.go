@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,5 +28,34 @@ func TestTheRootIsNotTheEnvironments(t *testing.T) {
 
 	if filepath.Base(root) != ".conflux" || !filepath.IsAbs(root) {
 		t.Errorf("the root is %s, want an absolute .conflux", root)
+	}
+}
+
+func TestContainsWindowsRootAndDriveRelative(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(root)
+
+	// Root-relative paths resolve against the drive root, not cwd.
+	if Contains(root, `\outside`) {
+		t.Errorf("Contains(%q, %q) = true, want false", root, `\outside`)
+	}
+	if Contains(root, `/outside`) {
+		t.Errorf("Contains(%q, %q) = true, want false", root, `/outside`)
+	}
+
+	// Drive-relative path resolves against that drive's cwd.
+	vol := filepath.VolumeName(root)
+	if vol != "" {
+		if !Contains(root, vol+"child") {
+			t.Errorf("Contains(%q, %q) = false, want true", root, vol+"child")
+		}
+		if Contains(root, vol+`..\`+filepath.Base(root)+`-outside`) {
+			t.Errorf("Contains accepted drive-relative escape from %q", root)
+		}
 	}
 }

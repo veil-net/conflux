@@ -299,14 +299,9 @@ func Contains(root, target string) bool {
 }
 
 func canonicalPath(p string) (string, bool) {
-	raw := p
-	if !filepath.IsAbs(raw) {
-		wd, err := os.Getwd()
-		if err != nil {
-			return "", false
-		}
-
-		raw = wd + string(filepath.Separator) + raw
+	raw, ok := absPreservingDotDot(p)
+	if !ok {
+		return "", false
 	}
 
 	vol := filepath.VolumeName(raw)
@@ -367,6 +362,91 @@ func canonicalPath(p string) (string, bool) {
 	}
 
 	return filepath.Clean(cur), true
+}
+
+func absPreservingDotDot(p string) (string, bool) {
+	return absPreservingDotDotFor(runtime.GOOS, p, filepath.VolumeName, os.Getwd, func(vol string) (string, error) {
+		return filepath.Abs(vol + ".")
+	})
+}
+
+func isWinPathSep(b byte) bool {
+	return b == '\\' || b == '/'
+}
+
+func isUNCVolume(vol string) bool {
+	return len(vol) >= 2 && isWinPathSep(vol[0]) && isWinPathSep(vol[1])
+}
+
+func absPreservingDotDotFor(
+	goos, p string,
+	volumeName func(string) string,
+	getwd func() (string, error),
+	driveCwd func(vol string) (string, error),
+) (string, bool) {
+	if goos == "windows" {
+		vol := volumeName(p)
+		if vol != "" {
+			if isUNCVolume(vol) || (len(p) > len(vol) && isWinPathSep(p[len(vol)])) {
+				return p, true
+			}
+
+			// Drive-relative path (e.g. C:foo or C:foo\..\bar): resolve the drive's cwd
+			// without letting Clean collapse ".." segments in the suffix.
+			base, err := driveCwd(vol)
+			if err != nil {
+				return "", false
+			}
+
+			suffix := p[len(vol):]
+			if suffix == "" {
+				return base, true
+			}
+
+			if isWinPathSep(base[len(base)-1]) {
+				return base + suffix, true
+			}
+
+			return base + `\` + suffix, true
+		}
+
+		wd, err := getwd()
+		if err != nil {
+			return "", false
+		}
+
+		// Root-relative path without a volume name (\outside or /outside): resolve
+		// against the current drive root, not cwd. Malformed UNC prefixes (\\server
+		// with no share) fail closed instead of being joined onto cwd.
+		if len(p) > 0 && isWinPathSep(p[0]) {
+			if len(p) >= 2 && isWinPathSep(p[1]) {
+				return "", false
+			}
+
+			return volumeName(wd) + p, true
+		}
+
+		if wd != "" && isWinPathSep(wd[len(wd)-1]) {
+			return wd + p, true
+		}
+
+		return wd + `\` + p, true
+	}
+
+	if strings.HasPrefix(p, "/") {
+		return p, true
+	}
+
+	wd, err := getwd()
+	if err != nil {
+		return "", false
+	}
+
+	if strings.HasSuffix(wd, "/") {
+		return wd + p, true
+	}
+
+	return wd + "/" + p, true
 }
 
 // SyncDir makes a rename or link in dir durable, as far as the platform lets it. Best

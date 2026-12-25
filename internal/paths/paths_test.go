@@ -132,3 +132,72 @@ func TestContains(t *testing.T) {
 		})
 	}
 }
+
+func TestAbsPreservingDotDotFor(t *testing.T) {
+	winVol := func(p string) string {
+		if len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' {
+			return p[:2]
+		}
+		if len(p) >= 5 && isWinPathSep(p[0]) && isWinPathSep(p[1]) {
+			rest := p[2:]
+			i := strings.IndexAny(rest, `\/`)
+			if i <= 0 {
+				return ""
+			}
+			afterServer := rest[i+1:]
+			j := strings.IndexAny(afterServer, `\/`)
+			if j < 0 {
+				return p
+			}
+			if j == 0 {
+				return ""
+			}
+			return p[:2+i+1+j]
+		}
+		return ""
+	}
+
+	winWD := func() (string, error) { return `C:\work\app`, nil }
+	winDriveCwd := func(vol string) (string, error) {
+		if strings.EqualFold(vol, "D:") {
+			return `D:\`, nil
+		}
+		return vol + `\drive\cwd`, nil
+	}
+
+	cases := []struct {
+		name   string
+		goos   string
+		in     string
+		wd     func() (string, error)
+		drive  func(string) (string, error)
+		want   string
+		wantOK bool
+	}{
+		{"windows absolute backslash", "windows", `C:\a\..\b`, winWD, winDriveCwd, `C:\a\..\b`, true},
+		{"windows absolute slash", "windows", `C:/a/../b`, winWD, winDriveCwd, `C:/a/../b`, true},
+		{"windows root-relative backslash", "windows", `\outside\..\x`, winWD, winDriveCwd, `C:\outside\..\x`, true},
+		{"windows root-relative slash", "windows", `/outside/../x`, winWD, winDriveCwd, `C:/outside/../x`, true},
+		{"windows root-relative with unc wd", "windows", `\outside`, func() (string, error) { return `\\srv\share\dir`, nil }, winDriveCwd, `\\srv\share\outside`, true},
+		{"windows drive-relative with dotdot", "windows", `C:foo\..\bar`, winWD, winDriveCwd, `C:\drive\cwd\foo\..\bar`, true},
+		{"windows drive-relative at drive root", "windows", `D:foo\..\bar`, winWD, winDriveCwd, `D:\foo\..\bar`, true},
+		{"windows bare drive", "windows", `C:`, winWD, winDriveCwd, `C:\drive\cwd`, true},
+		{"windows relative", "windows", `sub\..\leaf`, winWD, winDriveCwd, `C:\work\app\sub\..\leaf`, true},
+		{"windows unc full", "windows", `\\srv\share\a\..\b`, winWD, winDriveCwd, `\\srv\share\a\..\b`, true},
+		{"windows unc root", "windows", `\\srv\share`, winWD, winDriveCwd, `\\srv\share`, true},
+		{"windows malformed unc", "windows", `\\srv`, winWD, winDriveCwd, "", false},
+		{"unix absolute", "linux", `/a/../b`, func() (string, error) { return `/wd`, nil }, nil, `/a/../b`, true},
+		{"unix relative", "linux", `sub/../leaf`, func() (string, error) { return `/wd`, nil }, nil, `/wd/sub/../leaf`, true},
+		{"unix relative from root", "linux", `sub/../leaf`, func() (string, error) { return `/`, nil }, nil, `/sub/../leaf`, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := absPreservingDotDotFor(tc.goos, tc.in, winVol, tc.wd, tc.drive)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("absPreservingDotDotFor(%q, %q) = (%q, %v), want (%q, %v)",
+					tc.goos, tc.in, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

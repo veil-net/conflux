@@ -12,9 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// probeHost answers decide's questions about this host. The firewall's are asked only for
-// a TUN, which is the only mode that changes one; each is a command anchor itself runs,
-// asked the way anchor asks it.
+// unprivilegedPortStart reads the kernel's unprivileged port threshold from path when
+// cfg needs a host port, falling back to 1024 otherwise.
 func unprivilegedPortStart(cfg *config.Config, path string) int {
 	if cfg.Anchor() && (cfg.Uplink == "" || S3ListenPort(cfg) > 0 || DNSListenPort(cfg) > 0) {
 		if n, ok := sysctlInt(path); ok && n >= 0 {
@@ -25,6 +24,9 @@ func unprivilegedPortStart(cfg *config.Config, path string) int {
 	return 1024
 }
 
+// probeHost answers decide's questions about this host. The firewall's are asked only for
+// a TUN, which is the only mode that changes one; each is a command anchor itself runs,
+// asked the way anchor asks it.
 func probeHost(ctx context.Context, cfg *config.Config) hostFacts {
 	h := hostFacts{
 		ambient:          ambientSupported(),

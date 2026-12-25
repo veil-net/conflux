@@ -1106,3 +1106,89 @@ func TestModeDataNodeInitialPermanentFailureKeepsObserver(t *testing.T) {
 		t.Errorf("observer was not started; anchorctl ran %v", cmds)
 	}
 }
+
+// TestLoopModeDataNodePermanentFailureSingleCycle wires watch() -> watchErr -> cycle() -> loop()
+// end-to-end for ModeDataNode without an observer: once DataNode fails permanently inside watch,
+// loop() exits after a single cycle, records a single clean refusal without double-wrapping, and
+// stops anchord cleanly.
+func TestLoopModeDataNodePermanentFailureSingleCycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	origCheck, origMin, origMax := anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax
+	anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() {
+		anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax = origCheck, origMin, origMax
+	})
+
+	customDir := filepath.Join(t.TempDir(), "custom-data")
+	if err := os.Mkdir(customDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	s, log := supervised(t, "serve")
+	s.Ready = make(chan struct{})
+
+	cfg := &config.Config{
+		Mode:   config.ModeDataNode,
+		Taints: []string{"t"},
+		Data:   &config.DataNode{Enabled: true, Dir: customDir},
+	}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+
+	// Remove customDir right after initial DataNode startup signals ready, so watch()
+	// sees DataStatus=stopped and hits prepareDataDir's permanent error rebuildRefusals times.
+	go func() {
+		<-s.Ready
+		_ = os.Remove(customDir)
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	s.started = time.Now()
+	err := s.ended(s.loop(ctx))
+	if err == nil {
+		t.Fatal("loop returned nil after permanent ModeDataNode failure inside watch")
+	}
+	if !Permanent(err) {
+		t.Fatalf("loop err = %v (Permanent=false), want permanent error", err)
+	}
+
+	// Single cycle: anchorctl start ran exactly once (not respawned for 3 cycles).
+	starts := 0
+	for _, cmd := range ran(t, log) {
+		if cmd == "start" {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Errorf("anchorctl start ran %d times, want 1 (calls=%v)", starts, ran(t, log))
+	}
+
+	// Clean single refusal without double-wrapped "anchord will not start with this configuration:".
+	if strings.Contains(err.Error(), "anchord will not start with this configuration:") {
+		t.Errorf("loop err double-wrapped: %q", err)
+	}
+	ref := refusalOf(s.Dirs)
+	if !strings.Contains(ref, "this configuration will not start the data node:") {
+		t.Errorf("refusalOf = %q, want data node refusal", ref)
+	}
+	if strings.Contains(ref, "anchord will not start with this configuration:") {
+		t.Errorf("refusalOf double-wrapped: %q", ref)
+	}
+
+	// anchord must have been stopped when cycle() returned.
+	if _, statErr := os.Stat(s.Dirs.DaemonPIDFile()); !os.IsNotExist(statErr) {
+		t.Errorf("DaemonPIDFile still present after loop exited: %v", statErr)
+	}
+}

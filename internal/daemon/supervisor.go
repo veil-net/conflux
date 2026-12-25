@@ -827,7 +827,7 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		if Permanent(err) {
 			var dataRefused *dataNodeRefusedError
 			if errors.As(err, &dataRefused) {
-				return fmt.Errorf("anchord will not start with this configuration: %w", err)
+				return err
 			}
 
 			permanentFailures++

@@ -632,18 +632,33 @@ func TestEphemeralRenewsOnCredRenewalDue(t *testing.T) {
 }
 
 func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
+	sigDir := t.TempDir()
 	t.Setenv(config.InsecureAPIEnv, "1")
 	t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-repeat")
+	t.Setenv(fakeAnchorctlEventsSignalEnv, sigDir)
 
 	origMin := minSleep
 	minSleep = 40 * time.Millisecond
 	t.Cleanup(func() { minSleep = origMin })
 
+	renewed1 := make(chan struct{})
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 {
-			// Hold renewal #1 open long enough for the second cred-renewal-due (50ms) to buffer.
-			time.Sleep(100 * time.Millisecond)
+			// Signal fakeAnchorctl that renewal #1 is in flight and wait until event #2
+			// has been flushed before finishing renewal #1, avoiding any sleep race.
+			if err := os.WriteFile(filepath.Join(sigDir, "in-flight"), nil, 0o600); err != nil {
+				t.Errorf("write in-flight marker: %v", err)
+			}
+			emitted2 := filepath.Join(sigDir, "emitted-2")
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(emitted2); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(renewed1)
 		}
 		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -671,11 +686,13 @@ func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
 		done <- s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour)
 	}()
 
-	eventually(t, "ephemeral first renewal", func() bool {
-		return calls.Load() >= 1
-	})
+	select {
+	case <-renewed1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for renewal #1 after event #2")
+	}
 
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(3 * minSleep)
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("keepEphemeral = %v, want nil", err)

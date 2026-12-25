@@ -33,7 +33,7 @@ beneath it, and most of what follows is a way of reading that output.
 | `fd:3 adopts a descriptor …` | `--uplink fd:N` | conflux's supervisor hands anchord no descriptors; name the device, or use `conflux anchorctl start` |
 | `anchor has no way to open a link on Windows` | `--uplink` on Windows | anchor opens a link on unix only; see [uplink.md](uplink.md) |
 | an uplink machine is up and reaches nothing | usually the far end, the line speed, or an enrolment that never happened | see below |
-| `capturing needs CAP_NET_RAW for the daemon …`, and observing stops | the host would not let `anchord` capture | see below |
+| `packet capture requires CAP_NET_RAW …`, and observing stops | the host would not let `anchord` capture | see below |
 | `unknown flag "-start" for 'conflux observe'` (or `"-stop"`) | anchorctl's observe was meant | `conflux anchorctl observe -start`; or `conflux observe` to observe from every boot, `conflux down` or `--no-observe` to stop |
 | `this machine runs an anchor … Pass --yes` | `conflux observe` in a script on a machine running an anchor, which it would stop | pass `--yes` if that is meant; `conflux up --observe` observes beside it |
 | `update asks before it installs the release in place of a dev build, and there is no terminal to ask at` | `conflux update` in a script, on a machine whose installed conflux is a dev build: the release's anchor does not start on a credential from the dev tree | run it at a terminal, where it says so and asks; no flag gets past it |
@@ -217,7 +217,7 @@ root, or a container that gave it too few capabilities to hand `anchord` over, r
 
 The supervisor gives `anchord` what capturing needs at every start
 ([observe.md](observe.md#what-it-is-given)), so a refusal is the host's: anchorctl's
-`capturing needs CAP_NET_RAW for the daemon on Linux, read access to /dev/bpf* on macOS, …`,
+`packet capture requires CAP_NET_RAW (Linux), /dev/bpf* read access (macOS), or Administrators / Performance Log Users (Windows); …`,
 which no retry changes. Observing alone, the supervisor gives up after three: the boot service
 stays up, serving the control channel, until `conflux start` (`conflux serve --foreground`
 exits 70); beside an anchor the anchor runs on without it, and `conflux status` shows the

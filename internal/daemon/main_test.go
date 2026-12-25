@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -49,8 +50,9 @@ const (
 	fakeAnchorctlByIDEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_ID_BY_IDENTITY"
 	fakeAnchorctlStartSaysEnv  = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
 	fakeAnchorctlWorksUntilEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_WORKS_UNTIL"
-	fakeAnchorctlEventsEnv     = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS"
-	fakeAnchorctlDataEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_DATA"
+	fakeAnchorctlEventsEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS"
+	fakeAnchorctlEventsSignalEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS_SIGNAL"
+	fakeAnchorctlDataEnv         = "CONFLUX_TEST_FAKE_ANCHORCTL_DATA"
 	fakeAnchordEnv             = "CONFLUX_TEST_FAKE_ANCHORD"
 	fakeAnchordListenEnv       = "CONFLUX_TEST_FAKE_ANCHORD_LISTEN"
 )
@@ -240,9 +242,23 @@ func fakeAnchorctl(args []string) int {
 		case "cred-renewal-due-repeat":
 			fmt.Println("10:40:46  cred-renewal-due      expires soon")
 			_ = os.Stdout.Sync()
-			time.Sleep(50 * time.Millisecond)
-			fmt.Println("10:40:46  cred-renewal-due      expires soon")
-			_ = os.Stdout.Sync()
+			if sigDir := os.Getenv(fakeAnchorctlEventsSignalEnv); sigDir != "" {
+				inFlight := filepath.Join(sigDir, "in-flight")
+				deadline := time.Now().Add(5 * time.Second)
+				for time.Now().Before(deadline) {
+					if _, err := os.Stat(inFlight); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				fmt.Println("10:40:46  cred-renewal-due      expires soon")
+				_ = os.Stdout.Sync()
+				_ = os.WriteFile(filepath.Join(sigDir, "emitted-2"), nil, 0o600)
+			} else {
+				time.Sleep(50 * time.Millisecond)
+				fmt.Println("10:40:46  cred-renewal-due      expires soon")
+				_ = os.Stdout.Sync()
+			}
 		}
 		time.Sleep(30 * time.Second)
 	case "data":

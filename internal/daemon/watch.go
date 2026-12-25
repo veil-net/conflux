@@ -29,10 +29,6 @@ import (
 // Nothing else here would notice either. So on a desk somebody eventually types
 // `conflux up`, and on the unattended deployments this exists for, nobody does.
 const (
-	// anchorCheckInterval is how often a daemon on the host's network is asked whether
-	// it still holds an anchor: one status call, a fork and a socket round trip.
-	anchorCheckInterval = 30 * time.Second
-
 	// linkCheckInterval is how often an uplink's gauge is read instead. The metrics call
 	// answers the status call's question as well -- a daemon with no anchor has no
 	// metrics -- so a link costs no second poll.
@@ -50,15 +46,21 @@ const (
 	// interrupts a handshake that was about to succeed.
 	linkGrace = 90 * time.Second
 
+	// rebuildRefusals is how many rebuilds in a row may be refused for good before the
+	// watcher stops: the supervisor's own allowance for a start, for the same reason.
+	rebuildRefusals = 3
+)
+
+var (
+	// anchorCheckInterval is how often a daemon on the host's network is asked whether
+	// it still holds an anchor: one status call, a fork and a socket round trip.
+	anchorCheckInterval = 30 * time.Second
+
 	// rebuildBackoffMin and rebuildBackoffMax bound how fast a failed rebuild is
 	// retried. A link whose far end is simply switched off would otherwise restart every
 	// 90 seconds forever.
 	rebuildBackoffMin = 1 * time.Second
 	rebuildBackoffMax = 30 * time.Second
-
-	// rebuildRefusals is how many rebuilds in a row may be refused for good before the
-	// watcher stops: the supervisor's own allowance for a start, for the same reason.
-	rebuildRefusals = 3
 )
 
 // dataNodeRefusedError marks a permanent ModeDataNode refusal that already exhausted
@@ -111,7 +113,37 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 	// zeroSince is when the connection count was first seen at zero, or the zero
 	// time when the link is carrying something.
-	var zeroSince time.Time
+	var (
+		zeroSince   time.Time
+		dataGaveUp  bool
+		dataRefused error
+	)
+
+	checkData := func(ctx context.Context) (bool, error) {
+		if err := s.ensureDataNode(ctx, cfg); err != nil {
+			end, fatal := s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing)
+			if end {
+				return true, fatal
+			}
+
+			if !dataKeeping && cfg.Mode == config.ModeDataNode && !dataGaveUp {
+				dataGaveUp = true
+				dataRefused = &dataNodeRefusedError{
+					err: &permanentError{err: fmt.Errorf("this configuration will not start the data node: %w", err)},
+				}
+			}
+
+			return false, nil
+		}
+
+		dataNode.ok()
+		if readyID != "" {
+			s.signalReady(readyID)
+			readyID = ""
+		}
+
+		return false, nil
+	}
 
 	for {
 		select {
@@ -158,16 +190,8 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 					if dataKeeping {
 						dataChecked = true
-						if err := s.ensureDataNode(ctx, cfg); err != nil {
-							if end, fatal := s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing); end {
-								return true, fatal
-							}
-						} else {
-							dataNode.ok()
-							if readyID != "" {
-								s.signalReady(readyID)
-								readyID = ""
-							}
+						if end, fatal := checkData(ctx); end {
+							return true, fatal
 						}
 					}
 				}
@@ -184,16 +208,8 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			}
 
 			if anchorUp {
-				if err := s.ensureDataNode(ctx, cfg); err != nil {
-					if end, fatal := s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing); end {
-						return true, fatal
-					}
-				} else {
-					dataNode.ok()
-					if readyID != "" {
-						s.signalReady(readyID)
-						readyID = ""
-					}
+				if end, fatal := checkData(ctx); end {
+					return true, fatal
 				}
 			}
 		}
@@ -217,8 +233,8 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				continue
 			}
 
-			if !anchoring {
-				return true, nil
+			if !anchoring || dataGaveUp {
+				return true, dataRefused
 			}
 
 			observing = false
@@ -256,10 +272,10 @@ func (s *Supervisor) handleDataStartErr(ctx context.Context, cfg *config.Config,
 		*keeping = false
 
 		if cfg.Mode == config.ModeDataNode {
-			s.refused(msg)
 			s.report().Warn("%v\n  conflux stops restarting it until the service is started again", msg)
 
 			if observing {
+				s.refused(msg)
 				return false, nil
 			}
 

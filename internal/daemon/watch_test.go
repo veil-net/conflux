@@ -684,8 +684,8 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 		if keeping {
 			t.Error("keeping remained true after permanent failure")
 		}
-		if !strings.Contains(refusalOf(d), "bad data dir") {
-			t.Errorf("refusalOf = %q, want substring %q", refusalOf(d), "bad data dir")
+		if got := refusalOf(d); got != "" {
+			t.Errorf("handleDataStartErr without observer wrote refusal early: %q (Supervisor.ended records it once)", got)
 		}
 	})
 
@@ -754,5 +754,40 @@ func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
 
 	if hasShards(dir) {
 		t.Error("hasShards followed symlinked shards dir, want false")
+	}
+}
+
+func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	d := dirs(t)
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlObserverEnv, "failed")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), started: time.Now()}
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true, Dir: filepath.Join(t.TempDir(), "missing")},
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	// Both dataNode (missing Dir) and observer (missing manifest.b64) permanently fail
+	// on every tick; dataNode runs first and hits rebuildRefusals before observer does.
+	gaveUp, err := s.watch(ctx, cfg, time.Millisecond, nil, nil, "")
+	if !gaveUp {
+		t.Fatal("watch returned gaveUp=false when both dataNode and observer permanently failed")
+	}
+	var dataRefused *dataNodeRefusedError
+	if !errors.As(err, &dataRefused) {
+		t.Fatalf("watch err = %v (%T), want *dataNodeRefusedError when dataNode gave up before observer", err, err)
+	}
+	if !strings.Contains(err.Error(), "this configuration will not start the data node") {
+		t.Errorf("watch err = %q, want data node refusal message", err)
 	}
 }

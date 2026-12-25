@@ -4,7 +4,7 @@
 $ git clone https://github.com/veil-net/conflux && cd conflux
 $ make anchor-bins            # populate anchor/bin -- see below; a bare clone has none
 $ make build
-  60.8 MB  bin/conflux
+  79.5 MB  bin/conflux
 ```
 
 Go 1.27.5 or newer, and nothing else. The only dependency is `golang.org/x/sys`. The
@@ -74,7 +74,7 @@ $ make anchor-bins FETCH=1
 anchor-fetch: release: veil-net/anchor-releases @ latest
 anchor-fetch: commit:  117ac26711f19debc1db762a4d7bb2598e712553
 anchor-fetch: realm:   realmwzns6pmxqoztbuck5utr7lanicw4yhaoioaldhgwosgbz77szzla
-anchor-fetch:   ok   anchord-linux-amd64           40.2 MB  06cc7917c8fc  fetched
+anchor-fetch:   ok   anchord-linux-amd64           49.3 MB  06cc7917c8fc  fetched
   …
 anchor-fetch: 14/14 in place, digests verified
 ```
@@ -259,11 +259,10 @@ A file whose build tag is false is never compiled, so its `//go:embed` never run
 linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~477 MiB in `bin/`.
 
 **Never `//go:embed bin`, and never a glob.** That would pull in all fourteen and
-produce a ~487 MiB binary per platform. `make dist` gates every artifact between 50 and
+produce a ~487 MiB binary per platform. `make dist` gates every artifact between 62 and
 90 MiB precisely so that mistake fails the build rather than reaching a release. A real
 pair is 65 to 71 MiB, and conflux adds 8 to 10 of its own, so a real artifact is 73 to
-81 MiB. A real `anchord` beside a placeholder `anchorctl` comes to 48 MiB, which the floor
-refuses as well.
+81 MiB. A half-placeholder pair comes to 53.8 to 59.2 MiB, which the floor refuses as well.
 
 There is also an eighth file with the negation of all seven tags, so that
 `GOOS=linux GOARCH=riscv64 go build ./...` still succeeds — it produces a conflux that

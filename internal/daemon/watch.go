@@ -177,6 +177,9 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				anchorConfirmed = confirmed
 				if confirmed {
 					anchor.ok()
+					if read == nil && zeroSince.IsZero() {
+						pendingLinkReopen = false
+					}
 				}
 			} else {
 				if link {
@@ -184,7 +187,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				}
 
 				deferReady := cfg.Mode == config.ModeDataNode
-				res, rebuiltID := s.rebuildAnchor(ctx, cfg, why, link || pendingLinkReopen, anchor, deferReady)
+				res, rebuiltID := s.rebuildAnchor(ctx, cfg, why, pendingLinkReopen, anchor, deferReady)
 				switch res {
 				case respawned:
 					return false, nil

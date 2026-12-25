@@ -316,7 +316,7 @@ dist:
 	@cd $(DIST) && (sha256sum conflux-* > SHA256SUMS 2>/dev/null || shasum -a 256 conflux-* > SHA256SUMS)
 	@echo "  wrote $(DIST)/SHA256SUMS"
 
-# The systemd test image, and the two suites that run in it. Docker, /dev/net/tun, a
+# The systemd test image, and the three suites that run in it. Docker, /dev/net/tun, a
 # cgroup mount and real anchor binaries, so deliberately not in `make all`. CI runs the
 # same targets a developer does.
 image: dist

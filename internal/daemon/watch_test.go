@@ -321,8 +321,13 @@ func TestAReopenedLinkIsCounted(t *testing.T) {
 // TestAReopenedLinkIsCountedAfterDeviceReturns: when an uplink device disappears, the
 // watcher's first rebuild fails with the device gone and leaves anchord holding no anchor.
 // Once the device returns, the next tick sees "anchord holds no anchor any more" (link=false),
-// yet the rebuild is still completing that link reopen and must increment LinkReopens.
+// yet the rebuild is still completing that link reopen and must increment LinkReopens exactly
+// once, clearing pendingLinkReopen so a follow-up non-link rebuild leaves LinkReopens at 1.
 func TestAReopenedLinkIsCountedAfterDeviceReturns(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
 	dev := filepath.Join(t.TempDir(), "ttyUPLINK")
 	t.Setenv(fakeAnchorctlStatusEnv, "none")
 	t.Setenv(fakeAnchorctlFailEnv, "metrics")
@@ -330,71 +335,137 @@ func TestAReopenedLinkIsCountedAfterDeviceReturns(t *testing.T) {
 
 	s, log := supervised(t, "1")
 	s.priv.Dir = s.Dirs.RootAnchorDir()
+	fetchingDriver(t, log, nil)
 	credentialed(t, s.Dirs)
 	cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, Uplink: dev + ":115200"}
 	if err := config.Save(s.Dirs, cfg); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	stop := inBackground(t, "watch-reopen-returned", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, 5*time.Millisecond, nil, nil, "")
+	})
+	defer stop()
 
-	// Run one watch loop with a short interval; once the first failed rebuild has stopped
-	// the anchor, restore the device and allow start to succeed.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.watch(ctx, cfg, 10*time.Millisecond, nil, nil, "")
-	}()
-
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if slices.Contains(ran(t, log), "start") {
-			break
+	countCmd := func(name string) int {
+		n := 0
+		for _, c := range ran(t, log) {
+			if c == name {
+				n++
+			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !slices.Contains(ran(t, log), "start") {
-		t.Fatal("watcher never attempted the initial uplink rebuild")
+		return n
 	}
 
-	// Wait briefly for the failed rebuild's backoff? First backoff is 1s.
-	// Restore the device and let the next start succeed.
+	eventually(t, "initial failed uplink rebuild attempted", func() bool {
+		return countCmd("start") >= 1
+	})
+
+	// Restore the device while start still fails, and wait until the watcher takes the
+	// metrics-failed/status-none path (link=false) with the device present.
 	if err := os.WriteFile(dev, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "metrics probed after device returned", func() bool {
+		return countCmd("metrics") >= 1
+	})
+
 	t.Setenv(fakeAnchorctlStartSaysEnv, "")
 
-	deadline = time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var startsAfterFirst int
+	eventually(t, "rebuilt anchor state saved", func() bool {
 		st, err := config.LoadState(s.Dirs)
-		if err == nil && st.LinkReopens >= 1 {
-			cancel()
-			<-done
-			return
+		if err == nil && st.AnchorID != "" {
+			startsAfterFirst = countCmd("start")
+			return true
 		}
-		starts := 0
-		for _, c := range ran(t, log) {
-			if c == "start" {
-				starts++
-			}
-		}
-		if err == nil && starts >= 2 {
-			// Wait a moment for state write to settle.
-			time.Sleep(150 * time.Millisecond)
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	cancel()
-	<-done
+		return false
+	})
+
+	// Let at least one full follow-up non-link rebuild (metrics fails, status=none) run and save
+	// state, confirming pendingLinkReopen was cleared on kept.
+	eventually(t, "follow-up non-link rebuild completed", func() bool {
+		return countCmd("start") >= startsAfterFirst+2
+	})
+	stop()
 
 	st, err := config.LoadState(s.Dirs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.LinkReopens < 1 {
-		t.Fatalf("after device returned and rebuild succeeded, linkReopens = %d, want >= 1", st.LinkReopens)
+	if st.LinkReopens != 1 || st.LastLinkReopen.IsZero() {
+		t.Fatalf("after device returned and follow-up non-link rebuild, linkReopens = %d, lastLinkReopen = %v; want 1 and non-zero", st.LinkReopens, st.LastLinkReopen)
+	}
+}
+
+// TestPendingLinkReopenClearedOnSelfRecovery: if a missing uplink device sets
+// pendingLinkReopen and the anchor recovers on its own (metrics reports conns > 0), a later
+// non-link rebuild must not count that earlier link drop as a LinkReopen.
+func TestPendingLinkReopenClearedOnSelfRecovery(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	dev := filepath.Join(t.TempDir(), "ttyUPLINK")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlFailEnv, "")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "uplink: opening "+dev+": no such file or directory")
+
+	s, log := supervised(t, "1")
+	s.priv.Dir = s.Dirs.RootAnchorDir()
+	fetchingDriver(t, log, nil)
+	credentialed(t, s.Dirs)
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, Uplink: dev + ":115200"}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := inBackground(t, "watch-pending-clear", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, 5*time.Millisecond, nil, nil, "")
+	})
+	defer stop()
+
+	countCmd := func(name string) int {
+		n := 0
+		for _, c := range ran(t, log) {
+			if c == name {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Tick 1: device missing (link=true), start fails -> pendingLinkReopen=true.
+	eventually(t, "initial failed uplink rebuild attempted", func() bool {
+		return countCmd("start") >= 1
+	})
+
+	// Tick 2: device restored, fakeMetrics reports anchor_connections 1 -> self-recovery.
+	if err := os.WriteFile(dev, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "healthy metrics observed after device returned", func() bool {
+		return countCmd("metrics") >= 1
+	})
+
+	// Tick 3: metrics fails and status reports no anchor running (link=false), start succeeds.
+	startsBefore := countCmd("start")
+	t.Setenv(fakeAnchorctlFailEnv, "metrics")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "")
+
+	eventually(t, "follow-up non-link rebuild completed", func() bool {
+		st, err := config.LoadState(s.Dirs)
+		return err == nil && st.AnchorID != "" && countCmd("start") > startsBefore
+	})
+	stop()
+
+	st, err := config.LoadState(s.Dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LinkReopens != 0 {
+		t.Fatalf("after self-recovery and later non-link rebuild, linkReopens = %d (last=%v); want 0", st.LinkReopens, st.LastLinkReopen)
 	}
 }
 

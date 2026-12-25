@@ -232,11 +232,12 @@ jobs:
   # The container suites, on a hosted runner: the boot service under a real systemd --
   # with every branch of what anchord runs as taken, the hosts it depends on made inside
   # the container, and the observer under one credential enrolled at $VEILNET_API --
-  # and five nodes against that API, whose anchord is
-  # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
-  # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
-  # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
-  # suites; fork pull requests are refused so untrusted code does not run against the live API.
+  # the integration suite (overlay, S3/erasure, host defense, proxy, DNS, security,
+  # fallback, and late-join nodes against that API, whose anchord is conflux's own
+  # account with CAP_NET_ADMIN alone for an interface), the published container image,
+  # and two --network none nodes over a shared PTY uplink. A hosted runner is thrown away,
+  # so nothing here reaps after the suites; fork pull requests are refused so untrusted
+  # code does not run against the live API.
   integration:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: ubuntu-latest

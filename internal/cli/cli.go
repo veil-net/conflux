@@ -49,6 +49,7 @@ func init() {
 	verbTable = map[string]verb{
 		"up":        {run: runUp, summary: "Join the overlay with a TUN network interface"},
 		"enrol":     {run: runEnrol, summary: "Install a pre-issued credential manifest"},
+		"pair":      {run: runPair, summary: "Display a QR code to pair a mobile device with this machine's realm"},
 		"proxy":     {run: runProxy, summary: "Publish local services in userspace without a TUN interface"},
 		"seed":      {run: runSeed, summary: "Run a userspace bootstrap and relay node"},
 		"datanode":  {run: runDataNode, summary: "Run a dedicated PQC RAID data node"},

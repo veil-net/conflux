@@ -175,9 +175,9 @@ func (m *Manifest) checkKnownFieldTypes() error {
 	}
 
 	if v, ok := m.Raw("listenPort"); ok {
-		var p uint32
+		var p uint16
 		if err := json.Unmarshal(v, &p); err != nil {
-			return fmt.Errorf("the credential's listenPort field must be a non-negative integer: %w", err)
+			return fmt.Errorf("the credential's listenPort field must be an integer in 0..65535: %w", err)
 		}
 	}
 

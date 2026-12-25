@@ -93,14 +93,13 @@ MAX_MB := 90
 
 ANCHOR_SRC ?= ../anchor
 
-# FETCH=1 downloads the pinned binaries from anchor's `latest` release in
-# veil-net/anchor-releases when no local anchor build is available. Opt-in, because it
-# needs ANCHOR_RELEASE_TOKEN -- anchor-releases is private -- and a clone with neither a
-# checkout nor a token should still build against placeholders. The three below are empty
+# FETCH=1 (the default) downloads the pinned, garbled binaries from anchor's release in
+# veil-net/anchor-public-releases when no local anchor build is available (no token
+# required). Set FETCH=0 to write offline placeholders instead. The three below are empty
 # by default so the values live in internal/anchorrelease rather than being repeated here.
 # ONLY=darwin-arm64 (and so on) narrows a fetch to the pairs one platform needs; DEST
 # moves where it lands.
-FETCH ?= 0
+FETCH ?= 1
 ANCHOR_API ?=
 ANCHOR_REPO ?=
 ANCHOR_TAG ?=
@@ -122,11 +121,11 @@ all: fmtcheck lint tidycheck docscheck test cross dist
 # before its first build.
 #
 # Three sources in order: a local release/ (pinned), a local dist/ (unpinned, taken
-# loudly), then with FETCH=1 anchor's `latest` release (in veil-net/anchor-releases),
-# which serves the pinned build and needs no checkout -- but does need a token, since
-# anchor-releases is private. With none of them it writes placeholders, which compile and
-# are caught by the size gate in dist. The script takes TARGETS from here, the one list of
-# them, and is run through this alone.
+# loudly), then with FETCH=1 (the default) anchor's release in public
+# veil-net/anchor-public-releases, which serves the pinned, garbled build with no checkout
+# and no token. With FETCH=0 it writes placeholders, which compile and are caught by the
+# size gate in dist. The script takes TARGETS from here, the one list of them, and is run
+# through this alone.
 anchor-bins:
 	@TARGETS='$(subst /,-,$(TARGETS))' ANCHOR_SRC='$(ANCHOR_SRC)' FETCH='$(FETCH)' \
 		ANCHOR_API='$(ANCHOR_API)' ANCHOR_REPO='$(ANCHOR_REPO)' ANCHOR_TAG='$(ANCHOR_TAG)' \
@@ -139,10 +138,17 @@ anchor-bins:
 # have, that the release pipeline never tests.
 #
 # For this machine's GOOS and GOARCH, or whatever they are set to, and named with its
-# executable suffix: bin/conflux.exe on Windows.
+# executable suffix: bin/conflux.exe on Windows. When the target's pair is missing from
+# anchor/bin, anchor-bins.sh fetches it (or copies from ANCHOR_SRC) automatically; files
+# already present (including placeholders from `make anchor-bins FETCH=0`) are kept.
 build:
 	@mkdir -p $(BIN)
 	@$(STAMP); $(FIPS); set -- $$($(GO) env GOOS GOARCH GOEXE); \
+	if [ ! -f "anchor/bin/anchord-$$1-$$2$$3" ] || [ ! -f "anchor/bin/anchorctl-$$1-$$2$$3" ]; then \
+		TARGETS='$(subst /,-,$(TARGETS))' ANCHOR_SRC='$(ANCHOR_SRC)' FETCH='$(FETCH)' \
+			ANCHOR_API='$(ANCHOR_API)' ANCHOR_REPO='$(ANCHOR_REPO)' ANCHOR_TAG='$(ANCHOR_TAG)' \
+			ONLY="$$1-$$2" ./scripts/anchor-bins.sh || exit 1; \
+	fi; \
 	GOFIPS140=$$(fips $$1) CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS) $$(stamp $$1-$$2$$3)" -o $(BIN)/conflux$$3 . && \
 	ls -l $(BIN)/conflux$$3 | awk '{printf "  %.1f MB  %s\n", $$5/1048576, $$NF}'
 
@@ -283,7 +289,7 @@ dist:
 		if [ $$mb -lt $(MIN_MB) ]; then \
 			echo "  FAIL $$out is $${mb} MB, under $(MIN_MB) MB"; \
 			echo "       anchor/bin holds placeholders, not binaries. Run:"; \
-			echo "         make anchor-bins ANCHOR_SRC=/path/to/anchor"; \
+			echo "         make anchor-bins"; \
 			exit 1; \
 		fi; \
 		if [ $$mb -gt $(MAX_MB) ]; then \
@@ -336,11 +342,11 @@ clean:
 
 help:
 	@echo "conflux"
-	@echo "  make anchor-bins populate anchor/bin (do this first)"
+	@echo "  make anchor-bins populate anchor/bin (default: local ANCHOR_SRC, else veil-net/anchor-public-releases)"
 	@echo "                   ANCHOR_SRC=/path/to/anchor, default ../anchor"
-	@echo "                   FETCH=1 to fetch the pinned binaries from anchor's release"
-	@echo "                   (needs ANCHOR_RELEASE_TOKEN; veil-net/anchor-releases is private)"
-	@echo "  make build       build for this machine, stamped, into $(BIN)/"
+	@echo "                   FETCH=0 to write offline placeholders instead of fetching"
+	@echo "                   (no token required; ANCHOR_RELEASE_TOKEN raises GitHub rate limits)"
+	@echo "  make build       build for this machine, auto-fetching its pair if missing, into $(BIN)/"
 	@echo "  make buildcheck  build, then hold it to what ships: its stamped digests, FIPS 140-3 mode"
 	@echo "  make test        run the tests, with the FIPS module refusing what it does not approve"
 	@echo "  make race        run them under the race detector, the same way"

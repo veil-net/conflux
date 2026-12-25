@@ -708,8 +708,9 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 		for range rebuildRefusals {
 			end, fatal = s.handleDataStartErr(t.Context(), cfg, perm, k, &keeping, true)
 		}
-		if end || fatal != nil {
-			t.Errorf("handleDataStartErr with observer = (%v, %v), want (false, nil)", end, fatal)
+		var dataRefused *dataNodeRefusedError
+		if end || !errors.As(fatal, &dataRefused) {
+			t.Errorf("handleDataStartErr with observer = (%v, %v), want (false, *dataNodeRefusedError)", end, fatal)
 		}
 		if keeping {
 			t.Error("keeping remained true after permanent failure")
@@ -793,5 +794,56 @@ func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "this configuration will not start the data node") {
 		t.Errorf("watch err = %q, want data node refusal message", err)
+	}
+}
+
+func TestWatchModeDataNodeDefersReadyAfterAnchorRecovery(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	d := benchSite(t)
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Taints:   []string{"bench"},
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true},
+	}
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(fakeAnchorctlLogEnv, log)
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "fail")
+
+	s := &Supervisor{
+		Dirs:    d,
+		ctl:     fakeCtl(t),
+		Ready:   make(chan struct{}),
+		started: time.Now(),
+		priv:    Privilege{Dir: d.RootAnchorDir()},
+	}
+
+	stop := inBackground(t, "watch-datanode-defer-ready", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, time.Millisecond, errors.New("initial anchor start failed"), nil, "")
+	})
+
+	eventually(t, "anchor rebuilt and data attempted", func() bool {
+		cmds := ran(t, log)
+		return slices.Contains(cmds, "start") && slices.Contains(cmds, "data")
+	})
+	stop()
+
+	select {
+	case <-s.Ready:
+		t.Fatal("s.Ready was closed after anchor rebuilt while DataNode start failed; want deferred")
+	default:
+	}
+
+	if IsReady(d) {
+		t.Fatal("IsReady(d) = true after anchor rebuilt while DataNode start failed; want false")
 	}
 }

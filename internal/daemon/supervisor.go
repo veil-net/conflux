@@ -1876,10 +1876,8 @@ func currentChainDigest(d paths.Dirs) string {
 		return st.ChainTaken
 	}
 
-	if env, err := config.LoadManifest(d); err == nil {
-		if m, err := enrol.Decode(env); err == nil {
-			return m.ChainDigest()
-		}
+	if m := storedManifest(d); m != nil {
+		return m.ChainDigest()
 	}
 
 	return ""

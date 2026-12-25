@@ -421,7 +421,7 @@ func anchordEnv(p Privilege, token string) []string {
 	for _, kv := range src {
 		k, _, _ := strings.Cut(kv, "=")
 
-		if anchorctl.EnvEqual(k, anchorctl.SocketEnv) || anchorctl.EnvEqual(k, anchorctl.TokenEnv) {
+		if anchorctl.EnvEqual(k, anchorctl.SocketEnv) || anchorctl.EnvEqual(k, anchorctl.TokenEnv) || strings.EqualFold(k, anchorctl.S3SecretEnv) {
 			continue
 		}
 

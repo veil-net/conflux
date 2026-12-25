@@ -192,3 +192,81 @@ func TestCheckDataDirAccessRejectsUnwritableOwnedByOther(t *testing.T) {
 		t.Fatal("checkDataDirAccess succeeded on 0700 dir owned by another uid, want error")
 	}
 }
+
+func TestCheckDataDirAccessChecksAncestorsAndSupplementaryGroups(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "conflux-data-access-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fi, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("unexpected Stat_t for %s", base)
+	}
+	uid, gid := int(st.Uid), int(st.Gid)
+
+	t.Run("inaccessible ancestor rejects accessible leaf", func(t *testing.T) {
+		parent := filepath.Join(base, "locked-parent")
+		if err := os.Mkdir(parent, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+
+		leaf := filepath.Join(parent, "data")
+		if err := os.Mkdir(leaf, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(leaf, 0o777); err != nil {
+			t.Fatal(err)
+		}
+
+		// Other uid/gid: leaf is 0777 (accessible), parent is 0700 (not traversable).
+		p := Privilege{
+			Account: true,
+			As:      "conflux-test",
+			UID:     uid + 10000,
+			GID:     gid + 10000,
+		}
+
+		if err := checkDataDirAccess(leaf, p); err == nil {
+			t.Fatal("checkDataDirAccess accepted leaf beneath 0700 parent, want ancestor traversal error")
+		}
+	})
+
+	t.Run("supplementary group grants leaf access", func(t *testing.T) {
+		parent := filepath.Join(base, "open-parent")
+		if err := os.Mkdir(parent, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		leaf := filepath.Join(parent, "data")
+		if err := os.Mkdir(leaf, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(leaf, 0o770); err != nil {
+			t.Fatal(err)
+		}
+
+		// Primary UID/GID do not match, supplementary group matches dir's GID.
+		p := Privilege{
+			Account: true,
+			As:      "conflux-test",
+			UID:     uid + 10000,
+			GID:     gid + 10000,
+			Groups:  []int{gid},
+		}
+
+		if err := checkDataDirAccess(leaf, p); err != nil {
+			t.Fatalf("checkDataDirAccess rejected leaf accessible via supplementary group: %v", err)
+		}
+	})
+}

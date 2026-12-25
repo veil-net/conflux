@@ -168,7 +168,7 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}
 
-		if err := config.CheckDataDir(cfg.Data.Dir, dataAllowedUID(p)); err != nil {
+		if err := checkDataDir(cfg.Data.Dir, p); err != nil {
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}
 

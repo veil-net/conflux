@@ -201,3 +201,65 @@ func TestCopyTreeLeavesAnInRootLinkBehind(t *testing.T) {
 		t.Errorf("copyFile copied what the link points at (%v)", err)
 	}
 }
+
+func TestDACLAllowsAccess(t *testing.T) {
+	svcSID, err := serviceSID("conflux")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lsSID, err := windows.CreateWellKnownSid(windows.WinLocalServiceSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("dirOwnRights allows", func(t *testing.T) {
+		dacl, err := aclFromSDDL("D:(A;;" + dirOwnRights + ";;;" + svcSID.String() + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+			t.Error("daclAllowsAccess rejected dirOwnRights grant for service SID")
+		}
+	})
+
+	t.Run("inherit-only ACE does not apply to dir itself", func(t *testing.T) {
+		dacl, err := aclFromSDDL("D:(A;OICIIO;GA;;;" + svcSID.String() + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+			t.Error("daclAllowsAccess accepted inherit-only ACE for directory itself")
+		}
+	})
+
+	t.Run("deny on LOCAL SERVICE overrides later allow on service SID", func(t *testing.T) {
+		dacl, err := aclFromSDDL("D:(D;;FW;;;" + lsSID.String() + ")(A;;GA;;;" + svcSID.String() + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+			t.Error("daclAllowsAccess ignored preceding deny ACE on LOCAL SERVICE")
+		}
+	})
+
+	t.Run("generic all on LOCAL SERVICE allows", func(t *testing.T) {
+		dacl, err := aclFromSDDL("D:(A;;GA;;;" + lsSID.String() + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+			t.Error("daclAllowsAccess rejected GENERIC_ALL grant for LOCAL SERVICE")
+		}
+	})
+
+	t.Run("read-only grant rejected", func(t *testing.T) {
+		dacl, err := aclFromSDDL("D:(A;;GRGX;;;" + svcSID.String() + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+			t.Error("daclAllowsAccess accepted read+execute only grant")
+		}
+	})
+}

@@ -121,7 +121,8 @@ func TestCheckDataDirWindows(t *testing.T) {
 		t.Error("CheckDataDir accepted regular file, want error")
 	}
 
-	// Wrong owner (LOCAL SERVICE) is rejected.
+	// Wrong owner (LOCAL SERVICE) is rejected when extraSID is nil, and accepted when
+	// extraSID matches the owner.
 	wrongOwner := filepath.Join(base, "wrong-owner")
 	if err := (paths.Dirs{Root: wrongOwner}).EnsureAll(); err != nil {
 		t.Fatalf("EnsureAll(wrong-owner): %v", err)
@@ -138,6 +139,9 @@ func TestCheckDataDirWindows(t *testing.T) {
 	})
 	if err := CheckDataDir(wrongOwner, 0); err == nil {
 		t.Error("CheckDataDir accepted directory owned by LOCAL SERVICE, want error")
+	}
+	if err := CheckDataDirWithSID(wrongOwner, lsSID); err != nil {
+		t.Errorf("CheckDataDirWithSID(wrongOwner, lsSID) = %v, want nil", err)
 	}
 
 	// Empty DACL is rejected.

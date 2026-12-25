@@ -405,7 +405,7 @@ func isUNCVolume(vol string) bool {
 
 	server := rest[:i]
 	share := rest[i+1:]
-	if share == "" || strings.IndexAny(share, `\/`) >= 0 {
+	if share == "" || strings.ContainsAny(share, `\/`) {
 		return false
 	}
 

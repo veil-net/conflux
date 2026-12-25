@@ -230,7 +230,7 @@ jobs:
   # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
   # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
   # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
-  # suites; the fetch needs the anchor credential, which a fork's pull request is not given.
+  # suites; fork pull requests are refused so untrusted code does not run against the live API.
   integration:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: ubuntu-latest
@@ -270,9 +270,8 @@ jobs:
   # and starts nothing, anchord runs as conflux's own account in userspace and as root where
   # its kernel keeps a TUN and a low port for root, and uninstall leaves nothing, the account
   # included. `make cross` vets both; this is the one place either runs. Only the pair for
-  # the target is fetched, on the runner, which is where the anchor credential stays: the VM
-  # is given the built conflux and the script, and nothing comes back from it. A fork's pull
-  # request is not given the credential, so it does not run this.
+  # the target is fetched on the runner: the VM is given the built conflux and the script,
+  # and nothing comes back from it. Fork pull requests are refused.
   bsd:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     strategy:
@@ -325,7 +324,7 @@ jobs:
   # modes, the DACLs and the service code, and Linux on arm64. Each fetches only its own
   # pair, so the tests that need real binaries -- extraction, the flag cross-check, the
   # shadowing check -- run here too rather than skipping. Hosted runners are thrown away,
-  # but the fetch needs the anchor credential, which a fork's pull request is not given.
+  # and fork pull requests are refused so untrusted code does not run against the live API.
   #
   # As a release builds: CGO off and paths trimmed, so the suite tests the kind of binary
   # that ships, and the make build after it reuses what the suite compiled.

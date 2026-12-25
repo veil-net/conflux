@@ -26,7 +26,7 @@ const minReal = 5 << 20
 // Supported reports whether this build carries a usable anchor pair.
 //
 // False for a GOOS/GOARCH conflux does not ship, and false for a build made from the
-// placeholders `make anchor-bins` writes when no anchor checkout is available. The
+// placeholders `make anchor-bins FETCH=0` writes for offline development. The
 // second case is why this is a size check and not just the build tag: the binaries
 // are not in git, so a build with nothing real in anchor/bin is an ordinary thing to
 // end up with, and it has to say so rather than ship a conflux that cannot start a

@@ -706,11 +706,19 @@ func statusErr(resp *http.Response, src Source) error {
 		return nil
 
 	case http.StatusUnauthorized:
-		return fmt.Errorf("GitHub refused the token (401). %s is set but not valid -- most often expired", TokenEnv)
+		if src.Token == "" {
+			return errors.New("GitHub refused the request (401)")
+		}
+
+		return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired (no token is required for public %s)", src.Repo)
 
 	case http.StatusForbidden:
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
-			return fmt.Errorf("GitHub rate limit reached (403); set %s (or GITHUB_TOKEN) for a higher limit", TokenEnv)
+			if src.Token == "" {
+				return fmt.Errorf("GitHub rate limit reached (403); set %s (or GITHUB_TOKEN / GH_TOKEN) for a higher limit", TokenEnv)
+			}
+
+			return errors.New("GitHub rate limit reached for the supplied token (403)")
 		}
 
 		// A binary comes from the storage host the API redirects to, which is sent no token:

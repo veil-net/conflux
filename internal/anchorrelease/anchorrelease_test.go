@@ -48,6 +48,7 @@ type fakeRelease struct {
 	mu       sync.Mutex
 	requests []string
 	tokens   []string
+	authSeen []bool
 }
 
 // record notes a request, from whichever handler goroutine served it.
@@ -55,8 +56,17 @@ func (f *fakeRelease) record(r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	_, present := r.Header["Authorization"]
 	f.requests = append(f.requests, r.URL.Path)
 	f.tokens = append(f.tokens, r.Header.Get("Authorization"))
+	f.authSeen = append(f.authSeen, present)
+}
+
+func (f *fakeRelease) seenAuth() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.authSeen)
 }
 
 // seen is what the server recorded, copied under the lock.
@@ -828,28 +838,35 @@ func TestFetchWithoutATokenSucceeds(t *testing.T) {
 	}
 
 	reqs, tokens := f.seen()
+	authSeen := f.seenAuth()
 	if len(reqs) == 0 {
 		t.Fatal("expected HTTP requests")
 	}
 
 	for i, got := range tokens {
-		if got != "" {
-			t.Errorf("request %d (%s) carried Authorization %q, want empty", i, reqs[i], got)
+		if authSeen[i] || got != "" {
+			t.Errorf("request %d (%s) carried Authorization header (present=%v, value=%q), want omitted", i, reqs[i], authSeen[i], got)
 		}
 	}
 }
 
 func TestRateLimitHintsToken(t *testing.T) {
-	src := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
+	unauth := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
 	resp := &http.Response{
 		StatusCode: http.StatusForbidden,
 		Header:     http.Header{"X-Ratelimit-Remaining": []string{"0"}},
 		Request:    &http.Request{URL: &url.URL{Scheme: "https", Host: "api.github.com", Path: "/x"}},
 	}
 
-	err := statusErr(resp, src)
+	err := statusErr(resp, unauth)
 	if err == nil || !strings.Contains(err.Error(), "rate limit") || !strings.Contains(err.Error(), TokenEnv) {
-		t.Fatalf("rate limit error = %v, want rate limit mentioning %s", err, TokenEnv)
+		t.Fatalf("unauthenticated rate limit error = %v, want rate limit mentioning %s", err, TokenEnv)
+	}
+
+	auth := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest", Token: "t0ken"}
+	err = statusErr(resp, auth)
+	if err == nil || !strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "set "+TokenEnv) {
+		t.Fatalf("authenticated rate limit error = %v, want rate limit without advising to set %s", err, TokenEnv)
 	}
 }
 
@@ -896,8 +913,14 @@ func TestARefusedTokenSaysSo(t *testing.T) {
 	src := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest", Token: "expired"}
 
 	err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
-	if err == nil || !strings.Contains(err.Error(), "401") {
-		t.Fatalf("want a 401 refusal, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "supplied token") {
+		t.Fatalf("want a 401 refusal mentioning supplied token, got %v", err)
+	}
+
+	unauth := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest"}
+	err = Fetch(context.Background(), unauth, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
+	if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), TokenEnv) {
+		t.Fatalf("unauthenticated 401 = %v, want 401 without blaming %s", err, TokenEnv)
 	}
 }
 

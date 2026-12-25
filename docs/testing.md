@@ -78,8 +78,8 @@ header and checks the machine field against `GOARCH`. It exists because a wrong 
 `anchor/bin` — a truncated copy, one named for the wrong architecture, a CRLF-mangled
 one — builds and links perfectly and fails at exec on somebody else's machine.
 
-It skips when `anchor/bin` holds the placeholders `make anchor-bins` writes with no
-anchor checkout available, through `anchortest.Require` as the rest do: it is in the external
+It skips when `anchor/bin` holds the placeholders `make anchor-bins FETCH=0` writes,
+through `anchortest.Require` as the rest do: it is in the external
 package `anchor_test`, since `anchortest` imports `anchor`. `anchor.Supported` is a size check
 because of those placeholders, so a placeholder build reports that it carries no anchor
 binaries rather than pretending.
@@ -421,7 +421,7 @@ same runner image and would otherwise share setup-go's one. The container
 suites run on a hosted runner instead, because the third integration node reaches the
 realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
 gets through to it. Every CI job refuses a fork's pull request — a machine that survives the job does not run
-a stranger's code, and the hosted jobs need the anchor credential a fork is not given —
+a stranger's code, and hosted jobs run against the live API —
 so a fork's pull request runs nothing but `branch-flow`, which runs on `pull_request` on a
 hosted runner with read-only permissions and no secrets, checking the pull request's base
 and head repository from the event without building conflux or running its tests. No checkout leaves its

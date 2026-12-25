@@ -41,7 +41,7 @@ $ actionlint
 $ shellcheck install.sh scripts/*.sh test/*.sh
 ```
 
-Note that `make vulncheck` skips gracefully if `govulncheck` is not installed.
+Note that `make lint` and `make vulncheck` skip gracefully if `staticcheck` or `govulncheck` is not installed.
 
 ## Engineering rules
 

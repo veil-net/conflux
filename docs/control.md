@@ -174,7 +174,7 @@ stopped.
 
 Only a configuration `install-credential` wrote is changed. It is marked so in
 `conflux.json`, `"installedBy": "app"`, which nothing else writes. The machine is then the
-app's until it is reset: root's `up`, `proxy`, `seed`, `observe` and `enrol` refuse it, naming
+app's until it is reset: root's `up`, `proxy`, `seed`, `datanode`, `observe` and `enrol` refuse it, naming
 `conflux reset`, which leaves the machine as the install script left it (the credential, the
 boot service and the control group gone), so the app's identity and what it set are never kept
 under an administrator's configuration; root's `start`, `down`, `status`

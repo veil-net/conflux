@@ -128,10 +128,11 @@ Listen addresses and credentials:
 
 ### Using the S3 gateway with `aws` CLI
 
-Point any SigV4-capable client (`aws`, `rclone`, `restic`, `boto3`, etc.) at the gateway using the generated credentials (copy the keys into a user-owned `0600` credentials file when running as a non-root user):
+Point any SigV4-capable client (`aws`, `rclone`, `restic`, `boto3`, etc.) at the gateway using a user-owned `0600` copy of the generated credentials:
 
 ```console
-$ export AWS_SHARED_CREDENTIALS_FILE=/var/lib/conflux-s3/s3.ini
+$ sudo install -m 0600 -o "$USER" /var/lib/conflux-s3/s3.ini ~/.aws-conflux.ini
+$ export AWS_SHARED_CREDENTIALS_FILE=~/.aws-conflux.ini
 $ export AWS_DEFAULT_REGION=veilnet
 $ aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://backups
 $ aws --endpoint-url http://127.0.0.1:9000 s3 cp archive.tar.zst s3://backups/archive.tar.zst

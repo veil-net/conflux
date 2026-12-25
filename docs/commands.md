@@ -382,7 +382,7 @@ key rotation.
 | Flag | Description |
 |---|---|
 | `--tun`, `--no-tun` | Attach a TUN interface instead of running in userspace (default: userspace). |
-| `--yes` | Skip interactive confirmation when enabling or changing erasure-coding shards or switching modes. |
+| `--yes` | Skip interactive confirmation when switching off a running `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
 | `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
@@ -784,7 +784,7 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
 `fallback peers`, `fallback after`), local security settings (`outbound`, `renew lead`,
 `rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled, `telemetry` (export),
-`renewed` / `renew` state, AnchorID, credential expiry, API, the
+`renewal` / `renewed` state, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
 configuration and no ephemeral run is live; with one live, it reports the run and exits 0. The

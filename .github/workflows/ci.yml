@@ -9,7 +9,9 @@ name: ci
 # pull requests. GitHub tests refs/pull/N/merge, the branch already merged into main, so a
 # green pull request is a green merge result. What makes that a guarantee rather than a hope is
 # branch protection on main: require a pull request, require these checks and branch-flow's,
-# and require the branch to be up to date before merging.
+# and require the branch to be up to date before merging. On fork PRs only `fork-check` runs
+# (GitHub treats skipped required checks as passing), so full CI stays maintainer-run on an
+# in-repo branch.
 #
 # A pull request is tested against the anchor its merge will release with (`latest`), unless
 # it carries the `anchor-dev` label, which tests it against anchor's `dev-latest` (and re-runs
@@ -61,11 +63,12 @@ env:
   CONFLUX_VERSION: ${{ (inputs.channel == 'dev-latest' || contains(github.event.pull_request.labels.*.name, 'anchor-dev')) && 'dev-latest' || '' }}
 
 # A superseded run holds the one self-hosted machine the run that replaced it is
-# waiting for. Unrelated label toggles use a separate non-canceling group so they
-# never interrupt an in-flight CI run.
+# waiting for. Unrelated label toggles — and any label toggle on a fork PR, where only
+# `fork-check` runs — use a separate non-canceling group so they never interrupt an
+# in-flight CI run.
 concurrency:
-  group: ci-${{ github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'anchor-dev' && 'ignore' || 'run' }}
-  cancel-in-progress: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev' }}
+  group: ci-${{ github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && (github.event.label.name != 'anchor-dev' || github.event.pull_request.head.repo.full_name != github.repository) && 'ignore' || 'run' }}
+  cancel-in-progress: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || (github.event.label.name == 'anchor-dev' && github.event.pull_request.head.repo.full_name == github.repository) }}
 
 jobs:
   # The Go suite on Linux, on veilnet-dev, in one job: it is one machine and one runner

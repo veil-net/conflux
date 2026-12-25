@@ -445,13 +445,14 @@ One long-lived branch, `main`, and every change reaches it the same way:
    `main` (`gh pr create --base main`). CI runs in full on it, against anchor's
    `latest`.
 2. A dev build of the branch is made when one is asked for, at any point once CI has passed on
-   its head: `gh workflow run release.yml --ref main -f branch=<name>`. A branch with no pull request has
-   its CI run by hand, `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, which tests
-   it against anchor's `dev-latest`, as its dev build embeds it. It is published as the
-   pre-release `dev-latest`, which the next dev build replaces, and which only a request by name
-   reads: the install scripts install it when `CONFLUX_VERSION=dev-latest` names it
-   ([install.md](install.md)), and `conflux update --dev` takes the newest one, where a plain
-   `conflux update` takes `latest`.
+   its head: `gh workflow run release.yml --ref main -f branch=<name>`. A PR run satisfies
+   `release.yml -f branch=<name>` only when the PR carries the `anchor-dev` label; otherwise
+   (or for a branch with no pull request) run `gh workflow run ci.yml --ref <name> -f
+   channel=dev-latest`, which tests it against anchor's `dev-latest`, as its dev build embeds it.
+   It is published as the pre-release `dev-latest`, which the next dev build replaces, and which
+   only a request by name reads: the install scripts install it when `CONFLUX_VERSION=dev-latest`
+   names it ([install.md](install.md)), and `conflux update --dev` takes the newest one, where a
+   plain `conflux update` takes `latest`.
 3. The owner merges the pull request when it is green. The merge publishes nothing.
 4. A release is made when the owner asks for one: `gh workflow run release.yml --ref main -f
    release=true`, once a run of `ci.yml` has passed on `main`'s tip (`gh workflow run ci.yml
@@ -469,7 +470,9 @@ request holds. It reads nothing of the pull request but the event. On a hosted r
 token that reads contents and nothing more, and no secret.
 
 **Branch protection on `main`:** require a pull request, require CI's checks and
-`branch-flow`, and require the branch to be up to date before merging.
+`branch-flow`, and require the branch to be up to date before merging. On fork pull requests
+GitHub treats skipped required checks as passing, so `fork-check` plus maintainer-run full
+CI on an in-repo branch is what gates merges.
 
 **The release** runs only when asked for, by hand: neither a merge nor a push publishes
 anything. Its first job, `asked`, decides, and refuses a run that asks for both or neither: `-f

@@ -33,9 +33,16 @@ export GOFIPS140
 # there: "unknown GOFIPS140 version". Asked with the module switched off, `go env GOROOT`
 # names the toolchain go.mod selects, downloading it if need be, and its go is then the one
 # found.
-GOROOT_BIN := $(shell p=$$(GOFIPS140=off $(GO) env GOROOT 2>/dev/null); if command -v cygpath >/dev/null 2>&1; then cygpath -u "$$p"; else printf '%s' "$$p"; fi)
+ifeq ($(findstring ;,$(PATH)),)
+GOROOT_BIN := $(shell p=$$(GOFIPS140=off $(GO) env GOROOT 2>/dev/null); if [ -n "$$p" ] && command -v cygpath >/dev/null 2>&1; then cygpath -u "$$p"; else printf '%s' "$$p"; fi)
 ifneq ($(GOROOT_BIN),)
 export PATH := $(GOROOT_BIN)/bin:$(PATH)
+endif
+else
+GOROOT_BIN := $(shell GOFIPS140=off $(GO) env GOROOT 2>/dev/null)
+ifneq ($(GOROOT_BIN),)
+export PATH := $(GOROOT_BIN)\bin;$(PATH)
+endif
 endif
 
 # fips names the GOFIPS140 a target builds with: off for OpenBSD, the pin for every other.

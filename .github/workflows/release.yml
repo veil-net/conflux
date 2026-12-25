@@ -110,6 +110,7 @@ jobs:
                 });
                 const runs = resp.data.workflow_runs;
                 for (const r of runs) {
+                  if (r.head_repository?.full_name !== `${owner}/${repo}`) continue;
                   const jobs = (await github.rest.actions.listJobsForWorkflowRun({
                     owner, repo, run_id: r.id, per_page: 100,
                   })).data.jobs;

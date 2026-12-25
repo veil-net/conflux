@@ -142,7 +142,7 @@ record sent to a collector as it is made where an export is configured, and kept
 daemon's inventory either way. The observer runs under the machine's credential, as an identity
 its realm admits — enrolled as `up` enrols one where there is none, and renewed — and there is
 no anchor, so the anchor's settings — the IPv4, the subnets and exits, the uplink, the peers
-and the port — are kept, unused, for the next `up`, `proxy` or `seed`, which comes back with the
+and the port — are kept, unused, for the next `up`, `proxy`, `seed` or `datanode`, which comes back with the
 same identity.
 
 ```console
@@ -150,6 +150,7 @@ $ sudo conflux observe
 $ sudo conflux up --observe              # beside an anchor with an interface
 $ sudo conflux proxy 8080=127.0.0.1:3000 --observe
 $ sudo conflux seed --port 4700 --observe
+$ sudo conflux datanode --observe
 ```
 
 Beside an anchor, in any mode, the observer also records what the anchor carries over
@@ -166,8 +167,27 @@ Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to 
 (userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
 `conflux data ...` stays a transparent pass-through for bucket and object commands.
 A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and `--data-*` /
-`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD. For
-non-ephemeral service runs, `--s3-credentials-file` must resolve outside `<root>`, and on Linux
+`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD.
+
+```console
+$ sudo conflux datanode --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf
+$ sudo mkdir -p /var/lib/conflux-s3 && sudo chown conflux:conflux /var/lib/conflux-s3 && sudo chmod 700 /var/lib/conflux-s3
+$ sudo conflux datanode --s3-listen 127.0.0.1:9000 --s3-credentials-file /var/lib/conflux-s3/s3.ini
+```
+
+Key flags:
+
+- `--tun` / `--no-tun` — attach a TUN interface instead of running in userspace.
+- `--yes` — skip interactive confirmation when enabling or changing erasure-coding shards or switching modes.
+- `--data-dir DIR` — external storage directory (outside `<root>`; refused with `--ephemeral`).
+- `--data-zone ZONE` — failure-domain label for multi-node placement.
+- `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
+- `--data-scrub-interval D` — periodic local shard integrity scrub interval.
+- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000` or `overlay:9000`; wildcard `0.0.0.0` is refused).
+- `--s3-region R` — SigV4 signing region (default `veilnet`).
+- `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`).
+
+For non-ephemeral service runs, `--s3-credentials-file` must resolve outside `<root>`, and on Linux
 outside `/tmp`, `/var/tmp` (`PrivateTmp=yes`), `/home`, `/root`, and `/run/user`
 (`ProtectHome=read-only`); `--ephemeral` runs may still write under `/tmp`.
 
@@ -244,6 +264,10 @@ Switching to `conflux seed` keeps the identity too, and asks nothing, since the 
 it clears the proxy specs and serves none of what it keeps. `up` or `proxy` after it serve
 the kept IPv4, subnets, exits and gateway mode again.
 
+Switching to `conflux datanode` keeps the identity and enables the DataNode (userspace by default,
+or TUN with `--tun`). It clears the proxy specs and keeps the IPv4, subnets, exits and gateway mode
+unused for the next `up` or `proxy`. Pass `--yes` off a terminal if confirming a change.
+
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is
 asked first at a terminal and refused off one without `--yes`. It clears the proxy specs,
 as `up` does, and keeps everything else, the identity included. Back again, `up`, `proxy`,
@@ -315,7 +339,7 @@ it in place of the configured one from every start, a reboot included. Unlike th
 configured list, an entry in it that matches nothing on the host is withheld until it
 does rather than stopping the anchor.
 
-A plain re-run of `up` or `proxy`, `conflux start` and a reboot all keep the order's
+A plain re-run of `up`, `proxy` or `datanode`, `conflux start` and a reboot all keep the order's
 list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, and so does
 every `seed`, which sets it to nothing: conflux removes the order's file before it restarts
 the anchor, and says whose order it replaced. While an order's list is served,

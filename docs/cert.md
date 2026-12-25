@@ -14,8 +14,8 @@ says exactly what may be claimed. A conflux not running in that mode (OpenBSD's,
 built without the module) refuses every `cert` command with exit 70. These are artifacts
 other people rely on, and the claim has to hold for every one of them.
 
-`conflux cert` needs no root, no configuration and no anchor. It touches only the files it
-is named, and the network only for `probe` and `serve`.
+`conflux cert` needs no root, no configuration and no anchor. It touches only the files named
+on the command line, and the network only for `probe` and `serve`.
 
 ## A certificate authority in five commands
 
@@ -405,7 +405,7 @@ like): classical, but widely accepted.
 ## What `conflux cert` does not do
 
 PKCS#12 in its common form, with SHA-1, 3DES, RC2 and PKCS#12's own KDF, is not approved, and
-`p12` reads only the approved profile above. SLH-DSA is not offered either. Nor are OCSP, ACME, Certificate Transparency, SHA-1 fingerprints, and
+`p12` reads only the approved profile above. SLH-DSA is not offered either. Nor are OCSP, ACME, Certificate Transparency, SHA-1 fingerprints, or
 probing STARTTLS or QUIC.
 
 ## Exit codes
@@ -415,5 +415,5 @@ probing STARTTLS or QUIC.
 | 0 | done, or the check held |
 | 1 | failure: a file unreadable, a key refused, a passphrase wrong |
 | 2 | usage |
-| 3 | a check that ran and did not hold: `verify` found the certificate not valid, `match` found two keys, `probe` found a chain that does not verify or a requirement not met |
+| 3 | a check that ran and did not hold: `verify` found the certificate not valid, `match` found two different keys, `probe` found a chain that does not verify or a requirement not met |
 | 70 | this conflux does not run in FIPS 140-3 mode, so it makes and checks nothing |

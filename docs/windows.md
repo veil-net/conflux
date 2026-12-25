@@ -18,7 +18,7 @@ start that finds it missing — verifies it, and places it beside the extracted
 *safe* system search (`LOAD_LIBRARY_SEARCH_SYSTEM32` and friends, never the legacy
 order that includes the working directory).
 
-`conflux proxy` needs none of this. Userspace mode has no interface, so there is no
+`conflux proxy`, `conflux seed`, userspace `conflux datanode`, and `conflux observe` need none of this. They create no TUN interface, so there is no
 driver to load.
 
 ## The pinned version and what is checked
@@ -131,7 +131,7 @@ SYSTEM's and Administrators' instead.
 
 ## An ephemeral run
 
-`conflux up --ephemeral`, `conflux proxy --ephemeral` and `conflux seed --ephemeral` need
+`conflux up --ephemeral`, `conflux proxy --ephemeral`, `conflux seed --ephemeral` and `conflux datanode --ephemeral` need
 Administrator on Windows, whatever the mode: every directory conflux keeps there, the ephemeral run's
 `conflux-ephemeral` in that Administrator's `%TEMP%` included, is SYSTEM's and
 Administrators'. anchord runs

@@ -79,7 +79,7 @@ lists, which any user may read; the process holding a socket another user owns m
 
 ## Beside an anchor
 
-`--observe` on `conflux up`, `conflux proxy` or `conflux seed` runs the observer beside the
+`--observe` on `conflux up`, `conflux proxy`, `conflux seed` or `conflux datanode` runs the observer beside the
 anchor, in the same daemon, and its capture is added to what `anchord` is given for the anchor:
 `CAP_NET_RAW` beside `CAP_NET_ADMIN` on Linux, `/dev/bpf*` beside nothing in userspace on macOS.
 It then records from two sources, which each record and inventory entry names:
@@ -106,6 +106,7 @@ observer's line, once an anchor runs beside it:
 ```console
 $ sudo conflux up --observe
 $ sudo conflux proxy 8080=127.0.0.1:3000 --observe-hide-names --export collector.example:4317
+$ sudo conflux datanode --observe
 $ sudo conflux up --no-observe
 ```
 
@@ -123,14 +124,14 @@ start is tried again. See [service.md](service.md).
 ## Switching
 
 `conflux observe` on a machine that runs an anchor stops it: the machine leaves its realm until
-the next `conflux up`, `conflux proxy` or `conflux seed`, which come back with the identity and
+the next `conflux up`, `conflux proxy`, `conflux seed` or `conflux datanode`, which come back with the identity and
 every setting it had — address, taints, subnets, exits, uplink — since none of them is cleared;
 a seed keeps the address, subnets and exits without serving them. The proxy specs
 are cleared, as `up` clears them. Because the switch takes a machine out of its realm, and because
 anchorctl's bare `observe` only reports, it asks first at a terminal, and off one is refused
 without `--yes`.
 
-From observing, `conflux up`, `conflux proxy` or `conflux seed` starts an anchor beside the
+From observing, `conflux up`, `conflux proxy`, `conflux seed` or `conflux datanode` starts an anchor beside the
 observer, which stays on: `--no-observe` turns it off.
 
 ## Options

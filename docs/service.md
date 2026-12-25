@@ -133,7 +133,7 @@ A machine `down` stopped is kept down by a record in the root, `down`: while it 
 supervisor starts no anchor, however it was started, and waits, serving. A `down` over the
 channel stops the anchor the supervisor is running and answers once it has stopped; root's
 `conflux down` writes the record and restarts the service. A `start`, over the channel or from
-root, and `install`, `up`, `proxy`, `seed` and `observe` remove it before they start the anchor.
+root, and `install`, `up`, `proxy`, `seed`, `datanode` and `observe` remove it before they start the anchor.
 `conflux serve --foreground` does not read it: run by hand, it runs what is configured, and
 serves no channel. A channel it cannot serve — the control group gone and not made again, the
 socket's directory replaced by a link or a file, another process holding the pipe's name — costs no anchor: the
@@ -216,7 +216,7 @@ Two pairs that are easy to confuse, because both look like they turn something o
 registration is its subject and starting is a side effect — `start` is the verb whose
 subject is starting.
 
-None of `up`, `proxy`, `seed` and `observe` belongs in that table: they decide the
+None of `up`, `proxy`, `seed`, `datanode` and `observe` belongs in that table: they decide the
 configuration and then do both. `start` decides nothing, which is exactly what makes it the way back from
 `down` on a userspace machine, where `up` would change the mode and drop the proxies.
 
@@ -224,7 +224,7 @@ configuration and then do both. `start` decides nothing, which is exactly what m
 
 Unit at `/etc/systemd/system/conflux.service`, and `service.Manager.Install` writes it,
 `daemon-reload`s and `enable`s it — or, finding that exact unit already there and
-enabled, as every re-run of `up`, `proxy`, `seed` and `observe` does, leaves it be. The
+enabled, as every re-run of `up`, `proxy`, `seed`, `datanode` and `observe` does, leaves it be. The
 registration step itself does not start the unit, and then `conflux install` starts it so
 the supervisor stays up serving the control channel even on a machine with no
 configuration yet. `ExecStart=` names the copy of conflux
@@ -301,7 +301,7 @@ socket path is too long for the kernel, which exits 70 before anything is served
 `/root`, and `/run/user` read-only inside the service. Non-ephemeral `--s3-credentials-file`
 paths are refused inside `<root>` and, on Linux, inside those directories.
 
-`up`, `proxy`, `seed`, `observe` and `start` clear a failed unit before they restart it. systemd refuses
+`up`, `proxy`, `seed`, `datanode`, `observe` and `start` clear a failed unit before they restart it. systemd refuses
 every start of a unit started more than five times in ten seconds until the ten seconds
 are up, and a few quick attempts at a configuration that does not work are enough to get
 there; the operator's next start, with it fixed, is not one more of them.
@@ -340,7 +340,7 @@ a root `anchord` too, where the host's firewall answers only root, and stop its 
 commands' SELinux transitions; the supervisor sets `no_new_privs` itself on the `anchord`
 that runs nothing.
 
-`up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` all register the unit as this conflux
+`up`, `proxy`, `seed`, `datanode`, `observe`, `install`, `start` and `update` all register the unit as this conflux
 writes it, which is nothing at all when it is already exactly that — so an upgrade's unit
 reaches the machine with the upgrade.
 
@@ -356,7 +356,7 @@ supervisor launchd started (`XPC_SERVICE_NAME` is the job's label) that would ex
 such as a socket path too long for the kernel, or a supervisor serving no control channel —
 writes why to
 the log and exits 0 instead, which `KeepAlive` leaves stopped, as the Windows
-SCM is told; `conflux up`, `proxy`, `seed`, `observe` or `start` starts it again. `ProcessType`
+SCM is told; `conflux up`, `proxy`, `seed`, `datanode`, `observe` or `start` starts it again. `ProcessType`
 is `Interactive` rather than the `Background` daemons default to, because `Background`
 brings a low-priority I/O class and App Nap eligibility, and a networking daemon the
 scheduler throttles is a support ticket nobody can diagnose.
@@ -446,7 +446,7 @@ stopped succeeds. Reading the service's state, as `conflux status` does, needs n
 access than any account has.
 
 `install` on an existing service re-registers it with the same type it was created with;
-`up`, `proxy`, `seed` and `observe` do that on every run.
+`up`, `proxy`, `seed`, `datanode` and `observe` do that on every run.
 
 Windows also needs `wintun.dll` for TUN mode; see [windows.md](windows.md).
 

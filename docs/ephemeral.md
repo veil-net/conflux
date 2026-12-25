@@ -35,7 +35,7 @@ disk is not trusted with a key.
 
 ## Where the credential comes from
 
-- **Enrolled in memory**, as `up`, `proxy` and `seed` enrol: an anonymous alpha enrolment in the
+- **Enrolled in memory**, as `up`, `proxy`, `seed` and `datanode` enrol: an anonymous alpha enrolment in the
   taint given with `--taint`, or one minted for a network's first machine. The response is
   the only copy of the identity, as it always is, and this run means it to be lost with it.
 - **Handed in**, with `--manifest FILE`, or `--manifest -` to read it from stdin: an issued
@@ -84,11 +84,11 @@ are removed when the run ends.
 
 ## Who runs it, and as what
 
-| Started as | `up --ephemeral` (TUN) | `proxy --ephemeral` (userspace) | `seed --ephemeral` (userspace, serving nothing) |
-|---|---|---|---|
-| root | anchord as `conflux-ephemeral`, with what an installed node's would hold: on Linux `CAP_NET_ADMIN` alone, root where `decide` keeps an installed one root; root on macOS and the BSDs | anchord as `conflux-ephemeral`, with no capability and `no_new_privs` on Linux | as `proxy --ephemeral` |
-| an ordinary user | refused: a TUN needs root | anchord as that user, with nothing; no root needed at all | as `proxy --ephemeral` |
-| Administrator on Windows | anchord as that Administrator | the same | the same |
+| Started as | `up --ephemeral` (TUN) | `proxy --ephemeral` (userspace) | `seed --ephemeral` (userspace, serving nothing) | `datanode --ephemeral` (userspace; TUN with `--tun`) |
+|---|---|---|---|---|
+| root | anchord as `conflux-ephemeral`, with what an installed node's would hold: on Linux `CAP_NET_ADMIN` alone, root where `decide` keeps an installed one root; root on macOS and the BSDs | anchord as `conflux-ephemeral`, with no capability and `no_new_privs` on Linux | as `proxy --ephemeral` | as `proxy --ephemeral` (as `up --ephemeral` with `--tun`) |
+| an ordinary user | refused: a TUN needs root | anchord as that user, with nothing; no root needed at all | as `proxy --ephemeral` | as `proxy --ephemeral` (refused with `--tun`) |
+| Administrator on Windows | anchord as that Administrator | the same | the same | the same |
 
 `conflux-ephemeral` (`_conflux-ephemeral` on macOS and OpenBSD) is an account of its own,
 made the first time a root ephemeral run needs it and kept, as the installation's `conflux`

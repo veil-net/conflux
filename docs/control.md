@@ -138,7 +138,7 @@ reason, the machine left as it was:
   spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would read and conflux would not), one
   that has expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and,
   unlike `enrol`, one that sets the machine beyond its identity: an `export` block, a
-  stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), a
+  stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), `outboundOnly`, a
   `listenPort` below 1024, or an `ipv4` that is a range rather than an address (written alone,
   or `/32`). Those are root's to install, with `conflux enrol`. The detail names the field. What
   a manifest still decides is the peers the anchor dials (`bootstrap`, `fallbackPeers`,
@@ -161,7 +161,7 @@ before a start, on its timer, or for `conflux renew`, which says so — and `sta
 pushes. Without it, conflux renews the credential itself, as it renews any other.
 
 Then the supervisor stops the anchor running, and the new identity is written under the
-root's lock, as `enrol` writes one: `conflux.json` in TUN mode, with the taints the credential
+root's lock, as `enrol` writes one (note: `datanode` mode is replaced with TUN mode here): `conflux.json` in TUN mode, with the taints the credential
 grants, the API its `renewalUrl` names, and the request's `useExit` (`--use-exit`, `false`
 where it is left out) and `ipv4` (`--ipv4`, the manifest's where it is left out) — nothing of
 the configuration before is kept; the state forgetting the identity before; and the manifest,
@@ -278,7 +278,7 @@ left out where there is none.
 |---|---|
 | `installed` | `true` where the boot service is registered |
 | `running` | `true` while what the configuration runs is up: the anchor, or observing alone the observer |
-| `mode` | the configuration's: `tun`, `proxy`, `seed` or `observe` |
+| `mode` | the configuration's: `tun`, `proxy`, `seed`, `datanode` or `observe` |
 | `exit` | `true` where this machine sends its internet traffic over the overlay (`--use-exit`) |
 | `anchorId` | the anchor's, once one has started under the credential held |
 | `taint` | the configuration's taints, comma-joined |

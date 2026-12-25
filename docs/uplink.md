@@ -22,7 +22,7 @@ Two independent questions, and conflux keeps them independent:
 
 | | decides | exclusive? |
 |---|---|---|
-| `up` / `proxy` / `seed` | what this machine gets out of the realm | yes — one daemon holds one anchor |
+| `up` / `proxy` / `seed` / `datanode` | what this machine gets out of the realm | yes — one daemon holds one anchor |
 | `--uplink` / nothing | what the anchor reaches the realm over | yes — one uplink or one socket, never both |
 
 So `--uplink` goes on any of those verbs, and means the same thing on each:
@@ -31,6 +31,7 @@ So `--uplink` goes on any of those verbs, and means the same thing on each:
 $ sudo conflux up --uplink /dev/ttyUSB0:115200                 # a cable, and a host interface
 $ sudo conflux proxy 8080=127.0.0.1:3000 --uplink /dev/ttyS1   # a cable, and no host interface
 $ sudo conflux seed --uplink /dev/ttyS1 --no-port              # a cable, a seed's kept port forgotten
+$ sudo conflux datanode --uplink /dev/ttyS1                    # a cable, and a data node
 $ sudo conflux up --no-uplink                                  # back to the host's network
 ```
 
@@ -150,7 +151,7 @@ seed `fallbackListen`/`fallbackDomain`/`fallbackPath`/`fallbackAfter` into the c
 moving such a machine onto `--uplink` also clears them with `--no-fallback-listen` and
 `--no-fallback-after`, just as a kept port is cleared with `--no-port`.
 
-Everything conflux *does* offer works over a link, including `--subnet` and both
+Everything conflux *does* offer works over a link, including `--subnet` and all anchor
 modes: the uplink is beneath all of it.
 
 ## The two limits it still has

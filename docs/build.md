@@ -125,7 +125,7 @@ clone should not have to acquire anything else to become buildable.
 
 `veil-net/anchor-public-releases` is public and requires no token. It holds only the
 garbled, genesis-pinned `anchord` and lockdown `anchorctl` binaries, `manifest.json`, and
-public `proto/anchor/v1` schemas — never `anchor`'s source tree, `anchoradmin`,
+public `proto.tar.gz` (`anchor/v1` schemas) — never `anchor`'s source tree, `anchoradmin`,
 `kyberspaced`, or mobile bindings.
 
 If you hit GitHub's unauthenticated API rate limit, set `ANCHOR_RELEASE_TOKEN` (or
@@ -178,7 +178,7 @@ A placeholder build is not able to masquerade as a real one:
 
 ```console
 $ go build -o conflux . && ./conflux version
-conflux 1.0.0 (f47de0fac83d24489664ca15fc6a317ac9c9f683) linux/amd64
+conflux 2.1.0 (f47de0fac83d24489664ca15fc6a317ac9c9f683) linux/amd64
 fips140 off, this build carries no frozen Go Cryptographic Module
 no anchor binaries for linux/amd64
 ```

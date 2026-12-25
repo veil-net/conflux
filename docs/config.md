@@ -27,6 +27,7 @@ person sets moves it:
 | `conflux` (`conflux.exe` on Windows) | the copy of conflux the boot service runs; see [service.md](service.md) |
 | `bin/<setID>/` | the extracted anchor pair |
 | `anchor/`, `anchor.root/` | `anchord`'s `-dir`: the first for an `anchord` running as its own account, the second for one running as root |
+| `data/`, `data.root/` | managed DataNode PQC RAID shard directories: the first for a dropped `anchord`, the second for one running as root/SYSTEM |
 | `run/` | `token`, `ready`, `refused`, `anchord.pid`, and `anchord/sock`, anchord's own control socket (not the [control channel](control.md)'s, which is outside the root) — what lasts as long as one supervisor, which empties it as it starts |
 | `rc.pid` | on FreeBSD, the supervisor's pid as `daemon(8)` records it for `rc.subr` |
 
@@ -103,10 +104,10 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 | `fallbackAfter` | non-negative Go duration (e.g. `"10s"`) without UDP connectivity before dialling configured or gossiped stream-fallback endpoints. Absent uses anchor's default (`10s`). Refused beside `uplink`. |
 | `tunName` | the interface name `--interface` asked for. `tun` only. Absent is the usual case: the anchor then names the interface after itself, `anchor` and the start of its AnchorID, on Linux and Windows, and macOS and the BSDs number their own. `conflux status` names the one it holds. |
 | `apiBaseUrl` | where enrolment and renewal are asked, as `--api` gave it: an absolute `https` URL. Absent means the default, `https://api.veilnet.com.au`. One that is not absolute, has no host name (a port alone is none), or is not `https` is refused at every start, and by `conflux enrol` before it installs one. |
-| `installedBy` | `"app"` where the [control channel](control.md#install-credential)'s `install-credential` wrote the file, for an app, which may then change it over the channel; nothing else writes it. Absent is an administrator's, which the channel will not change. Root's `up`, `proxy`, `seed`, `observe` and `enrol` refuse a configuration marked so, until `conflux reset`: a machine the app installed is the app's. |
+| `installedBy` | `"app"` where the [control channel](control.md#install-credential)'s `install-credential` wrote the file, for an app, which may then change it over the channel; nothing else writes it. Absent is an administrator's, which the channel will not change. Root's `up`, `proxy`, `seed`, `datanode`, `observe` and `enrol` refuse a configuration marked so, until `conflux reset`: a machine the app installed is the app's. |
 | `renewedBy` | `"app"` where `install-credential` was told the credential is the app's to renew (`appRenewed`): conflux never calls its renewal URL, and one that has expired is not started and waits for a renewal the app pushes. Absent, conflux renews it. See [control.md](control.md#install-credential). |
 
-This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed` and `observe`
+This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed`, `datanode` and `observe`
 rewrites it, so it is always the current desired state.
 
 Editing it by hand is supported; `conflux start` restarts from whatever it says, and
@@ -184,7 +185,7 @@ Three things can configure export and they disagree by design:
 
 | | Lasts |
 |---|---|
-| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy`, `seed` or `observe` writes, keeping the rest of it | until you change it |
+| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy`, `seed`, `datanode` or `observe` writes, keeping the rest of it | until you change it |
 | `conflux anchorctl export -endpoint …` | until the next restart or SIGHUP |
 | a SIGHUP | re-reads the file, discarding the call above |
 
@@ -338,6 +339,8 @@ into it. See [windows.md](windows.md#file-permissions).
 | `manifest.b64` | kept | kept | kept | **deleted, permanently** | **deleted, permanently** |
 | `state.json` | kept | kept | kept | deleted | deleted |
 | `anchord.json` | kept | rewritten | rewritten | deleted | deleted |
+| `data/`, `data.root/` | kept | kept | kept | deleted (warns with shard count & bytes first) | deleted (warns with shard count & bytes first) |
+| external `--data-dir` | kept | kept | kept | left untouched | left untouched |
 | extracted binaries | kept | kept | kept | deleted | deleted |
 | the installed `conflux` | kept | kept | kept | kept | deleted |
 | the control group | kept | kept | made, or adopted | removed, but where it is some account's primary group | removed, but where it is some account's primary group |

@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a defect in conflux
+title: ""
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! For security vulnerabilities, please do **not** open a public issue — use [GitHub Security Advisories](https://github.com/veil-net/conflux/security/advisories/new) instead.
+
+        **Never paste `manifest.b64`, private keys, enrolment tokens, or S3 secret keys into an issue.**
+  - type: input
+    id: version
+    attributes:
+      label: conflux version
+      description: Output of `conflux version`
+      placeholder: conflux 2.1.0 (...)
+    validations:
+      required: true
+  - type: input
+    id: os_arch
+    attributes:
+      label: OS and architecture
+      description: e.g. Linux amd64 (Ubuntu 24.04), macOS arm64, Windows amd64
+      placeholder: Linux amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Operating mode
+      multiple: true
+      options:
+        - up
+        - proxy
+        - seed
+        - datanode
+        - observe
+        - cert
+        - --ephemeral
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands and minimal configuration (redacted) needed to reproduce the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual behavior
+      description: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted status and logs
+      description: Redacted `conflux status` output or relevant log lines. Remove `manifest.b64`, keys, tokens, S3 secret keys, and private taints before pasting.
+      render: shell
+    validations:
+      required: false

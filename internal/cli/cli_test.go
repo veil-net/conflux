@@ -321,7 +321,7 @@ func TestAStrayArgumentIsNamedAboveTheUsage(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"up"}, {"install"}, {"down"}, {"uninstall"}, {"reset"}, {"serve"}, {"start"}, {"renew"}, {"update"},
-		{"observe"}, {"seed"}, {"version"}, {"enrol", "--manifest", "node.b64"},
+		{"observe"}, {"seed"}, {"datanode"}, {"version"}, {"enrol", "--manifest", "node.b64"},
 	} {
 		verb := args[0]
 
@@ -901,6 +901,7 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 	}
 
 	for _, name := range []string{
+		"nodes",
 		"block", "unblock", "blocks", "taints", "subnets", "telemetry",
 		"kill-flows", "rekey", "snapshot",
 		"policy-rules", "rate-limits", "residency", "canary",

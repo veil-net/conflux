@@ -20,7 +20,7 @@ import (
 )
 
 // minReal is well under the smallest real binary (anchorctl for linux/arm64, about
-// 15 MiB) and far above any placeholder.
+// 19.6 MiB) and far above any placeholder.
 const minReal = 5 << 20
 
 // Supported reports whether this build carries a usable anchor pair.

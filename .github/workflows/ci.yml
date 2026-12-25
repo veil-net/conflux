@@ -130,6 +130,74 @@ jobs:
       - name: the stamped build is the pair's own, and runs in FIPS 140-3 mode
         run: make buildcheck
 
+      # Offline smoke across all 14 `conflux cert` subcommands (encrypted keys, CSRs, signing,
+      # verification, inspection, conversion, key matching, fingerprints, CRLs, managed CA,
+      # PKCS#12, and diagnostic TLS serve/probe over loopback), plus offline `update --yes` refusal.
+      - name: offline conflux cert subcommands and update --yes refusal
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          spid=""
+          cleanup() {
+            [ -z "$spid" ] || kill "$spid" 2>/dev/null || true
+            rm -rf "$d"
+          }
+          trap cleanup EXIT
+          export CFX_PW="ci-smoke-passphrase"
+          bin/conflux cert genkey --encrypt --passphrase-env CFX_PW --out "$d/ca.key" --pubout "$d/ca.pub"
+          bin/conflux cert genkey --out "$d/leaf.key"
+          bin/conflux cert selfsign --key "$d/ca.key" --passphrase-env CFX_PW --subject CN=CI-Root --profile ca --days 1 --out "$d/ca.pem"
+          bin/conflux cert req --key "$d/leaf.key" --subject CN=ci.local --san DNS:ci.local --san IP:127.0.0.1 --out "$d/leaf.csr"
+          bin/conflux cert sign --csr "$d/leaf.csr" --ca "$d/ca.pem" --ca-key "$d/ca.key" --passphrase-env CFX_PW --profile server --days 1 --out "$d/leaf.pem"
+          bin/conflux cert verify "$d/leaf.pem" --ca "$d/ca.pem" --name ci.local --purpose server --require-pq >/dev/null
+          leaf_json=$(bin/conflux cert show "$d/leaf.pem" --json)
+          serial=$(awk -F'"' '/"serial"/ && !s { s = $4 } END { print s }' <<<"$leaf_json")
+          [ -n "$serial" ]
+          bin/conflux cert convert "$d/ca.key" --passphrase-env CFX_PW --decrypt --out "$d/ca.dec.key"
+          bin/conflux cert convert "$d/leaf.pem" --to der --out "$d/leaf.der"
+          bin/conflux cert convert "$d/leaf.pem" --pubout "$d/leaf.pub"
+          bin/conflux cert match "$d/ca.key" "$d/ca.pub" --passphrase-env CFX_PW >/dev/null
+          bin/conflux cert match "$d/leaf.key" "$d/leaf.pem" >/dev/null
+          bin/conflux cert fingerprint "$d/leaf.pem" --spki --json >/dev/null
+          bin/conflux cert crl --ca "$d/ca.pem" --ca-key "$d/ca.key" --passphrase-env CFX_PW --revoke "$serial:keyCompromise" --out "$d/leaf.crl"
+          rev_code=0
+          bin/conflux cert verify "$d/leaf.pem" --ca "$d/ca.pem" --crl "$d/leaf.crl" --name ci.local >/dev/null 2>&1 || rev_code=$?
+          [ "$rev_code" = 3 ]
+          bin/conflux cert ca init "$d/ca" --name "CI Smoke" --intermediate --no-encrypt
+          bin/conflux cert ca issue "$d/ca" --csr "$d/leaf.csr" --profile server --bundle --out "$d/ca-leaf.pem"
+          ca_list=$(bin/conflux cert ca list "$d/ca" --json)
+          ca_serial=$(awk -F'"' '/"serial"/ && !s { s = $4 } END { print s }' <<<"$ca_list")
+          [ -n "$ca_serial" ]
+          bin/conflux cert ca revoke "$d/ca" "$ca_serial" --reason superseded
+          bin/conflux cert ca crl "$d/ca"
+          bin/conflux cert p12 export --key "$d/leaf.key" --cert "$d/leaf.pem" --chain "$d/ca.pem" --p12-passphrase-env CFX_PW --out "$d/leaf.p12"
+          bin/conflux cert p12 import "$d/leaf.p12" --p12-passphrase-env CFX_PW --key-out "$d/imp.key" --cert-out "$d/imp.pem" --chain-out "$d/imp-chain.pem"
+          bin/conflux cert match "$d/leaf.key" "$d/imp.key" >/dev/null
+          bin/conflux cert serve --cert "$d/leaf.pem" --key "$d/leaf.key" --listen 127.0.0.1:0 --once >"$d/serve.log" 2>&1 &
+          spid=$!
+          addr=""
+          for _ in $(seq 50); do
+            addr=$(sed -n 's/^Serving TLS on \([^ ]*\) .*/\1/p' "$d/serve.log" 2>/dev/null || true)
+            [ -n "$addr" ] && break
+            sleep 0.1
+          done
+          [ -n "$addr" ]
+          bin/conflux cert probe "$addr" --ca "$d/ca.pem" --name ci.local --require-pq >/dev/null
+          wait "$spid"
+          spid=""
+          upd_code=0
+          bin/conflux update --yes >/dev/null 2>&1 || upd_code=$?
+          [ "$upd_code" = 2 ]
+
+      # Live GitHub check for both update channels (hits api.github.com).
+      - name: live conflux update --check against GitHub
+        run: |
+          set -euo pipefail
+          upd_rel=$(bin/conflux update --check)
+          grep -q 'newest release' <<<"$upd_rel"
+          upd_dev=$(bin/conflux update --dev --check)
+          grep -q 'newest dev build' <<<"$upd_dev"
+
       # conflux's HTTPS is crypto/tls in FIPS 140-3 mode, which offers only approved parameters,
       # so a host that accepts none of them fails an enrolment, an update or a wintun fetch
       # where it happens, on somebody's machine. Each host conflux reaches is probed here as

@@ -67,7 +67,7 @@ func (d DataNode) GoString() string { return d.String() }
 
 // UnmarshalJSON decodes DataNode strictly, refusing unknown or duplicate fields.
 func (d *DataNode) UnmarshalJSON(b []byte) error {
-	fields, err := protoFields(b, dataNodeNames)
+	fields, err := protoFields(b, dataNodeNames, "")
 	if err != nil {
 		return fmt.Errorf("data: %w", err)
 	}

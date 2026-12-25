@@ -38,11 +38,8 @@ rc() { # VERB
 # client -- curl and wget, where a package put them, are set aside for the leg -- so FreeBSD's
 # fetch or OpenBSD's ftp downloads, and the base system's own tool checks the digest. Run
 # again, it finds the release's conflux already there. The build under test goes over it below.
-#
-# The first run is asked again while it says it could not download the release: a dev build
-# deletes dev-latest and publishes it again, and for half a minute there is none to install,
-# or one whose files are still arriving. Twenty tries at most, fifteen seconds apart; any
-# other refusal fails the leg at once.
+# The retry loop for transient download failures while a dev build republishes dev-latest lives
+# in test/install-check.sh.
 tag=${CONFLUX_VERSION:-latest}
 say "install.sh installs the $tag release with the base system's own tools"
 installer=$(dirname "$0")/../install.sh
@@ -261,6 +258,13 @@ out=$("$CONFLUX" up --observe --no-ipv4 2>&1) || code=$?
 case $out in
   *"no capture"*) ;;
   *) fail "conflux up --observe does not say there is no capture here (exit $code)" ;;
+esac
+code=0
+out=$("$CONFLUX" datanode --observe 2>&1) || code=$?
+[ "$code" != 0 ] || fail "conflux datanode --observe succeeded here, want refusal"
+case $out in
+  *"no capture"*) ;;
+  *) fail "conflux datanode --observe does not say there is no capture here (exit $code)" ;;
 esac
 
 # An ephemeral run killed outright leaves its anchord on the BSDs, where nothing can ask at the

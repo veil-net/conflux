@@ -97,7 +97,7 @@ func runSeed(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseData(cfg, typed, df, false, run != nil); err != nil {
+	if err := chooseData(cfg, d.Root, typed, df, false, run != nil); err != nil {
 		return fail(err)
 	}
 
@@ -134,6 +134,7 @@ func runSeed(ctx context.Context, args []string) int {
 
 	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
 	sayServingNothing(&prev)
+	sayS3WithoutCredentials(cfg)
 
 	if run != nil {
 		return runEphemeral(ctx, cfg, run)

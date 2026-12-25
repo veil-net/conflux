@@ -38,7 +38,7 @@ var rateLimitNames = map[string]string{
 
 // UnmarshalJSON decodes RateLimit strictly, refusing unknown or duplicate fields.
 func (r *RateLimit) UnmarshalJSON(b []byte) error {
-	fields, err := protoFields(b, rateLimitNames)
+	fields, err := protoFields(b, rateLimitNames, "")
 	if err != nil {
 		return fmt.Errorf("rateLimit: %w", err)
 	}
@@ -75,13 +75,16 @@ func (r *RateLimit) Validate() error {
 		return errors.New("rateLimit requires at least one of packetsPerSec, newFlowsPerSec, or synsPerSec > 0")
 	}
 
-	for name, v := range map[string]uint32{
-		"packetsPerSec":  r.PacketsPerSec,
-		"newFlowsPerSec": r.NewFlowsPerSec,
-		"synsPerSec":     r.SYNsPerSec,
+	for _, f := range [3]struct {
+		name string
+		v    uint32
+	}{
+		{"packetsPerSec", r.PacketsPerSec},
+		{"newFlowsPerSec", r.NewFlowsPerSec},
+		{"synsPerSec", r.SYNsPerSec},
 	} {
-		if v > MaxRateLimitValue {
-			return fmt.Errorf("rateLimit.%s %d exceeds limit %d", name, v, MaxRateLimitValue)
+		if f.v > MaxRateLimitValue {
+			return fmt.Errorf("rateLimit.%s %d exceeds limit %d", f.name, f.v, MaxRateLimitValue)
 		}
 	}
 
@@ -113,7 +116,7 @@ var cryptoGateNames = map[string]string{
 
 // UnmarshalJSON decodes CryptoGate strictly, refusing unknown or duplicate fields.
 func (g *CryptoGate) UnmarshalJSON(b []byte) error {
-	fields, err := protoFields(b, cryptoGateNames)
+	fields, err := protoFields(b, cryptoGateNames, "")
 	if err != nil {
 		return fmt.Errorf("cryptoGate: %w", err)
 	}
@@ -217,7 +220,8 @@ func (g *CryptoGate) Validate() error {
 }
 
 // ValidateDNSListen validates a local DNS stub listener address ("ip:port"), matching
-// anchor/internal/dnsspec.ValidateListen: loopback, RFC 1918, ULA, or CGNAT unicast only.
+// anchor/internal/dnsspec.ValidateListen (loopback, RFC 1918, ULA, or CGNAT unicast
+// only) plus conflux's extra rule rejecting port 0 (requiring 1..65535).
 func ValidateDNSListen(raw string) (netip.AddrPort, error) {
 	ap, err := netip.ParseAddrPort(raw)
 	if err != nil {

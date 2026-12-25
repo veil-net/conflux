@@ -95,7 +95,7 @@ func runUp(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseData(cfg, typed, df, false, run != nil); err != nil {
+	if err := chooseData(cfg, d.Root, typed, df, false, run != nil); err != nil {
 		return fail(err)
 	}
 
@@ -124,6 +124,7 @@ func runUp(ctx context.Context, args []string) int {
 
 	return finishAnchor(ctx, d, cfg, run, "up", taints, *ipv4, *noIPv4, len(subnets) > 0 || *noSubnet, func() {
 		sayLeavingObserveMode(prevMode, cfg.Observer != nil)
+		sayS3WithoutCredentials(cfg)
 
 		// Switching a proxy machine to TUN is a real change of shape, not an edit.
 		if prevMode != config.ModeTUN && prevProxies > 0 {

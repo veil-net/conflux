@@ -396,6 +396,315 @@ func TestARefusedFetchWritesNothing(t *testing.T) {
 	}
 }
 
+// TestFetchRollsBackRenamedTargetsOnRenameFailure: if moving one fetched binary into place
+// fails after another has already replaced an existing binary (or created a new one), Fetch
+// restores the previous file and removes the new one rather than leaving a mixed pair.
+func TestFetchRollsBackRenamedTargetsOnRenameFailure(t *testing.T) {
+	names := []string{"anchord-linux-amd64", "anchorctl-linux-amd64", "anchord-linux-arm64"}
+	files := map[string][]byte{
+		"anchord-linux-amd64":   []byte("new-anchord-amd64"),
+		"anchorctl-linux-amd64": []byte("new-anchorctl-amd64"),
+		"anchord-linux-arm64":   []byte("new-anchord-arm64"),
+	}
+
+	f := newRelease(files)
+	_, src := f.serve(t, testPin, 1)
+
+	for i, badName := range names {
+		t.Run("fail-"+badName, func(t *testing.T) {
+			existingName := names[(i+1)%len(names)]
+			newName := names[(i+2)%len(names)]
+			oldBytes := []byte("previous-version-" + existingName)
+
+			dir := t.TempDir()
+
+			if err := os.WriteFile(filepath.Join(dir, existingName), oldBytes, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			badDir := filepath.Join(dir, badName)
+			if err := os.Mkdir(badDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(badDir, "keep"), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			err := Fetch(context.Background(), src, names, dir, quiet)
+			if err == nil {
+				t.Fatal("want rename failure, got nil")
+			}
+
+			got, rerr := os.ReadFile(filepath.Join(dir, existingName))
+			if rerr != nil {
+				t.Fatalf("existing binary %s missing after rollback: %v", existingName, rerr)
+			}
+			if string(got) != string(oldBytes) {
+				t.Errorf("%s bytes = %q, want restored %q", existingName, got, oldBytes)
+			}
+
+			if _, statErr := os.Stat(filepath.Join(dir, newName)); !os.IsNotExist(statErr) {
+				t.Errorf("newly created %s still present after rollback (stat err: %v)", newName, statErr)
+			}
+
+			if _, statErr := os.Stat(filepath.Join(badDir, "keep")); statErr != nil {
+				t.Errorf("existing directory %s was damaged: %v", badDir, statErr)
+			}
+
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 2 {
+				var gotNames []string
+				for _, e := range entries {
+					gotNames = append(gotNames, e.Name())
+				}
+				t.Errorf("unexpected leftover entries in %s: %v", dir, gotNames)
+			}
+		})
+	}
+}
+
+// TestFetchRollsBackCommittedTargetsOnMidCommitRenameFailure exercises the real
+// backup-and-rollback loop after earlier targets have already been renamed into place
+// (bypassing the os.Lstat directory pre-flight via renameFile).
+func TestFetchRollsBackCommittedTargetsOnMidCommitRenameFailure(t *testing.T) {
+	files := map[string][]byte{
+		"anchorctl-linux-amd64": []byte("new-anchorctl-amd64"),
+		"anchord-linux-amd64":   []byte("new-anchord-amd64"),
+		"anchord-linux-arm64":   []byte("new-anchord-arm64"),
+	}
+	f := newRelease(files)
+	_, src := f.serve(t, testPin, 1)
+
+	injectedErr := fmt.Errorf("injected rename failure")
+
+	t.Run("fail second rename after existing first target committed", func(t *testing.T) {
+		dir := t.TempDir()
+		first := "anchorctl-linux-amd64"
+		second := "anchord-linux-amd64"
+		oldBytes := []byte("previous-version-anchorctl")
+
+		if err := os.WriteFile(filepath.Join(dir, first), oldBytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origFI, err := os.Stat(filepath.Join(dir, first))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		origRename := renameFile
+		t.Cleanup(func() { renameFile = origRename })
+
+		calls := 0
+		sawNewFirst := false
+		renameFile = func(oldpath, newpath string) error {
+			calls++
+			if calls == 2 {
+				got, rerr := os.ReadFile(filepath.Join(dir, first))
+				sawNewFirst = rerr == nil && string(got) == string(files[first])
+				return injectedErr
+			}
+			return origRename(oldpath, newpath)
+		}
+
+		err = Fetch(context.Background(), src, []string{first, second}, dir, quiet)
+		if err == nil || !strings.Contains(err.Error(), injectedErr.Error()) {
+			t.Fatalf("Fetch err = %v, want %v", err, injectedErr)
+		}
+		if !sawNewFirst {
+			t.Fatal("first target was not yet renamed into place when second rename failed")
+		}
+
+		got, rerr := os.ReadFile(filepath.Join(dir, first))
+		if rerr != nil {
+			t.Fatalf("first target missing after rollback: %v", rerr)
+		}
+		if string(got) != string(oldBytes) {
+			t.Errorf("%s bytes = %q, want restored %q", first, got, oldBytes)
+		}
+		restoredFI, err := os.Stat(filepath.Join(dir, first))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(origFI, restoredFI) {
+			t.Errorf("%s was not restored from its hard-link backup", first)
+		}
+
+		if _, statErr := os.Stat(filepath.Join(dir, second)); !os.IsNotExist(statErr) {
+			t.Errorf("%s should not exist after rollback (stat err: %v)", second, statErr)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != first {
+			t.Errorf("unexpected leftover entries in %s: %v", dir, entries)
+		}
+	})
+
+	t.Run("fail third rename restores existing first and removes newly created second", func(t *testing.T) {
+		dir := t.TempDir()
+		first := "anchorctl-linux-amd64"
+		second := "anchord-linux-amd64"
+		third := "anchord-linux-arm64"
+		oldBytes := []byte("previous-version-anchorctl")
+
+		if err := os.WriteFile(filepath.Join(dir, first), oldBytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		origRename := renameFile
+		t.Cleanup(func() { renameFile = origRename })
+
+		calls := 0
+		sawBothCommitted := false
+		renameFile = func(oldpath, newpath string) error {
+			calls++
+			if calls == 3 {
+				b1, err1 := os.ReadFile(filepath.Join(dir, first))
+				b2, err2 := os.ReadFile(filepath.Join(dir, second))
+				sawBothCommitted = err1 == nil && string(b1) == string(files[first]) &&
+					err2 == nil && string(b2) == string(files[second])
+				return injectedErr
+			}
+			return origRename(oldpath, newpath)
+		}
+
+		err := Fetch(context.Background(), src, []string{first, second, third}, dir, quiet)
+		if err == nil || !strings.Contains(err.Error(), injectedErr.Error()) {
+			t.Fatalf("Fetch err = %v, want %v", err, injectedErr)
+		}
+		if !sawBothCommitted {
+			t.Fatal("first and second targets were not yet committed when third rename failed")
+		}
+
+		got, rerr := os.ReadFile(filepath.Join(dir, first))
+		if rerr != nil {
+			t.Fatalf("first target missing after rollback: %v", rerr)
+		}
+		if string(got) != string(oldBytes) {
+			t.Errorf("%s bytes = %q, want restored %q", first, got, oldBytes)
+		}
+
+		if _, statErr := os.Stat(filepath.Join(dir, second)); !os.IsNotExist(statErr) {
+			t.Errorf("newly created %s still present after rollback (stat err: %v)", second, statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, third)); !os.IsNotExist(statErr) {
+			t.Errorf("%s should not exist after rollback (stat err: %v)", third, statErr)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != first {
+			t.Errorf("unexpected leftover entries in %s: %v", dir, entries)
+		}
+	})
+}
+
+func TestCommitStagedPreflightsAndSkipsSingleBackup(t *testing.T) {
+	t.Run("cancelled context aborts and cleans staged", func(t *testing.T) {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "anchord-linux-amd64")
+		tmp := filepath.Join(dir, ".anchor-tmp-1")
+		if err := os.WriteFile(dest, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err := commitStaged(ctx, dir, map[string]string{dest: tmp})
+		if err == nil {
+			t.Fatal("commitStaged succeeded with cancelled context, want error")
+		}
+		if got, _ := os.ReadFile(dest); string(got) != "old" {
+			t.Errorf("dest = %q, want old", got)
+		}
+		if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+			t.Errorf("staged tmp still present after cancel: %v", err)
+		}
+	})
+
+	t.Run("late directory aborts before mutating earlier target", func(t *testing.T) {
+		dir := t.TempDir()
+		earlier := filepath.Join(dir, "a-existing")
+		laterDir := filepath.Join(dir, "z-dir")
+		if err := os.WriteFile(earlier, []byte("old-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(laterDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		tmpLater := filepath.Join(dir, ".anchor-tmp-z")
+		if err := os.WriteFile(tmpLater, []byte("new-z"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Point earlier's staged tmp at a missing file so any attempt to commit
+		// earlier before pre-flighting laterDir fails with ErrNotExist instead of
+		// "destination is a directory".
+		missingTmp := filepath.Join(dir, ".anchor-tmp-missing")
+
+		err := commitStaged(context.Background(), dir, map[string]string{
+			earlier:  missingTmp,
+			laterDir: tmpLater,
+		})
+		if err == nil || !strings.Contains(err.Error(), "destination is a directory") {
+			t.Fatalf("commitStaged err = %v, want 'destination is a directory' from pre-flight", err)
+		}
+		if got, _ := os.ReadFile(earlier); string(got) != "old-a" {
+			t.Errorf("earlier target = %q, want old-a", got)
+		}
+		if _, err := os.Stat(tmpLater); !os.IsNotExist(err) {
+			t.Errorf("staged tmpLater still present: %v", err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".anchor-bak-") {
+				t.Errorf("unexpected backup created during pre-flight failure: %s", e.Name())
+			}
+		}
+	})
+
+	t.Run("single target commits without backup", func(t *testing.T) {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "anchord-linux-amd64")
+		tmp := filepath.Join(dir, ".anchor-tmp-single")
+		if err := os.WriteFile(dest, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := commitStaged(context.Background(), dir, map[string]string{dest: tmp}); err != nil {
+			t.Fatalf("commitStaged single target: %v", err)
+		}
+		if got, _ := os.ReadFile(dest); string(got) != "new" {
+			t.Errorf("dest = %q, want new", got)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "anchord-linux-amd64" {
+			t.Errorf("unexpected entries after single-target commit: %v", entries)
+		}
+	})
+}
+
 // anchoradmin mints realm roots. Refused on sight in the release, before anything is
 // downloaded -- not merely left unselected.
 func TestFetchRefusesAnchoradminInTheRelease(t *testing.T) {

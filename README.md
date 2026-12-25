@@ -146,14 +146,14 @@ a.example      443/tcp  tls       hybrid        X25519MLKEM768  -        client 
 
 The observer passively inspects handshake starts copied by the host without sitting inline on traffic. It runs under the host's realm credential (enrolling automatically if none exists) and persists across reboots. Passing `--export` streams records to an OpenTelemetry collector; otherwise records stay in the local inventory queried by `conflux inventory` (or `conflux inventory -cbom` for CycloneDX CBOM output). Capture uses `CAP_NET_RAW` on Linux, read access to `/dev/bpf*` on macOS, and Windows packet capture; FreeBSD and OpenBSD do not support host capture.
 
-Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the overlay node, covering both host interfaces and overlay traffic. Switching an active overlay node to `conflux observe` stops the node and prompts for confirmation unless `--yes` is passed. See [observe.md](docs/observe.md).
+Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` runs the observer alongside the overlay node, covering both host interfaces and overlay traffic. Switching an active overlay node to `conflux observe` stops the node and prompts for confirmation unless `--yes` is passed. See [observe.md](docs/observe.md).
 
 ## Operational notes
 
 - **One-time IPv4 prompt.** IPv6 overlay addresses are derived from the host identity. IPv4 addresses are optional (leave blank for IPv6-only) and remembered once set; re-running `conflux up` preserves existing configuration. On kernels without IPv6 support, an IPv4 address is required via `--ipv4` ([modes.md](docs/modes.md#tun--conflux-up)).
 - **Taint isolation.** Hosts without taints join the realm's default compartment. Hosts with the same taint set can communicate; hosts with disjoint taints cannot address each other. With multiple taints, access requires containment (one taint set must be a subset of the other), not merely overlap; see [concepts.md](docs/concepts.md).
 - **Fixed taints per identity.** Taints are bound into the issued credential and preserved across renewals. Changing taints requires resetting the identity (`conflux reset --yes`, then `conflux up --taint ...`). See [credentials.md](docs/credentials.md#taints-are-the-credentials).
-- **Exclusive modes.** `up`, `proxy`, `seed`, and `observe` are mutually exclusive per host. Running one replaces the previous mode and reports the change.
+- **Exclusive modes.** `up`, `proxy`, `seed`, `datanode`, and `observe` are mutually exclusive per host. Running one replaces the previous mode and reports the change.
 
 ## Operating modes
 

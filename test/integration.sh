@@ -240,6 +240,36 @@ docker exec cfx-b ping -c3 -W3 10.128.0.1
 B6=$(docker exec cfx-b sh -c "ip -o -6 addr show $B_IF scope global | awk '{print \$4}' | cut -d/ -f1")
 docker exec cfx-a ping -c2 -W3 "$B6"
 
+say "pass-through smoke across anchorctl commands, host-defense lifecycle, events, and managed verbs"
+for cmd in nodes peers routes config policy-rules rate-limits residency canary \
+  active-defense crypto-gate dns data data-acl data-freeze quarantines jits refusals host-defense; do
+  docker exec cfx-a conflux "$cmd" >/dev/null \
+    || { echo "conflux $cmd failed on cfx-a" >&2; exit 1; }
+done
+docker exec cfx-a conflux host-defense -add -id ci-canary -kind canary -listen 127.0.0.1:19999 -action blackhole >/dev/null
+hd_out=$(docker exec cfx-a conflux host-defense)
+grep -q 'ci-canary' <<<"$hd_out" \
+  || { printf '%s\n' "$hd_out" >&2; echo "host-defense did not list ci-canary" >&2; exit 1; }
+docker exec cfx-a conflux host-defense -remove ci-canary >/dev/null
+ev_code=0
+docker exec cfx-a timeout 2 conflux events >/dev/null 2>&1 || ev_code=$?
+case $ev_code in
+  0 | 124) ;;
+  *) echo "timeout 2 conflux events exited $ev_code; want 0 or 124" >&2; exit 1 ;;
+esac
+docker exec cfx-a conflux anchorctl status >/dev/null
+for pair in "stop:conflux down" "restart:conflux start"; do
+  verb=${pair%%:*}
+  want_hint=${pair#*:}
+  v_code=0
+  v_out=$(docker exec cfx-a conflux "$verb" 2>&1) || v_code=$?
+  if [ "$v_code" != 2 ] || ! grep -q "$want_hint" <<<"$v_out"; then
+    printf '%s\n' "$v_out" >&2
+    echo "conflux $verb exited $v_code; want 2 naming \"$want_hint\"" >&2
+    exit 1
+  fi
+done
+
 # Both containers sit on one Docker bridge, which is a real link with a real
 # multicast-capable kernel -- the one thing no Go test in this tree can arrange. So
 # the probe is live here whether or not anything was configured to use it.
@@ -315,6 +345,13 @@ echo "C has probed the link 0 times: --lan-discovery no reached anchor"
 # seed, by the entry the seed printed, and finding another member through it.
 say "node E seeds, with no TUN device, and C reaches A through it alone"
 boot cfx-e notun
+seed_ref_code=0
+seed_ref_out=$(docker exec cfx-e conflux seed --subnet 10.0.0.0/8 2>&1) || seed_ref_code=$?
+if [ "$seed_ref_code" != 2 ]; then
+  printf '%s\n' "$seed_ref_out" >&2
+  echo "conflux seed --subnet exited $seed_ref_code, want 2" >&2
+  exit 1
+fi
 seed_out=$(docker exec cfx-e conflux seed --api "$API" --taint "$TAINT" --port 4711 \
   --peers "$NOWHERE" --lan-discovery yes)
 printf '%s\n' "$seed_out"
@@ -351,6 +388,46 @@ echo "C reaches A through the seed after ${SECONDS}s; E holds $(connections cfx-
 [ "$(lan_found cfx-c)" -eq 0 ] \
   || { echo "C probed the link, so the seed is not what introduced it to A" >&2; exit 1; }
 
+say "E serves TLS stream fallback and a co-located DataNode with S3; external --data-dir survives reset"
+# Keep files shared with conflux.service outside /tmp: the unit sets PrivateTmp=yes.
+docker exec cfx-e sh -c 'mkdir -p /var/lib/cfx-fb && chmod 700 /var/lib/cfx-fb'
+docker exec cfx-e conflux cert genkey --out /var/lib/cfx-fb/fb.key >/dev/null
+docker exec cfx-e conflux cert selfsign --key /var/lib/cfx-fb/fb.key --subject CN=seed.local --san DNS:seed.local --profile server --out /var/lib/cfx-fb/fb.pem >/dev/null
+docker exec cfx-e sh -c 'mkdir -p /var/lib/cfx-data-ext && chown conflux:conflux /var/lib/cfx-data-ext && chmod 700 /var/lib/cfx-data-ext'
+docker exec cfx-e conflux seed --fallback-listen :8443 --fallback-cert /var/lib/cfx-fb/fb.pem --fallback-key /var/lib/cfx-fb/fb.key \
+  --fallback-path /fb --fallback-advertise tls://seed.example.com:8443 --fallback-after 5s \
+  --data --data-dir /var/lib/cfx-data-ext --data-zone ci-zone --data-shards 1 --data-parity-shards 1 \
+  --data-scrub-interval 1h --s3-listen 127.0.0.1:19000 --s3-region test-r1 --s3-credentials-file /var/lib/cfx-data-ext/s3.ini
+e_status=$(docker exec cfx-e conflux status)
+grep -q '^  fallback ' <<<"$e_status" \
+  || { printf '%s\n' "$e_status" >&2; echo "E status has no fallback row" >&2; exit 1; }
+grep -qE '^  datanode +running' <<<"$e_status" \
+  || { printf '%s\n' "$e_status" >&2; echo "E status does not report DataNode running" >&2; exit 1; }
+grep -q '127\.0\.0\.1:19000' <<<"$e_status" \
+  || { printf '%s\n' "$e_status" >&2; echo "E status does not report S3 listen address" >&2; exit 1; }
+[ "$(docker exec cfx-e stat -c '%a' /var/lib/cfx-data-ext/s3.ini)" = "600" ] \
+  || { echo "/var/lib/cfx-data-ext/s3.ini is not mode 0600" >&2; exit 1; }
+s3_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/s3.ini)
+[ -n "$s3_secret" ] || { echo "/var/lib/cfx-data-ext/s3.ini holds no aws_secret_access_key" >&2; exit 1; }
+if grep -qF "$s3_secret" <<<"$e_status"; then
+  echo "E status leaked aws_secret_access_key" >&2
+  exit 1
+fi
+unset s3_secret
+e_data=$(docker exec cfx-e conflux data)
+grep -qE '^running:[[:space:]]+true' <<<"$e_data" \
+  || { printf '%s\n' "$e_data" >&2; echo "conflux data on E does not report running: true" >&2; exit 1; }
+e_tcp=$(docker exec cfx-e ss -ltnH)
+grep -qE ':8443[[:space:]]' <<<"$e_tcp" \
+  || { printf '%s\n' "$e_tcp" >&2; echo "TCP 8443 fallback listener is not bound on E" >&2; exit 1; }
+grep -qE '127\.0\.0\.1:19000[[:space:]]' <<<"$e_tcp" \
+  || { printf '%s\n' "$e_tcp" >&2; echo "TCP 19000 S3 listener is not bound on E" >&2; exit 1; }
+e_reset=$(docker exec cfx-e conflux reset --yes 2>&1)
+grep -q '/var/lib/cfx-data-ext' <<<"$e_reset" \
+  || { printf '%s\n' "$e_reset" >&2; echo "E reset did not note external --data-dir" >&2; exit 1; }
+docker exec cfx-e test -d /var/lib/cfx-data-ext \
+  || { echo "E reset removed external --data-dir /var/lib/cfx-data-ext" >&2; exit 1; }
+
 # Gone before D's leg, which finds A on the link as it always has.
 docker rm -f cfx-e >/dev/null
 
@@ -358,6 +435,27 @@ docker rm -f cfx-e >/dev/null
 # no anchord or interface, and conflux where the installer put it, which still runs and finds
 # nothing configured; a second reset, with nothing left, asks nothing and succeeds. It says the
 # deleted credential stays valid at its issuer, by C's AnchorID.
+say "C refuses duplicate enrol and accepts gateway/serve-exit/subnet flags"
+dup_enrol_code=0
+dup_enrol_out=$(docker exec cfx-c sh -c 'base64 -d /var/lib/.conflux/manifest.b64 | conflux enrol --manifest -' 2>&1) || dup_enrol_code=$?
+if [ "$dup_enrol_code" = 0 ] || ! grep -q 'already has a credential' <<<"$dup_enrol_out"; then
+  printf '%s\n' "$dup_enrol_out" >&2
+  echo "duplicate conflux enrol exited $dup_enrol_code; want refusal saying already has a credential" >&2
+  exit 1
+fi
+# Userspace gateway mode: anchor forwards without host nft/iptables (absent from this image),
+# and eth0 names the container's attached bridge subnet. Switch back to TUN before reset.
+docker exec cfx-c conflux proxy --gateway --serve-exit --no-ipv4 --subnet "eth0@$TAINT"
+c_status=$(docker exec cfx-c conflux status)
+grep -q 'gateway mode' <<<"$c_status" \
+  || { printf '%s\n' "$c_status" >&2; echo "C status does not show gateway mode" >&2; exit 1; }
+grep -qF "eth0@$TAINT" <<<"$c_status" \
+  || { printf '%s\n' "$c_status" >&2; echo "C status does not show forwarding eth0@$TAINT" >&2; exit 1; }
+c_routes=$(docker exec cfx-c conflux routes)
+awk '$1 == "0.0.0.0/0" && $3 == "served" { ok = 1 } END { exit !ok }' <<<"$c_routes" \
+  || { printf '%s\n' "$c_routes" >&2; echo "C routes does not list served routes" >&2; exit 1; }
+docker exec cfx-c conflux up --no-gateway --no-serve-exit --no-subnet --no-ipv4
+
 say "reset leaves C as just installed: the identity gone, conflux kept"
 C_ID=$(anchor_id cfx-c)
 C_IF=$(interface cfx-c)
@@ -434,6 +532,31 @@ until docker exec cfx-a ping -c1 -W1 "$B6" >/dev/null 2>&1; do
   sleep 1
 done
 echo "A reaches B again after ${SECONDS}s"
+
+say "B refuses conflicting exit flags and applies custom interface, security, rate-limit, crypto-gate, DNS stub, and renewal-lead flags"
+mut_code=0
+docker exec cfx-b conflux up --serve-exit --use-exit >/dev/null 2>&1 || mut_code=$?
+[ "$mut_code" != 0 ] || { echo "conflux up --serve-exit --use-exit succeeded; want mutual-exclusion refusal" >&2; exit 1; }
+docker exec cfx-b conflux up --interface cfxtun0 --low-latency --outbound-only \
+  --crypto-gate-mode audit --crypto-gate-deny-plaintext --crypto-gate-min-tls 1.2 \
+  --crypto-gate-require-pqc --crypto-gate-unknown allow --crypto-gate-exempt-dns \
+  --crypto-gate-allow-ports 8080 --crypto-gate-match-taints "$TAINT" \
+  --rate-limit-pps 1000 --rate-limit-flows 100 --rate-limit-syns 50 \
+  --dns-listen 127.0.0.1:5353 --cred-renewal-lead 15m
+B_IF=cfxtun0
+b_status=$(docker exec cfx-b conflux status)
+grep -qE 'interface[[:space:]]+cfxtun0' <<<"$b_status" \
+  || { printf '%s\n' "$b_status" >&2; echo "B status does not show interface cfxtun0" >&2; exit 1; }
+grep -qE 'dns[[:space:]]+127\.0\.0\.1:5353' <<<"$b_status" \
+  || { printf '%s\n' "$b_status" >&2; echo "B status does not show dns 127.0.0.1:5353" >&2; exit 1; }
+for label in "outbound" "renew lead" "rate limit" "crypto gate" "dns stub"; do
+  grep -q "^  $label " <<<"$b_status" \
+    || { printf '%s\n' "$b_status" >&2; echo "B status missing \"$label\" row" >&2; exit 1; }
+done
+b_udp=$(docker exec cfx-b ss -lunH)
+grep -qE '127\.0\.0\.1:5353[[:space:]]' <<<"$b_udp" \
+  || { printf '%s\n' "$b_udp" >&2; echo "UDP 127.0.0.1:5353 DNS stub is not listening on B" >&2; exit 1; }
+docker exec cfx-b conflux up --no-outbound-only --no-crypto-gate --no-rate-limit --no-dns-listen --no-cred-renewal-lead
 
 say "down leaves the registration, the configuration, and the service serving the channel"
 docker exec cfx-b conflux down
@@ -574,6 +697,14 @@ echo "  anchord, from memory: $d_creds"
 [ "$d_creds" = "$want" ] || { echo "D's ephemeral anchord runs with $d_creds, or not from memory; want $want" >&2; exit 1; }
 D_IF=$(interface cfx-d)
 [ -n "$D_IF" ] || { echo "D's status names no interface" >&2; exit 1; }
+docker exec -e CONFLUX_EPHEMERAL=1 cfx-d conflux anchorctl status >/dev/null
+dn_eph_code=0
+dn_eph_out=$(docker exec cfx-d conflux datanode --ephemeral --data-dir /tmp/x 2>&1) || dn_eph_code=$?
+if [ "$dn_eph_code" = 0 ] || ! grep -q -- '--ephemeral' <<<"$dn_eph_out"; then
+  printf '%s\n' "$dn_eph_out" >&2
+  echo "conflux datanode --ephemeral --data-dir exited $dn_eph_code; want refusal" >&2
+  exit 1
+fi
 
 say "SIGTERM stops D cleanly: anchord, its interface and the root go, and the account stays"
 for pid in $(pids_of cfx-d /usr/local/bin/conflux); do docker exec cfx-d sh -c "kill -TERM $pid"; done
@@ -600,7 +731,6 @@ for _ in $(seq 10); do [ -z "$(pids_of cfx-d "$EPH_ANCHORD")" ] && break; sleep 
 say "the same credential again: what the killed run left is cleared, and it comes up"
 printf '%s' "$manifest" | docker exec -i cfx-d conflux proxy --ephemeral --manifest - --no-ipv4 \
   8080=127.0.0.1:1 >"$log" 2>&1 &
-unset manifest
 for _ in $(seq 60); do eph_running cfx-d && break; sleep 1; done
 eph_running cfx-d || { cat "$log" >&2; echo "D did not come up again after a kill" >&2; exit 1; }
 
@@ -627,6 +757,15 @@ docker exec cfx-d test -x /usr/local/bin/conflux || { echo "the refused uninstal
 
 for pid in $(pids_of cfx-d /usr/local/bin/conflux); do docker exec cfx-d sh -c "kill -INT $pid"; done
 eph_gone cfx-d "an interrupted ephemeral run"
+wait
+
+say "D runs seed --ephemeral from the same manifest and stops cleanly"
+printf '%s' "$manifest" | docker exec -i cfx-d conflux seed --ephemeral --port 4712 --manifest - >"$log" 2>&1 &
+unset manifest
+for _ in $(seq 60); do eph_running cfx-d && break; sleep 1; done
+eph_running cfx-d || { cat "$log" >&2; echo "D's ephemeral seed never came up" >&2; exit 1; }
+for pid in $(pids_of cfx-d /usr/local/bin/conflux); do docker exec cfx-d sh -c "kill -INT $pid"; done
+eph_gone cfx-d "an ephemeral seed run"
 wait
 rm -f "$log"
 

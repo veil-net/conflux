@@ -1055,3 +1055,182 @@ func TestProbeIsFatalReturnsPermanent(t *testing.T) {
 		t.Errorf("probeIsFatal(transient) = %v, want nil", err)
 	}
 }
+
+// TestModeDataNodeInitialPermanentFailureKeepsObserver: when ModeDataNode has an observer
+// co-located, a permanent DataNode startup failure must not tear down the observer or exit
+// the cycle; it records the failure for the watcher and keeps the observer running.
+func TestModeDataNodeInitialPermanentFailureKeepsObserver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	s, log := supervised(t, "serve")
+	s.Ready = make(chan struct{})
+
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Taints:   []string{"t"},
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true, Dir: filepath.Join(t.TempDir(), "missing")},
+	}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { done <- s.cycle(ctx) }()
+
+	select {
+	case err := <-done:
+		t.Fatalf("cycle exited early instead of keeping observer alive: %v", err)
+	case <-s.Ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("cycle neither signaled ready nor exited; ran=%v", ran(t, log))
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("cycle exited with error while observer should stay alive: %v", err)
+	}
+
+	if cmds := ran(t, log); !slices.Contains(cmds, "observe") {
+		t.Errorf("observer was not started; anchorctl ran %v", cmds)
+	}
+}
+
+// TestLoopModeDataNodePermanentFailureSingleCycle wires watch() -> watchErr -> cycle() -> loop()
+// end-to-end for ModeDataNode without an observer: once DataNode fails permanently inside watch,
+// loop() exits after a single cycle, records a single clean refusal without double-wrapping, and
+// stops anchord cleanly.
+func TestLoopModeDataNodePermanentFailureSingleCycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	origCheck, origMin, origMax := anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax
+	anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() {
+		anchorCheckInterval, rebuildBackoffMin, rebuildBackoffMax = origCheck, origMin, origMax
+	})
+
+	customDir := filepath.Join(t.TempDir(), "custom-data")
+	if err := os.Mkdir(customDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	s, log := supervised(t, "serve")
+	s.Ready = make(chan struct{})
+
+	cfg := &config.Config{
+		Mode:   config.ModeDataNode,
+		Taints: []string{"t"},
+		Data:   &config.DataNode{Enabled: true, Dir: customDir},
+	}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	credentialed(t, s.Dirs)
+
+	// Remove customDir right after initial DataNode startup signals ready, so watch()
+	// sees DataStatus=stopped and hits prepareDataDir's permanent error rebuildRefusals times.
+	go func() {
+		<-s.Ready
+		_ = os.Remove(customDir)
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	s.started = time.Now()
+	err := s.ended(s.loop(ctx))
+	if err == nil {
+		t.Fatal("loop returned nil after permanent ModeDataNode failure inside watch")
+	}
+	if !Permanent(err) {
+		t.Fatalf("loop err = %v (Permanent=false), want permanent error", err)
+	}
+
+	// Single cycle: anchorctl start ran exactly once (not respawned for 3 cycles).
+	starts := 0
+	for _, cmd := range ran(t, log) {
+		if cmd == "start" {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Errorf("anchorctl start ran %d times, want 1 (calls=%v)", starts, ran(t, log))
+	}
+
+	// Clean single refusal without double-wrapped "anchord will not start with this configuration:".
+	if strings.Contains(err.Error(), "anchord will not start with this configuration:") {
+		t.Errorf("loop err double-wrapped: %q", err)
+	}
+	ref := refusalOf(s.Dirs)
+	if !strings.Contains(ref, "this configuration will not start the data node:") {
+		t.Errorf("refusalOf = %q, want data node refusal", ref)
+	}
+	if strings.Contains(ref, "anchord will not start with this configuration:") {
+		t.Errorf("refusalOf double-wrapped: %q", ref)
+	}
+
+	// anchord must have been stopped when cycle() returned.
+	if _, statErr := os.Stat(s.Dirs.DaemonPIDFile()); !os.IsNotExist(statErr) {
+		t.Errorf("DaemonPIDFile still present after loop exited: %v", statErr)
+	}
+}
+
+func TestPrepareDataDirRejectsInsideRoot(t *testing.T) {
+	d := dirs(t)
+	s := &Supervisor{Dirs: d, Reporter: &warnings{}}
+	p := Privilege{Account: false, As: "root"}
+
+	inside := filepath.Join(d.Root, "custom")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "into-root")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	for name, dir := range map[string]string{
+		"nested":   inside,
+		"root":     d.Root,
+		"managed":  d.DataDir(),
+		"symlink":  link,
+		"nonexist": filepath.Join(d.Root, "nested", "missing"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{
+				Mode: config.ModeDataNode,
+				Data: &config.DataNode{Enabled: true, Dir: dir},
+			}
+			_, err := s.prepareDataDir(p, cfg)
+			if err == nil {
+				t.Fatalf("prepareDataDir(%q) = nil, want permanent error", dir)
+			}
+			if !Permanent(err) {
+				t.Fatalf("prepareDataDir(%q) err = %v (Permanent=false), want permanent error", dir, err)
+			}
+			if !strings.Contains(err.Error(), "must be outside") || !strings.Contains(err.Error(), d.Root) {
+				t.Errorf("prepareDataDir(%q) err = %q, want 'must be outside %s'", dir, err, d.Root)
+			}
+		})
+	}
+}

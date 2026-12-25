@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,5 +28,75 @@ func TestTheRootIsNotTheEnvironments(t *testing.T) {
 
 	if filepath.Base(root) != ".conflux" || !filepath.IsAbs(root) {
 		t.Errorf("the root is %s, want an absolute .conflux", root)
+	}
+}
+
+func TestContainsWindowsRootAndDriveRelative(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(root)
+
+	// Root-relative paths resolve against the drive root, not cwd.
+	if Contains(root, `\outside`) {
+		t.Errorf("Contains(%q, %q) = true, want false", root, `\outside`)
+	}
+	if Contains(root, `/outside`) {
+		t.Errorf("Contains(%q, %q) = true, want false", root, `/outside`)
+	}
+
+	// Drive-relative path resolves against that drive's cwd.
+	vol := filepath.VolumeName(root)
+	if vol != "" {
+		if !Contains(root, vol+"child") {
+			t.Errorf("Contains(%q, %q) = false, want true", root, vol+"child")
+		}
+		if Contains(root, vol+`..\`+filepath.Base(root)+`-outside`) {
+			t.Errorf("Contains accepted drive-relative escape from %q", root)
+		}
+	}
+
+	// Malformed UNC and NT/device prefixes fail closed.
+	for _, bad := range []string{
+		`\\srv`,
+		`\\`,
+		`\\srv\`,
+		`\\\share`,
+		`\\srv\\foo`,
+		`\\srv\..\foo`,
+		`\??\foo`,
+		`\??\C:\foo`,
+		`\??`,
+		`\\?\` + child,
+		`\\.\pipe\foo`,
+		`\\.\UNC\srv\share`,
+		`//?/C:/foo`,
+	} {
+		if Contains(root, bad) {
+			t.Errorf("Contains(%q, %q) = true, want false", root, bad)
+		}
+	}
+}
+
+func TestCheckOutsideRootWindowsDevicePaths(t *testing.T) {
+	root := t.TempDir()
+
+	for _, bad := range []string{
+		`\\?\` + filepath.Join(root, "custom"),
+		`\\.\` + filepath.Join(root, "custom"),
+		`\??\` + filepath.Join(root, "custom"),
+		`\\?\C:\outside`,
+	} {
+		err := CheckOutsideRoot(root, bad)
+		if err == nil {
+			t.Errorf("CheckOutsideRoot(%q, %q) = nil, want error", root, bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "Windows device") {
+			t.Errorf("CheckOutsideRoot(%q, %q) = %q, want Windows device prefix error", root, bad, err)
+		}
 	}
 }

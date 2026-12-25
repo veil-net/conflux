@@ -71,18 +71,19 @@ func TestEnsureAllTakesBackAWidenedDACL(t *testing.T) {
 	}
 }
 
-// TestAWidenedDACLIsTakenBackBesideAnchordsFiles: what anchord's own account wrote in the two
-// directories it writes, anchor\ and run\anchord\, is that account's, and is no reason to
+// TestAWidenedDACLIsTakenBackBesideAnchordsFiles: what anchord's own account wrote in the
+// directories it writes, anchor\, data\ and run\anchord\, is that account's, and is no reason to
 // refuse a root whose DACL somebody widened: the root is restricted again, rather than refused
-// at every start for ever. anchor.root\ is SYSTEM's, so a file another account owns there is
-// refused as anywhere else, and each of the three directories is still held to the rule itself.
+// at every start for ever. anchor.root\ and data.root\ are SYSTEM's, so a file another account
+// owns there is refused as anywhere else, and each of the directories is still held to the rule
+// itself.
 func TestAWidenedDACLIsTakenBackBesideAnchordsFiles(t *testing.T) {
 	d := Dirs{Root: filepath.Join(t.TempDir(), ".conflux")}
 	if err := d.EnsureAll(); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, dir := range []string{d.AnchorDir(), d.RootAnchorDir(), d.DaemonRun()} {
+	for _, dir := range []string{d.AnchorDir(), d.RootAnchorDir(), d.DataDir(), d.RootDataDir(), d.DaemonRun()} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +106,7 @@ func TestAWidenedDACLIsTakenBackBesideAnchordsFiles(t *testing.T) {
 	}
 
 	lsFile(d.AnchorDir(), "bootstrap.json")
+	lsFile(d.DataDir(), "wal.log")
 	lsFile(d.DaemonRun(), "sock.lock")
 
 	widen(t, d.Root)
@@ -117,24 +119,33 @@ func TestAWidenedDACLIsTakenBackBesideAnchordsFiles(t *testing.T) {
 		t.Error("EnsureAll left the root granting Users")
 	}
 
-	// In anchor.root, which LOCAL SERVICE writes nothing in, its file is another account's.
-	foreign := lsFile(d.RootAnchorDir(), "bootstrap.json")
-	widen(t, d.Root)
+	// In anchor.root and data.root, which LOCAL SERVICE writes nothing in, its file is another account's.
+	for _, tc := range []struct{ dir, name string }{
+		{d.RootAnchorDir(), "bootstrap.json"},
+		{d.RootDataDir(), "wal.log"},
+	} {
+		foreign := lsFile(tc.dir, tc.name)
+		widen(t, d.Root)
 
-	if err := d.EnsureAll(); err == nil {
-		t.Error("EnsureAll took a root whose anchor.root holds a file another account owns")
-	}
+		if err := d.EnsureAll(); err == nil {
+			t.Errorf("EnsureAll took a root whose %s holds a file another account owns", tc.dir)
+		}
 
-	if err := os.Remove(foreign); err != nil {
-		t.Fatal(err)
+		if err := os.Remove(foreign); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// One of those directories made by another account is refused, as anything else is.
-	giveTo(t, d.RootAnchorDir(), windows.WinLocalServiceSid)
-	widen(t, d.Root)
+	for _, dir := range []string{d.RootAnchorDir(), d.RootDataDir(), d.DataDir()} {
+		giveTo(t, dir, windows.WinLocalServiceSid)
+		widen(t, d.Root)
 
-	if err := d.EnsureAll(); err == nil {
-		t.Error("EnsureAll took a root whose anchor.root another account owns")
+		if err := d.EnsureAll(); err == nil {
+			t.Errorf("EnsureAll took a root whose %s another account owns", dir)
+		}
+
+		giveTo(t, dir, windows.WinBuiltinAdministratorsSid)
 	}
 }
 

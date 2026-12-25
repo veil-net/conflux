@@ -83,12 +83,12 @@ STAMP = sum() { { sha256sum "$$1" 2>/dev/null || shasum -a 256 "$$1"; } | cut -d
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 \
            windows/amd64 windows/arm64 freebsd/amd64 openbsd/amd64
 
-# The size gate, in MiB. A real conflux is its anchor pair, ~64 to 71 MiB (with DataNode and
-# security additions), and ~8 to 10 of its own, so the binaries run ~72 to 81 MiB. One outside
+# The size gate, in MiB. A real conflux is its anchor pair, ~65 to 71 MiB (with DataNode and
+# security additions), and ~8 to 10 of its own, so the binaries run ~73 to 81 MiB. One outside
 # this range is either missing its binaries -- one of the two is enough to fall under the floor,
-# since a real anchord beside a placeholder anchorctl comes to ~48 MiB -- or, far more likely,
-# embedded all fourteen because somebody wrote //go:embed bin instead of naming the two files.
-MIN_MB := 50
+# since a real anchord beside a placeholder anchorctl comes to ~53.8 to 59.2 MiB -- or, far more likely, embedded all
+# fourteen because somebody wrote //go:embed bin instead of naming the two files.
+MIN_MB := 62
 MAX_MB := 90
 
 ANCHOR_SRC ?= ../anchor
@@ -118,7 +118,7 @@ CONTAINER ?= conflux-container-test
 all: fmtcheck lint tidycheck docscheck test cross dist
 
 # anchor-bins puts the anchor binaries where //go:embed can find them. They are not in
-# git -- fourteen release builds are about 370 MB -- so a fresh clone runs this once
+# git -- fourteen release builds are about 477 MiB -- so a fresh clone runs this once
 # before its first build.
 #
 # Three sources in order: a local release/ (pinned), a local dist/ (unpinned, taken
@@ -260,7 +260,7 @@ dist:
 	@# artifact left over from a target that has since been dropped would be
 	@# checksummed and published alongside the real ones.
 	@rm -f $(DIST)/conflux-* $(DIST)/SHA256SUMS
-	@# Every target at once: each is its own link of a 60 MB binary, and one after another
+	@# Every target at once: each is its own link of an 80 MB binary, and one after another
 	@# they take seven times as long for nothing. Each build's output waits in a log and the
 	@# gate reads them in TARGETS order, so a failure reads as it would have alone.
 	@rm -rf $(DIST)/.build && mkdir -p $(DIST)/.build
@@ -288,7 +288,7 @@ dist:
 		fi; \
 		if [ $$mb -gt $(MAX_MB) ]; then \
 			echo "  FAIL $$out is $${mb} MB, over $(MAX_MB) MB"; \
-			echo "       one anchor pair is ~50 MB; check that anchor/*.go names two files and not the directory"; \
+			echo "       one anchor pair is ~65-71 MiB; check that anchor/*.go names two files and not the directory"; \
 			exit 1; \
 		fi; \
 		want=$$(fips $$os); got=$$($(GO) version -m $$out | awk '$$1 == "build" && $$2 ~ /^GOFIPS140=/ { sub(/^GOFIPS140=/, "", $$2); print $$2 }'); \

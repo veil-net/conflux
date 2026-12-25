@@ -257,7 +257,7 @@ func protoNames(jsonNames ...string) map[string]string {
 // takes conflux takes, and one anchord refuses conflux refuses here, naming the field,
 // rather than dropping what it does not recognise and rendering the rest.
 func (e *Export) UnmarshalJSON(b []byte) error {
-	fields, err := protoFields(b, exportNames)
+	fields, err := protoFields(b, exportNames, "anchord")
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
@@ -319,7 +319,7 @@ func (e *Export) UnmarshalJSON(b []byte) error {
 // UnmarshalJSON reads a Secret as protojson reads the oneof: one of its two fields, by
 // either name, with inline material in either base64 alphabet.
 func (s *Secret) UnmarshalJSON(b []byte) error {
-	fields, err := protoFields(b, secretNames)
+	fields, err := protoFields(b, secretNames, "anchord")
 	if err != nil {
 		return err
 	}
@@ -343,8 +343,8 @@ func (s *Secret) UnmarshalJSON(b []byte) error {
 
 // protoFields reads a JSON object's fields under the names given, refusing one that is
 // not among them and one given twice, under either name. A null field is left out, as
-// protojson leaves it unset.
-func protoFields(b []byte, names map[string]string) (map[string]json.RawMessage, error) {
+// protojson leaves it unset. When owner is non-empty, unknown-field errors name it.
+func protoFields(b []byte, names map[string]string, owner string) (map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 
 	tok, err := dec.Token()
@@ -381,7 +381,11 @@ func protoFields(b []byte, names map[string]string) (map[string]json.RawMessage,
 
 		switch {
 		case !ok:
-			return nil, fmt.Errorf("%q is not a field anchord knows", key)
+			if owner != "" {
+				return nil, fmt.Errorf("%q is not a field %s knows", key, owner)
+			}
+
+			return nil, fmt.Errorf("%q is not a known field", key)
 		case seen[name]:
 			return nil, fmt.Errorf("%q is given twice", name)
 		}

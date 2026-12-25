@@ -158,7 +158,7 @@ func TestResetSaysWhatItCannotUndo(t *testing.T) {
 				t.Fatalf("reset --yes exited %d:\n%s", code, errOut)
 			}
 
-			for _, want := range append(c.want, "conflux up, proxy, seed or observe", "conflux enrol") {
+			for _, want := range append(c.want, "conflux up, proxy, seed, datanode or observe", "conflux enrol") {
 				if !strings.Contains(out, want) {
 					t.Errorf("reset's closing message does not say %q:\n%s", want, out)
 				}

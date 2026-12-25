@@ -128,6 +128,8 @@ func TestExportReadsAsAnchordDoes(t *testing.T) {
 	} {
 		if err := json.Unmarshal([]byte(in), new(Export)); err == nil {
 			t.Errorf("%s was accepted: %s", name, in)
+		} else if name == "an unknown field" && !strings.Contains(err.Error(), "is not a field anchord knows") {
+			t.Errorf("%s error = %v, want anchord wording", name, err)
 		}
 	}
 }

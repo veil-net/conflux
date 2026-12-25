@@ -15,11 +15,13 @@
 package paths
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -263,4 +265,280 @@ func (d Dirs) CheckSocketLen() error {
 		"the control socket path is %d bytes and the kernel allows %d:\n  %s\n"+
 			"an ephemeral run keeps it under $XDG_RUNTIME_DIR, or $TMPDIR where that is unset: point it at a shorter directory",
 		len(sock), sockPathMax-1, sock)
+}
+
+// Contains reports whether target is root or lies within root after resolving
+// absolute paths, cleaning them, and following symlinks when the paths (or their
+// nearest existing ancestors) exist. Comparisons are case-insensitive on Windows.
+func Contains(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+
+	r, ok := canonicalPath(root)
+	if !ok {
+		return false
+	}
+
+	t, ok := canonicalPath(target)
+	if !ok {
+		return false
+	}
+
+	return isWithinCanonical(r, t)
+}
+
+// CheckOutsideRoot reports an error if target resolves inside (or equal to) root,
+// or if either path cannot be safely resolved (e.g. Windows device/extended-length
+// prefixes such as \\?\ or \\.\, NT \??\ paths, malformed UNC prefixes, dangling
+// symlinks, symlink loops, or unreadable ancestors).
+func CheckOutsideRoot(root, target string) error {
+	if root == "" || target == "" {
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+	}
+
+	r, ok := canonicalPath(root)
+	if !ok {
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+	}
+
+	t, ok := canonicalPath(target)
+	if !ok {
+		if runtime.GOOS == "windows" && isWinDevicePath(target) {
+			return fmt.Errorf("custom data dir %q uses a Windows device or NT object prefix and cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+		}
+
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+	}
+
+	if isWithinCanonical(r, t) {
+		return fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", target, root)
+	}
+
+	return nil
+}
+
+func isWithinCanonical(rootCanon, targetCanon string) bool {
+	if runtime.GOOS == "windows" {
+		rootCanon = strings.ToLower(rootCanon)
+		targetCanon = strings.ToLower(targetCanon)
+	}
+
+	rel, err := filepath.Rel(rootCanon, targetCanon)
+	if err != nil {
+		return false
+	}
+
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func canonicalPath(p string) (string, bool) {
+	raw, ok := absPreservingDotDot(p)
+	if !ok {
+		return "", false
+	}
+
+	vol := filepath.VolumeName(raw)
+	rest := raw[len(vol):]
+	cur := vol + string(filepath.Separator)
+
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
+	}
+
+	// Walk segments before cleaning so lexical ".." cannot erase a symlink prefix
+	// (e.g. link-out/../missing where link-out -> outside/sub). Dangling symlinks,
+	// loops, and unreadable entries fail closed instead of falling back to literal names.
+	parts := strings.FieldsFunc(rest, func(r rune) bool {
+		return r <= 0x7f && os.IsPathSeparator(uint8(r))
+	})
+
+	missingDepth := 0
+
+	for _, seg := range parts {
+		if seg == "" || seg == "." {
+			continue
+		}
+
+		if seg == ".." {
+			if missingDepth > 0 {
+				missingDepth--
+			}
+
+			cur = filepath.Dir(cur)
+			continue
+		}
+
+		next := filepath.Join(cur, seg)
+		if missingDepth > 0 {
+			missingDepth++
+			cur = next
+			continue
+		}
+
+		_, err := os.Lstat(next)
+		if err == nil {
+			resolved, evalErr := filepath.EvalSymlinks(next)
+			if evalErr != nil {
+				return "", false
+			}
+
+			cur = resolved
+			continue
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+
+		missingDepth = 1
+		cur = next
+	}
+
+	return filepath.Clean(cur), true
+}
+
+func absPreservingDotDot(p string) (string, bool) {
+	return absPreservingDotDotFor(runtime.GOOS, p, filepath.VolumeName, os.Getwd, func(vol string) (string, error) {
+		return filepath.Abs(vol + ".")
+	})
+}
+
+func isWinPathSep(b byte) bool {
+	return b == '\\' || b == '/'
+}
+
+// isWinDevicePath reports whether p starts with a Windows device or NT object prefix
+// (\\.\, \\?\, \??\, or their bare three-character forms), using either separator.
+func isWinDevicePath(p string) bool {
+	if len(p) < 3 || !isWinPathSep(p[0]) {
+		return false
+	}
+
+	if isWinPathSep(p[1]) && (p[2] == '.' || p[2] == '?') {
+		return len(p) == 3 || isWinPathSep(p[3])
+	}
+
+	if p[1] == '?' && p[2] == '?' {
+		return len(p) == 3 || isWinPathSep(p[3])
+	}
+
+	return false
+}
+
+func isUNCVolume(vol string) bool {
+	if len(vol) < 2 || !isWinPathSep(vol[0]) || !isWinPathSep(vol[1]) {
+		return false
+	}
+
+	rest := vol[2:]
+	i := strings.IndexAny(rest, `\/`)
+	if i <= 0 {
+		return false
+	}
+
+	server := rest[:i]
+	share := rest[i+1:]
+	if share == "" || strings.ContainsAny(share, `\/`) {
+		return false
+	}
+
+	return server != "." && server != ".." && share != "." && share != ".."
+}
+
+func absPreservingDotDotFor(
+	goos, p string,
+	volumeName func(string) string,
+	getwd func() (string, error),
+	driveCwd func(vol string) (string, error),
+) (string, bool) {
+	if goos == "windows" {
+		// Fail closed on Windows device/NT prefixes before calling volumeName:
+		// Go's filepath.VolumeName returns the raw prefix for these (and for
+		// malformed UNC paths), which would otherwise be sent to driveCwd or
+		// accepted verbatim.
+		if isWinDevicePath(p) {
+			return "", false
+		}
+
+		vol := volumeName(p)
+		if vol != "" {
+			if len(vol) >= 2 && isWinPathSep(vol[0]) && isWinPathSep(vol[1]) {
+				if !isUNCVolume(vol) {
+					return "", false
+				}
+
+				return p, true
+			}
+
+			if len(p) > len(vol) && isWinPathSep(p[len(vol)]) {
+				return p, true
+			}
+
+			// Drive-relative path (e.g. C:foo or C:foo\..\bar): resolve the drive's cwd
+			// without letting Clean collapse ".." segments in the suffix.
+			base, err := driveCwd(vol)
+			if err != nil {
+				return "", false
+			}
+
+			suffix := p[len(vol):]
+			if suffix == "" {
+				return base, true
+			}
+
+			if isWinPathSep(base[len(base)-1]) {
+				return base + suffix, true
+			}
+
+			return base + `\` + suffix, true
+		}
+
+		wd, err := getwd()
+		if err != nil {
+			return "", false
+		}
+
+		// Root-relative path without a volume name (\outside or /outside): resolve
+		// against the current drive root, not cwd. Malformed UNC prefixes (\\server
+		// with no share) fail closed instead of being joined onto cwd.
+		if len(p) > 0 && isWinPathSep(p[0]) {
+			if len(p) >= 2 && isWinPathSep(p[1]) {
+				return "", false
+			}
+
+			return volumeName(wd) + p, true
+		}
+
+		if wd != "" && isWinPathSep(wd[len(wd)-1]) {
+			return wd + p, true
+		}
+
+		return wd + `\` + p, true
+	}
+
+	if strings.HasPrefix(p, "/") {
+		return p, true
+	}
+
+	wd, err := getwd()
+	if err != nil {
+		return "", false
+	}
+
+	if strings.HasSuffix(wd, "/") {
+		return wd + p, true
+	}
+
+	return wd + "/" + p, true
+}
+
+// SyncDir makes a rename or link in dir durable, as far as the platform lets it. Best
+// effort: the entry is already in place, and a directory some filesystems refuse to fsync
+// -- and NTFS, which orders its metadata itself -- is not worth losing the write over.
+func SyncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
 }

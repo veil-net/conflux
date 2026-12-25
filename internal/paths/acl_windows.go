@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -204,7 +205,7 @@ func Trusted(path string) bool {
 
 	owner, _, err := sd.Owner()
 
-	return err == nil && (IsAdmin(owner) || isCurrentUser(owner))
+	return err == nil && (IsAdmin(owner) || IsCurrentUser(owner))
 }
 
 // ownership is path's security descriptor, its owner and its DACL read in one call, and the
@@ -240,16 +241,17 @@ func ownership(path string) (*windows.SECURITY_DESCRIPTOR, *windows.SID, error) 
 // own DACL it has %ProgramData%'s, under which Users may create folders in it, and a
 // folder another account made there keeps that owner through the new DACL -- an owner
 // can always grant itself the rest -- so the service would go on writing its token or its
-// state into a place that account controls. All but what the two directories anchord's
-// account writes hold, anchor\ and run\anchord\: it owns what it writes in them, and the
+// state into a place that account controls. All but what the directories anchord's
+// account writes hold, anchor\, data\ and run\anchord\: it owns what it writes in them, and the
 // supervisor reads that as untrusted and makes it again -- the socket's directory afresh at
-// every start, the anchor directory copied from and never adopted by root. anchor.root\ is
-// SYSTEM's, a root anchord's, which that account writes nothing in, so what it holds is held
-// to the rule as the rest is. The directories themselves are held to it too.
+// every start, anchor\ copied from and never adopted by root, and data\ left persistent in place
+// (neither remade nor copied across privilege flips). anchor.root\ and
+// data.root\ are SYSTEM's, a root anchord's, which that account writes nothing in, so what they
+// hold is held to the rule as the rest is. The directories themselves are held to it too.
 func secure(dir string) error {
 	d := Dirs{Root: dir}
 
-	return secureDir(dir, true, d.AnchorDir(), d.DaemonRun())
+	return secureDir(dir, true, d.AnchorDir(), d.DataDir(), d.DaemonRun())
 }
 
 // secureRunDir ensures RunDir itself has a protected SYSTEM+Administrators DACL when it
@@ -276,7 +278,7 @@ func secureDir(dir string, repairHint bool, skip ...string) error {
 		return nil
 	}
 
-	if !admin && !isCurrentUser(owner) {
+	if !admin && !IsCurrentUser(owner) {
 		account, domain, _, _ := owner.LookupAccount("")
 		hint := ""
 		if repairHint {
@@ -298,7 +300,7 @@ func secureDir(dir string, repairHint bool, skip ...string) error {
 			return fmt.Errorf(
 				"%s was made by another account before conflux secured %s, so conflux will not use it.\n"+
 					"  Remove it, then run this again as Administrator", path, dir)
-		case e.IsDir() && slices.Contains(skip, path):
+		case e.IsDir() && slices.ContainsFunc(skip, func(s string) bool { return strings.EqualFold(s, path) }):
 			return fs.SkipDir
 		}
 
@@ -331,7 +333,63 @@ func OnlyAdmins(path string) bool {
 func AdminsAlone(path string) bool {
 	sd, owner, err := ownership(path)
 
-	return err == nil && (IsAdmin(owner) || isCurrentUser(owner)) && grantsAdminsAlone(sd)
+	return err == nil && (IsAdmin(owner) || IsCurrentUser(owner)) && grantsAdminsAlone(sd)
+}
+
+// NoNonAdminWrite reports whether path is owned by SYSTEM, Administrators, or the current
+// user and its effective DACL is non-empty and grants no write, modify, delete, WRITE_DAC,
+// WRITE_OWNER, GENERIC_WRITE, or GENERIC_ALL access to any SID other than SYSTEM or
+// Administrators. Read and execute grants (such as NT SERVICE\conflux on anchord.exe)
+// remain allowed.
+func NoNonAdminWrite(path string) bool {
+	sd, owner, err := ownership(path)
+	if err != nil || (!IsAdmin(owner) && !IsCurrentUser(owner)) {
+		return false
+	}
+
+	return CheckTrustedDACL(path, sd, IsAdmin) == nil
+}
+
+// fileDeleteChild is Win32 FILE_DELETE_CHILD (not exported by x/sys/windows v0.51.0).
+const fileDeleteChild = 0x0040
+
+const untrustedWriteMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
+	windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA |
+	windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
+	fileDeleteChild | windows.DELETE |
+	windows.WRITE_DAC | windows.WRITE_OWNER
+
+// CheckTrustedDACL verifies that sd carries a non-empty DACL and grants no write, modify,
+// delete, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE, or GENERIC_ALL access to any SID for
+// which isTrusted returns false. Unsupported allow ACE types are rejected.
+func CheckTrustedDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted func(*windows.SID) bool) error {
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil || dacl.AceCount == 0 {
+		return fmt.Errorf("%q: missing, empty, or unreadable DACL", path)
+	}
+
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return fmt.Errorf("%q: read ACE %d: %w", path, i, err)
+		}
+
+		switch ace.Header.AceType {
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			if uint32(ace.Mask)&untrustedWriteMask == 0 {
+				continue
+			}
+
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if !isTrusted(sid) {
+				return fmt.Errorf("%q DACL grants write/delete access to untrusted SID %s", path, sid)
+			}
+		case 0x05, 0x09, 0x0B: // ACCESS_ALLOWED_OBJECT, ACCESS_ALLOWED_CALLBACK, ACCESS_ALLOWED_CALLBACK_OBJECT
+			return fmt.Errorf("%q DACL contains unsupported allow ACE type 0x%02x", path, ace.Header.AceType)
+		}
+	}
+
+	return nil
 }
 
 // IsAdmin reports whether sid is SYSTEM or the built-in Administrators group.
@@ -363,7 +421,8 @@ func grantsAdminsAlone(sd *windows.SECURITY_DESCRIPTOR) bool {
 	return true
 }
 
-func isCurrentUser(sid *windows.SID) bool {
+// IsCurrentUser reports whether sid is the account this process runs as.
+func IsCurrentUser(sid *windows.SID) bool {
 	user := currentUser()
 
 	return user != nil && sid != nil && user.Equals(sid)

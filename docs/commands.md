@@ -9,7 +9,7 @@ conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `start`, `down
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
-anchorctl's, reached by typing them: `peers`, `route`, `routes`, `connect`, `punch`,
+anchorctl's, reached by typing them: `peers`, `nodes`, `route`, `routes`, `connect`, `punch`,
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
 `rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
 `residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,
@@ -383,13 +383,15 @@ key rotation.
 `conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
 `--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
-`conflux.json` (note that `anchorctl data -start` in anchor `16f8bec` only accepts `-s3-secret-key`
-on argv, so prefer auto-generated keys with `--s3-credentials-file` on multi-user hosts until
-anchor adds file/stdin/env transport). `--data-dir` is refused with `--ephemeral`.
+`conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
+`--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
+(omit `--data-dir` to use conflux's managed data directory).
 
-`conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
-shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when
-`manifest.b64` is absent. External custom `--data-dir` paths are left untouched.
+`conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and (defensively,
+if a hand-edited `conflux.json` names one) any custom `--data-dir` located inside `<root>` for
+local shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even
+when `manifest.b64` is absent. External custom `--data-dir` paths outside `<root>` are left
+untouched.
 
 ## `conflux observe`
 
@@ -418,7 +420,7 @@ The options say what the observer is now, as anchorctl's `observe -start` does: 
 is off.
 
 On a machine that runs an anchor, this stops it and the machine leaves its realm, with its
-identity and every setting kept for the next `up`, `proxy` or `seed` — the proxy specs aside, which it
+identity and every setting kept for the next `up`, `proxy`, `seed` or `datanode` — the proxy specs aside, which it
 clears as `up` does. So it asks first at a terminal, and off one is refused without `--yes`:
 anchorctl's bare `observe` only reports, and a script that meant that one must not stop an
 anchor. `conflux up --observe` observes beside the anchor instead.
@@ -444,7 +446,7 @@ The counterpart to `down`, and the reason it exists. `down` deliberately leaves 
 boot registration and the configuration in place, so there has to be a word for
 "bring that back now": on Linux, macOS and Windows the only one, since a machine `down` stopped
 stays stopped through a reboot, and on the BSDs one that is not a reboot. Where there is a
-configuration to start, it withdraws the down, as `install`, `up`, `proxy`, `seed` and `observe`
+configuration to start, it withdraws the down, as `install`, `up`, `proxy`, `seed`, `datanode` and `observe`
 do.
 
 It is mode-agnostic on purpose. `up` would do for a TUN machine, but `up` is not a
@@ -454,8 +456,8 @@ retyping eight specs correctly from memory.
 
 | Situation | |
 |---|---|
-| not installed | exit 69, naming `install`, `up`, `proxy`, `seed` and `observe` — there is no service to start |
-| installed, no configuration | exit 78, naming `up`, `proxy`, `seed` and `observe` — there is nothing to start; a member's start says the same |
+| not installed | exit 69, naming `install`, `up`, `proxy`, `seed`, `datanode` and `observe` — there is no service to start |
+| installed, no configuration | exit 78, naming `up`, `proxy`, `seed`, `datanode` and `observe` — there is nothing to start; a member's start says the same |
 | already running | restarts it. A `start` that refused would be answering a question nobody asked |
 
 Needs root, or on Linux, macOS and Windows a member of the control group, whose start the
@@ -469,7 +471,7 @@ Stops the anchor now. The boot service stays registered and the configuration an
 identity stay on disk. On Linux, macOS and Windows the anchor stays stopped: `down` records so
 in the root (`down`) and restarts the service, whose supervisor comes back serving the
 [control channel](control.md) and starts no anchor, through a restart and a reboot alike, until
-`conflux start` (or `install`, `up`, `proxy`, `seed` or `observe`) withdraws the record. It puts
+`conflux start` (or `install`, `up`, `proxy`, `seed`, `datanode` or `observe`) withdraws the record. It puts
 the service's copy of conflux and its registration in place first, as `start` does, and a
 restart that fails exits 1 with the restart's error and takes back the record this `down` wrote
 (saying so where it will not go), so that a `down` that failed leaves nothing behind it to keep
@@ -496,7 +498,7 @@ members may use the supervisor's [control channel](control.md); a group of that 
 there is taken as conflux's. conflux adds nobody to it: whoever installs the app that uses the
 channel adds its user. The BSDs serve no channel and get no group.
 
-`up`, `proxy`, `seed` and `observe` call it internally after writing their configuration, so
+`up`, `proxy`, `seed`, `datanode` and `observe` call it internally after writing their configuration, so
 there is one path for "register and run" and one for "configure, persist, then register and
 run".
 
@@ -676,7 +678,7 @@ stays, as the system's, as with `uninstall`. A step that fails is named, exit 1,
 
 It is the way to a new identity, or to a credential an issuer gave a machine that holds
 one — `enrol` refuses a second — without installing conflux again. Afterwards
-`conflux up`, `proxy`, `seed` or `observe` draws a new identity, and `conflux enrol
+`conflux up`, `proxy`, `seed`, `datanode` or `observe` draws a new identity, and `conflux enrol
 --manifest FILE` installs an issuer's credential.
 
 Nothing is sent anywhere: the credential it deleted stays valid at its issuer, and the
@@ -716,7 +718,7 @@ and why a capture that was running ended — with its options, and a `records` l
 records go: to the collector the export names, as each is made, or nowhere but the daemon's
 inventory. Observing alone, the mode line
 says so, and the anchor's settings — its taint, peers, address, served subnets and proxies — are
-left out: they are kept for the next `up`, `proxy` or `seed`, and describe nothing that runs. The
+left out: they are kept for the next `up`, `proxy`, `seed` or `datanode`, and describe nothing that runs. The
 credential lines stay, since the observer runs under the machine's credential and renews it.
 A seed's mode line gives the `--peers` entry machines bootstrap from it with,
 `ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
@@ -912,7 +914,7 @@ rights, which are an account of its own's wherever its mode allows. A path that 
 can, or leave out `-out` and the key comes back to your terminal.
 
 One case is intercepted: when no daemon is running, conflux says so and names `start`,
-`up`, `proxy`, `seed` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
+`up`, `proxy`, `seed`, `datanode` and `observe`. anchorctl's own answer at that point asks whether anchord is running on
 that socket, which is true and no help to somebody holding conflux, who never started
 anchord. Everything else — including anchorctl's genuinely good explanations of every
 other refusal — passes through untouched.

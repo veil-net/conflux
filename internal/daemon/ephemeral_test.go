@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -627,6 +628,79 @@ func TestEphemeralRenewsOnCredRenewalDue(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+}
+
+func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
+	sigDir := t.TempDir()
+	t.Setenv(config.InsecureAPIEnv, "1")
+	t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-repeat")
+	t.Setenv(fakeAnchorctlEventsSignalEnv, sigDir)
+
+	origMin := minSleep
+	minSleep = 40 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	renewed1 := make(chan struct{})
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			// Signal fakeAnchorctl that renewal #1 is in flight and wait until event #2
+			// has been written and flushed (not synchronized on watchEvents consuming it)
+			// before finishing renewal #1.
+			if err := os.WriteFile(filepath.Join(sigDir, "in-flight"), nil, 0o600); err != nil {
+				t.Errorf("write in-flight marker: %v", err)
+			}
+			emitted2 := filepath.Join(sigDir, "emitted-2")
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(emitted2); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(renewed1)
+		}
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chain":     base64.StdEncoding.EncodeToString([]byte("renewed chain")),
+			"notAfter":  time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			"bootstrap": []string{"api.veilnet.com.au:4700"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	m, err := enrol.Decode(handed(t, is, time.Now(), time.Now().Add(30*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, APIBaseURL: srv.URL}
+	s := &Supervisor{ctl: fakeCtl(t), tail: newRing(tailLines), Reporter: &warnings{}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour)
+	}()
+
+	select {
+	case <-renewed1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for renewal #1 after event #2")
+	}
+
+	time.Sleep(3 * minSleep)
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("issuer called %d times after stale in-flight wake, want 1", got)
 	}
 }
 

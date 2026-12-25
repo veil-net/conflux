@@ -825,6 +825,11 @@ func (s *Supervisor) loop(ctx context.Context) error {
 		// seconds and in five hours. Give up after a few so the service manager
 		// shows a failed unit rather than a hot loop nobody is watching.
 		if Permanent(err) {
+			var dataRefused *dataNodeRefusedError
+			if errors.As(err, &dataRefused) {
+				return err
+			}
+
 			permanentFailures++
 			if permanentFailures >= 3 {
 				return fmt.Errorf("anchord will not start with this configuration: %w", err)
@@ -882,7 +887,7 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 				return nil
 			}
 
-			if cfg.Mode == config.ModeDataNode && Permanent(err) {
+			if cfg.Mode == config.ModeDataNode && cfg.Observer == nil && Permanent(err) {
 				return err
 			}
 
@@ -967,8 +972,15 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		dataReady = ready
 	}
 
+	watchErr := make(chan error, 1)
+
 	wg.Go(func() {
-		if s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady) {
+		gaveUp, err := s.watch(loops, cfg, checkInterval(cfg), anchorErr, dataErr, dataReady)
+		if err != nil {
+			watchErr <- err
+		}
+
+		if gaveUp {
 			stopLoops()
 		}
 	})
@@ -980,6 +992,8 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 		return c.gone("unexpectedly", s.tail)
 	case <-s.respawn:
 		return errRespawn
+	case err := <-watchErr:
+		return err
 	}
 }
 
@@ -1586,6 +1600,13 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 				s.report().Warn("renewal failed: %v", err)
 			} else {
 				forced = false
+
+				// Drop any cred-renewal-due buffered while this renewal was in flight
+				// so it does not immediately re-renew the brand-new credential.
+				select {
+				case <-wake:
+				default:
+				}
 			}
 		default:
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
@@ -1730,7 +1751,7 @@ func Permanent(err error) bool {
 		// A host that will not let the daemon capture, or a platform with no capture:
 		// anchorctl's hint for REASON_CAPTURE_UNAVAILABLE, which no retry changes. The
 		// privilege is the supervisor's to give at a spawn, and it gave what it could.
-		"capturing needs cap_net_raw",
+		"packet capture requires cap_net_raw",
 		// A list a member's Subnets order wrote in the anchor directory that anchor cannot
 		// read: it will not start until the file goes, which `conflux up --subnet` or
 		// `--no-subnet` does (dropSubnetsOrder).

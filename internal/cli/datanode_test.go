@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -33,10 +34,11 @@ func TestChooseDataFlags(t *testing.T) {
 	}
 
 	// Implicit enable via sub-flag on co-located mode.
+	root := t.TempDir()
 	cfg := &config.Config{Mode: config.ModeProxy}
 	credsFile := filepath.Join(t.TempDir(), "s3.ini")
 	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
 	}
 	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.S3Listen != "127.0.0.1:9000" {
@@ -45,7 +47,7 @@ func TestChooseDataFlags(t *testing.T) {
 
 	// --no-s3 clears all S3 fields.
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3: %v", err)
 	}
 	if cfg.Data.S3Listen != "" || cfg.Data.S3Region != "" || cfg.Data.S3CredentialsFile != "" {
@@ -55,7 +57,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// --no-s3 alone must NOT enable DataNode when cfg.Data is nil.
 	empty := &config.Config{Mode: config.ModeProxy}
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(empty, typed, df, false, false); err != nil {
+	if err := chooseData(empty, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3 on nil Data: %v", err)
 	}
 	if empty.Data != nil {
@@ -65,7 +67,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// --no-s3 alone must NOT flip a disabled cfg.Data to Enabled=true.
 	disabled := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:9000"}}
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(disabled, typed, df, false, false); err != nil {
+	if err := chooseData(disabled, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3 on disabled Data: %v", err)
 	}
 	if disabled.Data.Enabled || disabled.Data.S3Listen != "" {
@@ -75,7 +77,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// Partial shard update preserves the untyped half of the pair.
 	sharded := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, DataShards: 4, ParityShards: 2}}
 	typed, df = parse(false, "--data-shards", "6")
-	if err := chooseData(sharded, typed, df, false, false); err != nil {
+	if err := chooseData(sharded, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData partial --data-shards: %v", err)
 	}
 	if sharded.Data.DataShards != 6 || sharded.Data.ParityShards != 2 {
@@ -98,7 +100,7 @@ func TestChooseDataFlags(t *testing.T) {
 
 	// --no-data clears cfg.Data.
 	typed, df = parse(false, "--no-data")
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-data: %v", err)
 	}
 	if cfg.Data != nil {
@@ -106,20 +108,27 @@ func TestChooseDataFlags(t *testing.T) {
 	}
 
 	// Refusals.
+	dangling := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dangling); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
 	for name, tc := range map[string]struct {
 		args      []string
 		ephemeral bool
 		want      string
 	}{
-		"data-dir ephemeral":  {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
-		"no-data with data":   {args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":   {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"s3-listen and no-s3": {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"shards overflow":     {args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"data-dir ephemeral":   {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
+		"data-dir inside root": {args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"data-dir dangling":    {args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
+		"no-data with data":    {args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":    {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"s3-listen and no-s3":  {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"shards overflow":      {args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)
-			err := chooseData(&config.Config{Mode: config.ModeProxy}, typed, df, false, tc.ephemeral)
+			err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, tc.ephemeral)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: err = %v, want substring %q", name, err, tc.want)
 			}
@@ -142,7 +151,7 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 		}
 	}
 
-	sum := localDataSummary(d)
+	sum, _ := localDataSummary(d, "")
 	if sum.shards != 2 || sum.bytes != 10 {
 		t.Fatalf("localDataSummary = %+v, want 2 shards / 10 bytes", sum)
 	}
@@ -163,6 +172,108 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 	if !confirmRemoval(d, heldOnMachine{held: false}, "reset", true, "gone") {
 		t.Error("confirmRemoval refused with --yes")
 	}
+}
+
+func TestConfirmRemovalCustomDataDirInsideRoot(t *testing.T) {
+	d := pathstest.Root(t)
+	_, errOut := captureUI(t)
+
+	customDir := filepath.Join(d.Root, "custom-data")
+	shardDir := filepath.Join(customDir, "shards", "aa")
+	if err := os.MkdirAll(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shardDir, "s1.shard"), []byte("1234567"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := config.Save(d, &config.Config{
+		Mode: config.ModeDataNode,
+		Data: &config.DataNode{Enabled: true, Dir: customDir},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	was := atTerminal
+	atTerminal = func() bool { return false }
+	t.Cleanup(func() { atTerminal = was })
+
+	// No manifest.b64, non-interactive without --yes: MUST refuse and count the shard.
+	if confirmRemoval(d, heldOnMachine{held: false}, "reset", false, "gone") {
+		t.Fatal("confirmRemoval allowed non-interactive removal with custom --data-dir shards inside d.Root and no --yes")
+	}
+
+	got := errOut.String()
+	if !strings.Contains(got, "1 local DataNode shard file(s) (7 bytes)") {
+		t.Errorf("expected shard count in stderr, got:\n%s", got)
+	}
+	if strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+		t.Errorf("must not claim internal custom --data-dir is external/left untouched, got:\n%s", got)
+	}
+
+	// With --yes: allowed, and still must not claim external/left untouched.
+	errOut.Reset()
+	if !confirmRemoval(d, heldOnMachine{held: false}, "reset", true, "gone") {
+		t.Error("confirmRemoval refused with --yes")
+	}
+	if got := errOut.String(); strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+		t.Errorf("with --yes, must not claim internal custom --data-dir is external/left untouched, got:\n%s", got)
+	}
+
+	// Dedup case: custom --data-dir equal to d.DataDir() must not double-count or warn external.
+	t.Run("dedup default DataDir", func(t *testing.T) {
+		d2 := pathstest.Root(t)
+		_, errOut2 := captureUI(t)
+		sDir := filepath.Join(d2.DataDir(), "shards", "bb")
+		if err := os.MkdirAll(sDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sDir, "s2.shard"), []byte("1234"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Save(d2, &config.Config{
+			Mode: config.ModeDataNode,
+			Data: &config.DataNode{Enabled: true, Dir: d2.DataDir()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if confirmRemoval(d2, heldOnMachine{held: false}, "reset", false, "gone") {
+			t.Fatal("confirmRemoval allowed removal with shards")
+		}
+		got := errOut2.String()
+		if !strings.Contains(got, "1 local DataNode shard file(s) (4 bytes)") {
+			t.Errorf("expected deduped count 1 shard (4 bytes), got:\n%s", got)
+		}
+		if strings.Contains(got, "external") || strings.Contains(got, "left untouched") {
+			t.Errorf("must not claim DataDir() is external/left untouched, got:\n%s", got)
+		}
+	})
+
+	// External custom --data-dir outside d.Root: still left untouched and noted.
+	t.Run("external custom dir", func(t *testing.T) {
+		d3 := pathstest.Root(t)
+		_, errOut3 := captureUI(t)
+		extDir := t.TempDir()
+		sDir := filepath.Join(extDir, "shards", "cc")
+		if err := os.MkdirAll(sDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sDir, "s3.shard"), []byte("123456"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Save(d3, &config.Config{
+			Mode: config.ModeDataNode,
+			Data: &config.DataNode{Enabled: true, Dir: extDir},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !confirmRemoval(d3, heldOnMachine{held: false}, "reset", false, "gone") {
+			t.Fatal("confirmRemoval refused when only external shards exist and no manifest")
+		}
+		if got := errOut3.String(); !strings.Contains(got, "custom external --data-dir") || !strings.Contains(got, "left untouched") {
+			t.Errorf("expected external note, got:\n%s", got)
+		}
+	})
 }
 
 func TestReportDataNodeOmitsSecrets(t *testing.T) {
@@ -197,4 +308,206 @@ ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 	if strings.Contains(s, "must-never-appear-in-status") {
 		t.Errorf("S3 secret leaked in status output:\n%s", s)
 	}
+}
+
+func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
+	t.Run("S3 note suppressed when confirmDataNodeSwitch refuses", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode", "--s3-listen", "127.0.0.1:9000")
+		if code != ExitUsage {
+			t.Fatalf("datanode exited %d, want %d:\n%s", code, ExitUsage, errOut)
+		}
+		if strings.Contains(errOut, "note: --s3-listen is set without") {
+			t.Errorf("S3 note was emitted before confirmDataNodeSwitch refused:\n%s", errOut)
+		}
+	})
+
+	t.Run("confirmDataNodeSwitch with --yes defers dropped proxies notice", func(t *testing.T) {
+		_, errOut := captureUI(t)
+		prev := &config.Config{
+			Mode:    config.ModeProxy,
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}
+		if !confirmDataNodeSwitch(prev, true) {
+			t.Fatal("confirmDataNodeSwitch returned false with --yes")
+		}
+		if got := errOut.String(); got != "" {
+			t.Errorf("confirmDataNodeSwitch with --yes printed early notice:\n%s", got)
+		}
+		sayDroppedProxies(prev, true)
+		if got := errOut.String(); !strings.Contains(got, "1 proxied service(s)") || !strings.Contains(got, "dropped") {
+			t.Errorf("expected dropped-proxies notice from sayDroppedProxies, got:\n%s", got)
+		}
+	})
+
+	t.Run("dropped proxies notice suppressed when validation fails after confirm", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode", "--yes", "--peers", "not-a-peer")
+		if code == ExitOK {
+			t.Fatalf("datanode --yes --peers not-a-peer exited 0, want error")
+		}
+		if strings.Contains(errOut, "dropped") {
+			t.Errorf("dropped-proxies notice was printed before choosePeers/Validate succeeded:\n%s", errOut)
+		}
+	})
+}
+
+func TestRunDataNode(t *testing.T) {
+	t.Run("tun and no-tun contradict", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, true)
+		_, errOut, code := capture(t, "datanode", "--tun", "--no-tun")
+		if code == ExitOK || !strings.Contains(errOut, "--tun and --no-tun contradict") {
+			t.Errorf("datanode --tun --no-tun exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ephemeral gating", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, false)
+
+		_, errOut, code := capture(t, "datanode", "--ephemeral", "--tun")
+		if code != ExitDenied || !strings.Contains(errOut, "bringing up a network interface") {
+			t.Errorf("unprivileged datanode --ephemeral --tun exited %d, want %d:\n%s", code, ExitDenied, errOut)
+		}
+
+		_, errOut, code = capture(t, "datanode", "--ephemeral", "--data-dir", t.TempDir())
+		if code == ExitOK || !strings.Contains(errOut, "--ephemeral") {
+			t.Errorf("datanode --ephemeral --data-dir exited %d:\n%s", code, errOut)
+		}
+
+		// On Windows, run.root requires Administrator for every ephemeral run before
+		// checkEphemeral is reached (see internal/cli/ephemeral_test.go).
+		asRoot(t, runtime.GOOS == "windows")
+		_, errOut, code = capture(t, "datanode", "--ephemeral", "--fallback-domain", "example.com")
+		if code == ExitOK || !strings.Contains(errOut, "--no-fallback-domain") {
+			t.Errorf("datanode --ephemeral --fallback-domain exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ModeTUN switch refused without yes and succeeds with yes", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeTUN,
+			Taints:  []string{"edge"},
+			Subnets: []string{"10.10.0.0/24"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode")
+		if code != ExitUsage || !strings.Contains(errOut, "Pass --yes to confirm") {
+			t.Fatalf("datanode from ModeTUN without --yes exited %d, want %d:\n%s", code, ExitUsage, errOut)
+		}
+
+		// Stand-in boot service fails install after conflux.json is saved.
+		capture(t, "datanode", "--yes", "--data-zone", "z1")
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.Mode != config.ModeDataNode || !cfg.DataEnabled() || cfg.Data.Zone != "z1" {
+			t.Errorf("unexpected config after ModeTUN -> ModeDataNode: %+v (data=%+v)", cfg, cfg.Data)
+		}
+		if len(cfg.Subnets) != 1 || cfg.Subnets[0] != "10.10.0.0/24" {
+			t.Errorf("expected subnets kept unused across switch, got %v", cfg.Subnets)
+		}
+	})
+
+	t.Run("ModeProxy switch drops proxies and notifies under yes", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, _ := capture(t, "datanode", "--yes")
+		if !strings.Contains(errOut, "1 proxied service(s)") || !strings.Contains(errOut, "dropped") {
+			t.Errorf("expected dropped-proxies notice on stderr, got:\n%s", errOut)
+		}
+
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.Mode != config.ModeDataNode || !cfg.DataEnabled() || len(cfg.Proxies) != 0 {
+			t.Errorf("unexpected config after ModeProxy -> ModeDataNode: %+v (data=%+v)", cfg, cfg.Data)
+		}
+	})
+
+	t.Run("custom data-dir inside root refused", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		inside := filepath.Join(d.Root, "custom")
+		if err := os.MkdirAll(inside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "into-root")
+		if err := os.Symlink(inside, link); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+
+		for name, dir := range map[string]string{
+			"nested":  inside,
+			"root":    d.Root,
+			"managed": d.DataDir(),
+			"symlink": link,
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, errOut, code := capture(t, "datanode", "--yes", "--data-dir", dir)
+				if code == ExitOK {
+					t.Fatalf("datanode --data-dir %q exited 0, want refusal", dir)
+				}
+				if !strings.Contains(errOut, "must be outside") || !strings.Contains(errOut, d.Root) {
+					t.Errorf("datanode --data-dir %q stderr = %q, want 'must be outside %s'", dir, errOut, d.Root)
+				}
+				if _, err := os.Stat(d.ConfigFile()); !os.IsNotExist(err) {
+					t.Errorf("conflux.json was written on refused --data-dir %q (stat err=%v)", dir, err)
+				}
+			})
+		}
+	})
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,8 @@ func TestRateLimitUnmarshalAndValidate(t *testing.T) {
 
 	if err := json.Unmarshal([]byte(`{"packetsPerSec":10,"bogus":1}`), &rl); err == nil {
 		t.Error("unmarshal unknown field succeeded, want error")
+	} else if !strings.Contains(err.Error(), "is not a known field") || strings.Contains(err.Error(), "anchord") {
+		t.Errorf("unexpected unknown-field error: %v", err)
 	}
 
 	if err := (&RateLimit{}).Validate(); err == nil {
@@ -25,6 +28,26 @@ func TestRateLimitUnmarshalAndValidate(t *testing.T) {
 
 	if err := (&RateLimit{PacketsPerSec: MaxRateLimitValue + 1}).Validate(); err == nil {
 		t.Error("oversized packetsPerSec validated, want error")
+	}
+
+	both := &RateLimit{
+		PacketsPerSec:  MaxRateLimitValue + 1,
+		NewFlowsPerSec: MaxRateLimitValue + 1,
+		SYNsPerSec:     MaxRateLimitValue + 1,
+	}
+	for range 20 {
+		err := both.Validate()
+		if err == nil || !strings.Contains(err.Error(), "packetsPerSec") {
+			t.Fatalf("deterministic Validate() = %v, want error naming packetsPerSec", err)
+		}
+	}
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		if err := rl.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}); allocs != 0 {
+		t.Errorf("valid RateLimit.Validate() allocated %v times, want 0", allocs)
 	}
 }
 
@@ -45,6 +68,8 @@ func TestCryptoGateUnmarshalAndValidate(t *testing.T) {
 
 	if err := json.Unmarshal([]byte(`{"mode":"enforce","unknownField":true}`), &g); err == nil {
 		t.Error("unmarshal unknown field succeeded, want error")
+	} else if !strings.Contains(err.Error(), "is not a known field") || strings.Contains(err.Error(), "anchord") {
+		t.Errorf("unexpected unknown-field error: %v", err)
 	}
 
 	for name, bad := range map[string]*CryptoGate{

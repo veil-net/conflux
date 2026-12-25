@@ -1,7 +1,7 @@
 // Package anchorrelease fetches the anchor binaries from a release of the
 // veil-net/anchor-releases distribution repository.
 //
-// The binaries are not in git -- fourteen release builds are ~386 MiB -- so a machine
+// The binaries are not in git -- fourteen release builds are ~477 MiB -- so a machine
 // with no anchor checkout, which is every CI runner, fetches them from here.
 //
 // What is fetched is the *pinned* build. An anchor pinned to the genesis realm refuses to
@@ -78,7 +78,7 @@ const (
 	formatVersion = 1
 
 	// maxManifest bounds the JSON; maxBinary bounds one download. An anchord is about
-	// 37 MB and anchorctl about 16, so 200 MB is far above anything real and far below
+	// 45-50 MiB and anchorctl about 20-22 MiB, so 200 MiB is far above anything real and far below
 	// anything that could fill a disk before the write fails.
 	maxManifest = 1 << 20
 	maxBinary   = 200 << 20
@@ -322,14 +322,12 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 
 	wg.Wait()
 
-	for dest, tmp := range staged {
-		if first == nil {
-			if err := os.Rename(tmp, dest); err != nil {
-				first = err
-			}
+	if first == nil {
+		first = commitStaged(ctx, dir, staged)
+	} else {
+		for _, tmp := range staged {
+			_ = os.Remove(tmp) // what is left of a failed fetch
 		}
-
-		_ = os.Remove(tmp) // gone once moved; what is left of a failed fetch otherwise
 	}
 
 	if first == nil {
@@ -337,6 +335,135 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	}
 
 	return first
+}
+
+// renameFile moves a staged temp file into place; tests override it to inject mid-commit
+// rename failures after earlier targets have already been committed.
+var renameFile = os.Rename
+
+// commitStaged moves every staged temp file onto its destination in sorted order. It checks
+// ctx and pre-flights every destination before mutating any file so a cancelled context,
+// directory destination, or unreadable target leaves existing files untouched. For multi-file
+// commits, each existing target is backed up in dir (preferring a hard link for regular files
+// so there is no missing-file window before rename, falling back to rename otherwise); single-
+// file commits replace directly with no backup. If any step fails, previously moved targets
+// are restored (or removed when newly created) before returning the error.
+func commitStaged(ctx context.Context, dir string, staged map[string]string) error {
+	defer func() {
+		for _, tmp := range staged {
+			_ = os.Remove(tmp)
+		}
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	dests := make([]string, 0, len(staged))
+	for dest := range staged {
+		dests = append(dests, dest)
+	}
+	sort.Strings(dests)
+
+	existing := make(map[string]os.FileInfo, len(dests))
+	for _, dest := range dests {
+		fi, err := os.Lstat(dest)
+		switch {
+		case err == nil && fi.IsDir():
+			return fmt.Errorf("rename %s to %s: destination is a directory", staged[dest], dest)
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return err
+		case err == nil:
+			existing[dest] = fi
+		}
+	}
+
+	type applied struct {
+		dest   string
+		backup string // empty when dest did not exist before or single-target commit
+	}
+
+	needBackup := len(staged) > 1
+
+	var (
+		done     []applied
+		firstErr error
+	)
+
+	for _, dest := range dests {
+		tmp := staged[dest]
+
+		var (
+			backup string
+			linked bool
+		)
+		if fi, ok := existing[dest]; ok && needBackup {
+			bf, err := os.CreateTemp(dir, ".anchor-bak-*")
+			if err != nil {
+				firstErr = err
+				break
+			}
+
+			backup = bf.Name()
+			_ = bf.Close()
+
+			if fi.Mode().IsRegular() {
+				_ = os.Remove(backup)
+				if err := os.Link(dest, backup); err == nil {
+					linked = true
+				}
+			}
+
+			if !linked {
+				if err := os.Rename(dest, backup); err != nil {
+					_ = os.Remove(backup)
+					firstErr = err
+					break
+				}
+			}
+		}
+
+		if err := renameFile(tmp, dest); err != nil {
+			if linked {
+				_ = os.Remove(backup)
+			} else if backup != "" {
+				if rerr := os.Rename(backup, dest); rerr != nil {
+					err = errors.Join(err, fmt.Errorf("restore %s from %s: %w", dest, backup, rerr))
+				}
+			}
+			firstErr = err
+			break
+		}
+
+		delete(staged, dest)
+		done = append(done, applied{dest: dest, backup: backup})
+	}
+
+	if firstErr != nil {
+		for i := len(done) - 1; i >= 0; i-- {
+			e := done[i]
+			if e.backup == "" {
+				if rerr := os.Remove(e.dest); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+					firstErr = errors.Join(firstErr, fmt.Errorf("remove %s during rollback: %w", e.dest, rerr))
+				}
+				continue
+			}
+
+			if rerr := os.Rename(e.backup, e.dest); rerr != nil {
+				firstErr = errors.Join(firstErr, fmt.Errorf("restore %s from %s: %w", e.dest, e.backup, rerr))
+			}
+		}
+
+		return firstErr
+	}
+
+	for _, e := range done {
+		if e.backup != "" {
+			_ = os.Remove(e.backup)
+		}
+	}
+
+	return nil
 }
 
 // matches reports whether path already holds exactly the binary b describes.

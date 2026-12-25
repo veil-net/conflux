@@ -484,6 +484,14 @@ func (s *Supervisor) keepEphemeral(
 
 			forced = false
 			m = next
+
+			// Drop any cred-renewal-due buffered while this renewal was in flight
+			// so it does not immediately re-renew the brand-new credential.
+			select {
+			case <-renewWake:
+			default:
+			}
+
 			s.report().Step("renewed, in memory; valid until %s", m.NotAfter().UTC().Format(time.RFC3339))
 			resetRenewal(untilRenewal(m))
 		}

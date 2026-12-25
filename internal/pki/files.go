@@ -358,7 +358,7 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 			return err
 		}
 
-		syncDir(dir)
+		paths.SyncDir(dir)
 
 		return nil
 	}
@@ -376,18 +376,9 @@ func WriteFile(path string, data []byte, perm fs.FileMode, keep bool) (err error
 		}
 	}
 
-	syncDir(dir)
+	paths.SyncDir(dir)
 
 	return nil
-}
-
-// syncDir makes the new name durable, as far as the platform lets it: best effort, since the
-// file is already in place.
-func syncDir(dir string) {
-	if f, err := os.Open(dir); err == nil {
-		_ = f.Sync()
-		f.Close()
-	}
 }
 
 // Stdout is where - writes; the command line points it where its own output goes.

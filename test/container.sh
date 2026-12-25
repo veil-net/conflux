@@ -22,7 +22,7 @@ say() { printf '\n== %s\n' "$*"; }
 taint() { echo "cfx-ci-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
 logs() { docker logs "$1" 2>&1 | grep -v '^  anchord: time=' || true; }
 
-NAMES=(conflux-container-proxy conflux-container-tun)
+NAMES=(conflux-container-proxy conflux-container-tun conflux-container-seed conflux-container-datanode)
 cleanup() { docker rm -f "${NAMES[@]}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
@@ -79,14 +79,39 @@ echo "  $got"
 [ "$got" = "$want" ] || { echo "the image runs $got, and $DIST holds $want" >&2; exit 1; }
 
 say "proxy --ephemeral: an ordinary user, no capabilities, a read-only root"
+T=$(taint)
 docker run -d --name conflux-container-proxy ${EXTRA[@]+"${EXTRA[@]}"} \
   --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
-  "$IMAGE" proxy --ephemeral --api "$API" --taint "$(taint)" 8080=127.0.0.1:3000 >/dev/null
+  "$IMAGE" proxy --ephemeral --api "$API" --taint "$T" \
+  "8080=127.0.0.1:3000;allow-taint=$T;proxy-v2" "5353/udp=127.0.0.1:5353" >/dev/null
 up conflux-container-proxy
 status=$(docker exec conflux-container-proxy conflux status)
 echo "$status"
-grep -q 'proxy 8080/tcp' <<< "$status" || { echo "the proxy run serves nothing" >&2; exit 1; }
+grep -q 'proxy 8080/tcp' <<< "$status" || { echo "the proxy run serves no 8080/tcp" >&2; exit 1; }
+grep -q 'proxy 5353/udp' <<< "$status" || { echo "the proxy run serves no 5353/udp" >&2; exit 1; }
 stopped conflux-container-proxy
+
+say "seed --ephemeral: an ordinary user, no capabilities, a read-only root"
+docker run -d --name conflux-container-seed ${EXTRA[@]+"${EXTRA[@]}"} \
+  --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
+  "$IMAGE" seed --ephemeral --port 4712 --api "$API" --taint "$(taint)" >/dev/null
+up conflux-container-seed
+seed_status=$(docker exec conflux-container-seed conflux status)
+echo "$seed_status"
+grep -qE '^  running +from ' <<< "$seed_status" || { echo "the seed run is not reported running" >&2; exit 1; }
+grep -qE -- '--peers anchor.*@HOST:4712' <<< "$(logs conflux-container-seed)" \
+  || { echo "the seed run did not print its --peers entry" >&2; logs conflux-container-seed >&2; exit 1; }
+stopped conflux-container-seed
+
+say "datanode --ephemeral: an ordinary user, no capabilities, a read-only root"
+docker run -d --name conflux-container-datanode ${EXTRA[@]+"${EXTRA[@]}"} \
+  --user 65534:65534 --cap-drop ALL --read-only --tmpfs /tmp \
+  "$IMAGE" datanode --ephemeral --data-zone ci --api "$API" --taint "$(taint)" >/dev/null
+up conflux-container-datanode
+dn_status=$(docker exec conflux-container-datanode conflux status)
+echo "$dn_status"
+grep -qE '^  datanode +running' <<< "$dn_status" || { echo "the datanode run is not reported running" >&2; exit 1; }
+stopped conflux-container-datanode
 
 say "up --ephemeral: a TUN, with CAP_NET_ADMIN and /dev/net/tun alone"
 docker run -d --name conflux-container-tun ${EXTRA[@]+"${EXTRA[@]}"} \

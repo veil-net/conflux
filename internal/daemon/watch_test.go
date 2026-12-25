@@ -122,9 +122,9 @@ func TestWhatIsPermanent(t *testing.T) {
 			"serve Config.ServeSubnets"),
 		// What a live anchorctl said to `observe -start` against an anchord with no CAP_NET_RAW.
 		"a host that will not let the daemon capture": anchorctlSaid("anchorctl: capture: not permitted: open a packet " +
-			"socket: operation not permitted (it needs CAP_NET_RAW)\n  capturing needs CAP_NET_RAW for the daemon on " +
-			"Linux, read access to /dev/bpf* on macOS, Administrators or Performance Log Users on Windows; give the daemon " +
-			"that, then \"anchorctl observe -start\" again"),
+			"socket: operation not permitted (it needs CAP_NET_RAW)\n  packet capture requires CAP_NET_RAW (Linux), " +
+			"/dev/bpf* read access (macOS), or Administrators / Performance Log Users (Windows); grant access and re-run " +
+			"\"anchorctl observe -start\""),
 		"a usage error": func() error {
 			// The stand-in answers exit 2, anchorctl's usage error, to a status it was
 			// not told how to give.
@@ -212,7 +212,8 @@ func TestTheWatcherGivesUpOnARefusedConfiguration(t *testing.T) {
 
 	gaveUp := make(chan bool, 1)
 	go func() {
-		gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil, nil, "")
+		g, _ := s.watch(t.Context(), &config.Config{Mode: config.ModeProxy}, time.Millisecond, nil, nil, "")
+		gaveUp <- g
 	}()
 
 	select {
@@ -349,7 +350,8 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 
 	gaveUp := make(chan bool, 1)
 	go func() {
-		gaveUp <- s.watch(t.Context(), &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}, time.Millisecond, nil, nil, "")
+		g, _ := s.watch(t.Context(), &config.Config{Mode: config.ModeObserve, Observer: &config.Observer{}}, time.Millisecond, nil, nil, "")
+		gaveUp <- g
 	}()
 
 	select {
@@ -422,7 +424,10 @@ func TestTheObserverOutlivesAnAnchorGivenUpOn(t *testing.T) {
 	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, Observer: &config.Observer{}}
 
 	gaveUp := make(chan bool, 1)
-	stop := inBackground(t, "the watch", func(ctx context.Context) { gaveUp <- s.watch(ctx, cfg, time.Millisecond, nil, nil, "") })
+	stop := inBackground(t, "the watch", func(ctx context.Context) {
+		g, _ := s.watch(ctx, cfg, time.Millisecond, nil, nil, "")
+		gaveUp <- g
+	})
 
 	// The last refusal, and then the observer started again after it.
 	afterGivingUp := func() bool {
@@ -490,7 +495,10 @@ func TestTheWatcherCountsTheStartsRefusal(t *testing.T) {
 	s.Reporter = said
 
 	watched := make(chan bool, 1)
-	stop := inBackground(t, "the watch", func(ctx context.Context) { watched <- s.watch(ctx, cfg, time.Millisecond, start, nil, "") })
+	stop := inBackground(t, "the watch", func(ctx context.Context) {
+		g, _ := s.watch(ctx, cfg, time.Millisecond, start, nil, "")
+		watched <- g
+	})
 
 	select {
 	case <-said.gaveUp:
@@ -654,15 +662,50 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 		keeping := true
 		perm := &permanentError{err: errors.New("bad data dir")}
 
-		var end bool
+		var (
+			end   bool
+			fatal error
+		)
 		for i := range rebuildRefusals {
-			end = s.handleDataStartErr(t.Context(), cfg, perm, k, &keeping, false)
+			end, fatal = s.handleDataStartErr(t.Context(), cfg, perm, k, &keeping, false)
 			if i < rebuildRefusals-1 && end {
 				t.Fatalf("handleDataStartErr gave up early on attempt %d/%d", i+1, rebuildRefusals)
 			}
 		}
 		if !end {
 			t.Errorf("handleDataStartErr returned false after %d permanent ModeDataNode errors without observer, want true", rebuildRefusals)
+		}
+		if !Permanent(fatal) {
+			t.Errorf("handleDataStartErr fatal = %v (Permanent=%v), want permanent dataNodeRefusedError", fatal, Permanent(fatal))
+		}
+		if dataRefused := (*dataNodeRefusedError)(nil); !errors.As(fatal, &dataRefused) {
+			t.Errorf("handleDataStartErr fatal = %T, want *dataNodeRefusedError", fatal)
+		}
+		if keeping {
+			t.Error("keeping remained true after permanent failure")
+		}
+		if got := refusalOf(d); got != "" {
+			t.Errorf("handleDataStartErr without observer wrote refusal early: %q (Supervisor.ended records it once)", got)
+		}
+	})
+
+	t.Run("with-observer-keeps-watching-after-permanent-failure", func(t *testing.T) {
+		d := dirs(t)
+		s := &Supervisor{Dirs: d, ctl: fakeCtl(t), started: time.Now()}
+		cfg := &config.Config{Mode: config.ModeDataNode, Observer: &config.Observer{}}
+		k := newKeeper()
+		keeping := true
+		perm := &permanentError{err: errors.New("bad data dir")}
+
+		var (
+			end   bool
+			fatal error
+		)
+		for range rebuildRefusals {
+			end, fatal = s.handleDataStartErr(t.Context(), cfg, perm, k, &keeping, true)
+		}
+		if end || fatal != nil {
+			t.Errorf("handleDataStartErr with observer = (%v, %v), want (false, nil)", end, fatal)
 		}
 		if keeping {
 			t.Error("keeping remained true after permanent failure")
@@ -671,6 +714,31 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 			t.Errorf("refusalOf = %q, want substring %q", refusalOf(d), "bad data dir")
 		}
 	})
+}
+
+func TestWatchUplinkWithDataNodeSkipsRedundantStatus(t *testing.T) {
+	d := dirs(t)
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(fakeAnchorctlLogEnv, log)
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t)}
+	cfg := &config.Config{Mode: config.ModeDataNode, Uplink: "fd:3"}
+
+	stop := inBackground(t, "watch-uplink-datanode", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, time.Millisecond, nil, nil, "")
+	})
+
+	eventually(t, "metrics and data checked", func() bool {
+		cmds := ran(t, log)
+		return slices.Contains(cmds, "metrics") && slices.Contains(cmds, "data")
+	})
+	stop()
+
+	if cmds := ran(t, log); slices.Contains(cmds, "status") {
+		t.Errorf("watch called status on a healthy uplink tick with DataNode; calls=%v", cmds)
+	}
 }
 
 func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
@@ -686,5 +754,40 @@ func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
 
 	if hasShards(dir) {
 		t.Error("hasShards followed symlinked shards dir, want false")
+	}
+}
+
+func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	d := dirs(t)
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlObserverEnv, "failed")
+	t.Setenv(fakeAnchorctlDataEnv, "stopped")
+
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), started: time.Now()}
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true, Dir: filepath.Join(t.TempDir(), "missing")},
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	// Both dataNode (missing Dir) and observer (missing manifest.b64) permanently fail
+	// on every tick; dataNode runs first and hits rebuildRefusals before observer does.
+	gaveUp, err := s.watch(ctx, cfg, time.Millisecond, nil, nil, "")
+	if !gaveUp {
+		t.Fatal("watch returned gaveUp=false when both dataNode and observer permanently failed")
+	}
+	var dataRefused *dataNodeRefusedError
+	if !errors.As(err, &dataRefused) {
+		t.Fatalf("watch err = %v (%T), want *dataNodeRefusedError when dataNode gave up before observer", err, err)
+	}
+	if !strings.Contains(err.Error(), "this configuration will not start the data node") {
+		t.Errorf("watch err = %q, want data node refusal message", err)
 	}
 }

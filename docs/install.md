@@ -101,7 +101,7 @@ run as into conflux's own directory — `/var/lib/.conflux/conflux` on Linux,
 both: the copy, and the conflux you type; `reset` the copy alone.
 
 Seven platforms are built: linux/amd64, linux/arm64, darwin/arm64, windows/amd64,
-windows/arm64, freebsd/amd64, openbsd/amd64. Each is about 60 MB, because each
+windows/arm64, freebsd/amd64, openbsd/amd64. Each is about 73 to 81 MiB, because each
 carries the `anchord` and `anchorctl` for its own platform inside it.
 
 ## Linux

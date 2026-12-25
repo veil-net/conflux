@@ -1341,3 +1341,64 @@ func TestRenewLoopKeepsForcedOnTransientFailure(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// TestRenewLoopDrainsStaleWakeAfterSuccess: a cred-renewal-due buffered while a renewal is
+// already in flight must be drained once that renewal succeeds, so it does not trigger a
+// redundant second renewal after minSleep.
+func TestRenewLoopDrainsStaleWakeAfterSuccess(t *testing.T) {
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	origMin := minSleep
+	minSleep = 40 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chain":     base64.StdEncoding.EncodeToString([]byte("renewed chain")),
+			"notAfter":  time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			"bootstrap": []string{"api.veilnet.com.au:4700"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	// Already due so the first renewal starts immediately.
+	d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	wake := make(chan struct{}, 1)
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: &warnings{}}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.renewLoop(ctx, wake)
+	}()
+
+	<-started
+	// Buffer a stale wake while renewal #1 is in flight.
+	wake <- struct{}{}
+	close(release)
+
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("issuer called %d times after stale in-flight wake, want 1", got)
+	}
+}

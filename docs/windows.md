@@ -70,7 +70,7 @@ at all, userspace mode is a complete way to use the overlay.
 
 ## Defender and SmartScreen
 
-A 60 MB binary that writes a 35 MB executable to disk and immediately runs it with
+An 80 MB binary that writes a 50 MB executable to disk and immediately runs it with
 elevated privileges is, structurally, a textbook dropper. Expect the first releases to
 be flagged, and know the mitigations:
 
@@ -106,12 +106,17 @@ choosing.
 
 A root some other account created is refused rather than taken over: whoever made it
 could have filled it first. What is in it is held to the same before its DACL is given
-back, a root whose DACL somebody widened included, all but the contents of `anchor\` and
+back, a root whose DACL somebody widened included, all but the contents of `anchor\`, `data\` and
 `run\anchord\`, which `anchord`'s account writes: it owns what it writes there, and the
-supervisor reads that as untrusted and makes it again. `anchor.root\`, the directory of an
-`anchord` that runs as SYSTEM, is SYSTEM's and held to the same. The directories themselves
+supervisor treats `anchor\` and `run\anchord\` as untrusted (copying from `anchor\`, remaking
+`run\anchord\` at every start) and leaves `data\` persistent in place rather than remaking or
+copying it. `anchor.root\` and `data.root\`, the
+directories of an `anchord` that runs as SYSTEM, are SYSTEM's and held to the same. The
+directories themselves
 must be conflux's. And the two binaries the service runs as SYSTEM, and `wintun.dll` beside
-them, are run only if Administrators, SYSTEM or the account running conflux owns them — a
+them, are run only if Administrators, SYSTEM or the account running conflux owns them and
+their DACL passes the binary's check (`NoNonAdminWrite` for `anchord.exe`, `AdminsAlone` for
+`anchorctl.exe` and `wintun.dll`) — a
 set directory is named for content anybody can compute, so one made by somebody else is
 extracted again rather than trusted.
 

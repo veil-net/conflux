@@ -34,7 +34,7 @@ OTEL=${OTEL:-$NAME-otel}
 BARE=${BARE:-$NAME-bare}
 
 # The collector the observer's records are exported to: anchor's own suite runs this one.
-OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0}
+OTEL_IMAGE=${OTEL_IMAGE:-otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83}
 
 # Where the observer's legs enrol their one credential, https://api.veilnet.com.au when unset.
 # The taint is random, so the credential reaches nobody else in the realm.
@@ -192,7 +192,6 @@ docker exec "$NAME" test -e /var/lib/.conflux/down \
 # A start with nothing configured leaves the mark, a member's as root's, and the legs below
 # start the unit itself: the mark goes as a configuration's start would take it.
 docker exec "$NAME" rm -f /var/lib/.conflux/down
-docker exec "$NAME" userdel member
 docker exec "$NAME" userdel outsider
 
 # The unit runs the copy in the state directory, which only root can change, and never
@@ -333,11 +332,22 @@ check_mode /var/lib/.conflux/conflux "700 root root"
 say "the unit runs with a system service's protections"
 for want in UMask=0077 PrivateTmp=yes ProtectHome=read-only ProtectHostname=yes \
   ProtectControlGroups=yes LockPersonality=yes RestrictRealtime=yes RestrictSUIDSGID=yes \
+  SystemCallArchitectures=native NoNewPrivileges=no ProtectSystem=no \
+  ProtectKernelTunables=no ProtectKernelModules=no ProtectKernelLogs=no \
   ProtectClock=no DevicePolicy=auto DeviceAllow=; do
   key=${want%%=*}
   got=$(docker exec "$NAME" systemctl show -p "$key" --value conflux.service)
   [ "$key=$got" = "$want" ] || { echo "the unit's $key is $got, want ${want#*=}" >&2; exit 1; }
 done
+
+say "a second supervisor for the same root is refused"
+dup_code=0
+dup_out=$(docker exec "$NAME" conflux serve --foreground 2>&1) || dup_code=$?
+if [ "$dup_code" = 0 ] || ! grep -q 'another conflux supervisor' <<<"$dup_out"; then
+  printf '%s\n' "$dup_out" >&2
+  echo "conflux serve --foreground exited $dup_code; want non-zero naming another supervisor" >&2
+  exit 1
+fi
 
 # systemd re-owns a directory it was told to make, at every start, once its group is not
 # the unit's: the root is not one of those, and stays as the supervisor left it.
@@ -352,6 +362,21 @@ docker exec "$NAME" sh -c 'echo 1024 > /proc/sys/net/ipv4/ip_unprivileged_port_s
 configure proxy '"port":443'
 start
 expect "port 443" "uid=$uid caps=$(caps "0x400 | $bufcap") nnp=1 groups=" "CAP_NET_BIND_SERVICE for port 443"
+
+say "a non-privileged port with lowLatency stays unprivileged"
+configure proxy '"port":4444,"lowLatency":true'
+start
+expect "port 4444 lowLatency" "uid=$uid caps=$(caps "$bufcap") nnp=1 groups=" "$bufrow"
+
+say "dnsListen below 1024 is given CAP_NET_BIND_SERVICE"
+configure proxy '"dnsListen":"127.0.0.1:53"'
+start
+expect "dnsListen 53" "uid=$uid caps=$(caps "0x400 | $bufcap") nnp=1 groups=" "CAP_NET_BIND_SERVICE for port 53"
+
+say "fallbackListen below 1024 is given CAP_NET_BIND_SERVICE"
+configure proxy '"fallbackListen":":443"'
+start
+expect "fallbackListen 443" "uid=$uid caps=$(caps "0x400 | $bufcap") nnp=1 groups=" "CAP_NET_BIND_SERVICE for port 443"
 
 say "an uplink's device is opened through its group, and one only root opens keeps root"
 docker exec "$NAME" sh -c 'mknod -m 660 /dev/ttyCFX c 1 3 && chgrp dialout /dev/ttyCFX'
@@ -428,6 +453,33 @@ configure proxy
 start
 expect "userspace again" "uid=$uid caps=$(caps "$bufcap") nnp=1 groups=" "$bufrow"
 check_mode /var/lib/.conflux/anchor/policy/carried "600 conflux conflux"
+
+say "DataNode silent legs: S3 bind caps, overlay S3, TUN, shard preservation, and reset warning"
+configure datanode '"data":{"enabled":true,"s3Listen":"127.0.0.1:444"}'
+start
+expect "datanode s3 444" "uid=$uid caps=$(caps "0x400 | $bufcap") nnp=1 groups=" "CAP_NET_BIND_SERVICE for port 444"
+
+configure datanode '"data":{"enabled":true,"s3Listen":"overlay:9000"}'
+start
+expect "datanode s3 overlay" "uid=$uid caps=$(caps "$bufcap") nnp=1 groups=" "$bufrow"
+
+configure datanode '"data":{"enabled":true,"tun":true}'
+start
+expect "datanode tun" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
+
+docker exec "$NAME" sh -c 'mkdir -p /var/lib/.conflux/data/shards/aa && printf shard > /var/lib/.conflux/data/shards/aa/test.shard'
+start
+expect "datanode shard kept" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
+docker exec "$NAME" test -f /var/lib/.conflux/data/shards/aa/test.shard \
+  || { echo "supervisor tidyRoot removed /var/lib/.conflux/data/shards/aa/test.shard" >&2; exit 1; }
+reset_code=0
+reset_out=$(docker exec "$NAME" conflux reset 2>&1) || reset_code=$?
+if [ "$reset_code" = 0 ] || ! grep -q '1 local DataNode shard' <<<"$reset_out"; then
+  printf '%s\n' "$reset_out" >&2
+  echo "conflux reset with a local shard exited $reset_code; want non-zero warning about 1 local DataNode shard" >&2
+  exit 1
+fi
+docker exec "$NAME" rm -rf /var/lib/.conflux/data
 
 # The observer runs only under a credential, checked as an anchor's start is, so its legs run
 # under one: anonymous, alpha, in this run's taint, enrolled at $API by the first of them, which
@@ -539,6 +591,32 @@ grep -q 'anchor.observed_flow.key_exchange' <<<"$(docker logs "$OTEL" 2>&1)" \
 docker rm -f "$OTEL" >/dev/null
 enrolled_once "the export leg"
 
+say "observing with loopback and hideNames keeps CAP_NET_RAW and reports af_packet"
+configure observe '"observer":{"loopback":true,"hideNames":true}' "$TAINT" "$API"
+start
+expect "observing loopback and hideNames" "uid=$uid caps=$(caps 0x2000) nnp=1 groups=" "CAP_NET_RAW to copy"
+observing
+
+say "control-channel JSON requests enforce schema and admin-ownership"
+chan_refuses() { # LABEL PAYLOAD WANT_REASON
+  local out
+  out=$(printf '%s' "$2" | docker exec -i -u member "$NAME" socat -t5 - UNIX-CONNECT:/run/conflux/control.sock 2>&1) || true
+  if ! grep -q '"ok":false' <<<"$out" || ! grep -q "\"reason\":\"$3\"" <<<"$out"; then
+    printf '%s\n' "$out" >&2
+    echo "control request ($1): got above, want ok:false and reason:$3" >&2
+    journal
+    exit 1
+  fi
+}
+chan_refuses "unknown op" '{"op":"bogus"}' refused-unknown
+chan_refuses "invalid JSON" 'not-json' refused-malformed
+chan_refuses "exit on admin config" '{"op":"exit","on":true}' refused-admin-owned
+chan_refuses "push-renewal on admin config" '{"op":"push-renewal","renewal":{}}' refused-admin-owned
+admin_manifest=$(docker exec "$NAME" sh -c "tr -d '[:space:]' < /var/lib/.conflux/manifest.b64")
+chan_refuses "install-credential on admin config" "{\"op\":\"install-credential\",\"manifest\":\"$admin_manifest\"}" refused-admin-owned
+unset admin_manifest
+docker exec "$NAME" userdel member
+
 # Beside an anchor, under the same credential, the capture is added to what the anchor's mode
 # is given.
 say "the observer beside an anchor adds CAP_NET_RAW to what its mode has"
@@ -550,6 +628,15 @@ configure tun '"observer":{}' "$TAINT" "$API"
 start
 expect "tun and observing" "uid=$uid caps=$(caps 0x3000) nnp=0 groups=" "CAP_NET_RAW to copy"
 observing
+
+obs_code=0
+obs_out=$(docker exec "$NAME" conflux observe 2>&1) || obs_code=$?
+if [ "$obs_code" != 2 ] || ! grep -q 'Pass --yes to confirm' <<<"$obs_out"; then
+  printf '%s\n' "$obs_out" >&2
+  echo "conflux observe on TUN exited $obs_code; want 2 asking for --yes" >&2
+  exit 1
+fi
+
 enrolled_once "the legs beside an anchor"
 
 # start registers the unit this conflux writes: one changed by hand, here with a capability

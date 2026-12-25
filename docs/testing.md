@@ -214,18 +214,20 @@ beside an anchor, and before `uninstall`. Each leg reads anchord's uid, capabili
 
 | leg | anchord |
 |---|---|
-| the unit | `UMask=0077`, `PrivateTmp`, `ProtectHome=read-only`, `ProtectHostname`, `ProtectControlGroups`, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID` as systemd reads it, and no `ProtectClock` or device policy, which would close `/dev/net/tun` and an uplink's line to anchord |
+| the unit | `UMask=0077`, `PrivateTmp`, `ProtectHome=read-only`, `ProtectHostname`, `ProtectControlGroups`, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID`, `SystemCallArchitectures=native`, `NoNewPrivileges=no`, `ProtectSystem=no`, `ProtectKernelTunables=no`, `ProtectKernelModules=no`, `ProtectKernelLogs=no` as systemd reads them, and no `ProtectClock` or device policy, which would close `/dev/net/tun` and an uplink's line to anchord; a second `conflux serve --foreground` while active is refused |
 | userspace, and again after a restart | the account, no capabilities (`CAP_NET_ADMIN` where the host's `rmem_max`/`wmem_max` are low), `no_new_privs`; the root and `run/` `710 root conflux`, its own `0700`, the token root's |
-| port 443 | the account with `CAP_NET_BIND_SERVICE` |
+| port 443, port 4444 with `lowLatency`, `dnsListen` port 53, `fallbackListen` port 443 | the account with `CAP_NET_BIND_SERVICE` for each privileged port; no extra capability for port 4444 with `lowLatency` |
 | an uplink device of `dialout`'s, then one of root's | the account in `dialout`; then root, naming the device |
 | a TUN, `/dev/net/tun` opened up | the account with `CAP_NET_ADMIN` alone |
 | a TUN, `/dev/net/tun` root's | root, in `anchor.root/`, which got the account's file and not its symlink or hard link to a file of root's |
 | stand-ins for firewalld and for legacy iptables | root, naming each |
 | a stand-in for iptables on nf_tables, no nft | the account with `CAP_NET_ADMIN` alone |
 | back to userspace | the account, starting from root's state, as its own |
+| DataNode silent legs (`s3Listen` 444, `overlay:9000`, `tun: true`, dummy shard) | `CAP_NET_BIND_SERVICE` for port 444, no extra capability for `overlay:9000`, `CAP_NET_ADMIN` for `tun: true`; `tidyRoot` preserves `/var/lib/.conflux/data/shards/aa/test.shard` and non-tty `conflux reset` warns about it |
 | observing alone, enrolling its credential | the account with `CAP_NET_RAW` alone, `no_new_privs`; status shows the capture (`af_packet`) and the records kept here, the inventory a connection to port 443, and `manifest.b64` holds the credential |
 | observing alone, exporting | the same, with every record reaching an OpenTelemetry collector as it is made |
-| observing beside a userspace and a TUN anchor | `CAP_NET_RAW` added to what each mode has, under the same credential |
+| observing beside a userspace and a TUN anchor | `CAP_NET_RAW` added to what each mode has, under the same credential; non-tty `conflux observe` while on TUN exits 2 |
+| observing with `loopback` and `hideNames`, and control-channel JSON refusals | `CAP_NET_RAW` alone and `af_packet`; unknown op (`refused-unknown`), invalid JSON (`refused-malformed`), and `exit`, `push-renewal`, and `install-credential` on admin config (`refused-admin-owned`) |
 | `start` over a unit changed by hand | the unit replaced by this conflux's |
 | a start by systemd over a unit changed by hand and a drop-in | the unit put back and the drop-in directory removed, by the supervisor itself |
 | a running unit whose file was deleted, then `uninstall` | no `conflux serve` left running, and no `wants` link |

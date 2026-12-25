@@ -6,7 +6,7 @@
 FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        systemd systemd-sysv ca-certificates iproute2 iputils-ping dbus \
+        systemd systemd-sysv ca-certificates iproute2 iputils-ping dbus socat \
     && rm -rf /var/lib/apt/lists/* \
     # A container needs none of these, and several of them fail noisily without a
     # real machine underneath.

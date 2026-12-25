@@ -337,6 +337,10 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	return first
 }
 
+// renameFile moves a staged temp file into place; tests override it to inject mid-commit
+// rename failures after earlier targets have already been committed.
+var renameFile = os.Rename
+
 // commitStaged moves every staged temp file onto its destination in sorted order. It checks
 // ctx and pre-flights every destination before mutating any file so a cancelled context,
 // directory destination, or unreadable target leaves existing files untouched. For multi-file
@@ -419,7 +423,7 @@ func commitStaged(ctx context.Context, dir string, staged map[string]string) err
 			}
 		}
 
-		if err := os.Rename(tmp, dest); err != nil {
+		if err := renameFile(tmp, dest); err != nil {
 			if linked {
 				_ = os.Remove(backup)
 			} else if backup != "" {

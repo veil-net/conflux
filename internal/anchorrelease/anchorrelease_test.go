@@ -466,6 +466,146 @@ func TestFetchRollsBackRenamedTargetsOnRenameFailure(t *testing.T) {
 	}
 }
 
+// TestFetchRollsBackCommittedTargetsOnMidCommitRenameFailure exercises the real
+// backup-and-rollback loop after earlier targets have already been renamed into place
+// (bypassing the os.Lstat directory pre-flight via renameFile).
+func TestFetchRollsBackCommittedTargetsOnMidCommitRenameFailure(t *testing.T) {
+	files := map[string][]byte{
+		"anchorctl-linux-amd64": []byte("new-anchorctl-amd64"),
+		"anchord-linux-amd64":   []byte("new-anchord-amd64"),
+		"anchord-linux-arm64":   []byte("new-anchord-arm64"),
+	}
+	f := newRelease(files)
+	_, src := f.serve(t, testPin, 1)
+
+	injectedErr := fmt.Errorf("injected rename failure")
+
+	t.Run("fail second rename after existing first target committed", func(t *testing.T) {
+		dir := t.TempDir()
+		first := "anchorctl-linux-amd64"
+		second := "anchord-linux-amd64"
+		oldBytes := []byte("previous-version-anchorctl")
+
+		if err := os.WriteFile(filepath.Join(dir, first), oldBytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origFI, err := os.Stat(filepath.Join(dir, first))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		origRename := renameFile
+		t.Cleanup(func() { renameFile = origRename })
+
+		calls := 0
+		sawNewFirst := false
+		renameFile = func(oldpath, newpath string) error {
+			calls++
+			if calls == 2 {
+				got, rerr := os.ReadFile(filepath.Join(dir, first))
+				sawNewFirst = rerr == nil && string(got) == string(files[first])
+				return injectedErr
+			}
+			return origRename(oldpath, newpath)
+		}
+
+		err = Fetch(context.Background(), src, []string{first, second}, dir, quiet)
+		if err == nil || !strings.Contains(err.Error(), injectedErr.Error()) {
+			t.Fatalf("Fetch err = %v, want %v", err, injectedErr)
+		}
+		if !sawNewFirst {
+			t.Fatal("first target was not yet renamed into place when second rename failed")
+		}
+
+		got, rerr := os.ReadFile(filepath.Join(dir, first))
+		if rerr != nil {
+			t.Fatalf("first target missing after rollback: %v", rerr)
+		}
+		if string(got) != string(oldBytes) {
+			t.Errorf("%s bytes = %q, want restored %q", first, got, oldBytes)
+		}
+		restoredFI, err := os.Stat(filepath.Join(dir, first))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(origFI, restoredFI) {
+			t.Errorf("%s was not restored from its hard-link backup", first)
+		}
+
+		if _, statErr := os.Stat(filepath.Join(dir, second)); !os.IsNotExist(statErr) {
+			t.Errorf("%s should not exist after rollback (stat err: %v)", second, statErr)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != first {
+			t.Errorf("unexpected leftover entries in %s: %v", dir, entries)
+		}
+	})
+
+	t.Run("fail third rename restores existing first and removes newly created second", func(t *testing.T) {
+		dir := t.TempDir()
+		first := "anchorctl-linux-amd64"
+		second := "anchord-linux-amd64"
+		third := "anchord-linux-arm64"
+		oldBytes := []byte("previous-version-anchorctl")
+
+		if err := os.WriteFile(filepath.Join(dir, first), oldBytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		origRename := renameFile
+		t.Cleanup(func() { renameFile = origRename })
+
+		calls := 0
+		sawBothCommitted := false
+		renameFile = func(oldpath, newpath string) error {
+			calls++
+			if calls == 3 {
+				b1, err1 := os.ReadFile(filepath.Join(dir, first))
+				b2, err2 := os.ReadFile(filepath.Join(dir, second))
+				sawBothCommitted = err1 == nil && string(b1) == string(files[first]) &&
+					err2 == nil && string(b2) == string(files[second])
+				return injectedErr
+			}
+			return origRename(oldpath, newpath)
+		}
+
+		err := Fetch(context.Background(), src, []string{first, second, third}, dir, quiet)
+		if err == nil || !strings.Contains(err.Error(), injectedErr.Error()) {
+			t.Fatalf("Fetch err = %v, want %v", err, injectedErr)
+		}
+		if !sawBothCommitted {
+			t.Fatal("first and second targets were not yet committed when third rename failed")
+		}
+
+		got, rerr := os.ReadFile(filepath.Join(dir, first))
+		if rerr != nil {
+			t.Fatalf("first target missing after rollback: %v", rerr)
+		}
+		if string(got) != string(oldBytes) {
+			t.Errorf("%s bytes = %q, want restored %q", first, got, oldBytes)
+		}
+
+		if _, statErr := os.Stat(filepath.Join(dir, second)); !os.IsNotExist(statErr) {
+			t.Errorf("newly created %s still present after rollback (stat err: %v)", second, statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, third)); !os.IsNotExist(statErr) {
+			t.Errorf("%s should not exist after rollback (stat err: %v)", third, statErr)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != first {
+			t.Errorf("unexpected leftover entries in %s: %v", dir, entries)
+		}
+	})
+}
+
 func TestCommitStagedPreflightsAndSkipsSingleBackup(t *testing.T) {
 	t.Run("cancelled context aborts and cleans staged", func(t *testing.T) {
 		dir := t.TempDir()

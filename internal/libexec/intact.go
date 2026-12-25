@@ -52,7 +52,8 @@ func Intact(d paths.Dirs) (*Tools, error) {
 		}
 	}
 
-	if !t.digestsMatch() {
+	infos, ok := t.digestsMatch()
+	if !ok {
 		if err := t.discard(d); err != nil {
 			return nil, err
 		}
@@ -62,12 +63,12 @@ func Intact(d paths.Dirs) (*Tools, error) {
 			return nil, err
 		}
 
-		if !t.digestsMatch() {
+		if infos, ok = t.digestsMatch(); !ok {
 			return nil, fmt.Errorf("the anchor binaries extracted to %s do not hold this conflux's bytes", t.Dir)
 		}
 	}
 
-	t.Reverified()
+	t.writeVerified(infos)
 
 	return t, nil
 }
@@ -85,6 +86,10 @@ func (t *Tools) Reverified() {
 		return
 	}
 
+	t.writeVerified(infos)
+}
+
+func (t *Tools) writeVerified(infos [2]os.FileInfo) {
 	var buf [192]byte
 	id := t.appendIdentities(buf[:0], infos)
 
@@ -144,22 +149,28 @@ func (t *Tools) appendIdentities(dst []byte, infos [2]os.FileInfo) []byte {
 }
 
 // digestsMatch reports whether both binaries hold the bytes this build embeds, read side by
-// side.
-func (t *Tools) digestsMatch() bool {
+// side, returning the file info read from each open descriptor.
+func (t *Tools) digestsMatch() ([2]os.FileInfo, bool) {
 	wantD, wantC := anchor.Digests()
 
 	var (
 		wg    sync.WaitGroup
 		ctlOK bool
+		fiC   os.FileInfo
 	)
 
-	wg.Go(func() { ctlOK = fileDigest(t.Anchorctl) == wantC })
+	wg.Go(func() {
+		var sum string
+		sum, fiC = fileDigest(t.Anchorctl)
+		ctlOK = sum == wantC && fiC != nil
+	})
 
-	ok := fileDigest(t.Anchord) == wantD
+	sumD, fiD := fileDigest(t.Anchord)
+	ok := sumD == wantD && fiD != nil
 
 	wg.Wait()
 
-	return ok && ctlOK
+	return [2]os.FileInfo{fiD, fiC}, ok && ctlOK
 }
 
 // discard removes the set, under the extraction lock, so the next Ensure writes it afresh.
@@ -177,18 +188,24 @@ func (t *Tools) discard(d paths.Dirs) error {
 	return nil
 }
 
-// fileDigest is the hex SHA-256 of the file at path, or "" where it cannot be read.
-func fileDigest(path string) string {
+// fileDigest is the hex SHA-256 and descriptor FileInfo of the file at path, or ("", nil)
+// where it cannot be read or stated.
+func fileDigest(path string) (string, os.FileInfo) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer f.Close()
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return ""
+		return "", nil
 	}
 
-	return hex.EncodeToString(h.Sum(nil))
+	fi, err := f.Stat()
+	if err != nil {
+		return "", nil
+	}
+
+	return hex.EncodeToString(h.Sum(nil)), fi
 }

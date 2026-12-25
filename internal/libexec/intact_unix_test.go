@@ -35,6 +35,25 @@ func TestIntactReExtractsWidenedOrUnexecutableMode(t *testing.T) {
 		t.Fatal("oursInfo refused 0750, which grantTraverse sets on anchord")
 	}
 
+	// anchorctl must remain 0700: 0750 must be rejected and re-extracted at 0700.
+	if err := os.Chmod(tools.Anchorctl, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := oursInfo(tools.Anchorctl, len(anchor.Anchorctl())); ok {
+		t.Error("oursInfo accepted 0750 on anchorctl, want 0700 only")
+	}
+	againCtl, err := Intact(d)
+	if err != nil {
+		t.Fatalf("Intact after chmod 0750 on anchorctl: %v", err)
+	}
+	fiCtl, err := os.Lstat(againCtl.Anchorctl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fiCtl.Mode() & paths.ModeBits; got != 0o700 {
+		t.Errorf("after chmod 0750 on anchorctl, Intact left mode %#o, want 0700", got)
+	}
+
 	for _, bad := range []fs.FileMode{0o600, 0o770, 0o777, 0o700 | fs.ModeSetuid} {
 		if err := os.Chmod(tools.Anchord, bad); err != nil {
 			t.Fatalf("chmod %#o: %v", bad, err)

@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -67,7 +68,7 @@ func main() {
 	log := func(format string, a ...any) { fmt.Fprintf(os.Stderr, "anchor-fetch: "+format+"\n", a...) }
 
 	if err := anchorrelease.Fetch(ctx, src, names, *dest, log); err != nil {
-		if tokenEnv != "" && strings.Contains(err.Error(), "(401)") {
+		if tokenEnv != "" && errors.Is(err, anchorrelease.ErrUnauthorized) {
 			fmt.Fprintf(os.Stderr, "anchor-fetch: %v (token came from %s)\n", err, tokenEnv)
 		} else {
 			fmt.Fprintf(os.Stderr, "anchor-fetch: %v\n", err)

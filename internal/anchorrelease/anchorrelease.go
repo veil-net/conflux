@@ -696,6 +696,9 @@ func do(ctx context.Context, src Source, u, accept string) (*http.Response, erro
 	return httpClient.Do(req)
 }
 
+// ErrUnauthorized is returned when GitHub responds with HTTP 401 Unauthorized.
+var ErrUnauthorized = errors.New("unauthorized")
+
 // statusErr turns the codes this actually meets into the sentence somebody can act on.
 // A bare "404 Not Found" against a private repository is the least informative true
 // statement available: it is what GitHub returns both for a tag that does not exist and
@@ -707,10 +710,14 @@ func statusErr(resp *http.Response, src Source) error {
 
 	case http.StatusUnauthorized:
 		if src.Token == "" {
-			return errors.New("GitHub refused the request (401)")
+			return fmt.Errorf("GitHub refused the request (401): %w", ErrUnauthorized)
 		}
 
-		return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired (no token is required for public %s)", src.Repo)
+		if src.Repo == DefaultRepo {
+			return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired (no token is required for public %s): %w", src.Repo, ErrUnauthorized)
+		}
+
+		return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired: %w", ErrUnauthorized)
 
 	case http.StatusForbidden:
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" {

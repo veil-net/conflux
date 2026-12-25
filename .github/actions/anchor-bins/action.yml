@@ -1,20 +1,16 @@
 name: anchor-bins
 description: >
-  Populate anchor/bin with the pinned anchor binaries, fetched from a release of
-  veil-net/anchor-releases: `latest` for a release of conflux and what is tested against
-  one, `dev-latest`, anchor's dev build, for a dev build of a branch.
+  Populate anchor/bin with the pinned, garbled anchor binaries, fetched from a release of
+  public veil-net/anchor-public-releases: `latest` for a release of conflux and what is
+  tested against one, `dev-latest`, anchor's dev build, for a dev build of a branch.
 
 inputs:
-  client-id:
+  token:
     description: >
-      The App ID or Client ID of the GitHub App that can read veil-net/anchor-releases.
-      Pass secrets.ANCHOR_ACCESS_APP_ID.
-    required: true
-  private-key:
-    description: >
-      That App's private key, whole, including its BEGIN and END lines. Pass
-      secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY.
-    required: true
+      Optional GitHub token (such as github.token) to raise GitHub API rate limits when
+      reading public veil-net/anchor-public-releases.
+    required: false
+    default: ""
   targets:
     description: >
       The pairs to fetch, space-separated -- darwin-arm64, windows-amd64 -- for a job
@@ -31,32 +27,10 @@ inputs:
 runs:
   using: composite
   steps:
-    # A GitHub App rather than a personal access token, scoped strictly to Contents: read on
-    # veil-net/anchor-releases -- the dedicated distribution repository that carries release
-    # binaries, bindings, proto schemas and docs without veil-net/anchor's Go source tree.
-    #
-    #   1. What is stored here is not a credential. A PAT in a repository secret *is* the
-    #      key; this is a private key that has to be exchanged for one, so the secret on
-    #      its own opens nothing.
-    #   2. The token it mints lasts an hour and is revoked when the job ends.
-    #   3. It belongs to no person, so it does not die when somebody leaves.
-    #
-    # owner and repositories are both required to be correct rather than merely present.
-    # Without them the action mints a token for the calling repository, which can read
-    # conflux and not anchor-releases, and the failure arrives as a 404 that reads like a
-    # missing tag.
-    - name: mint a token that can read anchor-releases
-      id: app
-      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-      with:
-        client-id: ${{ inputs.client-id }}
-        private-key: ${{ inputs.private-key }}
-        owner: veil-net
-        repositories: anchor-releases
-        permission-contents: read
-
-    # The pinned build, which a local `make dist` cannot be: an anchor pinned to the
-    # genesis realm refuses to handshake with any other tree.
+    # Public veil-net/anchor-public-releases holds only the garbled, genesis-pinned anchord
+    # and lockdown anchorctl binaries, manifest.json, and proto/anchor/v1 schemas -- no token
+    # is required, and no GitHub App secret is needed. Passing github.token when available
+    # avoids shared-runner IP rate limits.
     #
     # On veilnet-dev, fetched into the runner's tool cache and copied from there: that
     # directory survives between runs, and the fetcher keeps a file whose SHA-256 is the
@@ -66,9 +40,6 @@ runs:
     # other's binaries nor write the same files at once. A hosted runner starts empty every
     # time, so it fetches straight into anchor/bin.
     #
-    # The token reaches the fetcher as an environment variable and never as an argument:
-    # an argument is visible in `ps` to every other user on the machine.
-    #
     # ANCHOR_SRC names nothing, so anchor's release is the only source: anchor-bins.sh prefers a
     # local anchor checkout's release/ or dist/, and on the persistent self-hosted machine
     # a stray unpinned build there would otherwise be what CI tests and a release ships.
@@ -77,7 +48,7 @@ runs:
     - name: fetch the pinned anchor binaries
       shell: bash
       env:
-        ANCHOR_RELEASE_TOKEN: ${{ steps.app.outputs.token }}
+        ANCHOR_RELEASE_TOKEN: ${{ inputs.token }}
         ANCHOR_SRC: no-anchor-checkout
         ONLY: ${{ inputs.targets }}
         ANCHOR_TAG: ${{ inputs.tag }}

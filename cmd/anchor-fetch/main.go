@@ -1,4 +1,4 @@
-// Command anchor-fetch populates anchor/bin from a release of veil-net/anchor-releases.
+// Command anchor-fetch populates anchor/bin from a release of veil-net/anchor-public-releases.
 //
 // Invoked by scripts/anchor-bins.sh when no local anchor checkout is available, which is
 // the state CI is in and the state a fresh clone starts in.
@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -40,14 +41,23 @@ func main() {
 		os.Exit(2)
 	}
 
-	// The token is read from the environment and has no flag, deliberately: a flag is
-	// visible in `ps` to every other user on the machine, and lands in any CI log that
-	// echoes the command it ran.
+	// The token is optional (public repository), read from the environment and never a flag:
+	// a flag is visible in `ps` to every other user on the machine, and lands in any CI log
+	// that echoes the command it ran.
+	var token, tokenEnv string
+	for _, env := range []string{anchorrelease.TokenEnv, "GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := os.Getenv(env); v != "" {
+			token = v
+			tokenEnv = env
+			break
+		}
+	}
+
 	src := anchorrelease.Source{
 		API:   *api,
 		Repo:  *repo,
 		Tag:   *tag,
-		Token: os.Getenv(anchorrelease.TokenEnv),
+		Token: token,
 	}
 
 	// Interruptible, because this moves ~477 MiB and the first
@@ -58,7 +68,11 @@ func main() {
 	log := func(format string, a ...any) { fmt.Fprintf(os.Stderr, "anchor-fetch: "+format+"\n", a...) }
 
 	if err := anchorrelease.Fetch(ctx, src, names, *dest, log); err != nil {
-		fmt.Fprintf(os.Stderr, "anchor-fetch: %v\n", err)
+		if tokenEnv != "" && errors.Is(err, anchorrelease.ErrUnauthorized) {
+			fmt.Fprintf(os.Stderr, "anchor-fetch: %v (token came from %s)\n", err, tokenEnv)
+		} else {
+			fmt.Fprintf(os.Stderr, "anchor-fetch: %v\n", err)
+		}
 		os.Exit(1)
 	}
 }

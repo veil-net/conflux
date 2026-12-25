@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,7 @@ type fakeRelease struct {
 	mu       sync.Mutex
 	requests []string
 	tokens   []string
+	authSeen []bool
 }
 
 // record notes a request, from whichever handler goroutine served it.
@@ -55,8 +57,17 @@ func (f *fakeRelease) record(r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	_, present := r.Header["Authorization"]
 	f.requests = append(f.requests, r.URL.Path)
 	f.tokens = append(f.tokens, r.Header.Get("Authorization"))
+	f.authSeen = append(f.authSeen, present)
+}
+
+func (f *fakeRelease) seenAuth() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.authSeen)
 }
 
 // seen is what the server recorded, copied under the lock.
@@ -150,10 +161,10 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/repos/veil-net/anchor-releases/releases/tags/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/veil-net/anchor-public-releases/releases/tags/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)
 
-		tag := strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-releases/releases/tags/")
+		tag := strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-public-releases/releases/tags/")
 		if tag != f.tag {
 			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `{"message":"Not Found"}`)
@@ -197,11 +208,11 @@ func (f *fakeRelease) serve(t *testing.T, pin string, version int) (*httptest.Se
 		})
 	})
 
-	mux.HandleFunc("/repos/veil-net/anchor-releases/releases/assets/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/veil-net/anchor-public-releases/releases/assets/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)
 
 		var got int64
-		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-releases/releases/assets/"), "%d", &got)
+		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/veil-net/anchor-public-releases/releases/assets/"), "%d", &got)
 
 		name, ok := byID[got]
 		if !ok {
@@ -815,20 +826,53 @@ func TestFetchRefusesAnUnfinishedRelease(t *testing.T) {
 	}
 }
 
-func TestFetchWithoutATokenSaysSo(t *testing.T) {
+func TestFetchWithoutATokenSucceeds(t *testing.T) {
 	f := newRelease(pair())
 	_, src := f.serve(t, testPin, 1)
 
 	src.Token = ""
 
-	err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
-	if err == nil || !strings.Contains(err.Error(), TokenEnv) {
-		t.Fatalf("want an error naming %s, got %v", TokenEnv, err)
+	dir := t.TempDir()
+	want := []string{"anchord-linux-amd64", "anchorctl-linux-amd64"}
+	if err := Fetch(context.Background(), src, want, dir, quiet); err != nil {
+		t.Fatalf("Fetch without token failed: %v", err)
+	}
+
+	reqs, tokens := f.seen()
+	authSeen := f.seenAuth()
+	if len(reqs) == 0 {
+		t.Fatal("expected HTTP requests")
+	}
+
+	for i, got := range tokens {
+		if authSeen[i] || got != "" {
+			t.Errorf("request %d (%s) carried Authorization header (present=%v, value=%q), want omitted", i, reqs[i], authSeen[i], got)
+		}
 	}
 }
 
-// A 404 against a private repository is ambiguous between "no such tag" and "this token
-// cannot see the repository", so the message has to raise both.
+func TestRateLimitHintsToken(t *testing.T) {
+	unauth := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
+	resp := &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"X-Ratelimit-Remaining": []string{"0"}},
+		Request:    &http.Request{URL: &url.URL{Scheme: "https", Host: "api.github.com", Path: "/x"}},
+	}
+
+	err := statusErr(resp, unauth)
+	if err == nil || !strings.Contains(err.Error(), "rate limit") || !strings.Contains(err.Error(), TokenEnv) {
+		t.Fatalf("unauthenticated rate limit error = %v, want rate limit mentioning %s", err, TokenEnv)
+	}
+
+	auth := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest", Token: "t0ken"}
+	err = statusErr(resp, auth)
+	if err == nil || !strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "set "+TokenEnv) {
+		t.Fatalf("authenticated rate limit error = %v, want rate limit without advising to set %s", err, TokenEnv)
+	}
+}
+
+// A 404 on a fetch with a token raises both "no such tag" and "this token cannot see the
+// repository"; without a token it points at the release tag and optionally setting a token.
 func TestAMissingTagNamesBothCauses(t *testing.T) {
 	f := newRelease(pair())
 	_, src := f.serve(t, testPin, 1)
@@ -845,6 +889,18 @@ func TestAMissingTagNamesBothCauses(t *testing.T) {
 			t.Errorf("the error does not mention %q: %v", s, err)
 		}
 	}
+
+	src.Token = ""
+	err = Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
+	if err == nil {
+		t.Fatal("want a 404 refusal without token")
+	}
+
+	for _, s := range []string{"nope", DefaultRepo, TokenEnv} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("unauthenticated 404 error does not mention %q: %v", s, err)
+		}
+	}
 }
 
 func TestARefusedTokenSaysSo(t *testing.T) {
@@ -858,8 +914,24 @@ func TestARefusedTokenSaysSo(t *testing.T) {
 	src := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest", Token: "expired"}
 
 	err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
-	if err == nil || !strings.Contains(err.Error(), "401") {
-		t.Fatalf("want a 401 refusal, got %v", err)
+	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "supplied token") || !strings.Contains(err.Error(), "no token is required") {
+		t.Fatalf("want a 401 refusal wrapping ErrUnauthorized for default public repo, got %v", err)
+	}
+
+	privateErr := statusErr(&http.Response{StatusCode: http.StatusUnauthorized}, Source{Repo: "org/private-mirror", Tag: "latest", Token: "expired"})
+	if !errors.Is(privateErr, ErrUnauthorized) || strings.Contains(privateErr.Error(), "no token is required") {
+		t.Fatalf("private mirror 401 = %v, want ErrUnauthorized without public-repo hint", privateErr)
+	}
+
+	tag401 := statusErr(&http.Response{StatusCode: http.StatusNotFound}, Source{Repo: DefaultRepo, Tag: "v1(401)", Token: "t0ken"})
+	if errors.Is(tag401, ErrUnauthorized) {
+		t.Fatalf("404 for tag v1(401) must not match ErrUnauthorized: %v", tag401)
+	}
+
+	unauth := Source{API: srv.URL, Repo: DefaultRepo, Tag: "latest"}
+	err = Fetch(context.Background(), unauth, []string{"anchord-linux-amd64"}, t.TempDir(), quiet)
+	if !errors.Is(err, ErrUnauthorized) || strings.Contains(err.Error(), TokenEnv) {
+		t.Fatalf("unauthenticated 401 = %v, want ErrUnauthorized without blaming %s", err, TokenEnv)
 	}
 }
 
@@ -867,7 +939,7 @@ func TestARefusedTokenSaysSo(t *testing.T) {
 // binary is redirected to, which is sent no token, is the signed link's, and saying the token
 // lacks a permission there would send somebody to fix the wrong thing.
 func TestA403SaysWhoRefused(t *testing.T) {
-	src := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
+	src := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest", Token: "t0ken"}
 
 	for host, want := range map[string]string{
 		"api.github.com":                       "Contents: read",
@@ -882,6 +954,16 @@ func TestA403SaysWhoRefused(t *testing.T) {
 		if err := statusErr(resp, src); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("a 403 from %s: %v, want it to say %q", host, err, want)
 		}
+	}
+
+	unauthSrc := Source{API: "https://api.github.com", Repo: DefaultRepo, Tag: "latest"}
+	resp := &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{},
+		Request:    &http.Request{URL: &url.URL{Scheme: "https", Host: "api.github.com", Path: "/x"}},
+	}
+	if err := statusErr(resp, unauthSrc); err == nil || !strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), TokenEnv) {
+		t.Errorf("unauthenticated 403 from api.github.com: %v, want private/%s hint", err, TokenEnv)
 	}
 }
 
@@ -936,7 +1018,7 @@ func TestFetchReportsTheRealmAndCommit(t *testing.T) {
 		t.Fatalf("Fetch: %v", err)
 	}
 
-	for _, s := range []string{testPin, f.commit, "veil-net/anchor-releases", "latest"} {
+	for _, s := range []string{testPin, f.commit, "veil-net/anchor-public-releases", "latest"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("the log does not mention %q:\n%s", s, out.String())
 		}
@@ -1055,7 +1137,7 @@ func TestFetchRedirectRules(t *testing.T) {
 	// Downgrade to plain HTTP refused when InsecureAPIEnv is unset.
 	t.Setenv(config.InsecureAPIEnv, "")
 	downgradeReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://storage.example.com/bin", nil)
-	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor-releases", nil)
+	originReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.github.com/repos/veil-net/anchor-public-releases", nil)
 	if err := httpClient.CheckRedirect(downgradeReq, []*http.Request{originReq}); err == nil || !strings.Contains(err.Error(), "plain http") {
 		t.Errorf("http downgrade error = %v, want plain http refusal", err)
 	}
@@ -1166,22 +1248,18 @@ func TestFetchPrevalidatesManifestDigestsAndBounds(t *testing.T) {
 	}
 }
 
-func TestFetchUsesAnchorReleasesByDefaultAndIgnoresCompanionAssets(t *testing.T) {
-	if DefaultRepo != "veil-net/anchor-releases" {
-		t.Fatalf("DefaultRepo = %q, want %q", DefaultRepo, "veil-net/anchor-releases")
+func TestFetchUsesAnchorPublicReleasesByDefaultAndIgnoresCompanionAssets(t *testing.T) {
+	if DefaultRepo != "veil-net/anchor-public-releases" {
+		t.Fatalf("DefaultRepo = %q, want %q", DefaultRepo, "veil-net/anchor-public-releases")
 	}
 
 	files := pair()
-	files["kyberspaced-linux-amd64"] = []byte("kyber")
 	f := newRelease(files)
-	// manifest.json describes binaries (including kyberspaced), while proto.tar.gz and
-	// mobile.json sit alongside them as release assets outside manifest.json.
 	f.manifestJSON = f.manifest(testPin, 1)
 	f.files["proto.tar.gz"] = []byte("proto")
-	f.files["mobile.json"] = []byte(`{"formatVersion":1}`)
 
 	srv, _ := f.serve(t, testPin, 1)
-	src := Source{API: srv.URL, Token: "t0ken"}
+	src := Source{API: srv.URL}
 
 	dir := t.TempDir()
 	want := []string{"anchord-linux-amd64", "anchorctl-linux-amd64"}
@@ -1189,9 +1267,7 @@ func TestFetchUsesAnchorReleasesByDefaultAndIgnoresCompanionAssets(t *testing.T)
 		t.Fatalf("Fetch with default repo and companion assets: %v", err)
 	}
 
-	for _, name := range []string{"kyberspaced-linux-amd64", "proto.tar.gz", "mobile.json"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-			t.Errorf("companion asset %q should not be downloaded to %s", name, dir)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "proto.tar.gz")); !os.IsNotExist(err) {
+		t.Errorf("companion asset proto.tar.gz should not be downloaded to %s", dir)
 	}
 }

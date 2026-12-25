@@ -34,10 +34,11 @@ on:
 permissions:
   contents: read
 
-# Each channel embeds its matching anchor build from veil-net/anchor-releases (`latest` by
-# default on pull requests and releases, `dev-latest` when labeled `anchor-dev` on a pull
-# request or dispatched with channel=dev-latest) and enrols at https://api.veilnet.com.au. A
-# pinned anchord refuses a credential from another tree (docs/testing.md, "The genesis node").
+# Each channel embeds its matching garbled, pinned anchor build from public
+# veil-net/anchor-public-releases (`latest` by default on pull requests and releases,
+# `dev-latest` when labeled `anchor-dev` on a pull request or dispatched with
+# channel=dev-latest) and enrols at https://api.veilnet.com.au. A pinned anchord refuses
+# a credential from another tree (docs/testing.md, "The genesis node").
 #
 # GOFIPS140 is the Makefile's, put in every job's environment by the setup action: every
 # conflux built here, by make or by a bare go command, is built against that Go Cryptographic
@@ -73,7 +74,7 @@ jobs:
   # job, and `pull_request` runs the workflow from the head of the PR, so without this
   # guard a fork could run its own code on veilnet-dev beside a Docker socket. GitHub
   # passes no secrets to a fork's pull request, which is the mechanism; this refusal is
-  # the belt beside it. The only credential here is the read-only anchor GitHub App.
+  # the belt beside it. No repository secret is needed to fetch anchor binaries.
   linux:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: [self-hosted, linux]
@@ -88,8 +89,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
 
       # The whole suite under -race, once, and none of it skipped. A skip is green, and
@@ -230,7 +230,7 @@ jobs:
   # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
   # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
   # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
-  # suites; the fetch needs the anchor credential, which a fork's pull request is not given.
+  # suites; fork pull requests are refused so untrusted code does not run against the live API.
   integration:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: ubuntu-latest
@@ -248,8 +248,7 @@ jobs:
       # Every pair, not only linux-amd64: `dist` builds every target, with the size gate.
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
 
       - name: what this runner gives the container suites
@@ -271,9 +270,8 @@ jobs:
   # and starts nothing, anchord runs as conflux's own account in userspace and as root where
   # its kernel keeps a TUN and a low port for root, and uninstall leaves nothing, the account
   # included. `make cross` vets both; this is the one place either runs. Only the pair for
-  # the target is fetched, on the runner, which is where the anchor credential stays: the VM
-  # is given the built conflux and the script, and nothing comes back from it. A fork's pull
-  # request is not given the credential, so it does not run this.
+  # the target is fetched on the runner: the VM is given the built conflux and the script,
+  # and nothing comes back from it. Fork pull requests are refused.
   bsd:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     strategy:
@@ -299,8 +297,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 
@@ -327,7 +324,7 @@ jobs:
   # modes, the DACLs and the service code, and Linux on arm64. Each fetches only its own
   # pair, so the tests that need real binaries -- extraction, the flag cross-check, the
   # shadowing check -- run here too rather than skipping. Hosted runners are thrown away,
-  # but the fetch needs the anchor credential, which a fork's pull request is not given.
+  # and fork pull requests are refused so untrusted code does not run against the live API.
   #
   # As a release builds: CGO off and paths trimmed, so the suite tests the kind of binary
   # that ships, and the make build after it reuses what the suite compiled.
@@ -358,8 +355,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 

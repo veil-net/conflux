@@ -26,7 +26,7 @@ The installer downloads the matching binary from the `latest` release, verifies 
 
 For container environments, `ghcr.io/veil-net/conflux` runs as an ephemeral node with no persistent state. See [container.md](docs/container.md).
 
-The boot service executes a root-owned copy managed inside the conflux data directory (`/var/lib/.conflux/conflux` on Linux), kept current by `up`, `proxy`, `seed`, `observe`, `install`, `start`, and `update`. To build from source, see [build.md](docs/build.md).
+The boot service executes a root-owned copy managed inside the conflux data directory (`/var/lib/.conflux/conflux` on Linux), kept current by `up`, `proxy`, `seed`, `observe`, `install`, `start`, and `update`. To build from source, run `make build` (which fetches the pinned, garbled anchor binaries from `veil-net/anchor-public-releases` automatically, no token required); see [build.md](docs/build.md).
 
 ### 2. Start the first host
 

@@ -1,23 +1,20 @@
 // Package anchorrelease fetches the anchor binaries from a release of the
-// veil-net/anchor-releases distribution repository.
+// veil-net/anchor-public-releases repository.
 //
 // The binaries are not in git -- fourteen release builds are ~477 MiB -- so a machine
-// with no anchor checkout, which is every CI runner, fetches them from here.
+// with no anchor checkout fetches them from here.
 //
 // What is fetched is the *pinned* build. An anchor pinned to the genesis realm refuses to
 // handshake with any other tree, which is the property worth having and the one a local
 // `make dist` cannot give.
 //
-// # Why this needs a credential
+// # Authentication
 //
-// veil-net/anchor-releases is a private distribution repository that holds only release
-// binaries, mobile bindings, proto schemas, documentation and release.json -- never
-// veil-net/anchor's Go source tree. Reading its releases still requires a GitHub token
-// with Contents: read on veil-net/anchor-releases.
-//
-// GitHub never passes secrets to workflows triggered by fork pull requests, and every
-// conflux job refuses fork pull requests outright, so the token is not reachable by anyone
-// who does not already have write access to conflux.
+// veil-net/anchor-public-releases is public, holding only the garbled, genesis-pinned
+// anchord and lockdown anchorctl binaries, manifest.json, proto.tar.gz (anchor/v1), and
+// release.json -- never anchor's source tree, anchoradmin, kyberspaced, or mobile bindings.
+// No token is required; setting ANCHOR_RELEASE_TOKEN (or GITHUB_TOKEN / GH_TOKEN in
+// anchor-fetch) raises the GitHub API rate limit.
 //
 // # Where a fetch can reach, and what vouches for what arrives
 //
@@ -53,19 +50,20 @@ import (
 
 const (
 	// DefaultAPI, DefaultRepo and DefaultTag are the whole of the contract with anchor's
-	// release pipeline. anchor publishes releases into veil-net/anchor-releases; the tag
-	// moves so `latest` always names anchor's newest release build, which is the intent
-	// -- conflux ships the newest anchor, not a remembered one. anchor also releases each
-	// build at a dated tag, YYYYMMDD-HHMMSS, which stays, and a dev build of a branch, asked
-	// for, as the pre-release `dev-latest`, which conflux's dev builds embed; -tag fetches either. A
-	// release is asked for by its tag, so a pre-release is as reachable as any other.
+	// release pipeline. anchor publishes garbled anchord and lockdown anchorctl binaries
+	// into veil-net/anchor-public-releases; the tag moves so `latest` always names anchor's
+	// newest release build, which is the intent -- conflux ships the newest anchor, not a
+	// remembered one. anchor also releases each build at a dated tag, YYYYMMDD-HHMMSS, which
+	// stays, and a dev build, asked for, as the pre-release `dev-latest`, which conflux's
+	// dev builds embed; -tag fetches either. A release is asked for by its tag, so a
+	// pre-release is as reachable as any other.
 	DefaultAPI  = "https://api.github.com"
-	DefaultRepo = "veil-net/anchor-releases"
+	DefaultRepo = "veil-net/anchor-public-releases"
 	DefaultTag  = "latest"
 
-	// TokenEnv carries the credential. An environment variable and never a flag: a flag
-	// is visible in `ps` to every other user on the machine, and lands in any CI log
-	// that echoes the command it ran.
+	// TokenEnv carries an optional credential (raises GitHub API rate limits, or reads a
+	// private mirror). An environment variable and never a flag: a flag is visible in `ps`
+	// to every other user on the machine, and lands in any CI log that echoes the command.
 	TokenEnv = "ANCHOR_RELEASE_TOKEN"
 
 	// manifestName is the asset that describes the others. Fetched first, and the only
@@ -157,10 +155,6 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 
 	if err := config.CheckAPIURL(src.API); err != nil {
 		return err
-	}
-
-	if src.Token == "" {
-		return fmt.Errorf("no token: set %s to a GitHub token with Contents: read on %s", TokenEnv, src.Repo)
 	}
 
 	repoPath, err := parseRepo(src.Repo)
@@ -693,12 +687,17 @@ func do(ctx context.Context, src Source, u, accept string) (*http.Response, erro
 		return nil, err
 	}
 
-	req.Header.Set("Authorization", "Bearer "+src.Token)
+	if src.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+src.Token)
+	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
 	return httpClient.Do(req)
 }
+
+// ErrUnauthorized is returned when GitHub responds with HTTP 401 Unauthorized.
+var ErrUnauthorized = errors.New("unauthorized")
 
 // statusErr turns the codes this actually meets into the sentence somebody can act on.
 // A bare "404 Not Found" against a private repository is the least informative true
@@ -710,11 +709,23 @@ func statusErr(resp *http.Response, src Source) error {
 		return nil
 
 	case http.StatusUnauthorized:
-		return fmt.Errorf("GitHub refused the token (401). %s is set but not valid -- most often expired", TokenEnv)
+		if src.Token == "" {
+			return fmt.Errorf("GitHub refused the request (401): %w", ErrUnauthorized)
+		}
+
+		if src.Repo == DefaultRepo {
+			return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired (no token is required for public %s): %w", src.Repo, ErrUnauthorized)
+		}
+
+		return fmt.Errorf("GitHub refused the supplied token (401) -- most often expired: %w", ErrUnauthorized)
 
 	case http.StatusForbidden:
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
-			return errors.New("GitHub rate limit reached (403)")
+			if src.Token == "" {
+				return fmt.Errorf("GitHub rate limit reached (403); set %s (or GITHUB_TOKEN / GH_TOKEN) for a higher limit", TokenEnv)
+			}
+
+			return errors.New("GitHub rate limit reached for the supplied token (403)")
 		}
 
 		// A binary comes from the storage host the API redirects to, which is sent no token:
@@ -725,9 +736,19 @@ func statusErr(resp *http.Response, src Source) error {
 				resp.Request.URL.Host)
 		}
 
+		if src.Token == "" {
+			return fmt.Errorf("GitHub refused the request (403); if %s is private, set %s with Contents: read", src.Repo, TokenEnv)
+		}
+
 		return fmt.Errorf("GitHub refused the token (403). %s needs Contents: read on %s", TokenEnv, src.Repo)
 
 	case http.StatusNotFound:
+		if src.Token == "" {
+			return fmt.Errorf(
+				"no release tagged %q in %s (404) -- check that anchor has published %q (or set %s if %s is private)",
+				src.Tag, src.Repo, src.Tag, TokenEnv, src.Repo)
+		}
+
 		return fmt.Errorf(
 			"no release tagged %q in %s (404) -- or the token cannot see that repository at all, which GitHub reports the same way.\n"+
 				"  Check: anchor's release.yml has published the %q tag, and %s grants Contents: read on %s",

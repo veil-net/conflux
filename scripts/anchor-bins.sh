@@ -5,24 +5,21 @@
 # costs it permanently, on every clone, for every refresh. So a build populates
 # anchor/bin/ from a local anchor checkout instead.
 #
-#   make anchor-bins                      from ../anchor
+#   make anchor-bins                      from ../anchor or veil-net/anchor-public-releases
 #   make anchor-bins ANCHOR_SRC=/path     from somewhere else
-#   make anchor-bins FETCH=1              from anchor's `latest` release, needs ANCHOR_RELEASE_TOKEN
+#   make anchor-bins FETCH=0              skip fetching; write placeholders for offline dev
 #
 # Three sources, in that order of preference. A local release/ is the pinned build and
 # wins outright. A local dist/ is the unpinned development cross-build and is taken
-# loudly. With neither, FETCH=1 downloads the pinned binaries from anchor's `latest`
-# release and verifies every digest -- which is what lets CI, and a fresh
-# clone, have the real ones without a checkout of anchor.
+# loudly. With neither, FETCH=1 (the default) downloads the pinned, garbled binaries from
+# veil-net/anchor-public-releases and verifies every digest -- which is what lets CI and
+# a fresh clone build without a checkout of anchor or any token. Set ANCHOR_RELEASE_TOKEN
+# (or GITHUB_TOKEN / GH_TOKEN) only to raise GitHub API rate limits.
 #
-# That last one needs a credential, because veil-net/anchor-releases is private. See
-# internal/anchorrelease for why holding that token in a public repository is contained.
-#
-# With no source at all it writes placeholders, which is what lets gofmt, vet,
-# staticcheck and the unit tests run on a machine with no access to any of the above. A
-# conflux built from placeholders compiles, reports that it carries no anchor binaries,
-# and is caught by the size gate in `make dist` -- it cannot be mistaken for a
-# shippable build.
+# With FETCH=0 (or no source when FETCH!=1) it writes placeholders, which is what lets
+# gofmt, vet, staticcheck and the unit tests run offline. A conflux built from placeholders
+# compiles, reports that it carries no anchor binaries, and is caught by the size gate in
+# `make dist` -- it cannot be mistaken for a shippable build.
 set -euo pipefail
 
 # Bash 3.2 as well as newer, because that is the bash a Mac has: no mapfile, and an
@@ -31,9 +28,9 @@ set -euo pipefail
 ANCHOR_SRC=${ANCHOR_SRC:-../anchor}
 DEST=${DEST:-anchor/bin}
 
-# FETCH=1 asks for anchor's release. Opt-in, because it needs a token that a clone with no
-# anchor access does not have.
-FETCH=${FETCH:-0}
+# FETCH=1 (the default) fetches from public veil-net/anchor-public-releases when no local
+# anchor build exists; set FETCH=0 to write offline placeholders instead.
+FETCH=${FETCH:-1}
 
 # Where the release lives. Empty means the fetcher's own defaults, so the values are
 # stated once in internal/anchorrelease rather than twice. ANCHOR_API exists so this path
@@ -113,27 +110,18 @@ done
 placeholder() {
   cat <<'EOF'
 conflux: no anchor binaries, and this file is a placeholder so the module compiles.
-Run `make anchor-bins ANCHOR_SRC=/path/to/anchor` with a real checkout to replace it.
+Run `make anchor-bins` to fetch the pinned binaries from veil-net/anchor-public-releases.
 EOF
 }
 
-# No local build, so try anchor's release before giving up. `go run` rather than curl: this
-# repository's one stated dependency is Go, and a fresh clone should not have to acquire
-# a JSON parser to become buildable. The fetcher imports nothing that embeds anything,
-# so it still runs when anchor/bin is empty -- which is the only moment it is wanted.
+# No local build, so try anchor's public release before giving up. `go run` rather than
+# curl: this repository's one stated dependency is Go, and a fresh clone should not have to
+# acquire a JSON parser to become buildable. The fetcher imports nothing that embeds
+# anything, so it still runs when anchor/bin is empty -- which is the only moment it is
+# wanted. No token is required for veil-net/anchor-public-releases; set
+# ANCHOR_RELEASE_TOKEN (or GITHUB_TOKEN / GH_TOKEN) only to raise GitHub API rate limits.
 if [ -z "$src" ] && [ "$FETCH" = 1 ]; then
   echo "anchor-bins: no local anchor build; fetching the pinned binaries from anchor's release" >&2
-
-  # Said here rather than left to the fetcher, because this is the one failure whose
-  # remedy is a person setting something up rather than a thing being retried, and it
-  # should not arrive looking like a network error.
-  if [ -z "${ANCHOR_RELEASE_TOKEN:-}" ]; then
-    echo "anchor-bins: ANCHOR_RELEASE_TOKEN is not set, and veil-net/anchor-releases is a private repository." >&2
-    echo "anchor-bins: it needs a GitHub token with Contents: read on veil-net/anchor-releases." >&2
-    echo "anchor-bins: CI mints one per job from a GitHub App; locally, export your own." >&2
-    echo "anchor-bins: see docs/build.md." >&2
-    exit 1
-  fi
 
   args=()
   [ -n "$ANCHOR_API" ] && args+=(-api "$ANCHOR_API")
@@ -147,12 +135,12 @@ if [ -z "$src" ] && [ "$FETCH" = 1 ]; then
     exit 0
   fi
 
-  # No fallback. FETCH=1 is somebody asking for the real binaries, so quietly writing
-  # placeholders instead would answer a different question -- and it buries the useful
-  # error: the fetcher has just printed which binaries the release is missing, and a
-  # fallback puts "anchor/bin holds placeholders" underneath it as the last word.
+  # No fallback. FETCH=1 is asking for the real binaries, so quietly writing placeholders
+  # instead would answer a different question -- and it buries the useful error: the
+  # fetcher has just printed which binaries the release is missing, and a fallback puts
+  # "anchor/bin holds placeholders" underneath it as the last word.
   echo "anchor-bins: the fetch failed and FETCH=1 asked for real binaries, so this is fatal" >&2
-  echo "anchor-bins: drop FETCH=1 to build against placeholders instead" >&2
+  echo "anchor-bins: pass FETCH=0 to write offline placeholders instead" >&2
   exit 1
 fi
 

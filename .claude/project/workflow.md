@@ -47,9 +47,9 @@ The checks that need the real binaries (flag cross-check, shadowing, collisions)
 
 1. **Pin.** `make release` reads `$(GENESIS_DIR)/genesis.pin` (default `genesis/`) and **mints a brand-new genesis if that file is missing**, so it must never run without the pin in place.
    - The pin is the realm the live API's genesis derives to, computed from the step 2 enrolment's `genesis` (snippet in [reference.md § Live API](reference.md#live-traveller-api)). It starts with `realm`.
-   - It must equal what anchor publishes from its `GENESIS_PIN` variable: the `pin` in the `manifest.json` release asset (and `release.json` in `veil-net/anchor-releases`'s git tree at `latest`; the `realm:` line of `anchor-fetch`, [reference.md § Live API](reference.md#live-traveller-api)), or `gh variable get GENESIS_PIN --repo veil-net/anchor` where that is readable. A mismatch means the live realm moved past anchor's pin: stop the binary step, leave `anchor/bin/` alone, and ask.
+   - It must equal what anchor publishes from its `GENESIS_PIN` variable: the `pin` in the `manifest.json` release asset (and `release.json` in `veil-net/anchor-public-releases`'s git tree at `latest`; the `realm:` line of `anchor-fetch`, [reference.md § Live API](reference.md#live-traveller-api)), or `gh variable get GENESIS_PIN --repo veil-net/anchor` where that is readable. A mismatch means the live realm moved past anchor's pin: stop the binary step, leave `anchor/bin/` alone, and ask.
    - `$A/genesis/` may hold a locally minted development root (a `genesis.key` beside the pin). Never build from it.
-   - Without the enrolment, go to step 4 (fetch from `veil-net/anchor-releases`). Never mint or invent a pin.
+   - Without the enrolment, go to step 4 (fetch from `veil-net/anchor-public-releases`). Never mint or invent a pin.
    ```bash
    mkdir -p "$S/genesis" && printf '%s' "$PIN" > "$S/genesis/genesis.pin"
    make -C "$AS" release GENESIS_DIR="$S/genesis"
@@ -66,8 +66,8 @@ The checks that need the real binaries (flag cross-check, shadowing, collisions)
    make image                                                       # the probe node's image (it builds `dist` on the way; CI owns that gate)
    ```
    Then bring up the probe node ([reference.md § Probe node](reference.md#probe-node)): `conflux up --api "$API"` (or `conflux proxy --api "$API"` where Docker has no IPv6) with `--taint "$T"`, then `conflux status`, then the one `conflux renew`. A pinned `anchord` refuses at start any realm whose root isn't its pin, so a successful `up` proves the pin. The join between peers is proven by CI's `integration` job on the PR (step 9).
-4. **Fetch from `veil-net/anchor-releases`.** Where `veil-net/anchor-releases`'s `latest` release was built from the synced-to commit (check `release.json`'s `"anchor"` field against the synced-to commit), you can populate `anchor/bin/` directly via the release pipeline instead of running `make release` locally:
-   `ANCHOR_RELEASE_TOKEN=… make anchor-bins FETCH=1 ANCHOR_SRC=no-anchor-checkout` (token in the environment, never argv). Run the same verification, except `"$AS/scripts/client-is-locked.sh" anchor/bin` (no admin directory to compare against) and no `cmp`, since the fetcher already checked every digest. If `release.json` names a different commit and `make release` is unavailable, stop the binary step, leave `anchor/bin/` untouched, and flag it. Never test or ship against placeholders or stale binaries without saying so.
+4. **Fetch from `veil-net/anchor-public-releases`.** Where `veil-net/anchor-public-releases`'s `latest` release was built from the synced-to commit (check `release.json`'s `"anchor"` field against the synced-to commit), you can populate `anchor/bin/` directly via the release pipeline instead of running `make release` locally:
+   `make anchor-bins ANCHOR_SRC=no-anchor-checkout` (no token required; `ANCHOR_RELEASE_TOKEN` in the environment only raises rate limits). Run the same verification, except `"$AS/scripts/client-is-locked.sh" anchor/bin` (no admin directory to compare against) and no `cmp`, since the fetcher already checked every digest. If `release.json` names a different commit and `make release` is unavailable, stop the binary step, leave `anchor/bin/` untouched, and flag it. Never test or ship against placeholders or stale binaries without saying so.
 5. `for p in anchor/bin/x dist/x test/systemd/conflux; do git check-ignore -q "$p" || echo "NOT IGNORED $p"; done` must print nothing (`-q` takes one path). Binaries are never committed.
 
 ### 4. Update dependencies
@@ -126,7 +126,7 @@ Clean up: `docker rm -f cfx-probe`, `git -C "$A" worktree remove --force "$S/anc
 
 - the anchor commit synced from and to, and what changed as a result
 - live API contract changes found, and what changed as a result
-- binaries built and copied, from which source (a local `make release` of the commit anchor's `latest` names, or fetched from `veil-net/anchor-releases`), and anything skipped, with the reason
+- binaries built and copied, from which source (a local `make release` of the commit anchor's `latest` names, or fetched from `veil-net/anchor-public-releases`), and anything skipped, with the reason
 - the new `VERSION`, and why it is a major or a minor
 - before/after numbers, including artifact sizes
 - the PR, what its CI caught and how it was fixed

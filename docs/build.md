@@ -2,7 +2,6 @@
 
 ```console
 $ git clone https://github.com/veil-net/conflux && cd conflux
-$ make anchor-bins            # populate anchor/bin -- see below; a bare clone has none
 $ make build
   79.5 MB  bin/conflux
 ```
@@ -10,34 +9,35 @@ $ make build
 Go 1.27.5 or newer, and nothing else. The only dependency is `golang.org/x/sys`. The
 Makefile builds against the FIPS 140-3 Go Cryptographic Module; see [FIPS 140-3](#fips-140-3).
 
-`make anchor-bins` is the one step a fresh clone needs and does not get for free. It
-looks in `../anchor` by default. Without it, `//go:embed` has nothing to embed and the
-build fails.
+`make build` automatically fetches the current platform's pinned, garbled `anchord` and
+lockdown `anchorctl` binaries from public `veil-net/anchor-public-releases` when they are
+missing from `anchor/bin/` (no token or anchor checkout required). For cross-compiling all
+targets, run `make anchor-bins` first.
 
 ## Where the anchor binaries come from
 
 **They are not in git.** Fourteen release builds are about 477 MiB, and committing that
 costs it permanently — on every clone, for every contributor, every time they are
-refreshed. So `anchor/bin/` is ignored, and a build populates it:
+refreshed. So `anchor/bin/` is ignored, and `make build` or `make anchor-bins` populates it:
 
 ```console
-$ make anchor-bins                              # from ../anchor
-$ make anchor-bins ANCHOR_SRC=/path/to/anchor   # from somewhere else
-$ make anchor-bins FETCH=1                      # from anchor's release; needs a token
-anchor-bins: 14/14 copied from ../anchor/release (release)
+$ make anchor-bins                              # from ../anchor, else veil-net/anchor-public-releases
+$ make anchor-bins ANCHOR_SRC=/path/to/anchor   # from a local anchor checkout
+$ make anchor-bins FETCH=0                      # offline placeholders (no network)
+anchor-bins: 14/14 fetched from anchor's release (pinned build)
 ```
 
-The script looks for `release/` first, falls back to `dist/`, and with `FETCH=1` falls
-back again to anchor's published release. Those are not
-interchangeable: `release/` is the pinned, garbled build users get, and `dist/` is the
-unpinned development cross-build, which will join **any** realm tree. A conflux built
-from `dist/` is fine for development and wrong for anything shipped, and the script
-says so loudly when it uses one.
+The script looks for `release/` first, falls back to `dist/`, and with `FETCH=1` (the
+default) falls back again to anchor's public release in `veil-net/anchor-public-releases`.
+Those are not interchangeable: `release/` is the pinned, garbled build users get, and
+`dist/` is the unpinned development cross-build, which will join **any** realm tree. A
+conflux built from `dist/` is fine for development and wrong for anything shipped, and
+the script says so loudly when it uses one.
 
 **`FETCH=1` is the last of the three and not an override**, which is the one thing about
 that order worth saying out loud. On a machine that has an anchor checkout, a local
 `release/` wins outright and the fetch never runs — so a developer who has just watched
-anchor merge something and types `make anchor-bins FETCH=1` gets whatever `../anchor/release`
+anchor merge something and types `make anchor-bins` gets whatever `../anchor/release`
 was last built from, which is usually older than the branch they are trying to test against.
 The line it prints is the only thing that distinguishes the two:
 
@@ -50,7 +50,7 @@ To take anchor's release while a local checkout exists, point the script at a pa
 neither directory:
 
 ```console
-$ make anchor-bins FETCH=1 ANCHOR_SRC=/nonexistent
+$ make anchor-bins ANCHOR_SRC=/nonexistent
 ```
 
 Blunt rather than elegant, and deliberately not a fourth environment variable: the
@@ -65,13 +65,13 @@ before downloading anything.
 
 ### anchor's release
 
-`make anchor-bins FETCH=1` fetches the **pinned** build from the `latest` release of
-`veil-net/anchor-releases`, with no anchor checkout:
+`make anchor-bins` (with no local checkout) fetches the **pinned, garbled** build from
+the `latest` release of public `veil-net/anchor-public-releases`, with no anchor checkout
+and no token required:
 
 ```console
-$ export ANCHOR_RELEASE_TOKEN=github_pat_…
-$ make anchor-bins FETCH=1
-anchor-fetch: release: veil-net/anchor-releases @ latest
+$ make anchor-bins
+anchor-fetch: release: veil-net/anchor-public-releases @ latest
 anchor-fetch: commit:  117ac26711f19debc1db762a4d7bb2598e712553
 anchor-fetch: realm:   realmwzns6pmxqoztbuck5utr7lanicw4yhaoioaldhgwosgbz77szzla
 anchor-fetch:   ok   anchord-linux-amd64           49.3 MB  06cc7917c8fc  fetched
@@ -79,7 +79,7 @@ anchor-fetch:   ok   anchord-linux-amd64           49.3 MB  06cc7917c8fc  fetche
 anchor-fetch: 14/14 in place, digests verified
 ```
 
-The `commit:` line names the release's synced commit in `veil-net/anchor-releases` (whose
+The `commit:` line names the release's synced commit in `veil-net/anchor-public-releases` (whose
 `release.json` records the `veil-net/anchor` source commit). There is no anchor version
 string anywhere — `conflux version` names the pair by SHA-256 and nothing else — so that
 line, and the digests the fetcher prints beside each file, are how a build is traced back
@@ -103,13 +103,12 @@ arrive in the order the files finish.
 The tag moves: `latest` always names anchor's newest release build, which is the intent —
 conflux ships the newest anchor, not a remembered one. anchor releases its `main` when
 its owner asks, twice, with the same assets: at `latest`, and at a dated tag,
-`YYYYMMDD-HHMMSS`, which stays, and whose notes say what changed since the build before. A dev
-build of one of its branches, asked for the same way, is the pre-release `dev-latest`, which the
-next replaces. `ANCHOR_TAG=` fetches another:
+`YYYYMMDD-HHMMSS`, which stays. A dev build, asked for the same way, is the pre-release
+`dev-latest`, which the next replaces. `ANCHOR_TAG=` fetches another:
 
 ```console
-$ make anchor-bins FETCH=1 ANCHOR_TAG=dev-latest      # anchor's dev build, as conflux's dev builds embed
-$ make anchor-bins FETCH=1 ANCHOR_TAG=20261019-023301 # one dated release
+$ make anchor-bins ANCHOR_TAG=dev-latest      # anchor's dev build, as conflux's dev builds embed
+$ make anchor-bins ANCHOR_TAG=20261019-023301 # one dated release
 ```
 
 Which one CI and a build use follows the channel: a release of `main`, and every pull
@@ -122,45 +121,17 @@ together ([testing.md](testing.md#branches)).
 the promise at the top of this page is "Go 1.27.5 or newer, and nothing else", and a fresh
 clone should not have to acquire anything else to become buildable.
 
-#### The token
+#### Optional token (rate limits)
 
-`ANCHOR_RELEASE_TOKEN` is any GitHub token with **Contents: read** on
-`veil-net/anchor-releases`. The fetcher takes a bearer token and does not care where it
-came from, so locally you can export a personal access token and it works.
+`veil-net/anchor-public-releases` is public and requires no token. It holds only the
+garbled, genesis-pinned `anchord` and lockdown `anchorctl` binaries, `manifest.json`, and
+public `proto/anchor/v1` schemas — never `anchor`'s source tree, `anchoradmin`,
+`kyberspaced`, or mobile bindings.
 
-**CI does not store one.** It stores the private key of a GitHub App scoped solely to
-`Contents: read` on `veil-net/anchor-releases` and mints a token per job — see
-`.github/actions/anchor-bins`, which passes the result through this same variable. The two
-secrets are:
-
-| secret | what it is |
-|---|---|
-| `ANCHOR_ACCESS_APP_ID` | the App's ID (or Client ID), which is public; a secret so the workflows read it from one place |
-| `ANCHOR_ACCESS_APP_PRIVATE_KEY` | its private key, whole, including the BEGIN and END lines |
-
-A credential is needed because `veil-net/anchor-releases` is private, and GitHub has no
-releases-only read scope. Publishing releases into a dedicated repository instead of
-`veil-net/anchor` breaks the coupling to anchor's Go source: `veil-net/anchor-releases`
-holds only release binaries, mobile bindings, `.proto` schemas, documentation and
-`release.json`, so conflux's CI never holds read access to anchor's source tree.
-
-What the App changes is not what can be read but what is *kept here*:
-
-- **The stored secret is not a credential.** A personal access token in a repository secret
-  *is* the key. A private key has to be exchanged for one first, so the secret on its own
-  opens nothing.
-- **The minted token lasts an hour** and is revoked when the job ends, rather than being
-  valid until somebody notices.
-- **It does not expire and belongs to no person**, so CI does not go red a year from now
-  for a reason unrelated to any code change, and the credential does not die when somebody
-  leaves the org.
-- GitHub never passes secrets to workflows triggered by **fork** pull requests, and
-  conflux's Linux jobs refuse fork pull requests outright, so none of this is reachable by
-  anyone who does not already have write access to conflux.
-
-A deploy key cannot do this job. Deploy keys authenticate git transport only — `clone`,
-`fetch`, `push` over SSH — and release assets are API objects, not git objects. The REST
-API does not accept SSH keys at all.
+If you hit GitHub's unauthenticated API rate limit, set `ANCHOR_RELEASE_TOKEN` (or
+`GITHUB_TOKEN` / `GH_TOKEN`) in your environment. CI passes `${{ github.token }}` to
+`.github/actions/anchor-bins` for the same reason; no repository secret or GitHub App is
+required.
 
 What it refuses, and why each is worth a refusal:
 
@@ -181,14 +152,14 @@ A failed fetch under `FETCH=1` is fatal rather than falling back to placeholders
 for the real binaries and silently getting two-line text files answers a different
 question, and it buries the useful error — the fetcher has just printed which binaries
 are missing, and a fallback puts "holds placeholders" underneath it as the last word.
-The placeholder path is still there for when nothing was asked for, which is what lets a
-machine with no anchor and no network run `gofmt` and the unit tests.
+Pass `FETCH=0` to write offline placeholders instead, which is what lets a machine with
+no anchor and no network run `gofmt` and the unit tests.
 
-**`FETCH=1` is opt-in**, because it needs the token and a clone with neither a checkout
-nor a token should still build against placeholders. `ONLY=darwin-arm64` (space-separated,
-any of the targets) narrows any of the three sources to the pairs one platform's build
-needs — the macOS and Windows CI jobs fetch their own two files and no others — and
-`DEST=` puts them somewhere other than `anchor/bin`.
+**`FETCH=1` is the default** so a fresh clone can run `make build` directly against public
+`veil-net/anchor-public-releases`. `ONLY=darwin-arm64` (space-separated, any of the
+targets) narrows any of the three sources to the pairs one platform's build needs — the
+macOS and Windows CI jobs fetch their own two files and no others — and `DEST=` puts them
+somewhere other than `anchor/bin`.
 
 **There is no URL anywhere.** Nothing reads a URL out of a document: every request is
 built from `internal/anchorrelease`'s own constants, and binaries are resolved by asset **name**
@@ -197,7 +168,7 @@ configuration rather than by anything on the wire.
 
 ### A clone with no anchor checkout
 
-`make anchor-bins` writes fourteen placeholder files instead, and says what it did.
+`make anchor-bins FETCH=0` writes fourteen placeholder files instead, and says what it did.
 This is not a working conflux — it is what lets a machine with no access to the real
 binaries still run `gofmt`, `make cross`, `staticcheck` and the unit tests. Every CI job
 fetches the real ones, so the tests that gate on `anchor.Supported` run there on Linux,
@@ -219,7 +190,7 @@ skip, and `make dist` refuses:
 ```
   FAIL dist/conflux-linux-amd64 is 7 MB, under 62 MB
        anchor/bin holds placeholders, not binaries. Run:
-         make anchor-bins ANCHOR_SRC=/path/to/anchor
+         make anchor-bins
 ```
 
 ### Why not committed, or LFS

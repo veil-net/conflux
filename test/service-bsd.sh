@@ -259,6 +259,13 @@ case $out in
   *"no capture"*) ;;
   *) fail "conflux up --observe does not say there is no capture here (exit $code)" ;;
 esac
+code=0
+out=$("$CONFLUX" datanode --observe 2>&1) || code=$?
+[ "$code" != 0 ] || fail "conflux datanode --observe succeeded here, want refusal"
+case $out in
+  *"no capture"*) ;;
+  *) fail "conflux datanode --observe does not say there is no capture here (exit $code)" ;;
+esac
 
 # An ephemeral run killed outright leaves its anchord on the BSDs, where nothing can ask at the
 # start for it to end with conflux, and the next ephemeral run stops it. The API answers

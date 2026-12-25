@@ -393,7 +393,7 @@ docker exec cfx-e conflux cert genkey --out /tmp/fb.key >/dev/null
 docker exec cfx-e conflux cert selfsign --key /tmp/fb.key --subject CN=seed.local --san DNS:seed.local --profile server --out /tmp/fb.pem >/dev/null
 docker exec cfx-e sh -c 'mkdir -p /var/lib/cfx-data-ext && chown conflux:conflux /var/lib/cfx-data-ext && chmod 700 /var/lib/cfx-data-ext'
 docker exec cfx-e conflux seed --fallback-listen :8443 --fallback-cert /tmp/fb.pem --fallback-key /tmp/fb.key \
-  --fallback-path /fb --fallback-advertise tls://127.0.0.1:8443 --fallback-after 5s \
+  --fallback-path /fb --fallback-advertise tls://seed.example.com:8443 --fallback-after 5s \
   --data --data-dir /var/lib/cfx-data-ext --data-zone ci-zone --data-shards 1 --data-parity-shards 1 \
   --data-scrub-interval 1h --s3-listen 127.0.0.1:19000 --s3-region test-r1 --s3-credentials-file /tmp/s3.ini
 e_status=$(docker exec cfx-e conflux status)

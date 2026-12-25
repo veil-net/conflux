@@ -27,13 +27,7 @@ func CheckDataDir(path string, _ int) error {
 		return fmt.Errorf("data dir %q must be an absolute path", path)
 	}
 
-	for seg := range strings.SplitSeq(path, `\`) {
-		if seg == ".." {
-			return fmt.Errorf("data dir %q must not contain '..' path segments", path)
-		}
-	}
-
-	for seg := range strings.SplitSeq(path, `/`) {
+	for seg := range strings.FieldsFuncSeq(path, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if seg == ".." {
 			return fmt.Errorf("data dir %q must not contain '..' path segments", path)
 		}

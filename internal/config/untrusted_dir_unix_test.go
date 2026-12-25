@@ -3,10 +3,26 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
+
+type syntheticDirInfo struct {
+	mode fs.FileMode
+	uid  uint32
+	gid  uint32
+}
+
+func (s syntheticDirInfo) Name() string       { return "dir" }
+func (s syntheticDirInfo) Size() int64        { return 0 }
+func (s syntheticDirInfo) Mode() fs.FileMode  { return s.mode }
+func (s syntheticDirInfo) ModTime() time.Time { return time.Time{} }
+func (s syntheticDirInfo) IsDir() bool        { return s.mode.IsDir() }
+func (s syntheticDirInfo) Sys() any           { return &syscall.Stat_t{Uid: s.uid, Gid: s.gid} }
 
 func TestCheckDataDirUnix(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -90,39 +106,45 @@ func TestCheckDataDirUnix(t *testing.T) {
 		}
 	}
 
-	// Group-writable with a foreign GID (when a supplementary group is available).
+	// Group-writable with a foreign GID: test deterministically via checkDirOwnerMode
+	// so this subtest never skips regardless of supplementary groups or privileges.
 	t.Run("group-writable-foreign-gid", func(t *testing.T) {
-		groups, err := os.Getgroups()
-		if err != nil {
-			t.Skipf("os.Getgroups: %v", err)
-		}
-
-		egid := os.Getegid()
-		foreignGID := -1
-		for _, g := range groups {
-			if g != 0 && g != egid {
-				foreignGID = g
-				break
-			}
-		}
-
-		if foreignGID < 0 {
-			t.Skip("no supplementary group different from egid")
-		}
-
 		grp := filepath.Join(base, "group-writable")
 		if err := os.Mkdir(grp, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chown(grp, -1, foreignGID); err != nil {
-			t.Skipf("os.Chown foreign gid %d: %v", foreignGID, err)
+
+		fiForeign := syntheticDirInfo{mode: os.ModeDir | 0o770, uid: 1000, gid: 2000}
+		if err := checkDirOwnerMode(grp, fiForeign, 1000, 1000, false); err == nil {
+			t.Error("checkDirOwnerMode accepted group-writable leaf with foreign gid 2000, want error")
 		}
-		if err := os.Chmod(grp, 0o770); err != nil {
-			t.Fatal(err)
+		if err := checkDirOwnerMode(grp, fiForeign, 1000, 1000, true); err == nil {
+			t.Error("checkDirOwnerMode accepted non-sticky group-writable ancestor with foreign gid 2000, want error")
+		}
+		if err := checkDirOwnerMode(grp, fiForeign, 1000, -1, false); err == nil {
+			t.Error("checkDirOwnerMode accepted group-writable leaf with unknown allowedGID, want error")
 		}
 
-		if err := CheckDataDir(grp, os.Geteuid()); err == nil {
-			t.Errorf("CheckDataDir accepted group-writable dir with foreign gid %d, want error", foreignGID)
+		if err := checkDirOwnerMode(grp, syntheticDirInfo{mode: os.ModeDir | 0o770, uid: 1000, gid: 0}, 1000, 1000, false); err != nil {
+			t.Errorf("checkDirOwnerMode rejected gid 0: %v", err)
+		}
+		if err := checkDirOwnerMode(grp, syntheticDirInfo{mode: os.ModeDir | 0o770, uid: 1000, gid: 1000}, 1000, 1000, false); err != nil {
+			t.Errorf("checkDirOwnerMode rejected matching allowedGID: %v", err)
+		}
+		if err := checkDirOwnerMode(grp, syntheticDirInfo{mode: os.ModeDir | os.ModeSticky | 0o770, uid: 1000, gid: 2000}, 1000, 1000, true); err != nil {
+			t.Errorf("checkDirOwnerMode rejected sticky ancestor: %v", err)
+		}
+
+		if os.Geteuid() == 0 {
+			if err := os.Chown(grp, 0, 65534); err != nil {
+				t.Fatalf("os.Chown foreign gid 65534: %v", err)
+			}
+			if err := os.Chmod(grp, 0o770); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckDataDir(grp, 0); err == nil {
+				t.Error("CheckDataDir accepted group-writable dir with foreign gid 65534, want error")
+			}
 		}
 	})
 }

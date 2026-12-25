@@ -78,6 +78,8 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 	var d DataNode
 	if err := json.Unmarshal([]byte(`{"enabled":true,"unknownField":1}`), &d); err == nil {
 		t.Error("expected error for unknown field")
+	} else if !strings.Contains(err.Error(), "is not a known field") || strings.Contains(strings.ToLower(err.Error()), "anchord") {
+		t.Errorf("unexpected unknown-field error %q", err)
 	}
 	if err := json.Unmarshal([]byte(`{"enabled":true,"Enabled":false}`), &d); err == nil {
 		t.Error("expected error for duplicate/case-folded field")

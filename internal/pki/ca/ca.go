@@ -227,11 +227,12 @@ func (c *CA) init(o InitOptions, now time.Time) error {
 		return err
 	}
 
-	if err := c.saveIndex(&Index{FormatVersion: formatVersion, Revoked: []Revocation{}}); err != nil {
+	ix := &Index{FormatVersion: formatVersion, Revoked: []Revocation{}}
+	if err := c.saveIndex(ix); err != nil {
 		return err
 	}
 
-	return c.CRL(o.Passphrase, now)
+	return c.publishCRL(ix, o.Passphrase, now)
 }
 
 // makeCA makes one of the CA's own certificates and its key: self-signed for the root, else

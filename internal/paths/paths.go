@@ -409,8 +409,7 @@ func isUNCVolume(vol string) bool {
 		return false
 	}
 
-	return server != "." && !strings.Contains(server, "..") &&
-		share != "." && !strings.Contains(share, "..")
+	return server != "." && server != ".." && share != "." && share != ".."
 }
 
 func absPreservingDotDotFor(

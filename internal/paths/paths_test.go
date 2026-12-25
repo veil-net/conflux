@@ -231,6 +231,7 @@ func TestAbsPreservingDotDotFor(t *testing.T) {
 		{"windows unc full", "windows", `\\srv\share\a\..\b`, winWD, winDriveCwd, `\\srv\share\a\..\b`, true},
 		{"windows unc forward slash", "windows", `//srv/share/a/../b`, winWD, winDriveCwd, `//srv/share/a/../b`, true},
 		{"windows unc root", "windows", `\\srv\share`, winWD, winDriveCwd, `\\srv\share`, true},
+		{"windows unc share with embedded dotdot", "windows", `\\srv\data..v2\child`, winWD, winDriveCwd, `\\srv\data..v2\child`, true},
 		{"windows malformed unc server only", "windows", `\\srv`, winWD, winDriveCwd, "", false},
 		{"windows malformed unc bare", "windows", `\\`, winWD, winDriveCwd, "", false},
 		{"windows malformed unc trailing sep", "windows", `\\srv\`, winWD, winDriveCwd, "", false},

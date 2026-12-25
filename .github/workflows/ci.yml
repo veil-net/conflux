@@ -153,7 +153,7 @@ jobs:
           export CFX_PW="ci-smoke-passphrase"
           bin/conflux cert genkey --encrypt --passphrase-env CFX_PW --out "$d/ca.key" --pubout "$d/ca.pub"
           bin/conflux cert genkey --out "$d/leaf.key"
-          bin/conflux cert selfsign --key "$d/ca.key" --passphrase-env CFX_PW --subject CN=CI-Root --profile ca --days 1 --out "$d/ca.pem"
+          bin/conflux cert selfsign --key "$d/ca.key" --passphrase-env CFX_PW --subject CN=CI-Root --profile ca --days 2 --out "$d/ca.pem"
           bin/conflux cert req --key "$d/leaf.key" --subject CN=ci.local --san DNS:ci.local --san IP:127.0.0.1 --out "$d/leaf.csr"
           bin/conflux cert sign --csr "$d/leaf.csr" --ca "$d/ca.pem" --ca-key "$d/ca.key" --passphrase-env CFX_PW --profile server --days 1 --out "$d/leaf.pem"
           bin/conflux cert verify "$d/leaf.pem" --ca "$d/ca.pem" --name ci.local --purpose server --require-pq >/dev/null

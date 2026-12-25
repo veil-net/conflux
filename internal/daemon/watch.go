@@ -73,6 +73,12 @@ type dataNodeRefusedError struct {
 func (e *dataNodeRefusedError) Error() string { return e.err.Error() }
 func (e *dataNodeRefusedError) Unwrap() error { return e.err }
 
+func dataNodeRefusedErr(err error) error {
+	return &dataNodeRefusedError{
+		err: &permanentError{err: fmt.Errorf("this configuration will not start the data node: %w", err)},
+	}
+}
+
 // watch keeps an anchor in the daemon, rebuilding it when it has gone or its link has
 // ended, and the observer observing, starting it again when its capture has ended; it
 // reports true once it has given up on everything the configuration runs, and a non-nil
@@ -128,9 +134,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			}
 
 			if !dataKeeping && cfg.Mode == config.ModeDataNode && dataRefused == nil {
-				dataRefused = &dataNodeRefusedError{
-					err: &permanentError{err: fmt.Errorf("this configuration will not start the data node: %w", err)},
-				}
+				dataRefused = dataNodeRefusedErr(err)
 			}
 
 			return false, nil
@@ -268,21 +272,21 @@ func (s *Supervisor) handleDataStartErr(ctx context.Context, cfg *config.Config,
 	}
 
 	if k.failed(err) {
-		msg := fmt.Errorf("this configuration will not start the data node: %w", err)
+		refused := dataNodeRefusedErr(err)
 		*keeping = false
 
 		if cfg.Mode == config.ModeDataNode {
-			s.report().Warn("%v\n  conflux stops restarting it until the service is started again", msg)
+			s.report().Warn("%v\n  conflux stops restarting it until the service is started again", refused)
 
 			if observing {
-				s.refused(msg)
+				s.refused(refused)
 				return false, nil
 			}
 
-			return true, &dataNodeRefusedError{err: &permanentError{err: msg}}
+			return true, refused
 		}
 
-		s.report().Warn("%v\n  conflux stops restarting it until the service is started again", msg)
+		s.report().Warn("%v\n  conflux stops restarting it until the service is started again", refused)
 
 		return false, nil
 	}

@@ -114,7 +114,9 @@ copying it. `anchor.root\` and `data.root\`, the
 directories of an `anchord` that runs as SYSTEM, are SYSTEM's and held to the same. The
 directories themselves
 must be conflux's. And the two binaries the service runs as SYSTEM, and `wintun.dll` beside
-them, are run only if Administrators, SYSTEM or the account running conflux owns them — a
+them, are run only if Administrators, SYSTEM or the account running conflux owns them and
+their DACL passes the binary's check (`NoNonAdminWrite` for `anchord.exe`, `AdminsAlone` for
+`anchorctl.exe` and `wintun.dll`) — a
 set directory is named for content anybody can compute, so one made by somebody else is
 extracted again rather than trusted.
 

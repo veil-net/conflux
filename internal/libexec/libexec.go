@@ -218,10 +218,12 @@ func ForUsage(d paths.Dirs) (bin string, done func(), temporary bool, err error)
 // that still managed to place the marker is the one failure a marker alone misses.
 //
 // And on every platform, that each binary is a regular file (never a symlink) written by
-// a trusted owner -- this account or root on Unix; this account, SYSTEM or the
-// Administrators on Windows -- since a set directory is named for content anybody can
-// compute, and one another account made first, marker and sizes and all, would otherwise
-// be run as root or SYSTEM. One that fails any of this is extracted again.
+// a trusted owner with restricted permissions -- this account or root and mode subset of
+// 0750 (executable by owner) on Unix; this account, SYSTEM or the Administrators with
+// NoNonAdminWrite on anchord.exe and AdminsAlone on anchorctl.exe on Windows -- since a
+// set directory is named for content anybody can compute, and one another account made
+// first, marker and sizes and all, would otherwise be run as root or SYSTEM. One that
+// fails any of this is extracted again.
 func (t *Tools) complete() bool {
 	_, ok := t.completeInfo()
 

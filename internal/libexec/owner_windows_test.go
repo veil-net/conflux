@@ -3,7 +3,9 @@
 package libexec
 
 import (
+	"encoding/binary"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -105,9 +107,13 @@ func TestIntactChecksDACLsOnWindows(t *testing.T) {
 	}
 
 	// anchord.exe must reject any non-admin write, modify, delete, or ACL-modification ACE.
+	const fileDeleteChild = 0x0040
 	for _, mask := range []windows.ACCESS_MASK{
 		windows.FILE_WRITE_DATA,
 		windows.FILE_APPEND_DATA,
+		windows.FILE_WRITE_EA,
+		windows.FILE_WRITE_ATTRIBUTES,
+		fileDeleteChild,
 		windows.DELETE,
 		windows.WRITE_DAC,
 		windows.WRITE_OWNER,
@@ -130,5 +136,54 @@ func TestIntactChecksDACLsOnWindows(t *testing.T) {
 		}
 
 		tools = again
+	}
+
+	// Empty DACL is rejected on both binaries and triggers re-extraction.
+	emptyACL := make([]byte, 8)
+	emptyACL[0] = 2 // ACL_REVISION
+	binary.LittleEndian.PutUint16(emptyACL[2:4], uint16(len(emptyACL)))
+	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	for _, tc := range []struct {
+		name string
+		path string
+		size int
+	}{
+		{"anchord.exe", tools.Anchord, len(anchor.Anchord())},
+		{"anchorctl.exe", tools.Anchorctl, len(anchor.Anchorctl())},
+	} {
+		if err := paths.SetSecurityInfo(tc.path, info, nil, (*windows.ACL)(unsafe.Pointer(&emptyACL[0]))); err != nil {
+			t.Fatalf("SetSecurityInfo empty DACL on %s: %v", tc.name, err)
+		}
+
+		if _, ok := oursInfo(tc.path, tc.size); ok {
+			t.Errorf("oursInfo accepted %s with empty DACL", tc.name)
+		}
+
+		again, err := Intact(d)
+		if err != nil {
+			t.Fatalf("Intact after clearing DACL on %s: %v", tc.name, err)
+		}
+
+		tools = again
+	}
+
+	// Unsupported allow ACE types (0x05, 0x09, 0x0B) are rejected by CheckTrustedDACL.
+	for _, aceType := range []byte{0x05, 0x09, 0x0B} {
+		buf := make([]byte, 24)
+		buf[0] = 2 // ACL_REVISION
+		binary.LittleEndian.PutUint16(buf[2:4], uint16(len(buf)))
+		binary.LittleEndian.PutUint16(buf[4:6], 1) // AceCount = 1
+		buf[8] = aceType
+		binary.LittleEndian.PutUint16(buf[10:12], 16) // AceSize = 16
+		sd, err := windows.NewSecurityDescriptor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sd.SetDACL((*windows.ACL)(unsafe.Pointer(&buf[0])), true, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := paths.CheckTrustedDACL(tools.Anchord, sd, paths.IsAdmin); err == nil {
+			t.Errorf("CheckTrustedDACL accepted unsupported allow ACE type 0x%02x on anchord.exe", aceType)
+		}
 	}
 }

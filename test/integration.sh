@@ -452,7 +452,7 @@ grep -q 'gateway mode' <<<"$c_status" \
 grep -qF "eth0@$TAINT" <<<"$c_status" \
   || { printf '%s\n' "$c_status" >&2; echo "C status does not show forwarding eth0@$TAINT" >&2; exit 1; }
 c_routes=$(docker exec cfx-c conflux routes)
-grep -q 'served' <<<"$c_routes" \
+awk '$1 == "0.0.0.0/0" && $3 == "served" { ok = 1 } END { exit !ok }' <<<"$c_routes" \
   || { printf '%s\n' "$c_routes" >&2; echo "C routes does not list served routes" >&2; exit 1; }
 docker exec cfx-c conflux up --no-gateway --no-serve-exit --no-subnet --no-ipv4
 

@@ -694,7 +694,7 @@ func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
 			dup := false
 
 			for _, b := range bases {
-				if sameDir(b, customDir) {
+				if sameFile(b, customDir) {
 					dup = true
 
 					break
@@ -714,17 +714,6 @@ func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
 	}
 
 	return sum, external
-}
-
-func sameDir(a, b string) bool {
-	if paths.Contains(a, b) && paths.Contains(b, a) {
-		return true
-	}
-
-	fa, errA := os.Stat(a)
-	fb, errB := os.Stat(b)
-
-	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 func walkShardDir(dir string, sum *dataSummary) error {

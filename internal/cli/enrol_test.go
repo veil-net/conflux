@@ -184,6 +184,8 @@ func TestEnrolRefusesBeforeWriting(t *testing.T) {
 	unknownAuth := strings.Replace(guardianDoc, `"renewalAuth": "node-secret"`, `"renewalAuth": "mtls"`, 1)
 	noRenewal := strings.Replace(guardianDoc,
 		`  "renewalUrl": "https://guardian.example.gov/nodes/abc/credential",`+"\n", "", 1)
+	orphanSecret := strings.Replace(noRenewal,
+		`  "renewalAuth": "node-secret",`+"\n", "", 1)
 	badAddress := strings.Replace(guardianDoc, `"ipv4": "10.20.0.7/24"`, `"ipv4": "127.0.0.7/8"`, 1)
 	lapsedNode := strings.Replace(ghostNodeDoc, `"notAfter": "2126-10-03T11:25:49.000Z"`, `"notAfter": "2026-01-01T00:00:00.000Z"`, 1)
 	lapsedGuardian := strings.Replace(guardianDoc, `"notAfter": "2126-10-13T04:12:00.000Z"`, `"notAfter": "2026-01-01T00:00:00.000Z"`, 1)
@@ -196,7 +198,8 @@ func TestEnrolRefusesBeforeWriting(t *testing.T) {
 		"a realm manifest":                {realmDoc, guardianAPI, "realm"},
 		"a format version from later":     {futureDoc, guardianAPI, "upgrade conflux"},
 		"a renewalAuth we do not do":      {unknownAuth, guardianAPI, "mtls"},
-		"a renewalAuth and no renewalUrl": {noRenewal, guardianAPI, "renewalUrl"},
+		"a renewalAuth and no renewalUrl":   {noRenewal, guardianAPI, "renewalUrl"},
+		"a renewalSecret and no renewalUrl": {orphanSecret, guardianAPI, "renewalSecret"},
 		"a fixed term already over":       {lapsedNode, "", "expired"},
 		"a renewing one already over":     {lapsedGuardian, guardianAPI, "expired"},
 		"an address anchor refuses":       {badAddress, guardianAPI, "unicast"},
@@ -217,6 +220,10 @@ func TestEnrolRefusesBeforeWriting(t *testing.T) {
 
 			if !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("the refusal does not mention %q: %v", tc.says, err)
+			}
+
+			if name == "a renewalSecret and no renewalUrl" && strings.Contains(err.Error(), `renewalAuth ""`) {
+				t.Errorf("orphan renewalSecret refusal misleadingly named renewalAuth \"\": %v", err)
 			}
 
 			if config.HasManifest(d) {

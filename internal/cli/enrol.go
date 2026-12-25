@@ -389,6 +389,11 @@ func chooseAPIBase(m *enrol.Manifest, flagValue string) (string, error) {
 	switch {
 	case raw == "" && m.FixedTerm():
 		return flagValue, nil
+	case raw == "" && m.RenewalAuth() == "" && m.RenewalSecret() != "":
+		return "", errors.New(
+			"the manifest carries renewalSecret with no renewalAuth or renewalUrl.\n" +
+				"  It holds a renewal secret but says neither how to authenticate nor where to send one,\n" +
+				"  so nothing would ever renew it. The issuer has to set them")
 	case raw == "":
 		return "", fmt.Errorf(
 			"the manifest says renewalAuth %q and carries no renewalUrl.\n"+

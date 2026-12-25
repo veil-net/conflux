@@ -174,6 +174,30 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 	}
 }
 
+func TestLocalDataSummaryIgnoresSymlinkedShardsDir(t *testing.T) {
+	d := pathstest.Root(t)
+
+	target := filepath.Join(t.TempDir(), "real-shards")
+	if err := os.MkdirAll(filepath.Join(target, "aa"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "aa", "s1.shard"), []byte("1234567890"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(d.DataDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(d.DataDir(), "shards")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	sum, _ := localDataSummary(d, "")
+	if sum.shards != 0 || sum.bytes != 0 {
+		t.Fatalf("localDataSummary followed symlinked shards dir: got %+v, want 0 shards / 0 bytes", sum)
+	}
+}
+
 func TestConfirmRemovalCustomDataDirInsideRoot(t *testing.T) {
 	d := pathstest.Root(t)
 	_, errOut := captureUI(t)

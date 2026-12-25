@@ -631,6 +631,62 @@ func TestPKCS12ExportAndImport(t *testing.T) {
 	}
 }
 
+// TestPKCS12ExportPreservesChainOrder: when the leaf certificate is not first in the
+// input PEM, shifting it to index 0 preserves the remaining chain order ([caA, caB, leaf]
+// becomes [leaf, caA, caB] rather than swapping to [leaf, caB, caA]).
+func TestPKCS12ExportPreservesChainOrder(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dir, "p12pass"), []byte("the bundle's passphrase\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--out", "ca-a.key")
+	certIn(t, dir, ExitOK, "selfsign", "--key", "ca-a.key", "--subject", "CN=CA A", "--out", "ca-a.pem")
+	certIn(t, dir, ExitOK, "genkey", "--out", "ca-b.key")
+	certIn(t, dir, ExitOK, "selfsign", "--key", "ca-b.key", "--subject", "CN=CA B", "--out", "ca-b.pem")
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ml-dsa-65", "--out", "leaf.key")
+	certIn(t, dir, ExitOK, "req", "--key", "leaf.key", "--subject", "CN=leaf.test", "--out", "leaf.csr")
+	certIn(t, dir, ExitOK, "sign", "--csr", "leaf.csr", "--ca", "ca-a.pem", "--ca-key", "ca-a.key", "--days", "5", "--out", "leaf.pem")
+
+	var combined []byte
+	for _, name := range []string{"ca-a.pem", "ca-b.pem", "leaf.pem", "leaf.key"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		combined = append(combined, b...)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "all.pem"), combined, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	certIn(t, dir, ExitOK, "p12", "export", "--in", "all.pem", "--out", "ordered.p12", "--p12-passphrase-file", "p12pass")
+
+	der, err := os.ReadFile(filepath.Join(dir, "ordered.p12"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, certs, err := pki.DecodePKCS12(der, []byte("the bundle's passphrase"))
+	if err != nil {
+		t.Fatalf("DecodePKCS12: %v", err)
+	}
+
+	want := []string{"leaf.test", "CA A", "CA B"}
+	if len(certs) != len(want) {
+		t.Fatalf("got %d certs, want %d", len(certs), len(want))
+	}
+
+	for i, w := range want {
+		if got := certs[i].Subject.CommonName; got != w {
+			t.Errorf("cert[%d].CN = %q, want %q (full order: %q, %q, %q)",
+				i, got, w, certs[0].Subject.CommonName, certs[1].Subject.CommonName, certs[2].Subject.CommonName)
+		}
+	}
+}
+
 // TestPassphraseFlagsRequireEncryption: passing a passphrase flag without --encrypt
 // (or beside --no-encrypt) must fail rather than silently writing keys in the clear.
 func TestPassphraseFlagsRequireEncryption(t *testing.T) {

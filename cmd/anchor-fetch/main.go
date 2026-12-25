@@ -1,4 +1,4 @@
-// Command anchor-fetch populates anchor/bin from a release of veil-net/anchor-releases.
+// Command anchor-fetch populates anchor/bin from a release of veil-net/anchor-public-releases.
 //
 // Invoked by scripts/anchor-bins.sh when no local anchor checkout is available, which is
 // the state CI is in and the state a fresh clone starts in.
@@ -40,14 +40,22 @@ func main() {
 		os.Exit(2)
 	}
 
-	// The token is read from the environment and has no flag, deliberately: a flag is
-	// visible in `ps` to every other user on the machine, and lands in any CI log that
-	// echoes the command it ran.
+	// The token is optional (public repository), read from the environment and never a flag:
+	// a flag is visible in `ps` to every other user on the machine, and lands in any CI log
+	// that echoes the command it ran.
+	token := os.Getenv(anchorrelease.TokenEnv)
+	if token == "" {
+		token = os.Getenv("GITHUB_TOKEN")
+	}
+	if token == "" {
+		token = os.Getenv("GH_TOKEN")
+	}
+
 	src := anchorrelease.Source{
 		API:   *api,
 		Repo:  *repo,
 		Tag:   *tag,
-		Token: os.Getenv(anchorrelease.TokenEnv),
+		Token: token,
 	}
 
 	// Interruptible, because this moves ~477 MiB and the first

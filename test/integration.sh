@@ -443,9 +443,18 @@ if [ "$dup_enrol_code" = 0 ] || ! grep -q 'already has a credential' <<<"$dup_en
   echo "duplicate conflux enrol exited $dup_enrol_code; want refusal saying already has a credential" >&2
   exit 1
 fi
-docker exec cfx-c conflux up --gateway --serve-exit --no-ipv4 --subnet "10.128.0.0/24@$TAINT"
-docker exec cfx-c conflux status >/dev/null
-docker exec cfx-c conflux routes >/dev/null
+# Userspace gateway mode: anchor forwards without host nft/iptables (absent from this image),
+# and eth0 names the container's attached bridge subnet. Switch back to TUN before reset.
+docker exec cfx-c conflux proxy --gateway --serve-exit --no-ipv4 --subnet "eth0@$TAINT"
+c_status=$(docker exec cfx-c conflux status)
+grep -q 'gateway mode' <<<"$c_status" \
+  || { printf '%s\n' "$c_status" >&2; echo "C status does not show gateway mode" >&2; exit 1; }
+grep -qF "eth0@$TAINT" <<<"$c_status" \
+  || { printf '%s\n' "$c_status" >&2; echo "C status does not show forwarding eth0@$TAINT" >&2; exit 1; }
+c_routes=$(docker exec cfx-c conflux routes)
+grep -q 'served' <<<"$c_routes" \
+  || { printf '%s\n' "$c_routes" >&2; echo "C routes does not list served routes" >&2; exit 1; }
+docker exec cfx-c conflux up --no-gateway --no-serve-exit --no-subnet --no-ipv4
 
 say "reset leaves C as just installed: the identity gone, conflux kept"
 C_ID=$(anchor_id cfx-c)

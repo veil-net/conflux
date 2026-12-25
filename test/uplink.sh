@@ -64,7 +64,7 @@ start_socat_listen() {
 start_socat_connect() {
   docker exec cfx-u2 sh -c 'rm -f /dev/ttyUPLINK; setsid socat PTY,raw,echo=0,mode=0666,link=/dev/ttyUPLINK UNIX-CONNECT:/cfx-uplink/wire.sock >/tmp/socat.log 2>&1 </dev/null & echo $! > /tmp/socat.pid'
   for _ in $(seq 20); do
-    if docker exec cfx-u2 test -e /dev/ttyUPLINK; then
+    if docker exec cfx-u2 sh -c 'test -e /dev/ttyUPLINK && kill -0 "$(cat /tmp/socat.pid)"'; then
       return 0
     fi
     sleep 0.25
@@ -76,7 +76,7 @@ start_socat_connect() {
 
 kill_socat() {
   local node=$1
-  docker exec "$node" sh -c 'if [ -f /tmp/socat.pid ]; then pid=$(cat /tmp/socat.pid); kill "$pid" 2>/dev/null || true; rm -f /tmp/socat.pid; fi; rm -f /dev/ttyUPLINK' >/dev/null 2>&1 || true
+  docker exec "$node" sh -c 'if [ -f /tmp/socat.pid ]; then pid=$(cat /tmp/socat.pid); kill "$pid" 2>/dev/null || true; for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done; rm -f /tmp/socat.pid; fi; rm -f /dev/ttyUPLINK' >/dev/null 2>&1 || true
 }
 
 wait_ping_both() {
@@ -120,6 +120,14 @@ for node in cfx-u1 cfx-u2; do
   st=$(docker exec "$node" conflux status)
   grep -qF '/dev/ttyUPLINK:115200' <<<"$st" \
     || { printf '%s\n' "$st" >&2; echo "$node status does not mention /dev/ttyUPLINK:115200" >&2; exit 1; }
+done
+
+say "verify initial bidirectional overlay traffic over the PTY uplink"
+wait_ping_both "initial"
+
+for node in cfx-u1 cfx-u2; do
+  docker exec "$node" sh -c 'pidof anchord >/dev/null' \
+    || { echo "$node: anchord is not running when checking UDP sockets" >&2; exit 1; }
   udp=$(docker exec "$node" ss -lunpH)
   if grep -q 'anchord' <<<"$udp"; then
     printf '%s\n' "$udp" >&2
@@ -127,10 +135,7 @@ for node in cfx-u1 cfx-u2; do
     exit 1
   fi
 done
-echo "  both nodes report /dev/ttyUPLINK:115200 with no UDP socket bound by anchord"
-
-say "verify initial bidirectional overlay traffic over the PTY uplink"
-wait_ping_both "initial"
+echo "  both nodes report /dev/ttyUPLINK:115200 with anchord alive and no UDP socket bound"
 
 say "simulate link drop, verify failure, wait for watcher tick, and restore PTY"
 kill_socat cfx-u1

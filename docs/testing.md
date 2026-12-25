@@ -148,7 +148,7 @@ is up again afterwards with nothing typed. A container that boots systemd is the
 and restarting it is the reboot.
 
 `test/systemd/Dockerfile` builds a Debian 13 image running `systemd` as PID 1; `make image`
-(run automatically by `make integration` and `make service-test`) builds
+(run automatically by `make integration`, `make uplink-test`, and `make service-test`) builds
 `dist/conflux-linux-amd64` and copies `conflux` into `test/systemd/` for you:
 
 ```console
@@ -190,7 +190,7 @@ connected, `conflux` also smokes all pass-through commands (`nodes`, `peers`, `r
 `anchorctl status`) and checks that `stop`/`restart` exit 2 naming `down`/`start`. After
 A's `SIGKILL` recovery, the suite exercises all five host active-defense bindings on A
 (`canary` blackhole, `canary` banner, `tarpit` trickle/window, `mirage` banner rotation, and
-`redirect` to a TCP echo honeypot on B over the overlay), checks `conflux host-defense -watch`
+`redirect` to a TCP echo honeypot on B at its overlay IPv6 address, not its IPv4 alias), checks `conflux host-defense -watch`
 records events for all five IDs, removes them, and verifies the listener refuses connections.
 On B before `down`/`start`, the suite checks `--serve-exit --use-exit` mutual exclusion,
 configures `--interface cfxtun0 --low-latency --outbound-only --crypto-gate-* --rate-limit-*
@@ -244,7 +244,7 @@ beside an anchor, and before `uninstall`. Each leg reads anchord's uid, capabili
 | stand-ins for firewalld and for legacy iptables | root, naming each |
 | a stand-in for iptables on nf_tables, no nft | the account with `CAP_NET_ADMIN` alone |
 | back to userspace | the account, starting from root's state, as its own |
-| DataNode silent legs (`s3Listen` 444, `overlay:9000`, `tun: true`, dummy shard) | `CAP_NET_BIND_SERVICE` for port 444, no extra capability for `overlay:9000`, `CAP_NET_ADMIN` for `tun: true`; `tidyRoot` preserves `/var/lib/.conflux/data/shards/aa/test.shard` and non-tty `conflux reset` warns about it |
+| DataNode silent legs (userspace `s3Listen` 444, userspace `overlay:9000`, `tun: true`, dummy shard) | `CAP_NET_BIND_SERVICE` for port 444, no extra capability for `overlay:9000`, `CAP_NET_ADMIN` for `tun: true`; `tidyRoot` preserves `/var/lib/.conflux/data/shards/aa/test.shard` and non-tty `conflux reset` warns about it |
 | observing alone, enrolling its credential | the account with `CAP_NET_RAW` alone, `no_new_privs`; status shows the capture (`af_packet`) and the records kept here, the inventory a connection to port 443, and `manifest.b64` holds the credential |
 | observing alone, exporting | the same, with every record reaching an OpenTelemetry collector as it is made |
 | observing beside a userspace and a TUN anchor | `CAP_NET_RAW` added to what each mode has, under the same credential; non-tty `conflux observe` while on TUN exits 2 |
@@ -343,7 +343,7 @@ entry it printed, and finds another member through it.
 
 While E runs with TLS stream fallback (`:8443`) and a co-located DataNode (`--data-dir /var/lib/cfx-data-ext`,
 `--s3-listen 127.0.0.1:19000`), the suite drives live DataNode, S3, and fallback checks using
-`test/e2e-probe.py` (pure Python 3 stdlib, installed into the test image):
+`test/e2e-probe.py` (pure Python 3 stdlib, copied into each integration container by `test/integration.sh`):
 
 - **Local DataNode CRUD and SigV4 S3:** `conflux data` creates bucket `ci-crud`, puts/lists/gets/deletes
   `k1`, and `e2e-probe.py s3-test` checks unsigned `403`, then signed AWS SigV4 `PUT` bucket,
@@ -644,19 +644,16 @@ The shape of the exchange is written down once, in
   an ambient set. These are `decide`'s and `canGive`'s table tests.
 - **macOS Local Network privacy for a LaunchDaemon's child that is `_conflux`.** No runner
   has a second machine on its network to be blocked from.
-- **macOS TUN under a LaunchDaemon.** CI can build and test on macOS, but not open a
-  utun from a system daemon.
+- **macOS `utun` under a LaunchDaemon and live traffic.** CI can build and test on macOS, but
+  cannot open a `utun` from a system daemon or carry live overlay traffic over it.
 - **The Windows service's recovery in action.** `test/service-host.sh` checks the
   actions and the flag are registered; nothing makes a supervisor fail under the SCM
   to watch it come back.
-- **A real PTY uplink is tested in `test/uplink.sh` (`make uplink-test`).** Two `--network none`
-  containers share a Unix domain socket bridged via `socat` into `/dev/ttyUPLINK:115200` on each
-  side. The suite verifies both nodes bind no UDP socket in `anchord`, exchange bidirectional
-  overlay pings over the PTY, fail when the link is dropped, wait past the 10 s watcher tick, and
-  recover bidirectional pings with `linkReopens >= 1` recorded in `state.json`. Physical serial
-  cables and Windows uplinks (unsupported by anchor) remain outside CI.
-- **macOS `utun` live traffic.** CI can build and test on macOS, but not open a `utun` from a
-  system daemon or carry live overlay traffic over it.
+- **Physical serial cables and Windows uplinks (unsupported by anchor).** Real PTY uplinks are
+  covered by `test/uplink.sh` (`make uplink-test`), where two `--network none` containers share a
+  Unix domain socket bridged via `socat` into `/dev/ttyUPLINK:115200` on each side and verify
+  no UDP socket is bound by `anchord`, bidirectional overlay pings, drop/negative control, wait
+  past the 10 s watcher tick, and recovery with `linkReopens >= 1` in `state.json`.
 - **Windows `wintun` live traffic.** The `platforms` job starts the supervisor under the SCM and
   an `anchord` as `LOCAL SERVICE` that answers on its socket, but no anchor brings up a `wintun`
   interface or carries live overlay traffic there.

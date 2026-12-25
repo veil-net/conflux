@@ -119,8 +119,8 @@ def canonical_query(raw_query: str) -> str:
             k_raw, v_raw = part.split("=", 1)
         else:
             k_raw, v_raw = part, ""
-        k = s3_uri_encode(urllib.parse.unquote_plus(k_raw), True)
-        v = s3_uri_encode(urllib.parse.unquote_plus(v_raw), True)
+        k = s3_uri_encode(urllib.parse.unquote(k_raw), True)
+        v = s3_uri_encode(urllib.parse.unquote(v_raw), True)
         pairs.append((k, v))
     pairs.sort()
     return "&".join(f"{k}={v}" for k, v in pairs)
@@ -163,10 +163,11 @@ def s3_request(
     host_hdr = parsed.netloc
 
     target = path if path.startswith("/") else "/" + path
+    encoded_target = s3_uri_encode(target, False)
     if query:
-        full_target = f"{target}?{query}"
+        full_target = f"{encoded_target}?{query}"
     else:
-        full_target = target
+        full_target = encoded_target
 
     conn = http.client.HTTPConnection(host, port, timeout=15)
     try:
@@ -187,7 +188,7 @@ def s3_request(
             signed_names = sorted(headers.keys())
             canon_headers = "".join(f"{k}:{headers[k]}\n" for k in signed_names)
             signed_headers_str = ";".join(signed_names)
-            canon_uri = s3_uri_encode(target, False)
+            canon_uri = encoded_target
             canon_qs = canonical_query(query)
             canon_req = "\n".join(
                 [

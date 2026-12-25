@@ -382,12 +382,12 @@ key rotation.
 | Flag | Description |
 |---|---|
 | `--tun`, `--no-tun` | Attach a TUN interface instead of running in userspace (default: userspace). |
-| `--yes` | Skip interactive confirmation when switching off a running `up` or `proxy` node. |
+| `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
 | `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
-| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000` or `overlay:9000`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |
 | `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
 

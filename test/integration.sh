@@ -67,9 +67,10 @@ data_attached() {
 
 # start_bg NODE PIDFILE CMD...: starts CMD detached inside NODE and records its PID.
 start_bg() {
-  local node=$1 pidfile=$2
+  local node=$1 pidfile=$2 log
+  log="${pidfile%.pid}.log"
   shift 2
-  docker exec "$node" sh -c 'setsid "$@" >/tmp/bg-last.log 2>&1 </dev/null & echo $! > "$0"' "$pidfile" "$@"
+  docker exec "$node" sh -c 'pidfile=$1; log=$2; shift 2; setsid "$@" >"$log" 2>&1 </dev/null & echo $! > "$pidfile"' _ "$pidfile" "$log" "$@"
 }
 
 # kill_bg NODE PIDFILE: stops the background helper recorded in PIDFILE, if still alive.
@@ -571,7 +572,7 @@ put_out=""
 SECONDS=0
 while [ "$SECONDS" -lt 45 ]; do
   if put_out=$(docker exec cfx-e conflux data -put -bucket ci-raid -key raid.bin -file /tmp/raid-in.bin 2>&1); then
-    if grep -qE 'mode=erasure\(1\+1|stored=2' <<<"$put_out"; then
+    if grep -qF 'mode=erasure(1+1, stored=2)' <<<"$put_out"; then
       put_ok=1
       break
     fi
@@ -604,7 +605,7 @@ echo "  A reconstructed raid.bin (96 KiB, sha256 match)"
 
 # Overlay S3 SigV4 GET from B to A's [$A6]:19001 listener over IPv6.
 docker exec cfx-a conflux data -put -bucket ci-raid -key s3-peer.txt -data "overlay-s3-ok" >/dev/null
-docker exec cfx-a cat /var/lib/cfx-a-s3/s3.ini | docker exec -i cfx-b sh -c 'cat > /tmp/a-s3.ini && chmod 600 /tmp/a-s3.ini'
+docker exec cfx-a cat /var/lib/cfx-a-s3/s3.ini | docker exec -i cfx-b sh -c 'umask 077 && cat > /tmp/a-s3.ini'
 s3_peer_ok=0
 SECONDS=0
 while [ "$SECONDS" -lt 30 ]; do
@@ -722,6 +723,7 @@ if [ "$proxy_ok" != 1 ]; then
   echo "A could not reach C's allow-taint+proxy-v2 TCP listener on [$C6]:18081" >&2
   exit 1
 fi
+docker exec cfx-c python3 /usr/local/bin/e2e-probe.py tcp-client 127.0.0.1 28082 "ctrl" "DENIED-BACKEND:ctrl"
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client-fail "$C6" 18082
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py udp-client "$C6" 18083 "hello-udp" "UDP-OK:hello-udp"
 echo "  allow-taint allowed (PROXY v2 verified after ${SECONDS}s), wrong taint denied, UDP echoed"

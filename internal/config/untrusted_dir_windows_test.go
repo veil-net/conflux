@@ -192,6 +192,20 @@ func TestCheckDataDirWindows(t *testing.T) {
 	}
 
 	// Empty DACL on disk is also rejected by CheckDataDir.
+	origEmptySD, err := paths.SecurityInfo(emptyACLDir, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := origEmptySD.DACL(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if origDACL, _, err := origEmptySD.DACL(); err == nil {
+			if err := paths.SetSecurityInfo(emptyACLDir, info, nil, origDACL); err != nil {
+				t.Errorf("restore DACL on %s: %v", emptyACLDir, err)
+			}
+		}
+	})
 	if err := paths.SetSecurityInfo(emptyACLDir, info, nil, (*windows.ACL)(unsafe.Pointer(&emptyACL[0]))); err != nil {
 		t.Fatal(err)
 	}

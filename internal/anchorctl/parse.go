@@ -305,18 +305,8 @@ func ParseDataStatus(stdout string) DataStatus {
 				st.S3Listen = strings.TrimSpace(v)
 			}
 		} else if v, ok := cutRow(line, "buckets:"); ok {
-			fields := strings.Fields(v)
-			if len(fields) > 0 {
-				if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
-					st.Buckets = n
-				}
-			}
-			for i := 1; i+1 < len(fields); i += 2 {
-				n, err := strconv.ParseUint(fields[i+1], 10, 64)
-				if err != nil {
-					continue
-				}
-				switch fields[i] {
+			parseRowCounts(v, &st.Buckets, func(key string, n uint64) {
+				switch key {
 				case "objects:":
 					st.Objects = n
 				case "shards:":
@@ -324,20 +314,10 @@ func ParseDataStatus(stdout string) DataStatus {
 				case "active_streams:":
 					st.ActiveStreams = n
 				}
-			}
+			})
 		} else if v, ok := cutRow(line, "ops:"); ok {
-			fields := strings.Fields(v)
-			if len(fields) > 0 {
-				if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
-					st.TotalOps = n
-				}
-			}
-			for i := 1; i+1 < len(fields); i += 2 {
-				n, err := strconv.ParseUint(fields[i+1], 10, 64)
-				if err != nil {
-					continue
-				}
-				switch fields[i] {
+			parseRowCounts(v, &st.TotalOps, func(key string, n uint64) {
+				switch key {
 				case "refused:":
 					st.TotalRefused = n
 				case "repairs:":
@@ -347,9 +327,54 @@ func ParseDataStatus(stdout string) DataStatus {
 				case "canaries:":
 					st.TotalCanaries = n
 				}
-			}
+			})
 		}
 	}
 
 	return st
+}
+
+// parseRowCounts parses a status row of the form "<num>  <key> <num> ..." without
+// allocating a slice.
+func parseRowCounts(rest string, first *uint64, set func(string, uint64)) {
+	nextToken := func() (string, bool) {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return "", false
+		}
+
+		if i := strings.IndexAny(rest, " \t"); i >= 0 {
+			tok := rest[:i]
+			rest = rest[i:]
+
+			return tok, true
+		}
+
+		tok := rest
+		rest = ""
+
+		return tok, true
+	}
+
+	if tok, ok := nextToken(); ok {
+		if n, err := strconv.ParseUint(tok, 10, 64); err == nil {
+			*first = n
+		}
+	}
+
+	for {
+		key, ok := nextToken()
+		if !ok {
+			return
+		}
+
+		val, ok := nextToken()
+		if !ok {
+			return
+		}
+
+		if n, err := strconv.ParseUint(val, 10, 64); err == nil {
+			set(key, n)
+		}
+	}
 }

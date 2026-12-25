@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,4 +264,49 @@ func TestDACLAllowsAccess(t *testing.T) {
 			t.Error("daclAllowsAccess accepted read+execute only grant")
 		}
 	})
+
+	for _, group := range []struct {
+		name string
+		sid  string
+	}{
+		{"Everyone", "S-1-1-0"},
+		{"Authenticated Users", "S-1-5-11"},
+		{"SERVICE", "S-1-5-6"},
+		{"LOCAL", "S-1-2-0"},
+		{"BUILTIN Users", "S-1-5-32-545"},
+	} {
+		t.Run("deny on "+group.name+" overrides later allow on service SID", func(t *testing.T) {
+			dacl, err := aclFromSDDL("D:(D;;FW;;;" + group.sid + ")(A;;GA;;;" + svcSID.String() + ")")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+				t.Errorf("daclAllowsAccess ignored preceding deny ACE on %s (%s)", group.name, group.sid)
+			}
+		})
+	}
+
+	allowSD, err := aclFromSDDL("D:(A;;GA;;;" + svcSID.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := unsafe.Slice((*byte)(unsafe.Pointer(allowSD)), 8)
+	allowSize := binary.LittleEndian.Uint16(hdr[2:4])
+	allowACE := unsafe.Slice((*byte)(unsafe.Pointer(allowSD)), allowSize)[8:] // skip 8-byte ACL header to copy the ACCESS_ALLOWED_ACE
+
+	for _, aceType := range []byte{0x06, 0x0A, 0x0C} {
+		t.Run(fmt.Sprintf("unsupported deny ACE type 0x%02x rejected", aceType), func(t *testing.T) {
+			buf := make([]byte, 8+16+len(allowACE))
+			buf[0] = 2 // ACL_REVISION
+			binary.LittleEndian.PutUint16(buf[2:4], uint16(len(buf)))
+			binary.LittleEndian.PutUint16(buf[4:6], 2) // AceCount = 2
+			buf[8] = aceType
+			binary.LittleEndian.PutUint16(buf[10:12], 16) // AceSize = 16
+			copy(buf[24:], allowACE)
+			dacl := (*windows.ACL)(unsafe.Pointer(&buf[0]))
+			if daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+				t.Errorf("daclAllowsAccess accepted unsupported deny ACE type 0x%02x followed by allow", aceType)
+			}
+		})
+	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -719,47 +718,14 @@ func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
 // walkShardDir counts regular shard files under base/shards without following symlinks
 // (matching daemon.hasShards).
 func walkShardDir(base string, sum *dataSummary) {
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return
-	}
-	defer root.Close()
-
-	walkRootShards(root, "shards", sum)
-}
-
-func walkRootShards(root *os.Root, rel string, sum *dataSummary) {
-	f, err := root.OpenFile(rel, config.OpenUntrusted, 0)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	if fi, err := f.Stat(); err != nil || !fi.IsDir() {
-		return
-	}
-
-	for {
-		entries, err := f.ReadDir(64)
-		for _, e := range entries {
-			if e.Type().IsRegular() {
-				if fi, err := e.Info(); err == nil {
-					sum.shards++
-					sum.bytes += fi.Size()
-				}
-
-				continue
-			}
-
-			if e.IsDir() && e.Type()&os.ModeSymlink == 0 {
-				walkRootShards(root, filepath.Join(rel, e.Name()), sum)
-			}
+	config.WalkShards(base, func(e os.DirEntry) bool {
+		if fi, err := e.Info(); err == nil {
+			sum.shards++
+			sum.bytes += fi.Size()
 		}
 
-		if err != nil || len(entries) == 0 {
-			break
-		}
-	}
+		return true
+	})
 }
 
 // confirmRemoval makes the irreversible parts of verb explicit before they happen:

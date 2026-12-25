@@ -549,11 +549,51 @@ func expandDirAccess(mask uint32) uint32 {
 	return mask
 }
 
+// localServiceGroupSIDs returns the well-known group SIDs carried by localServiceToken so
+// deny ACEs targeting any of them are evaluated against the token.
+var localServiceGroupSIDs = sync.OnceValues(func() ([]*windows.SID, error) {
+	types := []windows.WELL_KNOWN_SID_TYPE{
+		windows.WinWorldSid,             // S-1-1-0 (Everyone)
+		windows.WinAuthenticatedUserSid, // S-1-5-11 (Authenticated Users)
+		windows.WinServiceSid,           // S-1-5-6 (SERVICE)
+		windows.WinLocalSid,             // S-1-2-0 (LOCAL)
+		windows.WinBuiltinUsersSid,      // S-1-5-32-545 (BUILTIN\Users)
+	}
+
+	out := make([]*windows.SID, 0, len(types))
+	for _, t := range types {
+		sid, err := windows.CreateWellKnownSid(t)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, sid)
+	}
+
+	return out, nil
+})
+
+func sidMatchesAny(sid *windows.SID, targets []*windows.SID) bool {
+	for _, target := range targets {
+		if target != nil && sid.Equals(target) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // daclAllowsAccess evaluates dacl in ACE order (skipping INHERIT_ONLY_ACE entries) and
 // reports whether the combined matching ACEs for sids grant every bit in want without a
-// preceding matching deny ACE overriding them.
+// preceding matching deny ACE (for sids or localServiceToken's well-known groups)
+// overriding them. Unsupported deny ACE types and GetAce errors fail closed.
 func daclAllowsAccess(dacl *windows.ACL, want uint32, sids ...*windows.SID) bool {
 	if dacl == nil {
+		return false
+	}
+
+	denyGroups, err := localServiceGroupSIDs()
+	if err != nil {
 		return false
 	}
 
@@ -562,31 +602,28 @@ func daclAllowsAccess(dacl *windows.ACL, want uint32, sids ...*windows.SID) bool
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if windows.GetAce(dacl, i, &ace) != nil {
-			continue
+			return false
 		}
 
 		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
 			continue
 		}
 
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		match := false
-		for _, target := range sids {
-			if target != nil && sid.Equals(target) {
-				match = true
-				break
-			}
-		}
-
-		if !match {
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE, windows.ACCESS_ALLOWED_ACE_TYPE:
+		case 0x06, 0x0A, 0x0C: // ACCESS_DENIED_OBJECT, ACCESS_DENIED_CALLBACK, ACCESS_DENIED_CALLBACK_OBJECT
+			return false
+		default:
 			continue
 		}
 
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		mask := expandDirAccess(uint32(ace.Mask))
-		switch ace.Header.AceType {
-		case windows.ACCESS_DENIED_ACE_TYPE:
-			denied |= mask &^ allowed
-		case windows.ACCESS_ALLOWED_ACE_TYPE:
+		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			if sidMatchesAny(sid, sids) || sidMatchesAny(sid, denyGroups) {
+				denied |= mask &^ allowed
+			}
+		} else if sidMatchesAny(sid, sids) {
 			allowed |= mask &^ denied
 		}
 	}

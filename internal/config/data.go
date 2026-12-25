@@ -213,14 +213,7 @@ func CheckServiceS3CredentialsFile(root, path string) error {
 		return err
 	}
 
-	if err := paths.CheckOutsideRoot(root, path); err != nil {
-		msg := strings.Replace(err.Error(), "custom data dir ", "data.s3CredentialsFile ", 1)
-		msg = strings.Replace(msg, " (omit --data-dir to use conflux's managed data directory)", "", 1)
-
-		return errors.New(msg)
-	}
-
-	return nil
+	return paths.CheckOutsideRootNamed(root, path, "data.s3CredentialsFile", "")
 }
 
 // ValidateS3Listen validates an S3 HTTP gateway listen address, matching

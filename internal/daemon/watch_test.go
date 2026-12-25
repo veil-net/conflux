@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,9 @@ func TestWhatIsPermanent(t *testing.T) {
 		"s3_credentials_file permission denied": anchorctlSaid("anchorctl: data: s3_credentials_file /root/s3.ini: permission denied"),
 		"atomicfile permission denied":          anchorctlSaid("anchorctl: atomicfile: write /var/lib/x/s3.ini: permission denied"),
 		"datanode permission denied":            anchorctlSaid("anchorctl: datanode: mkdir /var/lib/x/shards: permission denied"),
+		"s3_credentials_file access is denied":  anchorctlSaid(`anchorctl: data: s3_credentials_file C:\secret\s3.ini: Access is denied.`),
+		"atomicfile access is denied":           anchorctlSaid(`anchorctl: atomicfile: write C:\data\s3.ini: Access is denied.`),
+		"datanode access is denied":             anchorctlSaid(`anchorctl: datanode: mkdir C:\data\shards: Access is denied.`),
 		"a usage error": func() error {
 			// The stand-in answers exit 2, anchorctl's usage error, to a status it was
 			// not told how to give.
@@ -760,6 +764,41 @@ func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
 	if hasShards(dir) {
 		t.Error("hasShards followed symlinked shards dir, want false")
 	}
+}
+
+func TestHasShardsFindsNestedAndBeyond64Entries(t *testing.T) {
+	t.Run("depth-2 subdirectory shard", func(t *testing.T) {
+		dir := t.TempDir()
+		nested := filepath.Join(dir, "shards", "a", "b")
+		if err := os.MkdirAll(nested, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "deep.shard"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !hasShards(dir) {
+			t.Error("hasShards missed regular shard file at depth 2 under shards/")
+		}
+	})
+
+	t.Run("regular shard after more than 64 empty subdirs", func(t *testing.T) {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "shards", "bucket")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 70 {
+			if err := os.Mkdir(filepath.Join(sub, fmt.Sprintf("d%02d", i)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(sub, "d69", "late.shard"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !hasShards(dir) {
+			t.Error("hasShards missed regular shard file past the first 64 directory entries")
+		}
+	})
 }
 
 func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {

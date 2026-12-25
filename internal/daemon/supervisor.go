@@ -1759,7 +1759,7 @@ func Permanent(err error) bool {
 	}
 
 	if (strings.Contains(s, "s3_credentials_file") || strings.Contains(s, "atomicfile:") || strings.Contains(s, "datanode:")) &&
-		strings.Contains(s, "permission denied") {
+		(strings.Contains(s, "permission denied") || strings.Contains(s, "access is denied")) {
 		return true
 	}
 

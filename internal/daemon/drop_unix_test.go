@@ -5,6 +5,7 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -237,8 +238,12 @@ func TestCheckDataDirAccessChecksAncestorsAndSupplementaryGroups(t *testing.T) {
 			GID:     gid + 10000,
 		}
 
-		if err := checkDataDirAccess(leaf, p); err == nil {
+		err := checkDataDirAccess(leaf, p)
+		if err == nil {
 			t.Fatal("checkDataDirAccess accepted leaf beneath 0700 parent, want ancestor traversal error")
+		}
+		if !strings.Contains(err.Error(), parent) {
+			t.Errorf("checkDataDirAccess error %q does not name ancestor %q", err, parent)
 		}
 	})
 

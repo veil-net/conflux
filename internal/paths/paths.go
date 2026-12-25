@@ -293,26 +293,32 @@ func Contains(root, target string) bool {
 // prefixes such as \\?\ or \\.\, NT \??\ paths, malformed UNC prefixes, dangling
 // symlinks, symlink loops, or unreadable ancestors).
 func CheckOutsideRoot(root, target string) error {
+	return CheckOutsideRootNamed(root, target, "custom data dir", " (omit --data-dir to use conflux's managed data directory)")
+}
+
+// CheckOutsideRootNamed is CheckOutsideRoot with caller-supplied label and inside-root hint
+// text for error messages.
+func CheckOutsideRootNamed(root, target, label, hint string) error {
 	if root == "" || target == "" {
-		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+		return fmt.Errorf("%s %q cannot be safely checked against %s (must be a regular absolute path outside %s)", label, target, root, root)
 	}
 
 	r, ok := canonicalPath(root)
 	if !ok {
-		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+		return fmt.Errorf("%s %q cannot be safely checked against %s (must be a regular absolute path outside %s)", label, target, root, root)
 	}
 
 	t, ok := canonicalPath(target)
 	if !ok {
 		if runtime.GOOS == "windows" && isWinDevicePath(target) {
-			return fmt.Errorf("custom data dir %q uses a Windows device or NT object prefix and cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+			return fmt.Errorf("%s %q uses a Windows device or NT object prefix and cannot be safely checked against %s (must be a regular absolute path outside %s)", label, target, root, root)
 		}
 
-		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+		return fmt.Errorf("%s %q cannot be safely checked against %s (must be a regular absolute path outside %s)", label, target, root, root)
 	}
 
 	if isWithinCanonical(r, t) {
-		return fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", target, root)
+		return fmt.Errorf("%s %q must be outside %s%s", label, target, root, hint)
 	}
 
 	return nil

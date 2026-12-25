@@ -199,9 +199,22 @@ func TestCheckDataDirWindows(t *testing.T) {
 	if _, _, err := origEmptySD.DACL(); err != nil {
 		t.Fatal(err)
 	}
+	ctrl, _, err := origEmptySD.Control()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreInfo := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION)
+	if ctrl&windows.SE_DACL_PROTECTED != 0 {
+		restoreInfo |= windows.PROTECTED_DACL_SECURITY_INFORMATION
+	} else {
+		restoreInfo |= windows.UNPROTECTED_DACL_SECURITY_INFORMATION
+	}
 	t.Cleanup(func() {
 		if origDACL, _, err := origEmptySD.DACL(); err == nil {
-			if err := paths.SetSecurityInfo(emptyACLDir, info, nil, origDACL); err != nil {
+			// Restore via SetNamedSecurityInfo rather than paths.SetSecurityInfo:
+			// an empty DACL denies FILE_READ_ATTRIBUTES, which openNoReparse requests,
+			// whereas the owner retains implicit WRITE_DAC to restore the original DACL.
+			if err := windows.SetNamedSecurityInfo(emptyACLDir, windows.SE_FILE_OBJECT, restoreInfo, nil, nil, origDACL, nil); err != nil {
 				t.Errorf("restore DACL on %s: %v", emptyACLDir, err)
 			}
 		}

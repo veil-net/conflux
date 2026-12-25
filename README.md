@@ -146,7 +146,7 @@ a.example      443/tcp  tls       hybrid        X25519MLKEM768  -        client 
 
 The observer passively inspects handshake starts copied by the host without sitting inline on traffic. It runs under the host's realm credential (enrolling automatically if none exists) and persists across reboots. Passing `--export` streams records to an OpenTelemetry collector; otherwise records stay in the local inventory queried by `conflux inventory` (or `conflux inventory -cbom` for CycloneDX CBOM output). Capture uses `CAP_NET_RAW` on Linux, read access to `/dev/bpf*` on macOS, and Windows packet capture; FreeBSD and OpenBSD do not support host capture.
 
-Adding `--observe` to `up`, `proxy`, or `seed` runs the observer alongside the overlay node, covering both host interfaces and overlay traffic. Switching an active overlay node to `conflux observe` stops the node and prompts for confirmation unless `--yes` is passed. See [observe.md](docs/observe.md).
+Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` runs the observer alongside the overlay node, covering both host interfaces and overlay traffic. Switching an active overlay node to `conflux observe` stops the node and prompts for confirmation unless `--yes` is passed. See [observe.md](docs/observe.md).
 
 ## Operational notes
 

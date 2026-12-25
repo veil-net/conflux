@@ -142,7 +142,7 @@ func TestLocalDataSummaryAndConfirmRemoval(t *testing.T) {
 		}
 	}
 
-	sum := localDataSummary(d, "")
+	sum, _ := localDataSummary(d, "")
 	if sum.shards != 2 || sum.bytes != 10 {
 		t.Fatalf("localDataSummary = %+v, want 2 shards / 10 bytes", sum)
 	}
@@ -326,7 +326,7 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 		}
 	})
 
-	t.Run("confirmDataNodeSwitch with --yes prints dropped proxies notice", func(t *testing.T) {
+	t.Run("confirmDataNodeSwitch with --yes defers dropped proxies notice", func(t *testing.T) {
 		_, errOut := captureUI(t)
 		prev := &config.Config{
 			Mode:    config.ModeProxy,
@@ -335,8 +335,36 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 		if !confirmDataNodeSwitch(prev, true) {
 			t.Fatal("confirmDataNodeSwitch returned false with --yes")
 		}
+		if got := errOut.String(); got != "" {
+			t.Errorf("confirmDataNodeSwitch with --yes printed early notice:\n%s", got)
+		}
+		sayDroppedProxies(prev, true)
 		if got := errOut.String(); !strings.Contains(got, "1 proxied service(s)") || !strings.Contains(got, "dropped") {
-			t.Errorf("expected dropped-proxies notice under --yes, got:\n%s", got)
+			t.Errorf("expected dropped-proxies notice from sayDroppedProxies, got:\n%s", got)
+		}
+	})
+
+	t.Run("dropped proxies notice suppressed when validation fails after confirm", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		if err := config.Save(d, &config.Config{
+			Mode:    config.ModeProxy,
+			Taints:  []string{"edge"},
+			Proxies: []string{"8080=127.0.0.1:3000"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		_, errOut, code := capture(t, "datanode", "--yes", "--peers", "not-a-peer")
+		if code == ExitOK {
+			t.Fatalf("datanode --yes --peers not-a-peer exited 0, want error")
+		}
+		if strings.Contains(errOut, "dropped") {
+			t.Errorf("dropped-proxies notice was printed before choosePeers/Validate succeeded:\n%s", errOut)
 		}
 	})
 }

@@ -679,25 +679,33 @@ type dataSummary struct {
 
 // localDataSummary counts DataNode shard files and total bytes under <root>/data/shards,
 // <root>/data.root/shards, and customDir/shards when customDir is contained within d.Root
-// (deduplicated against the two default directories). Custom external cfg.Data.Dir paths
-// outside d.Root are never deleted by reset or uninstall.
-func localDataSummary(d paths.Dirs, customDir string) dataSummary {
-	var sum dataSummary
+// (deduplicated against the two default directories, including via os.SameFile for
+// case-insensitive filesystems). It also reports whether customDir is external to d.Root
+// (and therefore never deleted by reset or uninstall).
+func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
+	var (
+		sum      dataSummary
+		external bool
+	)
 
 	bases := []string{d.DataDir(), d.RootDataDir()}
-	if customDir != "" && paths.Contains(d.Root, customDir) {
-		dup := false
+	if customDir != "" {
+		if paths.Contains(d.Root, customDir) {
+			dup := false
 
-		for _, b := range bases {
-			if paths.Contains(b, customDir) && paths.Contains(customDir, b) {
-				dup = true
+			for _, b := range bases {
+				if sameDir(b, customDir) {
+					dup = true
 
-				break
+					break
+				}
 			}
-		}
 
-		if !dup {
-			bases = append(bases, customDir)
+			if !dup {
+				bases = append(bases, customDir)
+			}
+		} else {
+			external = true
 		}
 	}
 
@@ -705,7 +713,18 @@ func localDataSummary(d paths.Dirs, customDir string) dataSummary {
 		_ = walkShardDir(filepath.Join(base, "shards"), &sum)
 	}
 
-	return sum
+	return sum, external
+}
+
+func sameDir(a, b string) bool {
+	if paths.Contains(a, b) && paths.Contains(b, a) {
+		return true
+	}
+
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 func walkShardDir(dir string, sum *dataSummary) error {
@@ -739,10 +758,10 @@ func confirmRemoval(d paths.Dirs, h heldOnMachine, verb string, yes bool, gone s
 		customDir = cfg.Data.Dir
 	}
 
-	ds := localDataSummary(d, customDir)
+	ds, external := localDataSummary(d, customDir)
 
 	var externalDir string
-	if customDir != "" && !paths.Contains(d.Root, customDir) {
+	if external {
 		externalDir = customDir
 	}
 

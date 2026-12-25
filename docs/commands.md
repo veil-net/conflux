@@ -386,9 +386,10 @@ retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAcces
 `conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
 `--data-dir` is refused with `--ephemeral`.
 
-`conflux reset` and `conflux uninstall` scan `<root>/data` and `<root>/data.root` for local
-shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even when
-`manifest.b64` is absent. External custom `--data-dir` paths are left untouched.
+`conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and any custom
+`--data-dir` located inside `<root>` for local shards, warn with shard count and total bytes,
+and require confirmation (or `--yes`) even when `manifest.b64` is absent. External custom
+`--data-dir` paths outside `<root>` are left untouched.
 
 ## `conflux observe`
 

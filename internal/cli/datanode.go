@@ -279,6 +279,7 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	sayDroppedProxies(&prev, *yes)
 	sayLeavingObserveMode(prev.Mode, cfg.Observer != nil)
 	sayS3WithoutCredentials(cfg)
 
@@ -289,13 +290,15 @@ func runDataNode(ctx context.Context, args []string) int {
 	return bring(ctx, d, cfg, "datanode", true)
 }
 
+func sayDroppedProxies(prev *config.Config, yes bool) {
+	if yes && prev.Mode == config.ModeProxy && len(prev.Proxies) > 0 {
+		ui.Errf("the %d proxied service(s) this machine served are dropped: switching to 'conflux datanode'\n"+
+			"  drops reverse proxies. Use 'conflux proxy --data' to co-locate a DataNode instead.", len(prev.Proxies))
+	}
+}
+
 func confirmDataNodeSwitch(prev *config.Config, yes bool) bool {
 	if yes {
-		if prev.Mode == config.ModeProxy && len(prev.Proxies) > 0 {
-			ui.Errf("the %d proxied service(s) this machine served are dropped: switching to 'conflux datanode'\n"+
-				"  drops reverse proxies. Use 'conflux proxy --data' to co-locate a DataNode instead.", len(prev.Proxies))
-		}
-
 		return true
 	}
 

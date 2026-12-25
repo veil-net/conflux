@@ -674,15 +674,6 @@ echo "  HTTPS stream fallback reached A after ${SECONDS}s"
 docker rm -f cfx-fb cfx-fb-gw >/dev/null
 docker network rm "$NET_FB" >/dev/null
 
-e_reset=$(docker exec cfx-e conflux reset --yes 2>&1)
-grep -q '/var/lib/cfx-data-ext' <<<"$e_reset" \
-  || { printf '%s\n' "$e_reset" >&2; echo "E reset did not note external --data-dir" >&2; exit 1; }
-docker exec cfx-e test -d /var/lib/cfx-data-ext \
-  || { echo "E reset removed external --data-dir /var/lib/cfx-data-ext" >&2; exit 1; }
-
-# Gone before D's leg, which finds A on the link as it always has.
-docker rm -f cfx-e >/dev/null
-
 # reset leaves C as the install script left it: no unit or its wants link, no root, no account,
 # no anchord or interface, and conflux where the installer put it, which still runs and finds
 # nothing configured; a second reset, with nothing left, asks nothing and succeeds. It says the
@@ -699,12 +690,13 @@ say "C proxies TCP with allow-taint and PROXY v2, denies wrong taint, and proxie
 start_bg cfx-c /tmp/p-v2.pid python3 /usr/local/bin/e2e-probe.py proxy-v2-server 127.0.0.1 28081
 start_bg cfx-c /tmp/p-deny.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 127.0.0.1 28082 DENIED-BACKEND:
 start_bg cfx-c /tmp/p-udp.pid python3 /usr/local/bin/e2e-probe.py udp-echo 127.0.0.1 28083 UDP-OK:
-# E was removed above, so switch C from E's dead address to LAN discovery on NET to meet A and B.
+# Keep C's configured --peers "$E_ID@$E_IP:4711" seed on NET so it reconnects to A and B
+# directly rather than falling back to its cached genesis bootstrap entry.
 docker exec cfx-c conflux proxy \
   "18081=127.0.0.1:28081;allow-taint=$TAINT;proxy-v2" \
   "18082=127.0.0.1:28082;allow-taint=denied-other-taint" \
   "18083/udp=127.0.0.1:28083" \
-  --peers "$NOWHERE" --lan-discovery yes --no-ipv4
+  --no-ipv4
 C6=$(overlay_ip cfx-c)
 [ -n "$C6" ] || { echo "C has no overlay IPv6 address" >&2; exit 1; }
 proxy_ok=0
@@ -720,6 +712,9 @@ done
 if [ "$proxy_ok" != 1 ]; then
   docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
     "$C6" 18081 "hello-v2" "PROXYV2-OK:hello-v2" || true
+  echo "A holds $(connections cfx-a) connection(s), C $(connections cfx-c), E $(connections cfx-e)" >&2
+  docker exec cfx-a conflux status >&2 || true
+  docker exec cfx-c conflux status >&2 || true
   echo "A could not reach C's allow-taint+proxy-v2 TCP listener on [$C6]:18081" >&2
   exit 1
 fi
@@ -783,6 +778,15 @@ docker exec cfx-c conflux up --no-gateway --no-serve-exit --no-subnet --no-ipv4
 docker network disconnect "$NET_LAN" cfx-c >/dev/null 2>&1 || true
 docker rm -f cfx-lan >/dev/null
 docker network rm "$NET_LAN" >/dev/null
+
+e_reset=$(docker exec cfx-e conflux reset --yes 2>&1)
+grep -q '/var/lib/cfx-data-ext' <<<"$e_reset" \
+  || { printf '%s\n' "$e_reset" >&2; echo "E reset did not note external --data-dir" >&2; exit 1; }
+docker exec cfx-e test -d /var/lib/cfx-data-ext \
+  || { echo "E reset removed external --data-dir /var/lib/cfx-data-ext" >&2; exit 1; }
+
+# Gone before D's leg, which finds A on the link as it always has.
+docker rm -f cfx-e >/dev/null
 
 say "reset leaves C as just installed: the identity gone, conflux kept"
 C_ID=$(anchor_id cfx-c)

@@ -90,28 +90,35 @@ jobs:
 
             const release = String(process.env.RELEASE) === 'true';
             // A pull request run triggered by an unrelated label skips every job and still ends
-            // with status 'success', so require a run whose real jobs all succeeded.
+            // with status 'success', so require a run whose exact required jobs all succeeded.
+            const requiredJobs = [
+              'linux',
+              'integration',
+              'bsd (freebsd, freebsd-amd64)',
+              'bsd (openbsd, openbsd-amd64)',
+              'platforms (macos-latest, darwin-arm64)',
+              'platforms (windows-latest, windows-amd64)',
+              'platforms (ubuntu-24.04-arm, linux-arm64)',
+            ];
             const passed = async (sha) => {
-              const runs = (await github.rest.actions.listWorkflowRuns({
-                owner, repo, workflow_id: 'ci.yml', head_sha: sha, status: 'success', per_page: 20,
-              })).data.workflow_runs;
-              for (const r of runs) {
-                const jobs = (await github.rest.actions.listJobsForWorkflowRun({
-                  owner, repo, run_id: r.id, per_page: 100,
-                })).data.jobs;
-                const byName = new Map(jobs.map((j) => [j.name, j.conclusion]));
-                const bsd = jobs.filter((j) => j.name.startsWith('bsd ('));
-                const platforms = jobs.filter((j) => j.name.startsWith('platforms ('));
-                if (
-                  byName.get('linux') === 'success'
-                  && byName.get('integration') === 'success'
-                  && bsd.length >= 2 && bsd.every((j) => j.conclusion === 'success')
-                  && platforms.length >= 3 && platforms.every((j) => j.conclusion === 'success')
-                ) {
-                  return r;
+              for (let page = 1; ; page++) {
+                const resp = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: 'ci.yml', head_sha: sha, status: 'success', per_page: 100, page,
+                });
+                const runs = resp.data.workflow_runs;
+                for (const r of runs) {
+                  const jobs = (await github.rest.actions.listJobsForWorkflowRun({
+                    owner, repo, run_id: r.id, per_page: 100,
+                  })).data.jobs;
+                  const byName = new Map(jobs.map((j) => [j.name, j.conclusion]));
+                  if (requiredJobs.every((name) => byName.get(name) === 'success')) {
+                    return r;
+                  }
+                }
+                if (runs.length < 100) {
+                  return null;
                 }
               }
-              return null;
             };
 
             if (release === (branch !== '')) {

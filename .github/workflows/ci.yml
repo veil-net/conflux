@@ -132,8 +132,8 @@ jobs:
 
       # Offline smoke across all 14 `conflux cert` subcommands (encrypted keys, CSRs, signing,
       # verification, inspection, conversion, key matching, fingerprints, CRLs, managed CA,
-      # PKCS#12, and diagnostic TLS serve/probe over loopback), plus `conflux update` checks.
-      - name: conflux cert subcommands and conflux update checks
+      # PKCS#12, and diagnostic TLS serve/probe over loopback), plus offline `update --yes` refusal.
+      - name: offline conflux cert subcommands and update --yes refusal
         run: |
           set -euo pipefail
           d=$(mktemp -d)
@@ -188,6 +188,11 @@ jobs:
           upd_code=0
           bin/conflux update --yes >/dev/null 2>&1 || upd_code=$?
           [ "$upd_code" = 2 ]
+
+      # Live GitHub check for both update channels (hits api.github.com).
+      - name: live conflux update --check against GitHub
+        run: |
+          set -euo pipefail
           upd_rel=$(bin/conflux update --check)
           grep -q 'newest release' <<<"$upd_rel"
           upd_dev=$(bin/conflux update --dev --check)

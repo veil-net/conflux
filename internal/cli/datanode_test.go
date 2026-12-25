@@ -34,10 +34,11 @@ func TestChooseDataFlags(t *testing.T) {
 	}
 
 	// Implicit enable via sub-flag on co-located mode.
+	root := t.TempDir()
 	cfg := &config.Config{Mode: config.ModeProxy}
 	credsFile := filepath.Join(t.TempDir(), "s3.ini")
 	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
 	}
 	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.S3Listen != "127.0.0.1:9000" {
@@ -46,7 +47,7 @@ func TestChooseDataFlags(t *testing.T) {
 
 	// --no-s3 clears all S3 fields.
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3: %v", err)
 	}
 	if cfg.Data.S3Listen != "" || cfg.Data.S3Region != "" || cfg.Data.S3CredentialsFile != "" {
@@ -56,7 +57,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// --no-s3 alone must NOT enable DataNode when cfg.Data is nil.
 	empty := &config.Config{Mode: config.ModeProxy}
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(empty, typed, df, false, false); err != nil {
+	if err := chooseData(empty, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3 on nil Data: %v", err)
 	}
 	if empty.Data != nil {
@@ -66,7 +67,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// --no-s3 alone must NOT flip a disabled cfg.Data to Enabled=true.
 	disabled := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:9000"}}
 	typed, df = parse(false, "--no-s3")
-	if err := chooseData(disabled, typed, df, false, false); err != nil {
+	if err := chooseData(disabled, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-s3 on disabled Data: %v", err)
 	}
 	if disabled.Data.Enabled || disabled.Data.S3Listen != "" {
@@ -76,7 +77,7 @@ func TestChooseDataFlags(t *testing.T) {
 	// Partial shard update preserves the untyped half of the pair.
 	sharded := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, DataShards: 4, ParityShards: 2}}
 	typed, df = parse(false, "--data-shards", "6")
-	if err := chooseData(sharded, typed, df, false, false); err != nil {
+	if err := chooseData(sharded, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData partial --data-shards: %v", err)
 	}
 	if sharded.Data.DataShards != 6 || sharded.Data.ParityShards != 2 {
@@ -99,7 +100,7 @@ func TestChooseDataFlags(t *testing.T) {
 
 	// --no-data clears cfg.Data.
 	typed, df = parse(false, "--no-data")
-	if err := chooseData(cfg, typed, df, false, false); err != nil {
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData --no-data: %v", err)
 	}
 	if cfg.Data != nil {
@@ -112,15 +113,16 @@ func TestChooseDataFlags(t *testing.T) {
 		ephemeral bool
 		want      string
 	}{
-		"data-dir ephemeral":  {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
-		"no-data with data":   {args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":   {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"s3-listen and no-s3": {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"shards overflow":     {args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"data-dir ephemeral":   {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
+		"data-dir inside root": {args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"no-data with data":    {args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":    {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"s3-listen and no-s3":  {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"shards overflow":      {args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)
-			err := chooseData(&config.Config{Mode: config.ModeProxy}, typed, df, false, tc.ephemeral)
+			err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, tc.ephemeral)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: err = %v, want substring %q", name, err, tc.want)
 			}
@@ -463,6 +465,43 @@ func TestRunDataNode(t *testing.T) {
 		}
 		if cfg.Mode != config.ModeDataNode || !cfg.DataEnabled() || len(cfg.Proxies) != 0 {
 			t.Errorf("unexpected config after ModeProxy -> ModeDataNode: %+v (data=%+v)", cfg, cfg.Data)
+		}
+	})
+
+	t.Run("custom data-dir inside root refused", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		inside := filepath.Join(d.Root, "custom")
+		if err := os.MkdirAll(inside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "into-root")
+		if err := os.Symlink(inside, link); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+
+		for name, dir := range map[string]string{
+			"nested":  inside,
+			"root":    d.Root,
+			"managed": d.DataDir(),
+			"symlink": link,
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, errOut, code := capture(t, "datanode", "--yes", "--data-dir", dir)
+				if code == ExitOK {
+					t.Fatalf("datanode --data-dir %q exited 0, want refusal", dir)
+				}
+				if !strings.Contains(errOut, "must be outside") || !strings.Contains(errOut, d.Root) {
+					t.Errorf("datanode --data-dir %q stderr = %q, want 'must be outside %s'", dir, errOut, d.Root)
+				}
+				if _, err := os.Stat(d.ConfigFile()); !os.IsNotExist(err) {
+					t.Errorf("conflux.json was written on refused --data-dir %q (stat err=%v)", dir, err)
+				}
+			})
 		}
 	})
 }

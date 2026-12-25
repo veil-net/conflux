@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 )
 
@@ -49,7 +50,7 @@ func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
 	return registerData(fs)
 }
 
-func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
+func chooseData(cfg *config.Config, root string, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
 	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
 		typed["data-parity-shards"] || typed["data-scrub-interval"] ||
 		typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]
@@ -133,6 +134,10 @@ func chooseData(cfg *config.Config, typed map[string]bool, df *dataFlags, dedica
 
 	if err := dn.Validate(); err != nil {
 		return err
+	}
+
+	if dn.Dir != "" && paths.Contains(root, dn.Dir) {
+		return fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", dn.Dir, root)
 	}
 
 	cfg.Data = dn
@@ -225,7 +230,7 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseData(cfg, typed, df, true, run != nil); err != nil {
+	if err := chooseData(cfg, d.Root, typed, df, true, run != nil); err != nil {
 		return fail(err)
 	}
 

@@ -94,7 +94,7 @@ func runProxy(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if err := chooseData(cfg, typed, f.data, false, run != nil); err != nil {
+	if err := chooseData(cfg, d.Root, typed, f.data, false, run != nil); err != nil {
 		return fail(err)
 	}
 

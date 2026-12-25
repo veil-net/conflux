@@ -1192,3 +1192,45 @@ func TestLoopModeDataNodePermanentFailureSingleCycle(t *testing.T) {
 		t.Errorf("DaemonPIDFile still present after loop exited: %v", statErr)
 	}
 }
+
+func TestPrepareDataDirRejectsInsideRoot(t *testing.T) {
+	d := dirs(t)
+	s := &Supervisor{Dirs: d, Reporter: &warnings{}}
+	p := Privilege{Account: false, As: "root"}
+
+	inside := filepath.Join(d.Root, "custom")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "into-root")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	for name, dir := range map[string]string{
+		"nested":   inside,
+		"root":     d.Root,
+		"managed":  d.DataDir(),
+		"symlink":  link,
+		"nonexist": filepath.Join(d.Root, "nested", "missing"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{
+				Mode: config.ModeDataNode,
+				Data: &config.DataNode{Enabled: true, Dir: dir},
+			}
+			_, err := s.prepareDataDir(p, cfg)
+			if err == nil {
+				t.Fatalf("prepareDataDir(%q) = nil, want permanent error", dir)
+			}
+			if !Permanent(err) {
+				t.Fatalf("prepareDataDir(%q) err = %v (Permanent=false), want permanent error", dir, err)
+			}
+			if !strings.Contains(err.Error(), "must be outside") || !strings.Contains(err.Error(), d.Root) {
+				t.Errorf("prepareDataDir(%q) err = %q, want 'must be outside %s'", dir, err, d.Root)
+			}
+		})
+	}
+}

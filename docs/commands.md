@@ -384,12 +384,14 @@ key rotation.
 `--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
 `conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
-`--data-dir` is refused with `--ephemeral`.
+`--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
+(omit `--data-dir` to use conflux's managed data directory).
 
-`conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and any custom
-`--data-dir` located inside `<root>` for local shards, warn with shard count and total bytes,
-and require confirmation (or `--yes`) even when `manifest.b64` is absent. External custom
-`--data-dir` paths outside `<root>` are left untouched.
+`conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and (defensively,
+if a hand-edited `conflux.json` names one) any custom `--data-dir` located inside `<root>` for
+local shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even
+when `manifest.b64` is absent. External custom `--data-dir` paths outside `<root>` are left
+untouched.
 
 ## `conflux observe`
 

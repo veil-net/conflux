@@ -164,6 +164,10 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 	}
 
 	if cfg.Data != nil && cfg.Data.Dir != "" {
+		if paths.Contains(s.Dirs.Root, cfg.Data.Dir) {
+			return "", &permanentError{path: cfg.Data.Dir, err: fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", cfg.Data.Dir, s.Dirs.Root)}
+		}
+
 		if err := config.CheckDataDir(cfg.Data.Dir, dataAllowedUID(p)); err != nil {
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}

@@ -233,6 +233,54 @@ func TestBuildAlpha(t *testing.T) {
 			t.Errorf("API = %q, want http://127.0.0.1:8080", got.API)
 		}
 	})
+
+	t.Run("uppercase scheme and host normalized", func(t *testing.T) {
+		m, _ := decodeManifest(t, alphaFields(map[string]any{
+			"renewalUrl": "HTTPS://API.VeilNet.COM.AU/ghosts/alpha/renew",
+		}))
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"team-alpha"}}
+
+		got, err := Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.API != "https://api.veilnet.com.au" {
+			t.Errorf("API = %q, want https://api.veilnet.com.au", got.API)
+		}
+
+		cfg.APIBaseURL = "HTTPS://Guardian.Example.COM/"
+		got, err = Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.API != "https://guardian.example.com" {
+			t.Errorf("API = %q, want https://guardian.example.com", got.API)
+		}
+	})
+
+	t.Run("subpath preserved for cfg.APIBaseURL and stripped for renewalUrl", func(t *testing.T) {
+		m, _ := decodeManifest(t, alphaFields(map[string]any{
+			"renewalUrl": "https://guardian.example.com/subpath/renew",
+		}))
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"team-alpha"}}
+
+		got, err := Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.API != "https://guardian.example.com" {
+			t.Errorf("API from renewalUrl = %q, want origin-only https://guardian.example.com", got.API)
+		}
+
+		cfg.APIBaseURL = "https://guardian.example.com/subpath/"
+		got, err = Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.API != "https://guardian.example.com/subpath" {
+			t.Errorf("API from cfg.APIBaseURL = %q, want https://guardian.example.com/subpath", got.API)
+		}
+	})
 }
 
 func TestBuildAlphaRefusals(t *testing.T) {
@@ -306,6 +354,55 @@ func TestBuildAlphaRefusals(t *testing.T) {
 			if _, err := Build(cfg, m, Options{}); err == nil {
 				t.Errorf("Build accepted invalid taint %q", bad)
 			}
+		}
+	})
+
+	t.Run("rejected url components in cfg.APIBaseURL and renewalUrl", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "")
+		badURLs := []string{
+			"https://user:s3cr3t@guardian.example.com",
+			"https://guardian.example.com/login?token=abc",
+			"https://guardian.example.com/#frag",
+			"https://guardian.example.com/?a=1/",
+			"https://example.com:/",
+			"https://[::1]:/",
+			"https://example.com ",
+		}
+		m, _ := decodeManifest(t, alphaFields(nil))
+		for _, bad := range badURLs {
+			cfg := &config.Config{
+				Mode:       config.ModeTUN,
+				APIBaseURL: bad,
+				Taints:     []string{"team-alpha"},
+			}
+			if _, err := Build(cfg, m, Options{}); err == nil {
+				t.Errorf("alpha Build accepted cfg.APIBaseURL=%q", bad)
+			}
+
+			badManifest, _ := decodeManifest(t, alphaFields(map[string]any{"renewalUrl": bad}))
+			plainCfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"team-alpha"}}
+			if _, err := Build(plainCfg, badManifest, Options{}); err == nil {
+				t.Errorf("alpha Build accepted renewalUrl=%q", bad)
+			}
+		}
+	})
+
+	t.Run("redacted error when renewalUrl fails ParseAPIURL", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "")
+		m, _ := decodeManifest(t, alphaFields(map[string]any{
+			"renewalUrl": "http://u:SENTINEL@guardian.example.com/renew?tok=QSECRET",
+		}))
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"team-alpha"}}
+
+		_, err := Build(cfg, m, Options{})
+		if err == nil {
+			t.Fatal("Build succeeded with plain http renewalUrl containing secrets")
+		}
+		if strings.Contains(err.Error(), "SENTINEL") || strings.Contains(err.Error(), "QSECRET") {
+			t.Errorf("error leaked secret material: %v", err)
+		}
+		if !strings.Contains(err.Error(), config.InsecureAPIEnv) {
+			t.Errorf("error missing %s hint: %v", config.InsecureAPIEnv, err)
 		}
 	})
 }
@@ -396,6 +493,61 @@ func TestBuildGuardian(t *testing.T) {
 			t.Errorf("Mode = %q, want %q", got.Mode, ModeGuardian)
 		}
 	})
+
+	t.Run("uppercase scheme and host normalized", func(t *testing.T) {
+		m, _ := decodeManifest(t, guardianFields(map[string]any{
+			"renewalUrl": "HTTPS://Guardian.Example.COM/api/nodes/n1/renew",
+		}))
+		cfg := &config.Config{Mode: config.ModeTUN}
+
+		got, err := Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.URL != "https://guardian.example.com" {
+			t.Errorf("URL = %q, want https://guardian.example.com", got.URL)
+		}
+
+		got, err = Build(cfg, m, Options{URL: "HTTPS://Guardian.Example.COM/"})
+		if err != nil {
+			t.Fatalf("Build(opts.URL): %v", err)
+		}
+		if got.URL != "https://guardian.example.com" {
+			t.Errorf("URL from opts.URL = %q, want https://guardian.example.com", got.URL)
+		}
+	})
+
+	t.Run("subpath preserved for opts.URL and cfg.APIBaseURL, origin-only for renewalUrl", func(t *testing.T) {
+		m, _ := decodeManifest(t, guardianFields(map[string]any{
+			"renewalUrl": "https://guardian.example.com/api/nodes/n1/renew",
+		}))
+		cfg := &config.Config{Mode: config.ModeTUN}
+
+		got, err := Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build(renewalUrl): %v", err)
+		}
+		if got.URL != "https://guardian.example.com" {
+			t.Errorf("URL from renewalUrl = %q, want origin-only https://guardian.example.com", got.URL)
+		}
+
+		cfg.APIBaseURL = "https://guardian.example.com/subpath/"
+		got, err = Build(cfg, m, Options{})
+		if err != nil {
+			t.Fatalf("Build(cfg.APIBaseURL): %v", err)
+		}
+		if got.URL != "https://guardian.example.com/subpath" {
+			t.Errorf("URL from cfg.APIBaseURL = %q, want https://guardian.example.com/subpath", got.URL)
+		}
+
+		got, err = Build(cfg, m, Options{URL: "https://guardian.example.com/subpath/"})
+		if err != nil {
+			t.Fatalf("Build(opts.URL): %v", err)
+		}
+		if got.URL != "https://guardian.example.com/subpath" {
+			t.Errorf("URL from opts.URL = %q, want https://guardian.example.com/subpath", got.URL)
+		}
+	})
 }
 
 func TestBuildGuardianRefusals(t *testing.T) {
@@ -410,30 +562,80 @@ func TestBuildGuardianRefusals(t *testing.T) {
 			"guardian.example.com",
 			"https://",
 			"ftp://guardian.example.com",
+			"https://user:s3cr3t@guardian.example.com",
+			"https://guardian.example.com/login?token=abc",
+			"https://guardian.example.com/#frag",
+			"https://guardian.example.com/?a=1/",
+			"https://example.com:/",
+			"https://[::1]:/",
+			"https://example.com ",
 		} {
 			_, err := Build(cfg, m, Options{URL: bad})
 			if !errors.Is(err, ErrInvalidURL) {
 				t.Errorf("Build(URL=%q) err = %v, want ErrInvalidURL", bad, err)
+				continue
+			}
+			if strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "token=abc") || strings.Contains(err.Error(), "#frag") {
+				t.Errorf("Build(URL=%q) leaked secret/query/fragment in error: %v", bad, err)
 			}
 		}
 	})
 
 	t.Run("invalid cfg.APIBaseURL", func(t *testing.T) {
-		badCfg := &config.Config{
-			Mode:       config.ModeTUN,
-			APIBaseURL: "http://portal.example.org",
-		}
-		if _, err := Build(badCfg, m, Options{}); err == nil {
-			t.Fatal("Build succeeded with plain http cfg.APIBaseURL, want error")
+		for _, bad := range []string{
+			"http://portal.example.org",
+			"https://user:s3cr3t@guardian.example.com",
+			"https://guardian.example.com/login?token=abc",
+			"https://guardian.example.com/#frag",
+			"https://guardian.example.com/?a=1/",
+			"https://example.com:/",
+			"https://[::1]:/",
+			"https://example.com ",
+		} {
+			badCfg := &config.Config{
+				Mode:       config.ModeTUN,
+				APIBaseURL: bad,
+			}
+			if _, err := Build(badCfg, m, Options{}); err == nil {
+				t.Errorf("Build succeeded with invalid cfg.APIBaseURL=%q, want error", bad)
+			}
 		}
 	})
 
 	t.Run("invalid m.RenewalURL", func(t *testing.T) {
+		for _, bad := range []string{
+			"http://guardian.example.com/renew",
+			"https://user:s3cr3t@guardian.example.com",
+			"https://guardian.example.com/login?token=abc",
+			"https://guardian.example.com/#frag",
+			"https://guardian.example.com/?a=1/",
+			"https://example.com:/",
+			"https://[::1]:/",
+			"https://example.com ",
+		} {
+			badManifest, _ := decodeManifest(t, guardianFields(map[string]any{
+				"renewalUrl": bad,
+			}))
+			if _, err := Build(cfg, badManifest, Options{}); err == nil {
+				t.Errorf("Build succeeded with invalid renewalUrl=%q, want error", bad)
+			}
+		}
+	})
+
+	t.Run("redacted error when renewalUrl fails ParseAPIURL", func(t *testing.T) {
+		t.Setenv(config.InsecureAPIEnv, "")
 		badManifest, _ := decodeManifest(t, guardianFields(map[string]any{
-			"renewalUrl": "http://guardian.example.com/renew",
+			"renewalUrl": "http://u:SENTINEL@guardian.example.com/renew?tok=QSECRET",
 		}))
-		if _, err := Build(cfg, badManifest, Options{}); err == nil {
-			t.Fatal("Build succeeded with plain http renewalUrl, want error")
+		_, err := Build(cfg, badManifest, Options{})
+		if err == nil {
+			t.Fatal("Build succeeded with plain http renewalUrl containing secrets")
+		}
+		if strings.Contains(err.Error(), "SENTINEL") || strings.Contains(err.Error(), "QSECRET") {
+			t.Errorf("error leaked secret material: %v", err)
+		}
+		if !strings.Contains(err.Error(), config.InsecureAPIEnv) {
+			t.Errorf("error missing %s hint: %v", config.InsecureAPIEnv, err)
 		}
 	})
 }
@@ -477,9 +679,30 @@ func TestBuildFixedTerm(t *testing.T) {
 	})
 
 	t.Run("refuses invalid url", func(t *testing.T) {
-		_, err := Build(cfg, m, Options{URL: "http://guardian.local"})
-		if !errors.Is(err, ErrInvalidURL) {
-			t.Fatalf("err = %v, want ErrInvalidURL", err)
+		for _, bad := range []string{
+			"http://guardian.local",
+			"https://user:s3cr3t@guardian.local",
+			"https://guardian.local/login?token=abc",
+			"https://guardian.local/#frag",
+			"https://guardian.local/?a=1/",
+			"https://example.com:/",
+			"https://[::1]:/",
+			"https://example.com ",
+		} {
+			_, err := Build(cfg, m, Options{URL: bad})
+			if !errors.Is(err, ErrInvalidURL) {
+				t.Errorf("Build(URL=%q) err = %v, want ErrInvalidURL", bad, err)
+			}
+		}
+	})
+
+	t.Run("normalizes case and preserves subpath", func(t *testing.T) {
+		got, err := Build(cfg, m, Options{URL: "HTTPS://Guardian.Example.COM/subpath/"})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if got.URL != "https://guardian.example.com/subpath" {
+			t.Errorf("URL = %q, want https://guardian.example.com/subpath", got.URL)
 		}
 	})
 }
@@ -589,6 +812,27 @@ func TestBuildNeverLeaksSecretMaterial(t *testing.T) {
 			fields["chain"].(string),
 			"n99.GUARDIAN_RENEWAL_SECRET_ABCDEF",
 			"GUARDIAN_RENEWAL_SECRET_ABCDEF",
+			string(env),
+		)
+	})
+
+	t.Run("fixed-term", func(t *testing.T) {
+		fields := fixedTermFields(map[string]any{
+			"identity": "FIXED_IDENTITY_TOP_SECRET_12345",
+			"chain":    base64.StdEncoding.EncodeToString([]byte("FIXED_CHAIN_TOP_SECRET_67890")),
+		})
+		m, env := decodeManifest(t, fields)
+		cfg := &config.Config{Mode: config.ModeTUN}
+
+		got, err := Build(cfg, m, Options{URL: "https://guardian.example.com"})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+
+		assertNoLeak(t, got,
+			"FIXED_IDENTITY_TOP_SECRET_12345",
+			"FIXED_CHAIN_TOP_SECRET_67890",
+			fields["chain"].(string),
 			string(env),
 		)
 	})

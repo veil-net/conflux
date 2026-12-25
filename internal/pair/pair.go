@@ -74,9 +74,9 @@ func Build(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, error)
 			return nil, ErrNoGuardianURL
 		}
 
-		base, err := validateGuardianURL(opts.URL)
+		base, err := parseCanonicalURL(opts.URL, true)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 		}
 
 		return guardianResult(base), nil
@@ -87,7 +87,7 @@ func Build(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, error)
 
 func buildAlpha(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, error) {
 	if opts.URL != "" {
-		return nil, fmt.Errorf("%w", ErrAlphaURLOverride)
+		return nil, ErrAlphaURLOverride
 	}
 
 	if err := m.CheckTaints(cfg.Taints); err != nil {
@@ -98,33 +98,13 @@ func buildAlpha(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, e
 	slices.Sort(taints)
 	taints = slices.Compact(taints)
 
-	if len(taints) == 0 {
-		return nil, errors.New("alpha credential grants no taints")
-	}
-
 	if err := config.ValidateTaints(taints); err != nil {
 		return nil, err
 	}
 
-	var api string
-	var err error
-	switch {
-	case cfg.APIBaseURL != "":
-		if err = config.CheckAPIURL(cfg.APIBaseURL); err != nil {
-			return nil, err
-		}
-		api = strings.TrimRight(cfg.APIBaseURL, "/")
-	case m.RenewalURL() != "":
-		api, err = renewalOrigin(m.RenewalURL())
-		if err != nil {
-			return nil, err
-		}
-	default:
-		api = cfg.APIBase()
-		if err = config.CheckAPIURL(api); err != nil {
-			return nil, err
-		}
-		api = strings.TrimRight(api, "/")
+	api, err := resolveAPIBase(cfg, m)
+	if err != nil {
+		return nil, err
 	}
 
 	var b strings.Builder
@@ -153,19 +133,13 @@ func buildAlpha(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, e
 func buildGuardian(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result, error) {
 	var base string
 	var err error
-	switch {
-	case opts.URL != "":
-		base, err = validateGuardianURL(opts.URL)
+	if opts.URL != "" {
+		base, err = parseCanonicalURL(opts.URL, true)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 		}
-	case cfg.APIBaseURL != "":
-		if err = config.CheckAPIURL(cfg.APIBaseURL); err != nil {
-			return nil, err
-		}
-		base = strings.TrimRight(cfg.APIBaseURL, "/")
-	default:
-		base, err = renewalOrigin(m.RenewalURL())
+	} else {
+		base, err = resolveAPIBase(cfg, m)
 		if err != nil {
 			return nil, err
 		}
@@ -174,21 +148,71 @@ func buildGuardian(cfg *config.Config, m *enrol.Manifest, opts Options) (*Result
 	return guardianResult(base), nil
 }
 
-func validateGuardianURL(raw string) (string, error) {
-	if err := config.CheckAPIURL(raw); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidURL, err)
+func resolveAPIBase(cfg *config.Config, m *enrol.Manifest) (string, error) {
+	if cfg.APIBaseURL != "" {
+		return parseCanonicalURL(cfg.APIBaseURL, true)
 	}
 
-	return strings.TrimRight(raw, "/"), nil
-}
-
-func renewalOrigin(raw string) (string, error) {
-	u, err := config.ParseAPIURL(raw)
+	base, err := parseCanonicalURL(m.RenewalURL(), false)
 	if err != nil {
 		return "", fmt.Errorf("renewalUrl: %w", err)
 	}
 
-	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
+	return base, nil
+}
+
+// safeURLLabel returns a redacted scheme://host label for error messages,
+// dropping userinfo, path, query, and fragment so embedded secrets never leak.
+func safeURLLabel(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "<invalid URL>"
+	}
+
+	return u.Scheme + "://" + strings.ToLower(u.Host)
+}
+
+func parseCanonicalURL(raw string, keepPath bool) (string, error) {
+	u, err := config.ParseAPIURL(raw)
+	if err != nil {
+		label := safeURLLabel(raw)
+		parsed, pErr := url.Parse(raw)
+		if pErr != nil {
+			return "", fmt.Errorf("%s is not a valid URL", label)
+		}
+		if parsed.Scheme == "" || parsed.Hostname() == "" {
+			return "", fmt.Errorf("%s is not an absolute URL with a host, such as %s", label, config.DefaultAPIBaseURL)
+		}
+		if parsed.Scheme == "http" {
+			return "", fmt.Errorf("%s is plain http (set %s=1 to override, for tests)", label, config.InsecureAPIEnv)
+		}
+
+		return "", fmt.Errorf("%s has scheme %q, want https", label, parsed.Scheme)
+	}
+
+	label := safeURLLabel(raw)
+	if u.User != nil {
+		return "", fmt.Errorf("%s: URL must not include userinfo", label)
+	}
+	if u.RawQuery != "" {
+		return "", fmt.Errorf("%s: URL must not include a query string", label)
+	}
+	if u.Fragment != "" {
+		return "", fmt.Errorf("%s: URL must not include a fragment", label)
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", fmt.Errorf("%s: URL must not have an empty port", label)
+	}
+	if strings.TrimSpace(u.Hostname()) != u.Hostname() {
+		return "", fmt.Errorf("%s: URL host must not contain whitespace", label)
+	}
+
+	origin := u.Scheme + "://" + strings.ToLower(u.Host)
+	if keepPath {
+		return origin + strings.TrimRight(u.EscapedPath(), "/"), nil
+	}
+
+	return origin, nil
 }
 
 func guardianResult(base string) *Result {

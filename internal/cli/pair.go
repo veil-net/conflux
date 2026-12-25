@@ -54,15 +54,15 @@ func runPair(_ context.Context, args []string) int {
 		return fail(err)
 	}
 
-	return pairNow(paths.Default(), opts)
+	return pairNow(paths.Default(), opts, args)
 }
 
 // pairNow is the body of conflux pair, split out so tests can run it against a
 // temporary root without going through privcheck.
-func pairNow(d paths.Dirs, opts pairOpts) int {
+func pairNow(d paths.Dirs, opts pairOpts, args []string) int {
 	cfg, err := pairConfig(d)
 	if errors.Is(err, fs.ErrPermission) {
-		return pairPermissionDenied(d.ConfigFile())
+		return pairPermissionDenied(d.ConfigFile(), args)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		ui.Errf("this machine has never been configured, so there is no pairing information yet.\n\n" + configureHint)
@@ -73,13 +73,12 @@ func pairNow(d paths.Dirs, opts pairOpts) int {
 		return fail(err)
 	}
 
-	if !config.HasManifest(d) {
-		return notEnrolledForPairing()
-	}
-
 	held, err := pairHeld(d)
 	if errors.Is(err, fs.ErrPermission) {
-		return pairPermissionDenied(d.ManifestFile())
+		return pairPermissionDenied(d.ManifestFile(), args)
+	}
+	if errors.Is(err, config.ErrEmptyManifest) {
+		return notEnrolledForPairing()
 	}
 	if err != nil {
 		return fail(err)
@@ -110,7 +109,9 @@ func pairNow(d paths.Dirs, opts pairOpts) int {
 
 	code, err := qr.Encode(res.URI)
 	if err != nil {
-		return fail(err)
+		ui.Errf("%v\n  use 'conflux pair --raw' to print the URI without rendering a QR code", err)
+
+		return ExitError
 	}
 
 	if opts.ascii {
@@ -134,9 +135,9 @@ func pairNow(d paths.Dirs, opts pairOpts) int {
 	return ExitOK
 }
 
-func pairPermissionDenied(path string) int {
+func pairPermissionDenied(path string, args []string) int {
 	ui.Errf("%s is not readable, and conflux pair reads it.\n  try:  %s",
-		path, privcheck.Retry(typed("conflux", "pair")))
+		path, privcheck.Retry(typed("conflux", append([]string{"pair"}, args...)...)))
 
 	return ExitDenied
 }

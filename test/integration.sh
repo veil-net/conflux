@@ -203,7 +203,8 @@ urlencode() {
   done
   printf '%s' "$out"
 }
-api_no_slash=${API%/}
+api_no_slash=$API
+while [[ $api_no_slash == */ ]]; do api_no_slash=${api_no_slash%/}; done
 want_pair_uri="veilnet://pair?v=1&mode=alpha&api=$(urlencode "$api_no_slash")&taint=$(urlencode "$TAINT")"
 pair_raw=$(docker exec cfx-a conflux pair --raw)
 [ "$pair_raw" = "$want_pair_uri" ] \
@@ -234,6 +235,12 @@ for out_kind in raw qr ascii; do
     ascii)
       grep -qF '##' <<<"$pair_out" \
         || { echo "conflux pair --ascii did not render '##' modules" >&2; exit 1; }
+      grep -q '^  realm        alpha$' <<<"$pair_out" \
+        || { echo "conflux pair --ascii output missing 'realm alpha' row" >&2; exit 1; }
+      grep -qF "  api          $api_no_slash" <<<"$pair_out" \
+        || { echo "conflux pair --ascii output missing api row" >&2; exit 1; }
+      grep -qF "  taint        $TAINT" <<<"$pair_out" \
+        || { echo "conflux pair --ascii output missing taint row" >&2; exit 1; }
       grep -qF "  uri          $want_pair_uri" <<<"$pair_out" \
         || { echo "conflux pair --ascii output missing uri row" >&2; exit 1; }
       ;;

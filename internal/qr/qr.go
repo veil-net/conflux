@@ -679,10 +679,11 @@ func computePenalty(grid []bool, size int) int {
 		}
 	}
 	total := size * size
-	pct := (dark * 100) / total
-	prev := (pct / 5) * 5
-	next := prev + 5
-	penalty += min(abs(prev-50)/5, abs(next-50)/5) * 10
+	diff := 2*dark - total
+	if diff < 0 {
+		diff = -diff
+	}
+	penalty += (diff * 10) / total * 10
 
 	return penalty
 }

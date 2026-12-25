@@ -47,6 +47,18 @@ var tableC1M = [8]uint16{
 	0x45F9, 0x40CE, 0x4F97, 0x4AA0,
 }
 
+// ISO/IEC 18004 Table D.1 version information strings for versions 7..14.
+var tableD1 = map[int]uint32{
+	7:  0x07C94,
+	8:  0x085BC,
+	9:  0x09A99,
+	10: 0x0A4D3,
+	11: 0x0BBF6,
+	12: 0x0C762,
+	13: 0x0D847,
+	14: 0x0E60D,
+}
+
 // Independent GF(256) tables with primitive polynomial 0x11D for syndrome checks.
 var (
 	tGFExp [512]byte
@@ -242,15 +254,11 @@ func testPenalty(at func(x, y int) bool, size int) int {
 		}
 	}
 	total := size * size
-	pct := (dark * 100) / total
-	prev := (pct / 5) * 5
-	next := prev + 5
-	a := absInt(prev-50) / 5
-	b := absInt(next-50) / 5
-	if b < a {
-		a = b
+	diff := 2*dark - total
+	if diff < 0 {
+		diff = -diff
 	}
-	penalty += a * 10
+	penalty += (diff * 10) / total * 10
 
 	return penalty
 }
@@ -421,6 +429,9 @@ func decodeAndVerify(t *testing.T, c *qr.Code) (payload []byte, codewords []byte
 		}
 		if ver1 != ver2 {
 			t.Fatalf("V%d: version info mismatch: topRight=0x%05X bottomLeft=0x%05X", ver, ver1, ver2)
+		}
+		if wantD1 := tableD1[ver]; ver1 != wantD1 || ver2 != wantD1 {
+			t.Fatalf("V%d: version info copy1=0x%05X copy2=0x%05X, want Table D.1 0x%05X", ver, ver1, ver2, wantD1)
 		}
 		if !bch18Valid(ver1) {
 			t.Fatalf("V%d: version info 0x%05X failed BCH(18,6)", ver, ver1)
@@ -709,9 +720,6 @@ func TestAllVersionBoundaries(t *testing.T) {
 		maxLen := spec.byteCap
 
 		for _, n := range []int{minLen, maxLen} {
-			if n == minLen && n == maxLen {
-				continue
-			}
 			input := make([]byte, n)
 			for i := range input {
 				input[i] = byte((i*37 + spec.version*13) & 0xFF)
@@ -903,4 +911,53 @@ func TestDeterminismAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestTestPenaltyN4Symmetry(t *testing.T) {
+	const size = 10 // total = 100 modules for exact percentages
+
+	makeGrid := func(darkCount int, invert bool) func(x, y int) bool {
+		return func(x, y int) bool {
+			dark := y*size+x < darkCount
+			if invert {
+				return !dark
+			}
+			return dark
+		}
+	}
+
+	cases := []struct {
+		name      string
+		darkCount int
+		wantN4    int
+	}{
+		{"40_vs_60", 40, 20},
+		{"45_vs_55", 45, 10},
+		{"0_vs_100", 0, 100},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			low := testPenalty(makeGrid(tc.darkCount, false), size)
+			high := testPenalty(makeGrid(tc.darkCount, true), size)
+			if low != high {
+				t.Errorf("N4 asymmetry: %d%% penalty=%d, %d%% penalty=%d",
+					tc.darkCount, low, 100-tc.darkCount, high)
+			}
+			// For 0_vs_100 on 10x10: N1=20*(10-2)=160, N2=9*9*3=243, N3=0.
+			if tc.darkCount == 0 {
+				want := 160 + 243 + tc.wantN4
+				if low != want {
+					t.Errorf("0%% penalty=%d, want %d (N4=%d)", low, want, tc.wantN4)
+				}
+			}
+			// For 40_vs_60 on 10x10: N1=10*8+10*4=120, N2=(3*9+5*9)*3=216, N3=0.
+			if tc.darkCount == 40 {
+				want := 120 + 216 + tc.wantN4
+				if low != want {
+					t.Errorf("40%% penalty=%d, want %d (N4=%d)", low, want, tc.wantN4)
+				}
+			}
+		})
+	}
 }

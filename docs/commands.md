@@ -644,12 +644,20 @@ The QR code encodes a canonical `veilnet://pair` URI (format version `1`):
   - Parameter order is fixed: `v`, `mode`, `api`, then one `taint` parameter per granted taint.
   - Taints are deduplicated and sorted lexicographically.
   - Any trailing slash is stripped from `api`.
-- **Guardian realm:** `veilnet://pair?v=1&mode=guardian&url=<escaped-guardian-origin>`
+- **Guardian realm:** `veilnet://pair?v=1&mode=guardian&url=<escaped-guardian-url>`
   - Parameter order is fixed: `v`, `mode`, `url`.
   - Any trailing slash is stripped from `url`.
 
+The `renewalUrl` fallback strips to the origin (`scheme://host[:port]`), while `--url` and
+`apiBaseUrl` preserve subpaths. URLs with userinfo, query strings, fragments, empty ports, or
+whitespace in the host are refused; scheme and host are lowercased.
+
 All parameter values are URL query-escaped. The URI never embeds or prints `identity`,
 `chain`, `renewalSecret`, or any other secret material from the manifest.
+
+Without `--raw`, the rendered QR code uses ISO/IEC 18004 Byte-mode EC level M (up to version
+14-M, 362 bytes). A pairing URI exceeding 362 bytes is refused with exit `1`, suggesting
+`--raw`.
 
 ### Flags
 
@@ -666,22 +674,26 @@ arguments; any stray argument is refused (exit 2).
 
 - **Alpha:** refuses `--url` (exit 2), an untainted alpha credential (exit 69), and a taint
   mismatch between `conflux.json` and the manifest (exit 69). Uses `apiBaseUrl` from
-  `conflux.json`, else the origin of `renewalUrl`, else the default public API base.
+  `conflux.json`, else the origin of `renewalUrl`.
 - **Guardian (`renewalAuth: "node-secret"` with `renewalUrl`):** uses `--url`, else
   `apiBaseUrl` from `conflux.json`, else the origin of `renewalUrl`. It never defaults to the
-  public API.
-- **Fixed-term (no `renewalUrl` and no `renewalAuth`):** requires `--url` (exit 69 if omitted)
-  and emits `mode=guardian` with that URL.
+  public API. Because `pair` never uses `renewalSecret`, a guardian manifest carrying
+  `renewalAuth: "node-secret"` and `renewalUrl` with an empty `renewalSecret` still prints the
+  guardian login URI.
+- **Fixed-term (no `renewalUrl`, no `renewalAuth`, and no `renewalSecret`):** requires `--url`
+  (exit 69 if omitted) and emits `mode=guardian` with that URL.
 - **Unknown or incomplete `renewalAuth`** (including `renewalAuth` or `renewalSecret` without
   `renewalUrl`): refused (exit 69).
 
 Needs root (reads `conflux.json` and `manifest.b64`).
 
-Exits `0` on success, `2` on usage mistakes (stray argument, `--raw` with `--ascii`, `--url` on
-an alpha credential, or invalid `--url`), `13` when not root or when `conflux.json` or
-`manifest.b64` is unreadable, `69` when un-enrolled or refused for the credential/config (fixed-term
-without `--url`, untainted alpha, taint mismatch, or unsupported `renewalAuth`), and `78` when
-this machine has never been configured.
+Exits `0` on success, `1` if the pairing URI exceeds the 362-byte QR code capacity limit
+(suggesting `--raw`), `2` on usage mistakes (stray argument, `--raw` with `--ascii`, `--url`
+on an alpha credential, or invalid `--url` including userinfo, query, fragment, empty port, or
+host whitespace), `13` when not root or when `conflux.json` or `manifest.b64` is unreadable,
+`69` when un-enrolled or refused for the credential/config (fixed-term without `--url`,
+untainted alpha, taint mismatch, invalid `apiBaseUrl`, invalid `renewalUrl`, invalid taint
+names, or unsupported `renewalAuth`), and `78` when this machine has never been configured.
 
 ## `conflux uninstall`
 
@@ -994,7 +1006,7 @@ other refusal — passes through untouched.
 | 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `datanode`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `pair`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `pair` given `--raw` with `--ascii`, `--url` on an alpha credential or an invalid `--url`, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall`, `observe` or `datanode` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
 | 13 | needs root or Administrator, or a `status` or `pair` that cannot read the configuration (or `pair`'s manifest), or a pass-through that cannot read the daemon's token |
-| 69 | nothing here to act on: nothing running, no credential to renew or pair, or `pair` refused for a fixed-term credential without `--url`, an untainted alpha credential, a taint mismatch, or an unsupported `renewalAuth` |
+| 69 | nothing here to act on: nothing running, no credential to renew or pair, or `pair` refused for a fixed-term credential without `--url`, an untainted alpha credential, a taint mismatch, invalid `apiBaseUrl`, invalid `renewalUrl`, invalid taint names, or an unsupported `renewalAuth` |
 | 70 | a configuration conflux or anchor refuses for good, or a conflux built for FIPS 140-3 mode run with it switched off, or `conflux cert` where it does not run in that mode; the systemd unit does not restart on it |
 | 78 | no configuration (including `conflux status` and `conflux pair`) — the code the systemd unit keys `RestartPreventExitStatus` on |
 | other | for pass-through, anchorctl's own code, verbatim |

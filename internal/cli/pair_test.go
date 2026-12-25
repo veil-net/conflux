@@ -131,11 +131,11 @@ func pairFixedTermFields(overrides map[string]any) map[string]any {
 	return doc
 }
 
-func runPairNow(t *testing.T, d paths.Dirs, opts pairOpts) (stdout, stderr string, code int) {
+func runPairNow(t *testing.T, d paths.Dirs, opts pairOpts, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 
 	out, errBuf := captureUI(t)
-	code = pairNow(d, opts)
+	code = pairNow(d, opts, args)
 
 	return out.String(), errBuf.String(), code
 }
@@ -525,6 +525,7 @@ func TestPairNeverLeaksSecrets(t *testing.T) {
 		name      string
 		cfg       *config.Config
 		fields    map[string]any
+		opts      pairOpts
 		sentinels []string
 	}{
 		{
@@ -550,6 +551,17 @@ func TestPairNeverLeaksSecrets(t *testing.T) {
 				"GUARDIAN_SECRET_SENTINEL_deadbeef",
 			},
 		},
+		{
+			name:   "fixed-term",
+			cfg:    &config.Config{Mode: config.ModeTUN},
+			fields: pairFixedTermFields(nil),
+			opts:   pairOpts{url: "https://guardian.local:8443"},
+			sentinels: []string{
+				"FIXED_IDENTITY_SENTINEL_cafebabe",
+				"FIXED_CHAIN_SENTINEL_9900aabb",
+				base64.StdEncoding.EncodeToString([]byte("FIXED_CHAIN_SENTINEL_9900aabb")),
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -561,9 +573,9 @@ func TestPairNeverLeaksSecrets(t *testing.T) {
 			name string
 			opts pairOpts
 		}{
-			{"default", pairOpts{}},
-			{"ascii", pairOpts{ascii: true}},
-			{"raw", pairOpts{raw: true}},
+			{"default", tc.opts},
+			{"ascii", pairOpts{url: tc.opts.url, ascii: true}},
+			{"raw", pairOpts{url: tc.opts.url, raw: true}},
 		} {
 			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
 				out, errOut, code := runPairNow(t, d, mode.opts)
@@ -649,6 +661,14 @@ func TestPairOversizedURIRefused(t *testing.T) {
 	if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
 		t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
 	}
+	if !strings.Contains(errOut, "--raw") {
+		t.Errorf("stderr should suggest --raw:\n%s", errOut)
+	}
+
+	rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{raw: true})
+	if rawCode != ExitOK || rawErr != "" || !strings.HasPrefix(rawOut, "veilnet://pair?") {
+		t.Errorf("oversized URI with --raw exited %d, stdout=%q, stderr:\n%s", rawCode, rawOut, rawErr)
+	}
 }
 
 func TestPairPermissionDenied(t *testing.T) {
@@ -682,6 +702,45 @@ func TestPairPermissionDenied(t *testing.T) {
 
 		out, errOut, code := runPairNow(t, d, pairOpts{})
 		wantRetry := privcheck.Retry("conflux pair")
+		if code != ExitDenied || out != "" || !strings.Contains(errOut, d.ManifestFile()) || !strings.Contains(errOut, wantRetry) {
+			t.Errorf("exited %d, want %d; stdout=%q, stderr:\n%s\nwant path %q and %q",
+				code, ExitDenied, out, errOut, d.ManifestFile(), wantRetry)
+		}
+	})
+
+	t.Run("empty manifest returned by pairHeld with no file on disk", func(t *testing.T) {
+		d := pairTestDirs(t)
+		cfg := &config.Config{Mode: config.ModeTUN}
+		writePairFixture(t, d, cfg, nil)
+
+		was := pairHeld
+		t.Cleanup(func() { pairHeld = was })
+		pairHeld = func(d paths.Dirs) (*enrol.Manifest, error) {
+			return nil, fmt.Errorf("%s: %w", d.ManifestFile(), config.ErrEmptyManifest)
+		}
+
+		out, errOut, code := runPairNow(t, d, pairOpts{})
+		if code != ExitUnavailable || out != "" {
+			t.Errorf("exited %d, want %d; stdout=%q, stderr:\n%s", code, ExitUnavailable, out, errOut)
+		}
+		if !strings.Contains(errOut, "conflux up") || !strings.Contains(errOut, "conflux enrol") {
+			t.Errorf("stderr should name conflux up and conflux enrol:\n%s", errOut)
+		}
+	})
+
+	t.Run("manifest unreadable with no manifest file on disk", func(t *testing.T) {
+		d := pairTestDirs(t)
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"team-alpha"}}
+		writePairFixture(t, d, cfg, nil)
+
+		was := pairHeld
+		t.Cleanup(func() { pairHeld = was })
+		pairHeld = func(d paths.Dirs) (*enrol.Manifest, error) {
+			return nil, &fs.PathError{Op: "open", Path: d.ManifestFile(), Err: fs.ErrPermission}
+		}
+
+		out, errOut, code := runPairNow(t, d, pairOpts{}, "--url", "https://guardian.local:8443", "--raw")
+		wantRetry := privcheck.Retry("conflux pair --url https://guardian.local:8443 --raw")
 		if code != ExitDenied || out != "" || !strings.Contains(errOut, d.ManifestFile()) || !strings.Contains(errOut, wantRetry) {
 			t.Errorf("exited %d, want %d; stdout=%q, stderr:\n%s\nwant path %q and %q",
 				code, ExitDenied, out, errOut, d.ManifestFile(), wantRetry)

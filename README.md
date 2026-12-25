@@ -187,6 +187,7 @@ Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privil
 | `conflux down` | Stop the running node and keep it stopped across restarts until `conflux start` |
 | `conflux start` | Start the node from the saved configuration |
 | `conflux renew` | Fetch a renewed credential and apply it without restarting |
+| `conflux pair [--url URL] [--raw \| --ascii]` | Display a QR code to pair a mobile device with this machine's realm |
 | `conflux status` | Show conflux configuration, service state, and live daemon status |
 | `conflux install` | Register the boot service (starts immediately where the control channel is supported, or when configured) |
 | `conflux reset [--yes]` | Remove the boot service, configuration, and identity; keep the binary |

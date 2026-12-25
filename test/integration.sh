@@ -190,6 +190,57 @@ say "A renews against the live API and installs the chain hot"
 docker exec cfx-a conflux renew
 [ "$(anchor_id cfx-a)" = "$A_ID" ] || { echo "a renewal changed A's identity" >&2; exit 1; }
 
+# Read-only pairing QR check against A's actual API and taint, ensuring no secret fields appear.
+say "A renders a read-only pairing QR code with no secret material"
+urlencode() {
+  local s=$1 out="" c i LC_ALL=C
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      [a-zA-Z0-9.~_-]) out+=$c ;;
+      *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+api_no_slash=${API%/}
+want_pair_uri="veilnet://pair?v=1&mode=alpha&api=$(urlencode "$api_no_slash")&taint=$(urlencode "$TAINT")"
+pair_raw=$(docker exec cfx-a conflux pair --raw)
+[ "$pair_raw" = "$want_pair_uri" ] \
+  || { echo "conflux pair --raw printed '$pair_raw', want '$want_pair_uri'" >&2; exit 1; }
+for out_kind in raw qr ascii; do
+  case $out_kind in
+    raw) pair_out=$pair_raw ;;
+    qr) pair_out=$(docker exec cfx-a conflux pair) ;;
+    ascii) pair_out=$(docker exec cfx-a conflux pair --ascii) ;;
+  esac
+  if grep -qE -- '---|"identity"|"chain"|"renewalSecret"' <<<"$pair_out"; then
+    echo "conflux pair ($out_kind) unexpectedly contained delimiter or secret field names" >&2
+    exit 1
+  fi
+  case $out_kind in
+    qr)
+      grep -qE '█|▀|▄' <<<"$pair_out" \
+        || { echo "conflux pair did not render half-block QR characters" >&2; exit 1; }
+      grep -q '^  realm        alpha$' <<<"$pair_out" \
+        || { echo "conflux pair output missing 'realm alpha' row" >&2; exit 1; }
+      grep -qF "  api          $api_no_slash" <<<"$pair_out" \
+        || { echo "conflux pair output missing api row" >&2; exit 1; }
+      grep -qF "  taint        $TAINT" <<<"$pair_out" \
+        || { echo "conflux pair output missing taint row" >&2; exit 1; }
+      grep -qF "  uri          $want_pair_uri" <<<"$pair_out" \
+        || { echo "conflux pair output missing uri row" >&2; exit 1; }
+      ;;
+    ascii)
+      grep -qF '##' <<<"$pair_out" \
+        || { echo "conflux pair --ascii did not render '##' modules" >&2; exit 1; }
+      grep -qF "  uri          $want_pair_uri" <<<"$pair_out" \
+        || { echo "conflux pair --ascii output missing uri row" >&2; exit 1; }
+      ;;
+  esac
+done
+unset pair_raw pair_out
+
 say "node B joins with the same taint"
 boot cfx-b
 docker exec cfx-b conflux up --api "$API" --taint "$TAINT" --ipv4 10.128.0.2/24 --peers "$NOWHERE"

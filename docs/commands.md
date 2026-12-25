@@ -5,7 +5,7 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 
 ## The split
 
-conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `start`, `down`, `install`, `reset`,
+conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `pair`, `start`, `down`, `install`, `reset`,
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
@@ -110,7 +110,7 @@ guessed. Positional `PORT=BACKEND` specs and the flags `conflux proxy -h` lists 
 as an unknown flag for `conflux proxy` (exit 2), and bare `conflux proxy` with no spec and
 no flag prints `conflux proxy` usage and exits 2. Flags are told
 from arguments as Go's flag package tells them by each verb with a flag set of its own — `up`,
-`proxy`, `seed`, `observe`, `enrol`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
+`proxy`, `seed`, `observe`, `enrol`, `pair`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
 `update`, `version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
 and `observe` take at their flags before their flag sets parse them. A flag that takes a value
 takes the next word for it, whatever it looks like: in `--taint --` the `--` is the taint's,
@@ -626,6 +626,63 @@ which names nowhere to renew it, and on one the app that installed it renews
 
 Needs root.
 
+## `conflux pair`
+
+```
+conflux pair [--url URL] [--raw | --ascii]
+```
+
+Displays a QR code for a future mobile app to pair with this machine's realm. It is strictly
+read-only: it reads `conflux.json` and the held credential manifest, writes no files, starts no
+daemon, and makes no HTTP requests.
+
+### Pairing URI contract
+
+The QR code encodes a canonical `veilnet://pair` URI (format version `1`):
+
+- **Alpha realm:** `veilnet://pair?v=1&mode=alpha&api=<escaped-api>&taint=<t1>&taint=<t2>...`
+  - Parameter order is fixed: `v`, `mode`, `api`, then one `taint` parameter per granted taint.
+  - Taints are deduplicated and sorted lexicographically.
+  - Any trailing slash is stripped from `api`.
+- **Guardian realm:** `veilnet://pair?v=1&mode=guardian&url=<escaped-guardian-origin>`
+  - Parameter order is fixed: `v`, `mode`, `url`.
+  - Any trailing slash is stripped from `url`.
+
+All parameter values are URL query-escaped. The URI never embeds or prints `identity`,
+`chain`, `renewalSecret`, or any other secret material from the manifest.
+
+### Flags
+
+- `--url URL` — guardian login URL override (required for fixed-term credentials; refused for
+  alpha credentials; validated as an HTTPS URL unless `CONFLUX_ALLOW_INSECURE_API=1`).
+- `--raw` — print only the pairing URI, with no QR code or summary fields.
+- `--ascii` — render the QR code using plain ASCII (`##` and spaces) instead of Unicode
+  half-blocks (`▀`, `▄`, `█`, and spaces).
+
+`--raw` and `--ascii` are mutually exclusive (exit 2). The command takes no positional
+arguments; any stray argument is refused (exit 2).
+
+### Behaviour by credential kind
+
+- **Alpha:** refuses `--url` (exit 2), an untainted alpha credential (exit 69), and a taint
+  mismatch between `conflux.json` and the manifest (exit 69). Uses `apiBaseUrl` from
+  `conflux.json`, else the origin of `renewalUrl`, else the default public API base.
+- **Guardian (`renewalAuth: "node-secret"` with `renewalUrl`):** uses `--url`, else
+  `apiBaseUrl` from `conflux.json`, else the origin of `renewalUrl`. It never defaults to the
+  public API.
+- **Fixed-term (no `renewalUrl` and no `renewalAuth`):** requires `--url` (exit 69 if omitted)
+  and emits `mode=guardian` with that URL.
+- **Unknown or incomplete `renewalAuth`** (including `renewalAuth` or `renewalSecret` without
+  `renewalUrl`): refused (exit 69).
+
+Needs root (reads `conflux.json` and `manifest.b64`).
+
+Exits `0` on success, `2` on usage mistakes (stray argument, `--raw` with `--ascii`, `--url` on
+an alpha credential, or invalid `--url`), `13` when not root or when `conflux.json` or
+`manifest.b64` is unreadable, `69` when un-enrolled or refused for the credential/config (fixed-term
+without `--url`, untainted alpha, taint mismatch, or unsupported `renewalAuth`), and `78` when
+this machine has never been configured.
+
 ## `conflux uninstall`
 
 Removes everything conflux put on the machine, and leaves no trace of it:
@@ -934,10 +991,10 @@ other refusal — passes through untouched.
 |---|---|
 | 0 | success |
 | 1 | failure |
-| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `datanode`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall`, `observe` or `datanode` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
+| 2 | usage: a flag that does not parse, a command given too few or too many arguments (`cert`'s commands, `enrol` given no `--manifest`, and `update` given `--yes` without `--dev`; and a stray argument, named on a line of its own, given to `up`, `seed`, `datanode`, `install`, `down`, `reset`, `uninstall`, `serve`, `start`, `renew`, `pair`, `update`, `observe`, `version` or `enrol`, which take flags and nothing else, `seed`'s naming a port spec as `proxy`'s), a `seed` given what it does not serve — `--interface`, an IPv4, a subnet, an exit or gateway mode — naming the verb that serves it, and `cert`, `cert ca` or `cert p12` given no command, said on stderr with the usage, or the list, beneath it. And a refusal of what was typed, said on stderr in a line of its own: an option conflux does not have, a `cert` command that does not exist, anchorctl's `stop` or `restart`, a flag `start`, `renew`, `observe` or `proxy` does not have, `proxy` with nothing to serve, a `seed` given no port that outlives a restart, `observe` where there is no capture, `pair` given `--raw` with `--ascii`, `--url` on an alpha credential or an invalid `--url`, `reset` or `uninstall` beside a live ephemeral run, or what asks to be confirmed and was not — `reset`, `uninstall`, `observe` or `datanode` in an anchor's place, at a terminal or, without `--yes`, off one, or at a terminal `update --dev` or `update` of an installed dev build, which off one are refused, exit 1. `-h` is a request, answered on stdout with the usage and flags, and exits 0 |
 | 3 | `conflux cert verify`, `match` or `probe`: the check ran and did not hold |
-| 13 | needs root or Administrator, or a `status` that cannot read the configuration, or a pass-through that cannot read the daemon's token |
-| 69 | nothing here to act on: nothing running, or no credential to renew |
+| 13 | needs root or Administrator, or a `status` or `pair` that cannot read the configuration (or `pair`'s manifest), or a pass-through that cannot read the daemon's token |
+| 69 | nothing here to act on: nothing running, no credential to renew or pair, or `pair` refused for a fixed-term credential without `--url`, an untainted alpha credential, a taint mismatch, or an unsupported `renewalAuth` |
 | 70 | a configuration conflux or anchor refuses for good, or a conflux built for FIPS 140-3 mode run with it switched off, or `conflux cert` where it does not run in that mode; the systemd unit does not restart on it |
-| 78 | no configuration — the code the systemd unit keys `RestartPreventExitStatus` on |
+| 78 | no configuration (including `conflux status` and `conflux pair`) — the code the systemd unit keys `RestartPreventExitStatus` on |
 | other | for pass-through, anchorctl's own code, verbatim |

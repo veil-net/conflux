@@ -20,6 +20,11 @@ The rest of this page is the alpha realm unless it says otherwise. The section o
 guardian-issued credentials is near the end, followed by the one on credentials that
 do not renew at all, which is what VeilNet's own ghost realm nodes carry.
 
+To pair a future mobile app with this machine's realm without sharing any credential
+secret, run `conflux pair`. It renders a QR code encoding a canonical `veilnet://pair`
+URI with only the realm mode, API or guardian URL, and (for alpha) granted taints;
+fixed-term credentials require `--url`. See [commands.md](commands.md#conflux-pair).
+
 ## Enrolment is one unauthenticated POST
 
 `POST https://api.veilnet.com.au/ghosts/alpha` takes the taints to put the anchor in,

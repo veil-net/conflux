@@ -57,7 +57,7 @@ a daemon or a network. Most of conflux can be.
 | `internal/paths` | the machine's root an absolute path to a `.conflux`, with every file and directory conflux keeps inside it; `UseRoot` moving it and putting it back; on Unix, a root another account owns refused before anything is changed, a symlinked one followed only to its owner's directory, and our own narrowed to `0700`; on Windows, the root made Administrators', a DACL somebody widened since taken back, beside what anchord's own account wrote in the directories it writes (`anchor\`, `data\`, and `run\anchord\`), but not beside another account's file in `anchor.root\` or `data.root\`, and files restricted to them trusted, and the root and the installed conflux in the known folders whatever `%ProgramData%` and `%ProgramFiles%` say; an ephemeral root never inside the machine's, and always somewhere a reboot empties: root's under the system's runtime directory, a user's under their runtime directory on every Unix that names one, or else their temporary directory, each platform's answer held on any host, a Unix's a Unix path on Windows too |
 | `internal/flock` | a held lock reported as held, not waited for; asked after by `Held` and `HeldUntrusted` alike, held while somebody holds it, free once they let go, and nobody's when it is not there, which asking does not make; asked after without trusting the file, a symlink and a FIFO refused; and on Unix a lock with a second name, which a hard link to root's would be, refused only where it is asked after in a directory anchord's account writes (`HeldUntrusted`, the socket's lock), by either name, while one asked for by its own name (`Held`) is answered whatever its links |
 | `internal/ui` | a prompt asked again reading the next line of the same input, not one its first read buffered away; non-EOF read errors surfaced even after partial input; `[y/N]` taking only an explicit yes -- y or yes, in any case -- and Enter alone, end of input and any other word as a no; `AskSecret` preserving spaces, restoring echo, and unblocking promptly on context cancellation; the last hour of a credential in minutes |
-| `internal/anchorrelease` | fetching pinned anchor binaries from `veil-net/anchor-releases`, verifying `manifest.json` against the release document's SHA-256 and each binary against the manifest's size and SHA-256, ignoring companion assets (`kyberspaced`, `proto.tar.gz`, `mobile.json`), refusing `anchoradmin*`, unfinished assets, bad repos, plain HTTP and oversize responses |
+| `internal/anchorrelease` | fetching pinned, garbled anchor binaries from public `veil-net/anchor-public-releases` (token optional), verifying `manifest.json` against the release document's SHA-256 and each binary against the manifest's size and SHA-256, ignoring companion assets (`proto.tar.gz`), refusing `anchoradmin*`, unfinished assets, bad repos, plain HTTP and oversize responses |
 | `internal/pki` | key generation, PKCS#8 and PBES2 encryption/decryption, X.509 issuance, CRLs, chain verification, `show` goldens, fingerprints, `cert ca` lifecycle and locking, PKCS#12 PBES2/PBMAC1 profile, `tlsprobe`, and the module-wide FIPS 140-3 source scan (`approved_test.go`) |
 | `internal/update` | looking up `latest` and `dev-latest` releases, enforcing `maxRelease+1`, checking asset digests and sizes, atomic replacement, refusing plain HTTP, substituted same-length bytes, and truncated downloads |
 | `internal/version` | `Version` matches the `VERSION` file's `MAJOR.MINOR.PATCH` string (`TestVersionMatchesFile`), and `fipsLine` formats the FIPS 140-3 status row (`TestFIPSLine`) |
@@ -395,15 +395,12 @@ CI verifies that the code builds and runs. The utility checks — `gofmt`, `stat
 `shellcheck`, which it does not since they need the network or tools of their own — run
 on a developer's machine before a push, and not in CI.
 
-Every job fetches the **pinned** release build from `veil-net/anchor-releases` for the
-channel it runs against — `latest` for a pull request by default, `dev-latest` when the pull
-request carries the `anchor-dev` label or a hand-run passes `channel=dev-latest` — and
-verifies every digest, with no anchor checkout. It needs a credential, since
-`veil-net/anchor-releases` is private: CI stores a
-GitHub App's ID (`ANCHOR_ACCESS_APP_ID`) and private key (`ANCHOR_ACCESS_APP_PRIVATE_KEY`),
-scoped solely to `Contents: read` on `veil-net/anchor-releases` (never `veil-net/anchor`'s
-source tree), and mints an hour-long token per job, so the secret held here is not itself a
-key to anything — see [build.md](build.md).
+Every job fetches the **pinned, garbled** release build from public
+`veil-net/anchor-public-releases` for the channel it runs against — `latest` for a pull
+request by default, `dev-latest` when the pull request carries the `anchor-dev` label or
+a hand-run passes `channel=dev-latest` — and verifies every digest, with no anchor
+checkout and no repository secret. CI passes `${{ github.token }}` to avoid shared-IP
+API rate limits — see [build.md](build.md).
 
 | job | machine | what it runs |
 |---|---|---|
@@ -559,7 +556,7 @@ Two things worth checking deliberately, because neither is obvious from a passin
   from a different root will enrol fine and then never handshake, because the pin is
   what refuses it. That failure is on the anchor side, not conflux's.
 
-  Each genesis node answers only a build carrying its tree's pin: `make anchor-bins FETCH=1`
+  Each genesis node answers only a build carrying its tree's pin: `make anchor-bins`
   prints the realm the binaries it fetched are pinned to, and a local `make release` pins
   whatever `genesis/genesis.pin` says.
 

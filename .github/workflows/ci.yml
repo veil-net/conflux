@@ -34,10 +34,11 @@ on:
 permissions:
   contents: read
 
-# Each channel embeds its matching anchor build from veil-net/anchor-releases (`latest` by
-# default on pull requests and releases, `dev-latest` when labeled `anchor-dev` on a pull
-# request or dispatched with channel=dev-latest) and enrols at https://api.veilnet.com.au. A
-# pinned anchord refuses a credential from another tree (docs/testing.md, "The genesis node").
+# Each channel embeds its matching garbled, pinned anchor build from public
+# veil-net/anchor-public-releases (`latest` by default on pull requests and releases,
+# `dev-latest` when labeled `anchor-dev` on a pull request or dispatched with
+# channel=dev-latest) and enrols at https://api.veilnet.com.au. A pinned anchord refuses
+# a credential from another tree (docs/testing.md, "The genesis node").
 #
 # GOFIPS140 is the Makefile's, put in every job's environment by the setup action: every
 # conflux built here, by make or by a bare go command, is built against that Go Cryptographic
@@ -73,7 +74,7 @@ jobs:
   # job, and `pull_request` runs the workflow from the head of the PR, so without this
   # guard a fork could run its own code on veilnet-dev beside a Docker socket. GitHub
   # passes no secrets to a fork's pull request, which is the mechanism; this refusal is
-  # the belt beside it. The only credential here is the read-only anchor GitHub App.
+  # the belt beside it. No repository secret is needed to fetch anchor binaries.
   linux:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: [self-hosted, linux]
@@ -88,8 +89,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
 
       # The whole suite under -race, once, and none of it skipped. A skip is green, and
@@ -248,8 +248,7 @@ jobs:
       # Every pair, not only linux-amd64: `dist` builds every target, with the size gate.
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
 
       - name: what this runner gives the container suites
@@ -299,8 +298,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 
@@ -358,8 +356,7 @@ jobs:
 
       - uses: ./.github/actions/anchor-bins
         with:
-          client-id: ${{ secrets.ANCHOR_ACCESS_APP_ID }}
-          private-key: ${{ secrets.ANCHOR_ACCESS_APP_PRIVATE_KEY }}
+          token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
           targets: ${{ matrix.pair }}
 

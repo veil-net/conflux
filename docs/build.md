@@ -217,7 +217,7 @@ empty `anchor/bin` is now an ordinary state to be in. Tests that need real binar
 skip, and `make dist` refuses:
 
 ```
-  FAIL dist/conflux-linux-amd64 is 7 MB, under 50 MB
+  FAIL dist/conflux-linux-amd64 is 7 MB, under 62 MB
        anchor/bin holds placeholders, not binaries. Run:
          make anchor-bins ANCHOR_SRC=/path/to/anchor
 ```
@@ -262,7 +262,8 @@ linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~477 MiB in `b
 produce a ~487 MiB binary per platform. `make dist` gates every artifact between 62 and
 90 MiB precisely so that mistake fails the build rather than reaching a release. A real
 pair is 65 to 71 MiB, and conflux adds 8 to 10 of its own, so a real artifact is 73 to
-81 MiB. A half-placeholder pair comes to 53.8 to 59.2 MiB, which the floor refuses as well.
+81 MiB. A real anchord beside a placeholder anchorctl comes to 53.8 to 59.2 MiB, which
+the floor refuses as well.
 
 There is also an eighth file with the negation of all seven tags, so that
 `GOOS=linux GOARCH=riscv64 go build ./...` still succeeds — it produces a conflux that

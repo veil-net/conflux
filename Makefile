@@ -86,7 +86,7 @@ TARGETS := linux/amd64 linux/arm64 darwin/arm64 \
 # The size gate, in MiB. A real conflux is its anchor pair, ~65 to 71 MiB (with DataNode and
 # security additions), and ~8 to 10 of its own, so the binaries run ~73 to 81 MiB. One outside
 # this range is either missing its binaries -- one of the two is enough to fall under the floor,
-# since a half-placeholder pair comes to ~53.8 to 59.2 MiB -- or, far more likely, embedded all
+# since a real anchord beside a placeholder anchorctl comes to ~53.8 to 59.2 MiB -- or, far more likely, embedded all
 # fourteen because somebody wrote //go:embed bin instead of naming the two files.
 MIN_MB := 62
 MAX_MB := 90

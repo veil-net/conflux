@@ -177,7 +177,15 @@ install a fresh chain hot with the identity and the taint unchanged — the runn
 refuses a chain granting any other set, so a hot install that succeeds is the proof the
 renewal restated it. Once B is up, the realm's control is shown to pass through:
 `conflux blocks` prints anchorctl's table, and `conflux telemetry -from` B's AnchorID is
-refused for want of the capability, since an alpha credential grants none.
+refused for want of the capability, since an alpha credential grants none. Once both are
+connected, `conflux` also smokes all pass-through commands (`nodes`, `peers`, `routes`,
+`config`, `policy-rules`, `rate-limits`, `residency`, `canary`, `active-defense`,
+`crypto-gate`, `dns`, `data`, `data-acl`, `data-freeze`, `quarantines`, `jits`, `refusals`,
+`host-defense` with a live canary add/list/remove, `timeout 2 conflux events`, and
+`anchorctl status`) and checks that `stop`/`restart` exit 2 naming `down`/`start`. On B before
+`down`/`start`, the suite checks `--serve-exit --use-exit` mutual exclusion, configures
+`--interface cfxtun0 --low-latency --outbound-only --crypto-gate-* --rate-limit-* --dns-listen 127.0.0.1:5353 --cred-renewal-lead 15m`
+and asserts status and the bound UDP DNS stub listener, then clears those flags.
 
 A reboot proves a machine comes back; the suite also kills `anchord` on a running one,
 with `SIGKILL` so nothing is said on the way out, and requires the supervisor to bring

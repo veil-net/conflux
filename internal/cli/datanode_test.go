@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -393,6 +394,9 @@ func TestRunDataNode(t *testing.T) {
 			t.Errorf("datanode --ephemeral --data-dir exited %d:\n%s", code, errOut)
 		}
 
+		// On Windows, run.root requires Administrator for every ephemeral run before
+		// checkEphemeral is reached (see internal/cli/ephemeral_test.go).
+		asRoot(t, runtime.GOOS == "windows")
 		_, errOut, code = capture(t, "datanode", "--ephemeral", "--fallback-domain", "example.com")
 		if code == ExitOK || !strings.Contains(errOut, "--no-fallback-domain") {
 			t.Errorf("datanode --ephemeral --fallback-domain exited %d:\n%s", code, errOut)

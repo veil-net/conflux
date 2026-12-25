@@ -233,7 +233,7 @@ func ValidateDNSListen(raw string) (netip.AddrPort, error) {
 	}
 
 	addr := ap.Addr()
-	if addr.Is4In6() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr == broadcastV4 {
+	if addr.Is4In6() || addr.IsUnspecified() || addr.IsMulticast() || addr == broadcastV4 {
 		return netip.AddrPort{}, fmt.Errorf("dnsListen %q address not permitted", raw)
 	}
 

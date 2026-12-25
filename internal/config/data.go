@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // Anchor's bounds for local DataNode and S3 gateway configuration
@@ -202,6 +204,25 @@ func (d *DataNode) Validate() error {
 	return nil
 }
 
+// CheckServiceS3CredentialsFile checks whether path is safe for a persistent boot-service
+// DataNode's --s3-credentials-file: it must resolve cleanly outside conflux's managed root,
+// and on Linux outside directories isolated or made read-only by systemd's unit hardening
+// (PrivateTmp=yes and ProtectHome=read-only).
+func CheckServiceS3CredentialsFile(root, path string) error {
+	if err := checkSystemdS3CredsPath(path); err != nil {
+		return err
+	}
+
+	if err := paths.CheckOutsideRoot(root, path); err != nil {
+		msg := strings.Replace(err.Error(), "custom data dir ", "data.s3CredentialsFile ", 1)
+		msg = strings.Replace(msg, " (omit --data-dir to use conflux's managed data directory)", "", 1)
+
+		return errors.New(msg)
+	}
+
+	return nil
+}
+
 // ValidateS3Listen validates an S3 HTTP gateway listen address, matching
 // anchor/internal/dataspec.ValidateS3Listen:
 //   - "overlay:<1..65535>" binds on the attached Anchor's userspace overlay IPv6 address;
@@ -235,7 +256,7 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not bind an unspecified wildcard address", raw)
 	}
 
-	if addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
+	if addr.IsMulticast() {
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not be multicast", raw)
 	}
 

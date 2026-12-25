@@ -385,7 +385,10 @@ key rotation.
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
 `conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
 `--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
-(omit `--data-dir` to use conflux's managed data directory).
+(omit `--data-dir` to use conflux's managed data directory). For non-ephemeral service runs,
+`--s3-credentials-file` must also be outside `<root>`, and on Linux outside `/tmp`, `/var/tmp`
+(`PrivateTmp=yes`), `/home`, `/root`, and `/run/user` (`ProtectHome=read-only`); `--ephemeral`
+runs may still write under `/tmp`.
 
 `conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and (defensively,
 if a hand-edited `conflux.json` names one) any custom `--data-dir` located inside `<root>` for

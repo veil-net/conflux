@@ -166,7 +166,10 @@ Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to 
 (userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
 `conflux data ...` stays a transparent pass-through for bucket and object commands.
 A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and `--data-*` /
-`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD.
+`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD. For
+non-ephemeral service runs, `--s3-credentials-file` must resolve outside `<root>`, and on Linux
+outside `/tmp`, `/var/tmp` (`PrivateTmp=yes`), `/home`, `/root`, and `/run/user`
+(`ProtectHome=read-only`); `--ephemeral` runs may still write under `/tmp`.
 
 Default managed storage lives under `<root>/data` when `anchord` drops privileges and
 `<root>/data.root` when it runs as root/SYSTEM; conflux never copies multi-GB shards across

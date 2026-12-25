@@ -1536,6 +1536,12 @@ func (s *Supervisor) isDataRunning() bool {
 // startDataNode prepares the DataNode storage directory and starts the managed DataNode.
 // It never logs any S3 secret key.
 func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Privilege) error {
+	if !s.ephemeral && cfg.Data != nil && cfg.Data.S3CredentialsFile != "" {
+		if err := config.CheckServiceS3CredentialsFile(s.Dirs.Root, cfg.Data.S3CredentialsFile); err != nil {
+			return &permanentError{path: cfg.Data.S3CredentialsFile, err: err}
+		}
+	}
+
 	dataDir, err := s.prepareDataDir(p, cfg)
 	if err != nil {
 		return err
@@ -1756,10 +1762,17 @@ func Permanent(err error) bool {
 		// read: it will not start until the file goes, which `conflux up --subnet` or
 		// `--no-subnet` does (dropSubnetsOrder).
 		"the subnet list a subnets order wrote",
+		// A read-only filesystem (such as ProtectHome=read-only) will not become writable on retry.
+		"read-only file system",
 	} {
 		if strings.Contains(s, phrase) {
 			return true
 		}
+	}
+
+	if (strings.Contains(s, "s3_credentials_file") || strings.Contains(s, "atomicfile:") || strings.Contains(s, "datanode:")) &&
+		strings.Contains(s, "permission denied") {
+		return true
 	}
 
 	// The kernel's answer to a TUN name another interface holds. Only a TUN's: a serial

@@ -125,6 +125,10 @@ func TestWhatIsPermanent(t *testing.T) {
 			"socket: operation not permitted (it needs CAP_NET_RAW)\n  packet capture requires CAP_NET_RAW (Linux), " +
 			"/dev/bpf* read access (macOS), or Administrators / Performance Log Users (Windows); grant access and re-run " +
 			"\"anchorctl observe -start\""),
+		"read-only file system":                      anchorctlSaid("anchorctl: data: open /home/alice/s3.ini: read-only file system"),
+		"s3_credentials_file permission denied":      anchorctlSaid("anchorctl: data: s3_credentials_file /root/s3.ini: permission denied"),
+		"atomicfile permission denied":               anchorctlSaid("anchorctl: atomicfile: write /var/lib/x/s3.ini: permission denied"),
+		"datanode permission denied":                 anchorctlSaid("anchorctl: datanode: mkdir /var/lib/x/shards: permission denied"),
 		"a usage error": func() error {
 			// The stand-in answers exit 2, anchorctl's usage error, to a status it was
 			// not told how to give.

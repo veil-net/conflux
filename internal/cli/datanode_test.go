@@ -36,7 +36,10 @@ func TestChooseDataFlags(t *testing.T) {
 	// Implicit enable via sub-flag on co-located mode.
 	root := t.TempDir()
 	cfg := &config.Config{Mode: config.ModeProxy}
-	credsFile := filepath.Join(t.TempDir(), "s3.ini")
+	credsFile := "/var/lib/conflux-test/s3.ini"
+	if runtime.GOOS == "windows" {
+		credsFile = filepath.Join(t.TempDir(), "s3.ini")
+	}
 	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
 	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
@@ -113,24 +116,60 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
+	svcRoot := "/var/lib/conflux-test-root"
+	if runtime.GOOS == "windows" {
+		svcRoot = root
+	}
+
 	for name, tc := range map[string]struct {
+		root      string
 		args      []string
 		ephemeral bool
 		want      string
 	}{
-		"data-dir ephemeral":   {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
-		"data-dir inside root": {args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
-		"data-dir dangling":    {args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
-		"no-data with data":    {args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":    {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"s3-listen and no-s3":  {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"shards overflow":      {args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"data-dir ephemeral":   {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
+		"data-dir inside root": {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"data-dir dangling":    {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
+		"creds inside root":    {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
+		"no-data with data":    {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":    {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"s3-listen and no-s3":  {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"shards overflow":      {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)
-			err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, tc.ephemeral)
+			err := chooseData(&config.Config{Mode: config.ModeProxy}, tc.root, typed, df, false, tc.ephemeral)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: err = %v, want substring %q", name, err, tc.want)
+			}
+		})
+	}
+
+	if runtime.GOOS == "linux" {
+		for name, tc := range map[string]struct {
+			path string
+			want string
+		}{
+			"tmp":      {path: "/tmp/s3.ini", want: "PrivateTmp"},
+			"var-tmp":  {path: "/var/tmp/s3.ini", want: "PrivateTmp"},
+			"home":     {path: "/home/alice/s3.ini", want: "ProtectHome"},
+			"root-dir": {path: "/root/s3.ini", want: "ProtectHome"},
+			"run-user": {path: "/run/user/1000/s3.ini", want: "ProtectHome"},
+		} {
+			t.Run("creds-linux-"+name, func(t *testing.T) {
+				typed, df := parse(false, "--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", tc.path)
+				err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, false)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("non-ephemeral --s3-credentials-file %q: err = %v, want substring %q", tc.path, err, tc.want)
+				}
+			})
+		}
+
+		// Ephemeral runs still allow /tmp.
+		t.Run("creds-ephemeral-tmp-allowed", func(t *testing.T) {
+			typed, df := parse(false, "--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(t.TempDir(), "s3.ini"))
+			if err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, true); err != nil {
+				t.Errorf("ephemeral --s3-credentials-file under /tmp refused: %v", err)
 			}
 		})
 	}

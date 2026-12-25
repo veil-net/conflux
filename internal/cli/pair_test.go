@@ -645,30 +645,56 @@ func TestPairReadOnlyOnDisk(t *testing.T) {
 }
 
 func TestPairOversizedURIRefused(t *testing.T) {
-	taints := make([]string, 0, 10)
-	for i := range 10 {
-		taints = append(taints, fmt.Sprintf("compartment-%02d-%s", i, strings.Repeat("a", 25)))
-	}
+	t.Run("alpha", func(t *testing.T) {
+		taints := make([]string, 0, 10)
+		for i := range 10 {
+			taints = append(taints, fmt.Sprintf("compartment-%02d-%s", i, strings.Repeat("a", 25)))
+		}
 
-	d := pairTestDirs(t)
-	cfg := &config.Config{Mode: config.ModeTUN, Taints: taints}
-	writePairFixture(t, d, cfg, pairAlphaFields(map[string]any{"taints": taints}))
+		d := pairTestDirs(t)
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: taints}
+		writePairFixture(t, d, cfg, pairAlphaFields(map[string]any{"taints": taints}))
 
-	out, errOut, code := runPairNow(t, d, pairOpts{})
-	if code == ExitOK || out != "" {
-		t.Fatalf("oversized URI exited %d, want non-zero; stdout=%q", code, out)
-	}
-	if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
-		t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
-	}
-	if !strings.Contains(errOut, "--raw") {
-		t.Errorf("stderr should suggest --raw:\n%s", errOut)
-	}
+		out, errOut, code := runPairNow(t, d, pairOpts{})
+		if code == ExitOK || out != "" {
+			t.Fatalf("oversized URI exited %d, want non-zero; stdout=%q", code, out)
+		}
+		if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
+			t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
+		}
+		if !strings.Contains(errOut, "'conflux pair --raw'") {
+			t.Errorf("stderr should suggest 'conflux pair --raw':\n%s", errOut)
+		}
 
-	rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{raw: true})
-	if rawCode != ExitOK || rawErr != "" || !strings.HasPrefix(rawOut, "veilnet://pair?") {
-		t.Errorf("oversized URI with --raw exited %d, stdout=%q, stderr:\n%s", rawCode, rawOut, rawErr)
-	}
+		rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{raw: true})
+		if rawCode != ExitOK || rawErr != "" || !strings.HasPrefix(rawOut, "veilnet://pair?") {
+			t.Errorf("oversized URI with --raw exited %d, stdout=%q, stderr:\n%s", rawCode, rawOut, rawErr)
+		}
+	})
+
+	t.Run("fixed-term with --url", func(t *testing.T) {
+		d := pairTestDirs(t)
+		cfg := &config.Config{Mode: config.ModeTUN}
+		writePairFixture(t, d, cfg, pairFixedTermFields(nil))
+
+		longURL := "https://guardian.example.com/" + strings.Repeat("a", 340)
+		out, errOut, code := runPairNow(t, d, pairOpts{url: longURL})
+		if code == ExitOK || out != "" {
+			t.Fatalf("oversized URI exited %d, want non-zero; stdout=%q", code, out)
+		}
+		if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
+			t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
+		}
+		wantHint := typed("conflux", "pair", "--url", longURL, "--raw")
+		if !strings.Contains(errOut, wantHint) {
+			t.Errorf("stderr should suggest %q:\n%s", wantHint, errOut)
+		}
+
+		rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{url: longURL, raw: true})
+		if rawCode != ExitOK || rawErr != "" || !strings.HasPrefix(rawOut, "veilnet://pair?") {
+			t.Errorf("oversized URI with --raw exited %d, stdout=%q, stderr:\n%s", rawCode, rawOut, rawErr)
+		}
+	})
 }
 
 func TestPairPermissionDenied(t *testing.T) {

@@ -109,7 +109,12 @@ func pairNow(d paths.Dirs, opts pairOpts, args []string) int {
 
 	code, err := qr.Encode(res.URI)
 	if err != nil {
-		ui.Errf("%v\n  use 'conflux pair --raw' to print the URI without rendering a QR code", err)
+		rawArgs := []string{"pair"}
+		if opts.url != "" {
+			rawArgs = append(rawArgs, "--url", opts.url)
+		}
+		rawArgs = append(rawArgs, "--raw")
+		ui.Errf("%v\n  use '%s' to print the URI without rendering a QR code", err, typed("conflux", rawArgs...))
 
 		return ExitError
 	}

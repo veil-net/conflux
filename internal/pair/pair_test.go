@@ -367,6 +367,12 @@ func TestBuildAlphaRefusals(t *testing.T) {
 			"https://example.com:/",
 			"https://[::1]:/",
 			"https://example.com ",
+			"https://ex ample.com",
+			"https://ex%20ample.com",
+			"https://ex\u00a0ample.com",
+			"https://guardian.example.com?",
+			"https://guardian.example.com#",
+			"https://guardian.example.com/#",
 		}
 		m, _ := decodeManifest(t, alphaFields(nil))
 		for _, bad := range badURLs {
@@ -569,6 +575,12 @@ func TestBuildGuardianRefusals(t *testing.T) {
 			"https://example.com:/",
 			"https://[::1]:/",
 			"https://example.com ",
+			"https://ex ample.com",
+			"https://ex%20ample.com",
+			"https://ex\u00a0ample.com",
+			"https://guardian.example.com?",
+			"https://guardian.example.com#",
+			"https://guardian.example.com/#",
 		} {
 			_, err := Build(cfg, m, Options{URL: bad})
 			if !errors.Is(err, ErrInvalidURL) {
@@ -591,6 +603,12 @@ func TestBuildGuardianRefusals(t *testing.T) {
 			"https://example.com:/",
 			"https://[::1]:/",
 			"https://example.com ",
+			"https://ex ample.com",
+			"https://ex%20ample.com",
+			"https://ex\u00a0ample.com",
+			"https://guardian.example.com?",
+			"https://guardian.example.com#",
+			"https://guardian.example.com/#",
 		} {
 			badCfg := &config.Config{
 				Mode:       config.ModeTUN,
@@ -612,6 +630,12 @@ func TestBuildGuardianRefusals(t *testing.T) {
 			"https://example.com:/",
 			"https://[::1]:/",
 			"https://example.com ",
+			"https://ex ample.com",
+			"https://ex%20ample.com",
+			"https://ex\u00a0ample.com",
+			"https://guardian.example.com?",
+			"https://guardian.example.com#",
+			"https://guardian.example.com/#",
 		} {
 			badManifest, _ := decodeManifest(t, guardianFields(map[string]any{
 				"renewalUrl": bad,
@@ -688,6 +712,12 @@ func TestBuildFixedTerm(t *testing.T) {
 			"https://example.com:/",
 			"https://[::1]:/",
 			"https://example.com ",
+			"https://ex ample.com",
+			"https://ex%20ample.com",
+			"https://ex\u00a0ample.com",
+			"https://guardian.example.com?",
+			"https://guardian.example.com#",
+			"https://guardian.example.com/#",
 		} {
 			_, err := Build(cfg, m, Options{URL: bad})
 			if !errors.Is(err, ErrInvalidURL) {

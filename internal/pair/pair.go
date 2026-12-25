@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/enrol"
@@ -161,11 +162,22 @@ func resolveAPIBase(cfg *config.Config, m *enrol.Manifest) (string, error) {
 	return base, nil
 }
 
+// hasSpaceOrControl reports whether s contains any Unicode whitespace or control rune.
+func hasSpaceOrControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // safeURLLabel returns a redacted scheme://host label for error messages,
 // dropping userinfo, path, query, and fragment so embedded secrets never leak.
 func safeURLLabel(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || u.Scheme == "" || u.Host == "" || hasSpaceOrControl(u.Host) {
 		return "<invalid URL>"
 	}
 
@@ -194,17 +206,17 @@ func parseCanonicalURL(raw string, keepPath bool) (string, error) {
 	if u.User != nil {
 		return "", fmt.Errorf("%s: URL must not include userinfo", label)
 	}
-	if u.RawQuery != "" {
+	if u.ForceQuery || u.RawQuery != "" {
 		return "", fmt.Errorf("%s: URL must not include a query string", label)
 	}
-	if u.Fragment != "" {
+	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return "", fmt.Errorf("%s: URL must not include a fragment", label)
 	}
 	if strings.HasSuffix(u.Host, ":") {
 		return "", fmt.Errorf("%s: URL must not have an empty port", label)
 	}
-	if strings.TrimSpace(u.Hostname()) != u.Hostname() {
-		return "", fmt.Errorf("%s: URL host must not contain whitespace", label)
+	if hasSpaceOrControl(u.Hostname()) {
+		return "", fmt.Errorf("%s: URL host must not contain whitespace or control characters", label)
 	}
 
 	origin := u.Scheme + "://" + strings.ToLower(u.Host)

@@ -60,10 +60,12 @@ type Export struct {
 	Logs    bool `json:"logs,omitempty"`
 
 	// Flows exports a log record for each interval of each IP flow the daemon's observer
-	// records (anchor.observed_flow) -- from the host's interfaces and from a running
-	// anchor's overlay -- of each circuit the anchor relays (anchor.circuit), and of
-	// per-minute refusal roll-ups (anchor.refused). Without the observer it sends circuits
-	// and refusal roll-ups: the anchor counts no IP flow of its own.
+	// records (anchor.observed_flow) and each probe summary it emits (anchor.observed_probe)
+	// -- from the host's interfaces and from a running anchor's overlay -- of each circuit
+	// the anchor relays (anchor.circuit), of each refusal rollup or host-defense alert
+	// (anchor.refused, with stage="host_defense" for host defense), and of each DataNode
+	// operation (anchor.data_op). Without the observer it sends circuits, refusal roll-ups
+	// and data operations: the anchor counts no IP flow of its own.
 	Flows bool `json:"flows,omitempty"`
 
 	// MetricIntervalNanos is how often accumulated metrics are sent. Zero is 60s.

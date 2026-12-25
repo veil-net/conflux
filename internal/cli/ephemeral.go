@@ -16,7 +16,7 @@ import (
 	"github.com/veil-net/conflux/internal/ui"
 )
 
-// An ephemeral run of up, proxy or seed: one anchor, in the foreground, from a credential held
+// An ephemeral run of up, proxy, seed or datanode: one anchor, in the foreground, from a credential held
 // in memory and nowhere else. See daemon.Ephemeral, and docs/ephemeral.md.
 
 const (
@@ -24,7 +24,7 @@ const (
 	manifestUsage  = "with --ephemeral, run with an issued credential file (or '-' for stdin) without writing it to disk"
 )
 
-// ephemeralFlags are the two flags up, proxy and seed take for an ephemeral run.
+// ephemeralFlags are the two flags up, proxy, seed and datanode take for an ephemeral run.
 type ephemeralFlags struct {
 	on       *bool
 	manifest *string
@@ -83,7 +83,7 @@ func (f ephemeralFlags) prepare() (*ephemeralRun, error) {
 	return run, nil
 }
 
-// runCredential is the credential up, proxy or seed decides the taints against: the one an
+// runCredential is the credential up, proxy, seed or datanode decides the taints against: the one an
 // ephemeral run was handed, or the one this machine holds.
 func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	if run != nil {
@@ -93,7 +93,7 @@ func runCredential(run *ephemeralRun, d paths.Dirs) (*enrol.Manifest, error) {
 	return heldCredential(d)
 }
 
-// machineConfig is the configuration up, proxy and seed start from: for an ephemeral run, a
+// machineConfig is the configuration up, proxy, seed and datanode start from: for an ephemeral run, a
 // fresh one with nothing of the machine's (fresh); otherwise the machine's own, in its
 // directories, which this makes.
 func machineConfig(run *ephemeralRun, apiBase, uplinkFlag string) (paths.Dirs, *config.Config, error) {
@@ -185,7 +185,7 @@ func (r *ephemeralRun) ipv4(cfg *config.Config, flagValue string, none bool) err
 	return nil
 }
 
-// root refuses what an ephemeral run of a userspace verb (proxy or seed) cannot do as whoever
+// root refuses what an ephemeral run of a userspace verb (proxy, seed or userspace datanode) cannot do as whoever
 // runs it (`up` checks root up front). Observing needs the host's capture, which only root gives
 // here. Everything else runs as an ordinary user: userspace needs no privilege, and an
 // ephemeral run registers nothing that would. On Windows every root conflux keeps is

@@ -823,7 +823,7 @@ func unique(values []string) []string {
 	return out
 }
 
-// mediumFlags are the flags of what an anchor runs over, which up, proxy and seed share: the
+// mediumFlags are the flags of what an anchor runs over, which up, proxy, seed and datanode share: the
 // link, the bootstrap list, stream fallback, the API, the port and the tuning.
 type mediumFlags struct {
 	uplink, apiBase, lanDisco                    *string

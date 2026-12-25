@@ -41,7 +41,7 @@ var services = service.New
 
 // runInstall registers the boot service, and nothing else.
 //
-// This is the minimal building block: `up`, `proxy`, `seed` and `observe` call its install,
+// This is the minimal building block: `up`, `proxy`, `seed`, `datanode` and `observe` call its install,
 // through bring, after writing their configuration, so there is one code path for "register
 // and run" and one for "configure, persist, then register and run". Run on its own with no
 // configuration it registers the service, says plainly that there is nothing to start, and
@@ -69,7 +69,7 @@ func runInstall(ctx context.Context, args []string) int {
 
 // install registers the service. standalone distinguishes `conflux install` typed by
 // a person, which reports and may start, from the internal call bring makes for `up`,
-// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller.
+// `proxy`, `seed`, `datanode` and `observe`, which is silent and leaves starting to the caller.
 // Either has created the directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()

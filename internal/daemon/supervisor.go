@@ -1591,9 +1591,10 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 			lastTry = time.Now()
 			s.report().Warn("%v", err)
 		case forced || dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+			err := RenewNow(ctx, s.Dirs, s.ctl, s.report())
 			lastTry = time.Now()
 
-			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
+			if errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
 				return
 			} else if ctx.Err() != nil {
@@ -1618,13 +1619,7 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
 		}
 
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-
+		// Go 1.23+ guarantees Timer.Reset drains any stale tick on channel-based timers.
 		timer.Reset(wait)
 
 		select {
@@ -1636,13 +1631,6 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 
 			if !lastTry.IsZero() {
 				if rem := minSleep - time.Since(lastTry); rem > 0 {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-
 					timer.Reset(rem)
 
 					select {

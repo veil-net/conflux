@@ -85,10 +85,13 @@ type Observer struct {
 // notObserving is how the row of an observer that is not running begins.
 const notObserving = "not observing"
 
+// NotObservingPrefix begins the row of an observer whose capture ended with a reason.
+const NotObservingPrefix = notObserving + ": "
+
 // Failed says the observer stopped of itself, its capture having ended, rather than being
 // stopped or never started: anchor records why only then.
 func (o Observer) Failed() bool {
-	return strings.HasPrefix(o.Note, notObserving+": ")
+	return strings.HasPrefix(o.Note, NotObservingPrefix)
 }
 
 // ParseStatus reads the output of `anchorctl status`.
@@ -302,42 +305,51 @@ func ParseDataStatus(stdout string) DataStatus {
 				st.S3Listen = strings.TrimSpace(v)
 			}
 		} else if v, ok := cutRow(line, "buckets:"); ok {
-			parseKVUint(v, map[string]*uint64{
-				"buckets:":        &st.Buckets,
-				"objects:":        &st.Objects,
-				"shards:":         &st.Shards,
-				"active_streams:": &st.ActiveStreams,
-			}, &st.Buckets)
+			fields := strings.Fields(v)
+			if len(fields) > 0 {
+				if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
+					st.Buckets = n
+				}
+			}
+			for i := 1; i+1 < len(fields); i += 2 {
+				n, err := strconv.ParseUint(fields[i+1], 10, 64)
+				if err != nil {
+					continue
+				}
+				switch fields[i] {
+				case "objects:":
+					st.Objects = n
+				case "shards:":
+					st.Shards = n
+				case "active_streams:":
+					st.ActiveStreams = n
+				}
+			}
 		} else if v, ok := cutRow(line, "ops:"); ok {
-			parseKVUint(v, map[string]*uint64{
-				"ops:":      &st.TotalOps,
-				"refused:":  &st.TotalRefused,
-				"repairs:":  &st.TotalRepairs,
-				"bitrot:":   &st.TotalBitrot,
-				"canaries:": &st.TotalCanaries,
-			}, &st.TotalOps)
+			fields := strings.Fields(v)
+			if len(fields) > 0 {
+				if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
+					st.TotalOps = n
+				}
+			}
+			for i := 1; i+1 < len(fields); i += 2 {
+				n, err := strconv.ParseUint(fields[i+1], 10, 64)
+				if err != nil {
+					continue
+				}
+				switch fields[i] {
+				case "refused:":
+					st.TotalRefused = n
+				case "repairs:":
+					st.TotalRepairs = n
+				case "bitrot:":
+					st.TotalBitrot = n
+				case "canaries:":
+					st.TotalCanaries = n
+				}
+			}
 		}
 	}
 
 	return st
-}
-
-// parseKVUint parses a leading numeric value (assigned to first) followed by "key: N" pairs.
-func parseKVUint(rest string, targets map[string]*uint64, first *uint64) {
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return
-	}
-
-	if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
-		*first = n
-	}
-
-	for i := 1; i+1 < len(fields); i++ {
-		if dst, ok := targets[fields[i]]; ok {
-			if n, err := strconv.ParseUint(fields[i+1], 10, 64); err == nil {
-				*dst = n
-			}
-		}
-	}
 }

@@ -374,8 +374,43 @@ func isWinPathSep(b byte) bool {
 	return b == '\\' || b == '/'
 }
 
+// isWinDevicePath reports whether p starts with a Windows device or NT object prefix
+// (\\.\, \\?\, \??\, or their bare three-character forms), using either separator.
+func isWinDevicePath(p string) bool {
+	if len(p) < 3 || !isWinPathSep(p[0]) {
+		return false
+	}
+
+	if isWinPathSep(p[1]) && (p[2] == '.' || p[2] == '?') {
+		return len(p) == 3 || isWinPathSep(p[3])
+	}
+
+	if p[1] == '?' && p[2] == '?' {
+		return len(p) == 3 || isWinPathSep(p[3])
+	}
+
+	return false
+}
+
 func isUNCVolume(vol string) bool {
-	return len(vol) >= 2 && isWinPathSep(vol[0]) && isWinPathSep(vol[1])
+	if len(vol) < 2 || !isWinPathSep(vol[0]) || !isWinPathSep(vol[1]) {
+		return false
+	}
+
+	rest := vol[2:]
+	i := strings.IndexAny(rest, `\/`)
+	if i <= 0 {
+		return false
+	}
+
+	server := rest[:i]
+	share := rest[i+1:]
+	if share == "" || strings.IndexAny(share, `\/`) >= 0 {
+		return false
+	}
+
+	return server != "." && !strings.Contains(server, "..") &&
+		share != "." && !strings.Contains(share, "..")
 }
 
 func absPreservingDotDotFor(
@@ -385,9 +420,25 @@ func absPreservingDotDotFor(
 	driveCwd func(vol string) (string, error),
 ) (string, bool) {
 	if goos == "windows" {
+		// Fail closed on Windows device/NT prefixes before calling volumeName:
+		// Go's filepath.VolumeName returns the raw prefix for these (and for
+		// malformed UNC paths), which would otherwise be sent to driveCwd or
+		// accepted verbatim.
+		if isWinDevicePath(p) {
+			return "", false
+		}
+
 		vol := volumeName(p)
 		if vol != "" {
-			if isUNCVolume(vol) || (len(p) > len(vol) && isWinPathSep(p[len(vol)])) {
+			if len(vol) >= 2 && isWinPathSep(vol[0]) && isWinPathSep(vol[1]) {
+				if !isUNCVolume(vol) {
+					return "", false
+				}
+
+				return p, true
+			}
+
+			if len(p) > len(vol) && isWinPathSep(p[len(vol)]) {
 				return p, true
 			}
 

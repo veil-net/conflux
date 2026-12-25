@@ -58,4 +58,25 @@ func TestContainsWindowsRootAndDriveRelative(t *testing.T) {
 			t.Errorf("Contains accepted drive-relative escape from %q", root)
 		}
 	}
+
+	// Malformed UNC and NT/device prefixes fail closed.
+	for _, bad := range []string{
+		`\\srv`,
+		`\\`,
+		`\\srv\`,
+		`\\\share`,
+		`\\srv\\foo`,
+		`\\srv\..\foo`,
+		`\??\foo`,
+		`\??\C:\foo`,
+		`\??`,
+		`\\?\` + child,
+		`\\.\pipe\foo`,
+		`\\.\UNC\srv\share`,
+		`//?/C:/foo`,
+	} {
+		if Contains(root, bad) {
+			t.Errorf("Contains(%q, %q) = true, want false", root, bad)
+		}
+	}
 }

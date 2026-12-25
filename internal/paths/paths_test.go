@@ -134,25 +134,70 @@ func TestContains(t *testing.T) {
 }
 
 func TestAbsPreservingDotDotFor(t *testing.T) {
-	winVol := func(p string) string {
-		if len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' {
-			return p[:2]
+	// Mirror Go 1.27's internal/filepathlite/path_windows.go volumeNameLen so
+	// malformed UNC and NT/device prefixes behave as they do on real Windows.
+	pathHasPrefixFold := func(s, prefix string) bool {
+		if len(s) < len(prefix) {
+			return false
 		}
-		if len(p) >= 5 && isWinPathSep(p[0]) && isWinPathSep(p[1]) {
-			rest := p[2:]
+		for i := range len(prefix) {
+			if isWinPathSep(prefix[i]) {
+				if !isWinPathSep(s[i]) {
+					return false
+				}
+			} else if !strings.EqualFold(s[i:i+1], prefix[i:i+1]) {
+				return false
+			}
+		}
+		return len(s) == len(prefix) || isWinPathSep(s[len(prefix)])
+	}
+	uncLen := func(p string, prefixLen int) int {
+		count := 0
+		for i := prefixLen; i < len(p); i++ {
+			if isWinPathSep(p[i]) {
+				count++
+				if count == 2 {
+					return i
+				}
+			}
+		}
+		return len(p)
+	}
+	validVol := func(p string, n int) string {
+		for rest := p[:n]; rest != ""; {
 			i := strings.IndexAny(rest, `\/`)
-			if i <= 0 {
+			part := rest
+			if i >= 0 {
+				part, rest = rest[:i], rest[i+1:]
+			} else {
+				rest = ""
+			}
+			if part == ".." {
 				return ""
 			}
-			afterServer := rest[i+1:]
-			j := strings.IndexAny(afterServer, `\/`)
-			if j < 0 {
-				return p
+		}
+		return p[:n]
+	}
+	winVol := func(p string) string {
+		switch {
+		case len(p) >= 2 && p[1] == ':':
+			return p[:2]
+		case len(p) == 0 || !isWinPathSep(p[0]):
+			return ""
+		case pathHasPrefixFold(p, `\\.`) || pathHasPrefixFold(p, `\\?`) || pathHasPrefixFold(p, `\??`):
+			if len(p) == 3 {
+				return p[:3]
 			}
-			if j == 0 {
-				return ""
+			if pathHasPrefixFold(p[4:], "UNC") {
+				return validVol(p, uncLen(p, len(`\\.\UNC\`)))
 			}
-			return p[:2+i+1+j]
+			i := strings.IndexAny(p[4:], `\/`)
+			if i < 0 {
+				return validVol(p, len(p))
+			}
+			return validVol(p, 4+i)
+		case len(p) >= 2 && isWinPathSep(p[1]):
+			return validVol(p, uncLen(p, 2))
 		}
 		return ""
 	}
@@ -184,8 +229,21 @@ func TestAbsPreservingDotDotFor(t *testing.T) {
 		{"windows bare drive", "windows", `C:`, winWD, winDriveCwd, `C:\drive\cwd`, true},
 		{"windows relative", "windows", `sub\..\leaf`, winWD, winDriveCwd, `C:\work\app\sub\..\leaf`, true},
 		{"windows unc full", "windows", `\\srv\share\a\..\b`, winWD, winDriveCwd, `\\srv\share\a\..\b`, true},
+		{"windows unc forward slash", "windows", `//srv/share/a/../b`, winWD, winDriveCwd, `//srv/share/a/../b`, true},
 		{"windows unc root", "windows", `\\srv\share`, winWD, winDriveCwd, `\\srv\share`, true},
-		{"windows malformed unc", "windows", `\\srv`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc server only", "windows", `\\srv`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc bare", "windows", `\\`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc trailing sep", "windows", `\\srv\`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc empty server", "windows", `\\\share`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc double sep", "windows", `\\srv\\foo`, winWD, winDriveCwd, "", false},
+		{"windows malformed unc dotdot", "windows", `\\srv\..\foo`, winWD, winDriveCwd, "", false},
+		{"windows nt global prefix", "windows", `\??\foo`, winWD, winDriveCwd, "", false},
+		{"windows nt global drive", "windows", `\??\C:\foo`, winWD, winDriveCwd, "", false},
+		{"windows nt global bare", "windows", `\??`, winWD, winDriveCwd, "", false},
+		{"windows extended length prefix", "windows", `\\?\C:\foo`, winWD, winDriveCwd, "", false},
+		{"windows device prefix", "windows", `\\.\pipe\foo`, winWD, winDriveCwd, "", false},
+		{"windows device prefix unc", "windows", `\\.\UNC\srv\share`, winWD, winDriveCwd, "", false},
+		{"windows device prefix slash", "windows", `//?/C:/foo`, winWD, winDriveCwd, "", false},
 		{"unix absolute", "linux", `/a/../b`, func() (string, error) { return `/wd`, nil }, nil, `/a/../b`, true},
 		{"unix relative", "linux", `sub/../leaf`, func() (string, error) { return `/wd`, nil }, nil, `/wd/sub/../leaf`, true},
 		{"unix relative from root", "linux", `sub/../leaf`, func() (string, error) { return `/`, nil }, nil, `/sub/../leaf`, true},

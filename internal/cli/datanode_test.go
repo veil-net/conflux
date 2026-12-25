@@ -108,6 +108,11 @@ func TestChooseDataFlags(t *testing.T) {
 	}
 
 	// Refusals.
+	dangling := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dangling); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
 	for name, tc := range map[string]struct {
 		args      []string
 		ephemeral bool
@@ -115,6 +120,7 @@ func TestChooseDataFlags(t *testing.T) {
 	}{
 		"data-dir ephemeral":   {args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
 		"data-dir inside root": {args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"data-dir dangling":    {args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
 		"no-data with data":    {args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":    {args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
 		"s3-listen and no-s3":  {args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},

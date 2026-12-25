@@ -285,12 +285,46 @@ func Contains(root, target string) bool {
 		return false
 	}
 
-	if runtime.GOOS == "windows" {
-		r = strings.ToLower(r)
-		t = strings.ToLower(t)
+	return isWithinCanonical(r, t)
+}
+
+// CheckOutsideRoot reports an error if target resolves inside (or equal to) root,
+// or if either path cannot be safely resolved (e.g. Windows device/extended-length
+// prefixes such as \\?\ or \\.\, NT \??\ paths, malformed UNC prefixes, dangling
+// symlinks, symlink loops, or unreadable ancestors).
+func CheckOutsideRoot(root, target string) error {
+	if root == "" || target == "" {
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
 	}
 
-	rel, err := filepath.Rel(r, t)
+	r, ok := canonicalPath(root)
+	if !ok {
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+	}
+
+	t, ok := canonicalPath(target)
+	if !ok {
+		if runtime.GOOS == "windows" && isWinDevicePath(target) {
+			return fmt.Errorf("custom data dir %q uses a Windows device or NT object prefix and cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+		}
+
+		return fmt.Errorf("custom data dir %q cannot be safely checked against %s (must be a regular absolute path outside %s)", target, root, root)
+	}
+
+	if isWithinCanonical(r, t) {
+		return fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", target, root)
+	}
+
+	return nil
+}
+
+func isWithinCanonical(rootCanon, targetCanon string) bool {
+	if runtime.GOOS == "windows" {
+		rootCanon = strings.ToLower(rootCanon)
+		targetCanon = strings.ToLower(targetCanon)
+	}
+
+	rel, err := filepath.Rel(rootCanon, targetCanon)
 	if err != nil {
 		return false
 	}

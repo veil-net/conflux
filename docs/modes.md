@@ -171,7 +171,8 @@ A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and
 Default managed storage lives under `<root>/data` when `anchord` drops privileges and
 `<root>/data.root` when it runs as root/SYSTEM; conflux never copies multi-GB shards across
 a privilege flip (it logs a warning if the sibling directory holds shards). Custom `--data-dir`
-directories are validated for ownership and non-symlinked paths and are never deleted by
+directories must be outside `.conflux` (omit `--data-dir` to use conflux's managed data
+directory); they are validated for ownership and non-symlinked paths and are never deleted by
 `conflux reset` or `conflux uninstall`.
 
 ## Why they cannot be combined

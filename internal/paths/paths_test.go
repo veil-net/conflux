@@ -133,6 +133,62 @@ func TestContains(t *testing.T) {
 	}
 }
 
+func TestCheckOutsideRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	child := filepath.Join(root, "custom-data")
+	missingOutside := filepath.Join(outside, "does-not-exist", "nested")
+
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	danglingLink := filepath.Join(outside, "dangling")
+	if err := os.Symlink(filepath.Join(outside, "nonexistent"), danglingLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	loopA := filepath.Join(outside, "loop-a")
+	loopB := filepath.Join(outside, "loop-b")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		root    string
+		target  string
+		wantErr string
+	}{
+		{"outside path", root, outside, ""},
+		{"missing normal outside dir", root, missingOutside, ""},
+		{"equal to root", root, root, "must be outside"},
+		{"inside root", root, child, "must be outside"},
+		{"dangling symlink", root, danglingLink, "cannot be safely checked"},
+		{"symlink loop", root, loopA, "cannot be safely checked"},
+		{"empty root", "", outside, "cannot be safely checked"},
+		{"empty target", root, "", "cannot be safely checked"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckOutsideRoot(tc.root, tc.target)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Errorf("CheckOutsideRoot(%q, %q) = %v, want nil", tc.root, tc.target, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("CheckOutsideRoot(%q, %q) = %v, want error containing %q", tc.root, tc.target, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestAbsPreservingDotDotFor(t *testing.T) {
 	// Mirror Go 1.27's internal/filepathlite/path_windows.go volumeNameLen so
 	// malformed UNC and NT/device prefixes behave as they do on real Windows.

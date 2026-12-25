@@ -28,7 +28,7 @@ type dataFlags struct {
 func registerData(fs *flag.FlagSet) *dataFlags {
 	d := &dataFlags{}
 
-	fs.StringVar(&d.dir, "data-dir", "", "custom absolute storage directory for DataNode shards (refused with --ephemeral)")
+	fs.StringVar(&d.dir, "data-dir", "", "custom absolute storage directory outside the conflux root for DataNode shards (refused with --ephemeral)")
 	fs.StringVar(&d.zone, "data-zone", "", "failure-domain zone label for erasure-coded shard placement")
 	fs.UintVar(&d.dataShards, "data-shards", 0, "Reed-Solomon data shard count k (0 = auto; pair with --data-parity-shards)")
 	fs.UintVar(&d.parityShards, "data-parity-shards", 0, "Reed-Solomon parity shard count m (0 = auto; pair with --data-shards)")
@@ -136,8 +136,10 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		return err
 	}
 
-	if dn.Dir != "" && paths.Contains(root, dn.Dir) {
-		return fmt.Errorf("custom data dir %q must be outside %s (omit --data-dir to use conflux's managed data directory)", dn.Dir, root)
+	if dn.Dir != "" {
+		if err := paths.CheckOutsideRoot(root, dn.Dir); err != nil {
+			return err
+		}
 	}
 
 	cfg.Data = dn

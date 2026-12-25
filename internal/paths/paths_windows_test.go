@@ -80,3 +80,23 @@ func TestContainsWindowsRootAndDriveRelative(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckOutsideRootWindowsDevicePaths(t *testing.T) {
+	root := t.TempDir()
+
+	for _, bad := range []string{
+		`\\?\` + filepath.Join(root, "custom"),
+		`\\.\` + filepath.Join(root, "custom"),
+		`\??\` + filepath.Join(root, "custom"),
+		`\\?\C:\outside`,
+	} {
+		err := CheckOutsideRoot(root, bad)
+		if err == nil {
+			t.Errorf("CheckOutsideRoot(%q, %q) = nil, want error", root, bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "Windows device") {
+			t.Errorf("CheckOutsideRoot(%q, %q) = %q, want Windows device prefix error", root, bad, err)
+		}
+	}
+}

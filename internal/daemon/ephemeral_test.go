@@ -646,7 +646,8 @@ func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 {
 			// Signal fakeAnchorctl that renewal #1 is in flight and wait until event #2
-			// has been flushed before finishing renewal #1, avoiding any sleep race.
+			// has been written and flushed (not synchronized on watchEvents consuming it)
+			// before finishing renewal #1.
 			if err := os.WriteFile(filepath.Join(sigDir, "in-flight"), nil, 0o600); err != nil {
 				t.Errorf("write in-flight marker: %v", err)
 			}

@@ -76,8 +76,10 @@ func (e *dataNodeRefusedError) Unwrap() error { return e.err }
 // watch keeps an anchor in the daemon, rebuilding it when it has gone or its link has
 // ended, and the observer observing, starting it again when its capture has ended; it
 // reports true once it has given up on everything the configuration runs, and a non-nil
-// fatal error when ModeDataNode without an observer gives up on its data node so cycle()
-// stops anchord cleanly rather than leaving it running unrenewed and unwatched.
+// fatal error when ModeDataNode without an observer gives up on its data node -- or when
+// ModeDataNode with an observer gives up on the observer after the data node has already
+// given up, even if the anchor is still running -- so cycle() stops anchord cleanly rather
+// than leaving it running unrenewed and unwatched.
 //
 // It gives up on a configuration that will not build an anchor, which a rebuild refused
 // for good rebuildRefusals times in a row is -- a conflux.json edited under a running
@@ -115,7 +117,6 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 	// time when the link is carrying something.
 	var (
 		zeroSince   time.Time
-		dataGaveUp  bool
 		dataRefused error
 	)
 
@@ -126,8 +127,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				return true, fatal
 			}
 
-			if !dataKeeping && cfg.Mode == config.ModeDataNode && !dataGaveUp {
-				dataGaveUp = true
+			if !dataKeeping && cfg.Mode == config.ModeDataNode && dataRefused == nil {
 				dataRefused = &dataNodeRefusedError{
 					err: &permanentError{err: fmt.Errorf("this configuration will not start the data node: %w", err)},
 				}
@@ -233,7 +233,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				continue
 			}
 
-			if !anchoring || dataGaveUp {
+			if !anchoring || dataRefused != nil {
 				return true, dataRefused
 			}
 

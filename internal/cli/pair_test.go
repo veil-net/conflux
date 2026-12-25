@@ -662,8 +662,9 @@ func TestPairOversizedURIRefused(t *testing.T) {
 		if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
 			t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
 		}
-		if !strings.Contains(errOut, "'conflux pair --raw'") {
-			t.Errorf("stderr should suggest 'conflux pair --raw':\n%s", errOut)
+		wantHint := "use conflux pair --raw to print the URI without rendering a QR code"
+		if !strings.Contains(errOut, wantHint) {
+			t.Errorf("stderr should contain %q:\n%s", wantHint, errOut)
 		}
 
 		rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{raw: true})
@@ -685,9 +686,33 @@ func TestPairOversizedURIRefused(t *testing.T) {
 		if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
 			t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
 		}
-		wantHint := typed("conflux", "pair", "--url", longURL, "--raw")
+		wantHint := "use conflux pair --url " + longURL + " --raw to print the URI without rendering a QR code"
 		if !strings.Contains(errOut, wantHint) {
-			t.Errorf("stderr should suggest %q:\n%s", wantHint, errOut)
+			t.Errorf("stderr should contain %q:\n%s", wantHint, errOut)
+		}
+
+		rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{url: longURL, raw: true})
+		if rawCode != ExitOK || rawErr != "" || !strings.HasPrefix(rawOut, "veilnet://pair?") {
+			t.Errorf("oversized URI with --raw exited %d, stdout=%q, stderr:\n%s", rawCode, rawOut, rawErr)
+		}
+	})
+
+	t.Run("fixed-term with quoted --url", func(t *testing.T) {
+		d := pairTestDirs(t)
+		cfg := &config.Config{Mode: config.ModeTUN}
+		writePairFixture(t, d, cfg, pairFixedTermFields(nil))
+
+		longURL := "https://guardian.example.com/a(1)/" + strings.Repeat("a", 340)
+		out, errOut, code := runPairNow(t, d, pairOpts{url: longURL, ascii: true})
+		if code != ExitError || out != "" {
+			t.Fatalf("oversized URI exited %d, want %d; stdout=%q", code, ExitError, out)
+		}
+		if !strings.Contains(errOut, "exceeds") || !strings.Contains(errOut, "362") {
+			t.Errorf("stderr should explain QR capacity exceeded:\n%s", errOut)
+		}
+		wantHint := "use conflux pair --url '" + longURL + "' --raw to print the URI without rendering a QR code"
+		if !strings.Contains(errOut, wantHint) {
+			t.Errorf("stderr should contain %q:\n%s", wantHint, errOut)
 		}
 
 		rawOut, rawErr, rawCode := runPairNow(t, d, pairOpts{url: longURL, raw: true})

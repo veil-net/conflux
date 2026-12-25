@@ -114,7 +114,7 @@ func pairNow(d paths.Dirs, opts pairOpts, args []string) int {
 			rawArgs = append(rawArgs, "--url", opts.url)
 		}
 		rawArgs = append(rawArgs, "--raw")
-		ui.Errf("%v\n  use '%s' to print the URI without rendering a QR code", err, typed("conflux", rawArgs...))
+		ui.Errf("%v\n  use %s to print the URI without rendering a QR code", err, typed("conflux", rawArgs...))
 
 		return ExitError
 	}

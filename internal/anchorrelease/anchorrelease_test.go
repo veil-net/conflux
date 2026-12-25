@@ -1271,3 +1271,39 @@ func TestFetchUsesAnchorPublicReleasesByDefaultAndIgnoresCompanionAssets(t *test
 		t.Errorf("companion asset proto.tar.gz should not be downloaded to %s", dir)
 	}
 }
+
+func TestFetchFailsFastOnBadDestDir(t *testing.T) {
+	f := newRelease(pair())
+	_, src := f.serve(t, testPin, 1)
+
+	t.Run("missing directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "missing")
+		err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, dir, quiet)
+		if err == nil {
+			t.Fatal("Fetch succeeded for non-existent directory, want error")
+		}
+		if !strings.Contains(err.Error(), dir) {
+			t.Errorf("error %q does not name destination directory %q", err, dir)
+		}
+		if reqs, _ := f.seen(); len(reqs) != 0 {
+			t.Errorf("made %d HTTP requests before failing on missing dir: %v", len(reqs), reqs)
+		}
+	})
+
+	t.Run("regular file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := Fetch(context.Background(), src, []string{"anchord-linux-amd64"}, file, quiet)
+		if err == nil {
+			t.Fatal("Fetch succeeded for regular file path, want error")
+		}
+		if !strings.Contains(err.Error(), file) {
+			t.Errorf("error %q does not name destination path %q", err, file)
+		}
+		if reqs, _ := f.seen(); len(reqs) != 0 {
+			t.Errorf("made %d HTTP requests before failing on non-directory path: %v", len(reqs), reqs)
+		}
+	})
+}

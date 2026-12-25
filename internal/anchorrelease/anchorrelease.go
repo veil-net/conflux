@@ -162,6 +162,14 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 		return err
 	}
 
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("destination directory %s: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("destination %s is not a directory", dir)
+	}
+
 	// Deduplicate want so repeated names never download into two staged temp files
 	// for the same destination or distort the missing count.
 	dedup := make([]string, 0, len(want))

@@ -318,6 +318,86 @@ func TestAReopenedLinkIsCounted(t *testing.T) {
 	}
 }
 
+// TestAReopenedLinkIsCountedAfterDeviceReturns: when an uplink device disappears, the
+// watcher's first rebuild fails with the device gone and leaves anchord holding no anchor.
+// Once the device returns, the next tick sees "anchord holds no anchor any more" (link=false),
+// yet the rebuild is still completing that link reopen and must increment LinkReopens.
+func TestAReopenedLinkIsCountedAfterDeviceReturns(t *testing.T) {
+	dev := filepath.Join(t.TempDir(), "ttyUPLINK")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlFailEnv, "metrics")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "uplink: opening "+dev+": no such file or directory")
+
+	s, log := supervised(t, "1")
+	s.priv.Dir = s.Dirs.RootAnchorDir()
+	credentialed(t, s.Dirs)
+	cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, Uplink: dev + ":115200"}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// Run one watch loop with a short interval; once the first failed rebuild has stopped
+	// the anchor, restore the device and allow start to succeed.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.watch(ctx, cfg, 10*time.Millisecond, nil, nil, "")
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if slices.Contains(ran(t, log), "start") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !slices.Contains(ran(t, log), "start") {
+		t.Fatal("watcher never attempted the initial uplink rebuild")
+	}
+
+	// Wait briefly for the failed rebuild's backoff? First backoff is 1s.
+	// Restore the device and let the next start succeed.
+	if err := os.WriteFile(dev, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeAnchorctlStartSaysEnv, "")
+
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := config.LoadState(s.Dirs)
+		if err == nil && st.LinkReopens >= 1 {
+			cancel()
+			<-done
+			return
+		}
+		starts := 0
+		for _, c := range ran(t, log) {
+			if c == "start" {
+				starts++
+			}
+		}
+		if err == nil && starts >= 2 {
+			// Wait a moment for state write to settle.
+			time.Sleep(150 * time.Millisecond)
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	st, err := config.LoadState(s.Dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LinkReopens < 1 {
+		t.Fatalf("after device returned and rebuild succeeded, linkReopens = %d, want >= 1", st.LinkReopens)
+	}
+}
+
 // TestTheWatcherStartsAFailedObserverAgain: an observer whose capture ended is started
 // again; one stopped by hand, or never started, is left as it is.
 func TestTheWatcherStartsAFailedObserverAgain(t *testing.T) {

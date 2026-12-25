@@ -152,7 +152,8 @@ and restarting it is the reboot.
 `dist/conflux-linux-amd64` and copies `conflux` into `test/systemd/` for you:
 
 ```console
-$ make anchor-bins && make integration   # the whole suite, five nodes
+$ make anchor-bins && make integration   # the whole integration suite
+$ make uplink-test                       # two --network none nodes over a PTY uplink
 $ make service-test                      # or just the unit
 ```
 
@@ -186,10 +187,18 @@ connected, `conflux` also smokes all pass-through commands (`nodes`, `peers`, `r
 `config`, `policy-rules`, `rate-limits`, `residency`, `canary`, `active-defense`,
 `crypto-gate`, `dns`, `data`, `data-acl`, `data-freeze`, `quarantines`, `jits`, `refusals`,
 `host-defense` with a live canary add/list/remove, `timeout 2 conflux events`, and
-`anchorctl status`) and checks that `stop`/`restart` exit 2 naming `down`/`start`. On B before
-`down`/`start`, the suite checks `--serve-exit --use-exit` mutual exclusion, configures
-`--interface cfxtun0 --low-latency --outbound-only --crypto-gate-* --rate-limit-* --dns-listen 127.0.0.1:5353 --cred-renewal-lead 15m`
-and asserts status and the bound UDP DNS stub listener, then clears those flags.
+`anchorctl status`) and checks that `stop`/`restart` exit 2 naming `down`/`start`. After
+A's `SIGKILL` recovery, the suite exercises all five host active-defense bindings on A
+(`canary` blackhole, `canary` banner, `tarpit` trickle/window, `mirage` banner rotation, and
+`redirect` to a TCP echo honeypot on B over the overlay), checks `conflux host-defense -watch`
+records events for all five IDs, removes them, and verifies the listener refuses connections.
+On B before `down`/`start`, the suite checks `--serve-exit --use-exit` mutual exclusion,
+configures `--interface cfxtun0 --low-latency --outbound-only --crypto-gate-* --rate-limit-*
+--dns-listen 127.0.0.1:5353 --cred-renewal-lead 15m`, asserts status and the bound UDP DNS
+stub listener, probes the DNS stub via `test/e2e-probe.py` (matching TXID, `QR=1`, `RCODE=5`,
+and silent drop of malformed packets), verifies `--outbound-only` blocks unsolicited inbound
+TCP while allowing outbound TCP, disables those flags, and checks inbound recovery and a closed
+DNS stub as the live control.
 
 A reboot proves a machine comes back; the suite also kills `anchord` on a running one,
 with `SIGKILL` so nothing is said on the way out, and requires the supervisor to bring
@@ -305,8 +314,8 @@ they can meet is then discovery on the bridge: their reachability proves it, and
 and a check for the name alone would pass on whatever else writes it. Reachability is waited for in both directions, since each learns the other's
 IPv4 from a signed advertisement and the two need not arrive together.
 
-The third node takes the other paths, and with the seed, E, and the ephemeral D it is why the
-suite enrols six times:
+The third node takes the other paths, and with the seed (E), the isolated stream-fallback node
+(`cfx-fb`), and the ephemeral node (D) it is why the suite enrols seven times:
 
 - **It is enrolled from a live alpha manifest** — fetched on the host with
   `POST /ghosts/alpha` carrying `{"taints": ["$TAINT"]}`, and handed to
@@ -330,8 +339,33 @@ anchord must be `conflux` with `no_new_privs`, as a proxy's is. C, its discovery
 then pointed at E with `up --peers <E>@<E's address>:4711`, which overrides the manifest's
 list, and must reach A at `10.128.0.1`, its discovery counter still 0. C still holds the live
 realm nodes it met before, and A and B reach them only through E: C bootstraps from the seed, by the
-entry it printed, and finds another member through it. E is removed
-before D's leg, which finds A on the link as it always has.
+entry it printed, and finds another member through it.
+
+While E runs with TLS stream fallback (`:8443`) and a co-located DataNode (`--data-dir /var/lib/cfx-data-ext`,
+`--s3-listen 127.0.0.1:19000`), the suite drives live DataNode, S3, and fallback checks using
+`test/e2e-probe.py` (pure Python 3 stdlib, installed into the test image):
+
+- **Local DataNode CRUD and SigV4 S3:** `conflux data` creates bucket `ci-crud`, puts/lists/gets/deletes
+  `k1`, and `e2e-probe.py s3-test` checks unsigned `403`, then signed AWS SigV4 `PUT` bucket,
+  `PUT` object, `GET` exact match, `list-type=2`, `DELETE` (`204`), and post-delete `404`.
+- **Cross-node erasure coding and overlay IPv6 S3:** A co-locates a DataNode with
+  `--s3-listen [<A6>]:19001` (TUN mode binds the overlay IPv6 address directly); E puts a 96 KiB
+  object (`> 64 KiB` inline threshold) into `ci-raid` until `mode=erasure(1+1` / `stored=2`, A
+  reconstructs it and matches SHA-256, and B performs an IPv6 SigV4 `s3-get` (`403` unsigned,
+  `200` signed) against A's `[<A6>]:19001` listener.
+- **Stream-fallback failover (TLS and HTTPS):** `cfx-fb` boots on an `--internal` Docker network
+  (`cfx-it-fb`) with zero UDP path, reaching E's `:8443` listener solely through a `socat` TCP
+  relay (`cfx-fb-gw`). `cfx-fb` must ping A (`10.128.0.1`) over `tls://` and then over `https://.../fb`.
+- **External `--data-dir` survives `reset`:** E is then reset and removed before D's leg.
+
+Before C is reset, it also exercises live reverse-proxy and userspace-gateway forwarding:
+
+- **Proxy TCP/UDP, `;allow-taint=`, and `;proxy-v2`:** C proxies `18081` (allowed taint + `proxy-v2`
+  to a server asserting the 12-byte signature, `0x21`, family, and TLV payload), `18082` (denied
+  taint), and `18083/udp` (UDP echo); A proves `18081` and `18083/udp` succeed while `18082` fails.
+- **Userspace `--subnet` / `--gateway` forwarding:** `cfx-lan` runs a TCP echo on an `--internal`
+  network (`cfx-it-lan`) attached to C; A fails to reach it directly, then succeeds once C enables
+  `conflux proxy --gateway --serve-exit --subnet <if>@<taint>`.
 
 C is then **reset**. `conflux reset --yes` must name C's AnchorID and say its credential is
 `still valid` at its issuer, and leave no unit or `wants` link, no `/var/lib/.conflux`, no
@@ -405,7 +439,7 @@ API rate limits — see [build.md](build.md).
 | job | machine | what it runs |
 |---|---|---|
 | `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; an offline smoke across all 14 `conflux cert` subcommands (`genkey --encrypt`, `req`, `selfsign`, `sign`, `verify --require-pq`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, and `serve --once` + `probe` on loopback), offline `conflux pair` help/usage/stray-arg/mutex checks, and offline `conflux update --yes` refusal (exit 2); live GitHub `conflux update --check` and `--dev --check` checks; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
-| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j3 -O service-test integration container-test` — `dist` with the size gate for every target, once, then the boot service, three nodes, a seed and an ephemeral fifth, and the published image, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
+| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j4 -O service-test integration container-test uplink-test` — `dist` with the size gate for every target, once, then the boot service, the integration suite (discovery, DataNode/S3 SigV4, erasure coding, TLS/HTTPS stream fallback, host-defense decoys, proxy ACL/PROXY v2/UDP, userspace gateway forwarding, DNS stub/`--outbound-only`, seed, reset, and ephemeral), the published image, and two `--network none` nodes over a shared PTY uplink with drop/reopen, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
 | `fork-check` | GitHub Ubuntu | for community fork pull requests only: the suite under `-race` and `fips140=only` with `latest`'s `linux-amd64` pair, nothing skipped and every test the source declares for Linux passing; `make cross`; `make buildcheck`. No secrets, no live API calls, and never touches veilnet-dev |
@@ -615,22 +649,25 @@ The shape of the exchange is written down once, in
 - **The Windows service's recovery in action.** `test/service-host.sh` checks the
   actions and the flag are registered; nothing makes a supervisor fail under the SCM
   to watch it come back.
-- **A real uplink.** What is covered here is the spec parser, the argv, the refusals
-  — the `fd:N` form conflux's supervisor cannot hand over, and Windows, where anchor
-  has no way to open a link — and the link watcher's decision function against
-  synthetic inputs. Nothing in this tree opens a device or a pseudo-terminal: the link
-  itself is anchor's to test, and it does, over a real pty. Two machines on a cable
-  have no runner, so the watcher's *reopen* path is reasoned about rather than run.
-- **A Windows TUN, and an anchor that runs.** The `platforms` job starts the supervisor
-  under the SCM and launchd, and an `anchord` as `LOCAL SERVICE` and `_conflux` that answers
-  on its socket, but no anchor comes up there — the one credential enrolled is the observer's —
-  and no job opens a wintun interface.
+- **A real PTY uplink is tested in `test/uplink.sh` (`make uplink-test`).** Two `--network none`
+  containers share a Unix domain socket bridged via `socat` into `/dev/ttyUPLINK:115200` on each
+  side. The suite verifies both nodes bind no UDP socket in `anchord`, exchange bidirectional
+  overlay pings over the PTY, fail when the link is dropped, wait past the 10 s watcher tick, and
+  recover bidirectional pings with `linkReopens >= 1` recorded in `state.json`. Physical serial
+  cables and Windows uplinks (unsupported by anchor) remain outside CI.
+- **macOS `utun` live traffic.** CI can build and test on macOS, but not open a `utun` from a
+  system daemon or carry live overlay traffic over it.
+- **Windows `wintun` live traffic.** The `platforms` job starts the supervisor under the SCM and
+  an `anchord` as `LOCAL SERVICE` that answers on its socket, but no anchor brings up a `wintun`
+  interface or carries live overlay traffic there.
+- **Self-hosted guardian control plane.** Only `guardian`'s own `api/test/conflux.e2e-spec.ts`
+  exercises the full guardian-to-conflux commission/renew contract against a live guardian instance.
 
-- **`conflux cert` against OpenSSL.** OpenSSL 3.5 is the first to read ML-DSA and no runner
-  ships it, so the interop in [cert.md](cert.md#checked-against-openssl) was checked by hand,
-  in a container, TLS both ways included; the PBES2 known answer is what CI keeps of it. The passphrase prompt's
-  echo, too, is checked by hand under a pseudo-terminal: CI has no terminal, and the tests
-  replace the one it opens.
+- **OpenSSL 3.5 external binary interop (`conflux cert` against OpenSSL).** OpenSSL 3.5 is the
+  first to read ML-DSA and no runner ships it, so the interop in [cert.md](cert.md#checked-against-openssl)
+  was checked by hand, in a container, TLS both ways included; the PBES2 known answer is what CI
+  keeps of it. The passphrase prompt's echo, too, is checked by hand under a pseudo-terminal: CI
+  has no terminal, and the tests replace the one it opens.
 
 A local fake for the enrolment API is used for the client's error paths, but it cannot
 stand in for a full end-to-end test: the shipped `anchord` is pinned — a release's to the

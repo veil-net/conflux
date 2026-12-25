@@ -108,7 +108,9 @@ A root some other account created is refused rather than taken over: whoever mad
 could have filled it first. What is in it is held to the same before its DACL is given
 back, a root whose DACL somebody widened included, all but the contents of `anchor\`, `data\` and
 `run\anchord\`, which `anchord`'s account writes: it owns what it writes there, and the
-supervisor reads that as untrusted and makes it again. `anchor.root\` and `data.root\`, the
+supervisor treats `anchor\` and `run\anchord\` as untrusted (copying from `anchor\`, remaking
+`run\anchord\` at every start) and leaves `data\` persistent in place rather than remaking or
+copying it. `anchor.root\` and `data.root\`, the
 directories of an `anchord` that runs as SYSTEM, are SYSTEM's and held to the same. The
 directories themselves
 must be conflux's. And the two binaries the service runs as SYSTEM, and `wintun.dll` beside

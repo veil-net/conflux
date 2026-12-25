@@ -137,7 +137,7 @@ func TestAWidenedDACLIsTakenBackBesideAnchordsFiles(t *testing.T) {
 	}
 
 	// One of those directories made by another account is refused, as anything else is.
-	for _, dir := range []string{d.RootAnchorDir(), d.DataDir()} {
+	for _, dir := range []string{d.RootAnchorDir(), d.RootDataDir(), d.DataDir()} {
 		giveTo(t, dir, windows.WinLocalServiceSid)
 		widen(t, d.Root)
 

@@ -74,6 +74,30 @@ func TestContains(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
+	linkOutSub := filepath.Join(outside, "sub")
+	if err := os.MkdirAll(linkOutSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	linkOutDeep := filepath.Join(root, "link-out-sub")
+	if err := os.Symlink(linkOutSub, linkOutDeep); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	danglingLink := filepath.Join(root, "dangling")
+	if err := os.Symlink(filepath.Join(outside, "nonexistent"), danglingLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	loopA := filepath.Join(root, "loop-a")
+	loopB := filepath.Join(root, "loop-b")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
 	cases := []struct {
 		name   string
 		root   string
@@ -85,11 +109,17 @@ func TestContains(t *testing.T) {
 		{"same dir", root, root, true},
 		{"child dir", root, child, true},
 		{"missing nested child", root, missing, true},
+		{"missing nested child under symlinked root", linkToRoot, filepath.Join(linkToRoot, "does-not-exist", "nested"), true},
 		{"dotdot escape", root, filepath.Join(root, "..", filepath.Base(outside)), false},
 		{"sibling prefix", root, sibling, false},
 		{"outside dir", root, outside, false},
 		{"symlink escaping root", root, linkInside, false},
 		{"symlink escaping root missing child", root, filepath.Join(linkInside, "sub"), false},
+		{"symlink escaping root then dotdot missing", root, linkOutDeep + string(filepath.Separator) + ".." + string(filepath.Separator) + "missing", false},
+		{"dangling symlink escaping root", root, danglingLink, false},
+		{"dangling symlink escaping root nested", root, filepath.Join(danglingLink, "nested"), false},
+		{"symlink loop", root, loopA, false},
+		{"symlink loop nested", root, filepath.Join(loopA, "nested"), false},
 		{"target via symlink to root", root, filepath.Join(linkToRoot, "custom-data"), true},
 		{"root via symlink", linkToRoot, child, true},
 	}

@@ -15,6 +15,7 @@
 package paths
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -298,39 +299,74 @@ func Contains(root, target string) bool {
 }
 
 func canonicalPath(p string) (string, bool) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", false
-	}
-
-	abs = filepath.Clean(abs)
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved), true
-	}
-
-	// Walk up until an existing ancestor can have symlinks resolved, then re-join
-	// the non-existent suffix so a missing child under a symlinked root (such as
-	// /var -> /private/var) still compares cleanly.
-	cur := abs
-	var suffix []string
-
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs, true
+	raw := p
+	if !filepath.IsAbs(raw) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", false
 		}
 
-		suffix = append(suffix, filepath.Base(cur))
-		cur = parent
+		raw = wd + string(filepath.Separator) + raw
+	}
 
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(suffix) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, suffix[i])
+	vol := filepath.VolumeName(raw)
+	rest := raw[len(vol):]
+	cur := vol + string(filepath.Separator)
+
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
+	}
+
+	// Walk segments before cleaning so lexical ".." cannot erase a symlink prefix
+	// (e.g. link-out/../missing where link-out -> outside/sub). Dangling symlinks,
+	// loops, and unreadable entries fail closed instead of falling back to literal names.
+	parts := strings.FieldsFunc(rest, func(r rune) bool {
+		return r <= 0x7f && os.IsPathSeparator(uint8(r))
+	})
+
+	missingDepth := 0
+
+	for _, seg := range parts {
+		if seg == "" || seg == "." {
+			continue
+		}
+
+		if seg == ".." {
+			if missingDepth > 0 {
+				missingDepth--
 			}
 
-			return filepath.Clean(resolved), true
+			cur = filepath.Dir(cur)
+			continue
 		}
+
+		next := filepath.Join(cur, seg)
+		if missingDepth > 0 {
+			missingDepth++
+			cur = next
+			continue
+		}
+
+		_, err := os.Lstat(next)
+		if err == nil {
+			resolved, evalErr := filepath.EvalSymlinks(next)
+			if evalErr != nil {
+				return "", false
+			}
+
+			cur = resolved
+			continue
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+
+		missingDepth = 1
+		cur = next
 	}
+
+	return filepath.Clean(cur), true
 }
 
 // SyncDir makes a rename or link in dir durable, as far as the platform lets it. Best

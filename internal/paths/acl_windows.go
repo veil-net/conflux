@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -243,7 +244,8 @@ func ownership(path string) (*windows.SECURITY_DESCRIPTOR, *windows.SID, error) 
 // state into a place that account controls. All but what the directories anchord's
 // account writes hold, anchor\, data\ and run\anchord\: it owns what it writes in them, and the
 // supervisor reads that as untrusted and makes it again -- the socket's directory afresh at
-// every start, the anchor directory copied from and never adopted by root. anchor.root\ and
+// every start, anchor\ copied from and never adopted by root, and data\ left persistent in place
+// (neither remade nor copied across privilege flips). anchor.root\ and
 // data.root\ are SYSTEM's, a root anchord's, which that account writes nothing in, so what they
 // hold is held to the rule as the rest is. The directories themselves are held to it too.
 func secure(dir string) error {
@@ -298,7 +300,7 @@ func secureDir(dir string, repairHint bool, skip ...string) error {
 			return fmt.Errorf(
 				"%s was made by another account before conflux secured %s, so conflux will not use it.\n"+
 					"  Remove it, then run this again as Administrator", path, dir)
-		case e.IsDir() && slices.Contains(skip, path):
+		case e.IsDir() && slices.ContainsFunc(skip, func(s string) bool { return strings.EqualFold(s, path) }):
 			return fs.SkipDir
 		}
 
@@ -363,13 +365,13 @@ const untrustedWriteMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
 func CheckTrustedDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted func(*windows.SID) bool) error {
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil || dacl.AceCount == 0 {
-		return fmt.Errorf("%s: missing, empty, or unreadable DACL", path)
+		return fmt.Errorf("%q: missing, empty, or unreadable DACL", path)
 	}
 
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
-			return fmt.Errorf("%s: read ACE %d: %w", path, i, err)
+			return fmt.Errorf("%q: read ACE %d: %w", path, i, err)
 		}
 
 		switch ace.Header.AceType {
@@ -380,10 +382,10 @@ func CheckTrustedDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted fu
 
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 			if !isTrusted(sid) {
-				return fmt.Errorf("%s DACL grants write/delete access to untrusted SID %s", path, sid)
+				return fmt.Errorf("%q DACL grants write/delete access to untrusted SID %s", path, sid)
 			}
 		case 0x05, 0x09, 0x0B: // ACCESS_ALLOWED_OBJECT, ACCESS_ALLOWED_CALLBACK, ACCESS_ALLOWED_CALLBACK_OBJECT
-			return fmt.Errorf("%s DACL contains unsupported allow ACE type 0x%02x", path, ace.Header.AceType)
+			return fmt.Errorf("%q DACL contains unsupported allow ACE type 0x%02x", path, ace.Header.AceType)
 		}
 	}
 

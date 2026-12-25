@@ -672,7 +672,6 @@ until docker exec cfx-fb ping -c2 -W2 10.128.0.1 >/dev/null 2>&1; do
 done
 echo "  HTTPS stream fallback reached A after ${SECONDS}s"
 docker rm -f cfx-fb cfx-fb-gw >/dev/null
-docker network rm "$NET_FB" >/dev/null
 
 # reset leaves C as the install script left it: no unit or its wants link, no root, no account,
 # no anchord or interface, and conflux where the installer put it, which still runs and finds
@@ -729,6 +728,10 @@ kill_bg cfx-c /tmp/p-udp.pid
 # Userspace gateway mode: anchor forwards without host nft/iptables (absent from this image).
 say "C forwards a private LAN subnet in userspace --gateway mode to A"
 docker network create --internal "$NET_LAN" >/dev/null
+# Keep $NET_FB reserved until $NET_LAN exists so Docker IPAM gives $NET_LAN a disjoint subnet
+# instead of recycling $NET_FB's while cfx-a still holds peer underlay addresses on it (which
+# anchor's viaOverlay excludes via /32 host routes out eth0).
+docker network rm "$NET_FB" >/dev/null
 docker run -d --name cfx-lan --network "$NET_LAN" --entrypoint /bin/sh "$IMAGE" -c 'exec sleep 600' >/dev/null
 docker cp "$SCRIPT_DIR/e2e-probe.py" cfx-lan:/usr/local/bin/e2e-probe.py >/dev/null
 start_bg cfx-lan /tmp/lan-echo.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 0.0.0.0 18088 LAN-OK:

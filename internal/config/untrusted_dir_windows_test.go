@@ -157,8 +157,13 @@ func TestCheckDataDirWindows(t *testing.T) {
 	}
 	if err := paths.CheckTrustedDACL(emptyACLDir, emptySD, paths.IsAdmin); err == nil {
 		t.Error("CheckTrustedDACL accepted empty DACL, want error")
-	} else if !strings.Contains(err.Error(), strconv.Quote(emptyACLDir)) {
-		t.Errorf("CheckTrustedDACL error %q does not quote path %q", err, emptyACLDir)
+	} else {
+		if !strings.Contains(err.Error(), "missing, empty, or unreadable DACL") {
+			t.Errorf("CheckTrustedDACL error %q does not contain %q", err, "missing, empty, or unreadable DACL")
+		}
+		if !strings.Contains(err.Error(), strconv.Quote(emptyACLDir)) {
+			t.Errorf("CheckTrustedDACL error %q does not quote path %q", err, emptyACLDir)
+		}
 	}
 
 	// Unsupported allow ACE types (0x05, 0x09, 0x0B) are rejected.

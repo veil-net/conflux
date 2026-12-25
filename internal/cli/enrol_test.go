@@ -195,20 +195,20 @@ func TestEnrolRefusesBeforeWriting(t *testing.T) {
 		api  string
 		says string
 	}{
-		"a realm manifest":                {realmDoc, guardianAPI, "realm"},
-		"a format version from later":     {futureDoc, guardianAPI, "upgrade conflux"},
-		"a renewalAuth we do not do":      {unknownAuth, guardianAPI, "mtls"},
+		"a realm manifest":                  {realmDoc, guardianAPI, "realm"},
+		"a format version from later":       {futureDoc, guardianAPI, "upgrade conflux"},
+		"a renewalAuth we do not do":        {unknownAuth, guardianAPI, "mtls"},
 		"a renewalAuth and no renewalUrl":   {noRenewal, guardianAPI, "renewalUrl"},
 		"a renewalSecret and no renewalUrl": {orphanSecret, guardianAPI, "renewalSecret"},
-		"a fixed term already over":       {lapsedNode, "", "expired"},
-		"a renewing one already over":     {lapsedGuardian, guardianAPI, "expired"},
-		"an address anchor refuses":       {badAddress, guardianAPI, "unicast"},
-		"an api naming another host":      {guardianDoc, "https://somewhere.else", "somewhere.else"},
-		"an api of another scheme":        {guardianDoc, "ftp://guardian.example.gov", "want https"},
-		"a plain-http api":                {guardianDoc, "http://guardian.example.gov", "plain http"},
-		"a plain-http renewal URL":        {plainRenewal, "", "plain http"},
-		"a plain-http renewal URL, --api": {plainRenewal, guardianAPI, "plain http"},
-		"a fixed term's plain-http api":   {ghostNodeDoc, "http://ghosts.example", "plain http"},
+		"a fixed term already over":         {lapsedNode, "", "expired"},
+		"a renewing one already over":       {lapsedGuardian, guardianAPI, "expired"},
+		"an address anchor refuses":         {badAddress, guardianAPI, "unicast"},
+		"an api naming another host":        {guardianDoc, "https://somewhere.else", "somewhere.else"},
+		"an api of another scheme":          {guardianDoc, "ftp://guardian.example.gov", "want https"},
+		"a plain-http api":                  {guardianDoc, "http://guardian.example.gov", "plain http"},
+		"a plain-http renewal URL":          {plainRenewal, "", "plain http"},
+		"a plain-http renewal URL, --api":   {plainRenewal, guardianAPI, "plain http"},
+		"a fixed term's plain-http api":     {ghostNodeDoc, "http://ghosts.example", "plain http"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, path := site(t, tc.doc)

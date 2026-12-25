@@ -389,13 +389,15 @@ echo "C reaches A through the seed after ${SECONDS}s; E holds $(connections cfx-
   || { echo "C probed the link, so the seed is not what introduced it to A" >&2; exit 1; }
 
 say "E serves TLS stream fallback and a co-located DataNode with S3; external --data-dir survives reset"
-docker exec cfx-e conflux cert genkey --out /tmp/fb.key >/dev/null
-docker exec cfx-e conflux cert selfsign --key /tmp/fb.key --subject CN=seed.local --san DNS:seed.local --profile server --out /tmp/fb.pem >/dev/null
+# Keep files shared with conflux.service outside /tmp: the unit sets PrivateTmp=yes.
+docker exec cfx-e sh -c 'mkdir -p /var/lib/cfx-fb && chmod 700 /var/lib/cfx-fb'
+docker exec cfx-e conflux cert genkey --out /var/lib/cfx-fb/fb.key >/dev/null
+docker exec cfx-e conflux cert selfsign --key /var/lib/cfx-fb/fb.key --subject CN=seed.local --san DNS:seed.local --profile server --out /var/lib/cfx-fb/fb.pem >/dev/null
 docker exec cfx-e sh -c 'mkdir -p /var/lib/cfx-data-ext && chown conflux:conflux /var/lib/cfx-data-ext && chmod 700 /var/lib/cfx-data-ext'
-docker exec cfx-e conflux seed --fallback-listen :8443 --fallback-cert /tmp/fb.pem --fallback-key /tmp/fb.key \
+docker exec cfx-e conflux seed --fallback-listen :8443 --fallback-cert /var/lib/cfx-fb/fb.pem --fallback-key /var/lib/cfx-fb/fb.key \
   --fallback-path /fb --fallback-advertise tls://seed.example.com:8443 --fallback-after 5s \
   --data --data-dir /var/lib/cfx-data-ext --data-zone ci-zone --data-shards 1 --data-parity-shards 1 \
-  --data-scrub-interval 1h --s3-listen 127.0.0.1:19000 --s3-region test-r1 --s3-credentials-file /tmp/s3.ini
+  --data-scrub-interval 1h --s3-listen 127.0.0.1:19000 --s3-region test-r1 --s3-credentials-file /var/lib/cfx-data-ext/s3.ini
 e_status=$(docker exec cfx-e conflux status)
 grep -q '^  fallback ' <<<"$e_status" \
   || { printf '%s\n' "$e_status" >&2; echo "E status has no fallback row" >&2; exit 1; }
@@ -403,10 +405,10 @@ grep -qE '^  datanode +running' <<<"$e_status" \
   || { printf '%s\n' "$e_status" >&2; echo "E status does not report DataNode running" >&2; exit 1; }
 grep -q '127\.0\.0\.1:19000' <<<"$e_status" \
   || { printf '%s\n' "$e_status" >&2; echo "E status does not report S3 listen address" >&2; exit 1; }
-[ "$(docker exec cfx-e stat -c '%a' /tmp/s3.ini)" = "600" ] \
-  || { echo "/tmp/s3.ini is not mode 0600" >&2; exit 1; }
-s3_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /tmp/s3.ini)
-[ -n "$s3_secret" ] || { echo "/tmp/s3.ini holds no aws_secret_access_key" >&2; exit 1; }
+[ "$(docker exec cfx-e stat -c '%a' /var/lib/cfx-data-ext/s3.ini)" = "600" ] \
+  || { echo "/var/lib/cfx-data-ext/s3.ini is not mode 0600" >&2; exit 1; }
+s3_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/s3.ini)
+[ -n "$s3_secret" ] || { echo "/var/lib/cfx-data-ext/s3.ini holds no aws_secret_access_key" >&2; exit 1; }
 if grep -qF "$s3_secret" <<<"$e_status"; then
   echo "E status leaked aws_secret_access_key" >&2
   exit 1

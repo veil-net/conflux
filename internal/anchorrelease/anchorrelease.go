@@ -323,7 +323,7 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	wg.Wait()
 
 	if first == nil {
-		first = commitStaged(dir, staged)
+		first = commitStaged(ctx, dir, staged)
 	} else {
 		for _, tmp := range staged {
 			_ = os.Remove(tmp) // what is left of a failed fetch
@@ -337,21 +337,49 @@ func Fetch(ctx context.Context, src Source, want []string, dir string, log func(
 	return first
 }
 
-// commitStaged moves every staged temp file onto its destination in sorted order. Each
-// existing non-directory target is backed up in dir before being replaced; if any step
-// fails, previously moved targets are restored (or removed when newly created) before
-// returning the error. Backups are deleted only after every target is in place.
-func commitStaged(dir string, staged map[string]string) error {
+// commitStaged moves every staged temp file onto its destination in sorted order. It checks
+// ctx and pre-flights every destination before mutating any file so a cancelled context,
+// directory destination, or unreadable target leaves existing files untouched. For multi-file
+// commits, each existing target is backed up in dir (preferring a hard link for regular files
+// so there is no missing-file window before rename, falling back to rename otherwise); single-
+// file commits replace directly with no backup. If any step fails, previously moved targets
+// are restored (or removed when newly created) before returning the error.
+func commitStaged(ctx context.Context, dir string, staged map[string]string) error {
+	defer func() {
+		for _, tmp := range staged {
+			_ = os.Remove(tmp)
+		}
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	dests := make([]string, 0, len(staged))
 	for dest := range staged {
 		dests = append(dests, dest)
 	}
 	sort.Strings(dests)
 
+	existing := make(map[string]os.FileInfo, len(dests))
+	for _, dest := range dests {
+		fi, err := os.Lstat(dest)
+		switch {
+		case err == nil && fi.IsDir():
+			return fmt.Errorf("rename %s to %s: destination is a directory", staged[dest], dest)
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return err
+		case err == nil:
+			existing[dest] = fi
+		}
+	}
+
 	type applied struct {
 		dest   string
-		backup string // empty when dest did not exist before
+		backup string // empty when dest did not exist before or single-target commit
 	}
+
+	needBackup := len(staged) > 1
 
 	var (
 		done     []applied
@@ -361,19 +389,11 @@ func commitStaged(dir string, staged map[string]string) error {
 	for _, dest := range dests {
 		tmp := staged[dest]
 
-		fi, statErr := os.Lstat(dest)
-		switch {
-		case statErr == nil && fi.IsDir():
-			firstErr = fmt.Errorf("rename %s to %s: destination is a directory", tmp, dest)
-		case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
-			firstErr = statErr
-		}
-		if firstErr != nil {
-			break
-		}
-
-		var backup string
-		if statErr == nil {
+		var (
+			backup string
+			linked bool
+		)
+		if fi, ok := existing[dest]; ok && needBackup {
 			bf, err := os.CreateTemp(dir, ".anchor-bak-*")
 			if err != nil {
 				firstErr = err
@@ -383,15 +403,26 @@ func commitStaged(dir string, staged map[string]string) error {
 			backup = bf.Name()
 			_ = bf.Close()
 
-			if err := os.Rename(dest, backup); err != nil {
+			if fi.Mode().IsRegular() {
 				_ = os.Remove(backup)
-				firstErr = err
-				break
+				if err := os.Link(dest, backup); err == nil {
+					linked = true
+				}
+			}
+
+			if !linked {
+				if err := os.Rename(dest, backup); err != nil {
+					_ = os.Remove(backup)
+					firstErr = err
+					break
+				}
 			}
 		}
 
 		if err := os.Rename(tmp, dest); err != nil {
-			if backup != "" {
+			if linked {
+				_ = os.Remove(backup)
+			} else if backup != "" {
 				if rerr := os.Rename(backup, dest); rerr != nil {
 					err = errors.Join(err, fmt.Errorf("restore %s from %s: %w", dest, backup, rerr))
 				}
@@ -402,10 +433,6 @@ func commitStaged(dir string, staged map[string]string) error {
 
 		delete(staged, dest)
 		done = append(done, applied{dest: dest, backup: backup})
-	}
-
-	for _, tmp := range staged {
-		_ = os.Remove(tmp)
 	}
 
 	if firstErr != nil {

@@ -466,6 +466,105 @@ func TestFetchRollsBackRenamedTargetsOnRenameFailure(t *testing.T) {
 	}
 }
 
+func TestCommitStagedPreflightsAndSkipsSingleBackup(t *testing.T) {
+	t.Run("cancelled context aborts and cleans staged", func(t *testing.T) {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "anchord-linux-amd64")
+		tmp := filepath.Join(dir, ".anchor-tmp-1")
+		if err := os.WriteFile(dest, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err := commitStaged(ctx, dir, map[string]string{dest: tmp})
+		if err == nil {
+			t.Fatal("commitStaged succeeded with cancelled context, want error")
+		}
+		if got, _ := os.ReadFile(dest); string(got) != "old" {
+			t.Errorf("dest = %q, want old", got)
+		}
+		if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+			t.Errorf("staged tmp still present after cancel: %v", err)
+		}
+	})
+
+	t.Run("late directory aborts before mutating earlier target", func(t *testing.T) {
+		dir := t.TempDir()
+		earlier := filepath.Join(dir, "a-existing")
+		laterDir := filepath.Join(dir, "z-dir")
+		if err := os.WriteFile(earlier, []byte("old-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(laterDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		tmpLater := filepath.Join(dir, ".anchor-tmp-z")
+		if err := os.WriteFile(tmpLater, []byte("new-z"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Point earlier's staged tmp at a missing file so any attempt to commit
+		// earlier before pre-flighting laterDir fails with ErrNotExist instead of
+		// "destination is a directory".
+		missingTmp := filepath.Join(dir, ".anchor-tmp-missing")
+
+		err := commitStaged(context.Background(), dir, map[string]string{
+			earlier:  missingTmp,
+			laterDir: tmpLater,
+		})
+		if err == nil || !strings.Contains(err.Error(), "destination is a directory") {
+			t.Fatalf("commitStaged err = %v, want 'destination is a directory' from pre-flight", err)
+		}
+		if got, _ := os.ReadFile(earlier); string(got) != "old-a" {
+			t.Errorf("earlier target = %q, want old-a", got)
+		}
+		if _, err := os.Stat(tmpLater); !os.IsNotExist(err) {
+			t.Errorf("staged tmpLater still present: %v", err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".anchor-bak-") {
+				t.Errorf("unexpected backup created during pre-flight failure: %s", e.Name())
+			}
+		}
+	})
+
+	t.Run("single target commits without backup", func(t *testing.T) {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, "anchord-linux-amd64")
+		tmp := filepath.Join(dir, ".anchor-tmp-single")
+		if err := os.WriteFile(dest, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := commitStaged(context.Background(), dir, map[string]string{dest: tmp}); err != nil {
+			t.Fatalf("commitStaged single target: %v", err)
+		}
+		if got, _ := os.ReadFile(dest); string(got) != "new" {
+			t.Errorf("dest = %q, want new", got)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "anchord-linux-amd64" {
+			t.Errorf("unexpected entries after single-target commit: %v", entries)
+		}
+	})
+}
+
 // anchoradmin mints realm roots. Refused on sight in the release, before anything is
 // downloaded -- not merely left unselected.
 func TestFetchRefusesAnchoradminInTheRelease(t *testing.T) {

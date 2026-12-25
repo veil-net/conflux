@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,7 +40,7 @@ var services = service.New
 
 // runInstall registers the boot service, and nothing else.
 //
-// This is the minimal building block: `up`, `proxy`, `seed` and `observe` call its install,
+// This is the minimal building block: `up`, `proxy`, `seed`, `datanode` and `observe` call its install,
 // through bring, after writing their configuration, so there is one code path for "register
 // and run" and one for "configure, persist, then register and run". Run on its own with no
 // configuration it registers the service, says plainly that there is nothing to start, and
@@ -69,7 +68,7 @@ func runInstall(ctx context.Context, args []string) int {
 
 // install registers the service. standalone distinguishes `conflux install` typed by
 // a person, which reports and may start, from the internal call bring makes for `up`,
-// `proxy`, `seed` and `observe`, which is silent and leaves starting to the caller.
+// `proxy`, `seed`, `datanode` and `observe`, which is silent and leaves starting to the caller.
 // Either has created the directories already.
 func install(ctx context.Context, d paths.Dirs, standalone bool) int {
 	mgr := services()
@@ -710,33 +709,23 @@ func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
 	}
 
 	for _, base := range bases {
-		_ = walkShardDir(filepath.Join(base, "shards"), &sum)
+		walkShardDir(base, &sum)
 	}
 
 	return sum, external
 }
 
-func walkShardDir(dir string, sum *dataSummary) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		if e.IsDir() {
-			_ = walkShardDir(p, sum)
-
-			continue
-		}
-
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+// walkShardDir counts regular shard files under base/shards without following symlinks
+// (matching daemon.hasShards).
+func walkShardDir(base string, sum *dataSummary) {
+	config.WalkShards(base, func(e os.DirEntry) bool {
+		if fi, err := e.Info(); err == nil {
 			sum.shards++
 			sum.bytes += fi.Size()
 		}
-	}
 
-	return nil
+		return true
+	})
 }
 
 // confirmRemoval makes the irreversible parts of verb explicit before they happen:

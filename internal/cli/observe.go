@@ -220,7 +220,7 @@ const (
 	exportInsecureUsage = "connect to the --export collector without TLS"
 )
 
-// registerObserver adds the observer's flags to up, proxy and seed, read through typedFlags.
+// registerObserver adds the observer's flags to up, proxy, seed and datanode, read through typedFlags.
 func registerObserver(fs *flag.FlagSet) {
 	fs.Bool("observe", false, "enable passive traffic cryptography monitoring alongside the node")
 	fs.Bool("no-observe", false, "disable passive traffic monitoring")
@@ -230,7 +230,7 @@ func registerObserver(fs *flag.FlagSet) {
 	fs.Bool("export-insecure", false, exportInsecureUsage)
 }
 
-// chooseObserver resolves up's, proxy's and seed's observer flags against what is configured.
+// chooseObserver resolves up's, proxy's, seed's and datanode's observer flags against what is configured.
 //
 // Naming the observer at all -- --observe or either of its options -- says what it is now,
 // as anchorctl's observe -start does: an option not given is off. Naming nothing keeps what

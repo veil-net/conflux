@@ -408,14 +408,8 @@ func (s *Supervisor) keepEphemeral(
 		lastTry time.Time
 	)
 
+	// Go 1.23+ guarantees Timer.Reset drains any stale tick on channel-based timers.
 	resetRenewal := func(d time.Duration) {
-		if !renewal.Stop() {
-			select {
-			case <-renewal.C:
-			default:
-			}
-		}
-
 		renewal.Reset(d)
 	}
 
@@ -460,12 +454,12 @@ func (s *Supervisor) keepEphemeral(
 				continue
 			}
 
-			lastTry = now
-
 			next, chain, err := renewChain(ctx, client, m, id)
 			if err == nil {
 				err = installRenewal(ctx, s.ctl, cfg, chain)
 			}
+
+			lastTry = time.Now()
 
 			if err != nil {
 				if ctx.Err() != nil {

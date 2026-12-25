@@ -1234,3 +1234,40 @@ func TestPrepareDataDirRejectsInsideRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestStartDataNodeRejectsUnsafeS3CredsFilePermanently(t *testing.T) {
+	d := dirs(t)
+	s := &Supervisor{Dirs: d, Reporter: &warnings{}, ctl: fakeCtl(t)}
+	p := Privilege{Account: false, As: "root"}
+
+	cases := map[string]string{
+		"inside root": filepath.Join(d.Root, "s3.ini"),
+	}
+	if runtime.GOOS == "linux" {
+		cases["tmp"] = "/tmp/s3.ini"
+		cases["var-tmp"] = "/var/tmp/s3.ini"
+		cases["home"] = "/home/alice/s3.ini"
+		cases["root-dir"] = "/root/s3.ini"
+		cases["run-user"] = "/run/user/1000/s3.ini"
+	}
+
+	for name, creds := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{
+				Mode: config.ModeDataNode,
+				Data: &config.DataNode{
+					Enabled:           true,
+					S3Listen:          "127.0.0.1:9000",
+					S3CredentialsFile: creds,
+				},
+			}
+			err := s.startDataNode(t.Context(), cfg, p)
+			if err == nil {
+				t.Fatalf("startDataNode(%q) = nil, want permanent error", creds)
+			}
+			if !Permanent(err) {
+				t.Fatalf("startDataNode(%q) err = %v (Permanent=false), want permanent error", creds, err)
+			}
+		})
+	}
+}

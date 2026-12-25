@@ -404,10 +404,8 @@ func DecodePKCS12(der, passphrase []byte) (crypto.Signer, []*x509.Certificate, e
 }
 
 func macHash(oid asn1.ObjectIdentifier) func() hash.Hash {
-	for _, h := range prfs {
-		if oid.Equal(h.oid) {
-			return h.new
-		}
+	if p, ok := lookupPRF(oid); ok {
+		return p.new
 	}
 
 	return nil

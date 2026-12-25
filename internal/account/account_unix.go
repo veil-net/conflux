@@ -110,15 +110,20 @@ func EnsureNamed(name string) (*Account, error) {
 		}
 	}
 
-	// macOS's directory service answers for an account a moment after dscl has made it.
+	return waitDSCL(func() (*Account, error) { return lookup(name) }, fmt.Sprintf("%s was created and cannot be found", name))
+}
+
+// waitDSCL polls lookup for up to 10s because macOS's directory service answers for an
+// account or group a moment after dscl has made it.
+func waitDSCL[T any](lookup func() (*T, error), notFound string) (*T, error) {
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		a, err := lookup(name)
-		if a != nil || err != nil {
-			return a, err
+		v, err := lookup()
+		if v != nil || err != nil {
+			return v, err
 		}
 
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s was created and cannot be found", name)
+			return nil, errors.New(notFound)
 		}
 	}
 }

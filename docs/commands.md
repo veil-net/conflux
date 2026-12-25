@@ -110,7 +110,7 @@ guessed. Positional `PORT=BACKEND` specs and the flags `conflux proxy -h` lists 
 as an unknown flag for `conflux proxy` (exit 2), and bare `conflux proxy` with no spec and
 no flag prints `conflux proxy` usage and exits 2. Flags are told
 from arguments as Go's flag package tells them by each verb with a flag set of its own — `up`,
-`proxy`, `seed`, `observe`, `enrol`, `pair`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
+`proxy`, `seed`, `datanode`, `observe`, `enrol`, `pair`, `start`, `down`, `renew`, `install`, `reset`, `uninstall`,
 `update`, `version` and `serve` — and by `cert`'s commands, and so by the look `proxy`, `start`, `renew`
 and `observe` take at their flags before their flag sets parse them. A flag that takes a value
 takes the next word for it, whatever it looks like: in `--taint --` the `--` is the taint's,
@@ -310,7 +310,7 @@ the network defaults to `tcp` and must be `tcp` or `udp`, the port is 1–65535,
 keeping the last. See [modes.md](modes.md) for the spec table, and
 `conflux anchorctl proxy` for adding and removing them on an anchor already running.
 
-Needs root, only to register the boot service.
+Needs root, only to register the boot service; `--ephemeral` needs none on Unix (Administrator on Windows).
 
 ## `conflux seed`
 
@@ -379,13 +379,28 @@ Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to 
 `conflux data ...` continues to pass through transparently to manage buckets, objects, and
 key rotation.
 
+| Flag | Description |
+|---|---|
+| `--tun`, `--no-tun` | Attach a TUN interface instead of running in userspace (default: userspace). |
+| `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
+| `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
+| `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
+| `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
+| `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-region R` | SigV4 signing region (default `veilnet`). |
+| `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
+
 `--data`, `--no-data`, and the `--data-*` / `--s3-*` flags above are also available on
 `conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
 `--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
 retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
 `conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
 `--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
-(omit `--data-dir` to use conflux's managed data directory).
+(omit `--data-dir` to use conflux's managed data directory). For non-ephemeral service runs,
+`--s3-credentials-file` must also be outside `<root>`, and on Linux outside `/tmp`, `/var/tmp`
+(`PrivateTmp=yes`), `/home`, `/root`, and `/run/user` (`ProtectHome=read-only`); `--ephemeral`
+runs may still write under `/tmp` (on Windows, `--ephemeral` requires Administrator).
 
 `conflux reset` and `conflux uninstall` scan `<root>/data`, `<root>/data.root`, and (defensively,
 if a hand-edited `conflux.json` names one) any custom `--data-dir` located inside `<root>` for
@@ -575,7 +590,7 @@ it says how to authenticate a renewal but not where to send it. The closing `Nex
 matches the node shape: `conflux up --serve-exit --gateway` for a gateway exit,
 `conflux up --serve-exit` for a plain exit, `conflux up --gateway --subnet SUBNET` for a
 subnet gateway, `conflux seed` for a fixed-term non-exit, non-gateway node with a
-`listenPort`, and `conflux up` otherwise. conflux still serves an exit or gateway mode
+`listenPort`, and `conflux up` otherwise; when `outboundOnly` or `dataNode` is set in the manifest, the hint also notes `--outbound-only`, `conflux datanode`, or `--data`. conflux still serves an exit, gateway, outbound-only, or DataNode mode
 only when told to. See [credentials.md](credentials.md#a-credential-that-does-not-renew).
 
 Three groups of fields are copied out of the document **once** and into `conflux.json`,
@@ -767,7 +782,9 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 ## `conflux status`
 
 conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
-`fallback peers`, `fallback after`) where configured, AnchorID, credential expiry, API, the
+`fallback peers`, `fallback after`), local security settings (`outbound`, `renew lead`,
+`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled, `telemetry` (export),
+`renewal` / `renewed` state, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
 configuration and no ephemeral run is live; with one live, it reports the run and exits 0. The
@@ -792,7 +809,8 @@ credential lines stay, since the observer runs under the machine's credential an
 A seed's mode line gives the `--peers` entry machines bootstrap from it with,
 `ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
 kept for `up` and `proxy`, unused. A list a member's Subnets order set is shown, since the seed
-forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`.
+forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`
+(and similarly for `datanode`, which also serves no subnets of its own).
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued

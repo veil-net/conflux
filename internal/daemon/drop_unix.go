@@ -201,6 +201,20 @@ func (s *Supervisor) smoke(ctx context.Context, p Privilege) error {
 	return nil
 }
 
+// modePermFor returns the POSIX rwx triple (0..7) applicable to p for an entry with stat st
+// and mode, following POSIX owner -> group (primary or supplementary) -> other precedence.
+func modePermFor(st *syscall.Stat_t, mode os.FileMode, p Privilege) os.FileMode {
+	perm := mode.Perm()
+	switch {
+	case int(st.Uid) == p.UID:
+		return (perm >> 6) & 0o7
+	case int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid)):
+		return (perm >> 3) & 0o7
+	default:
+		return perm & 0o7
+	}
+}
+
 // unsearchable is the first directory above path the account may not pass through, or "".
 func unsearchable(path string, p Privilege) string {
 	dirs := []string{}
@@ -224,19 +238,7 @@ func unsearchable(path string, p Privilege) string {
 			continue
 		}
 
-		perm := fi.Mode().Perm()
-
-		var allowed bool
-		switch {
-		case int(st.Uid) == p.UID:
-			allowed = perm&0o100 != 0
-		case int(st.Gid) == p.GID || slices.Contains(p.Groups, int(st.Gid)):
-			allowed = perm&0o010 != 0
-		default:
-			allowed = perm&0o001 != 0
-		}
-
-		if !allowed {
+		if modePermFor(st, fi.Mode(), p)&0o1 == 0 {
 			return dir
 		}
 	}
@@ -346,6 +348,10 @@ func owner(p Privilege) (uid, gid int) {
 	return p.UID, p.GID
 }
 
+func checkDataDir(dir string, p Privilege) error {
+	return config.CheckDataDir(dir, dataAllowedUID(p))
+}
+
 func dataAllowedUID(p Privilege) int {
 	if p.Account {
 		return p.UID
@@ -372,27 +378,17 @@ func checkDataDirAccess(dir string, p Privilege) error {
 		return errors.New("is not a directory")
 	}
 
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		mode := fi.Mode().Perm()
+		if modePermFor(st, fi.Mode(), p)&0o7 != 0o7 {
+			return fmt.Errorf("is not accessible (rwx) to %s (mode %04o, owner %d:%d); run 'chown %s %s' or choose another --data-dir",
+				p.As, mode, st.Uid, st.Gid, p.As, dir)
+		}
 	}
 
-	mode := fi.Mode().Perm()
-	uid, gid := uint32(p.UID), uint32(p.GID)
-
-	var rwx os.FileMode
-	switch {
-	case st.Uid == uid:
-		rwx = (mode >> 6) & 0o7
-	case st.Gid == gid:
-		rwx = (mode >> 3) & 0o7
-	default:
-		rwx = mode & 0o7
-	}
-
-	if rwx&0o7 != 0o7 {
-		return fmt.Errorf("is not accessible (rwx) to %s (mode %04o, owner %d:%d); run 'chown %s %s' or choose another --data-dir",
-			p.As, mode, st.Uid, st.Gid, p.As, dir)
+	if blocker := unsearchable(dir, p); blocker != "" {
+		return fmt.Errorf("ancestor directory %s is not traversable (+x) by %s; grant execute permission or choose another --data-dir",
+			blocker, p.As)
 	}
 
 	return nil

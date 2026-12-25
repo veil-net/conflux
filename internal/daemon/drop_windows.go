@@ -478,9 +478,158 @@ func grantSID(path string, sid *windows.SID, access windows.ACCESS_MASK) error {
 // grant, and is owned by the SID the token names.
 func ownFile(*os.File, Privilege) error { return nil }
 
-func dataAllowedUID(Privilege) int { return 0 }
+func checkDataDir(dir string, p Privilege) error {
+	var extra *windows.SID
+	if p.Account {
+		sid, err := confluxSID()
+		if err != nil {
+			return fmt.Errorf("could not form the service's SID: %w", err)
+		}
 
-func checkDataDirAccess(string, Privilege) error { return nil }
+		extra = sid
+	}
+
+	return config.CheckDataDirWithSID(dir, extra)
+}
+
+// FILE_WRITE_DATA (0x0002) is FILE_ADD_FILE and FILE_APPEND_DATA (0x0004) is FILE_ADD_SUBDIRECTORY.
+const dataDirRequiredAccess = uint32(windows.FILE_TRAVERSE | windows.FILE_LIST_DIRECTORY | windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA)
+
+func checkDataDirAccess(dir string, p Privilege) error {
+	if !p.Account {
+		return nil
+	}
+
+	svcSID, err := confluxSID()
+	if err != nil {
+		return fmt.Errorf("could not form the service's SID: %w", err)
+	}
+
+	lsSID, err := windows.CreateWellKnownSid(windows.WinLocalServiceSid)
+	if err != nil {
+		return fmt.Errorf("could not form LOCAL SERVICE SID: %w", err)
+	}
+
+	sd, err := paths.SecurityInfo(dir, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read DACL on %s: %w", dir, err)
+	}
+
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		return fmt.Errorf("directory %s has no readable DACL for %s", dir, p.As)
+	}
+
+	if !daclAllowsAccess(dacl, dataDirRequiredAccess, svcSID, lsSID) {
+		return fmt.Errorf("directory %s does not grant write and traverse access to %s (service SID %s); grant access or choose another --data-dir",
+			dir, p.As, svcSID)
+	}
+
+	return nil
+}
+
+// expandDirAccess maps generic access bits to their directory-specific equivalents.
+func expandDirAccess(mask uint32) uint32 {
+	if mask&windows.GENERIC_ALL != 0 {
+		mask |= windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_GENERIC_EXECUTE
+	}
+
+	if mask&windows.GENERIC_WRITE != 0 {
+		mask |= windows.FILE_GENERIC_WRITE
+	}
+
+	if mask&windows.GENERIC_EXECUTE != 0 {
+		mask |= windows.FILE_GENERIC_EXECUTE
+	}
+
+	if mask&windows.GENERIC_READ != 0 {
+		mask |= windows.FILE_GENERIC_READ
+	}
+
+	return mask
+}
+
+// localServiceGroupSIDs returns the well-known group SIDs carried by localServiceToken so
+// deny ACEs targeting any of them are evaluated against the token.
+var localServiceGroupSIDs = sync.OnceValues(func() ([]*windows.SID, error) {
+	types := []windows.WELL_KNOWN_SID_TYPE{
+		windows.WinWorldSid,             // S-1-1-0 (Everyone)
+		windows.WinAuthenticatedUserSid, // S-1-5-11 (Authenticated Users)
+		windows.WinServiceSid,           // S-1-5-6 (SERVICE)
+		windows.WinLocalSid,             // S-1-2-0 (LOCAL)
+		windows.WinBuiltinUsersSid,      // S-1-5-32-545 (BUILTIN\Users)
+	}
+
+	out := make([]*windows.SID, 0, len(types))
+	for _, t := range types {
+		sid, err := windows.CreateWellKnownSid(t)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, sid)
+	}
+
+	return out, nil
+})
+
+func sidMatchesAny(sid *windows.SID, targets []*windows.SID) bool {
+	for _, target := range targets {
+		if target != nil && sid.Equals(target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// daclAllowsAccess evaluates dacl in ACE order (skipping INHERIT_ONLY_ACE entries) and
+// reports whether the combined matching ACEs for sids grant every bit in want without a
+// preceding matching deny ACE (for sids or localServiceToken's well-known groups)
+// overriding them. Unsupported deny ACE types and GetAce errors fail closed.
+func daclAllowsAccess(dacl *windows.ACL, want uint32, sids ...*windows.SID) bool {
+	if dacl == nil {
+		return false
+	}
+
+	denyGroups, err := localServiceGroupSIDs()
+	if err != nil {
+		return false
+	}
+
+	var allowed, denied uint32
+
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(dacl, i, &ace) != nil {
+			return false
+		}
+
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+			continue
+		}
+
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE, windows.ACCESS_ALLOWED_ACE_TYPE:
+		case 0x06, 0x0A, 0x0C: // ACCESS_DENIED_OBJECT, ACCESS_DENIED_CALLBACK, ACCESS_DENIED_CALLBACK_OBJECT
+			return false
+		default:
+			continue
+		}
+
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		mask := expandDirAccess(uint32(ace.Mask))
+		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			if sidMatchesAny(sid, sids) || sidMatchesAny(sid, denyGroups) {
+				denied |= mask &^ allowed
+			}
+		} else if sidMatchesAny(sid, sids) {
+			allowed |= mask &^ denied
+		}
+	}
+
+	return allowed&want == want
+}
 
 // writeDaemonFile writes anchord's -config: SYSTEM's and Administrators', and readable by
 // the service SID when anchord runs as its account.

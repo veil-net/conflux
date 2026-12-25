@@ -17,7 +17,10 @@ veil-net/claude-skills by pull request.
   `main` (`git switch main && git pull --ff-only origin main`) and ends at its pull
   request.
 - **Open the pull request against `main`** (`gh pr create --base main`). `ci.yml` and
-  `branch-flow` run on it; `branch-flow` fails one into any other base, and one from a fork.
+  `branch-flow` run on it; `branch-flow` fails one into any other base. Community fork PRs
+  targeting `main` are accepted and run the offline hosted `fork-check` job (no secrets, no
+  live API); full self-hosted and live-API CI stays maintainer-run on a branch of this
+  repository.
 - **CI green before a merge, and the merge is the owner's.** A merge publishes nothing.
 - **Build only when asked**, through the release skill with `.claude/project/release.md`. A
   release of `main`'s tip (`VERSION`'s tag and `latest`, with anchor's `latest` embedded)

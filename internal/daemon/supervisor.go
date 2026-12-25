@@ -1536,6 +1536,12 @@ func (s *Supervisor) isDataRunning() bool {
 // startDataNode prepares the DataNode storage directory and starts the managed DataNode.
 // It never logs any S3 secret key.
 func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Privilege) error {
+	if !s.ephemeral && cfg.Data != nil && cfg.Data.S3CredentialsFile != "" {
+		if err := config.CheckServiceS3CredentialsFile(s.Dirs.Root, cfg.Data.S3CredentialsFile); err != nil {
+			return &permanentError{path: cfg.Data.S3CredentialsFile, err: err}
+		}
+	}
+
 	dataDir, err := s.prepareDataDir(p, cfg)
 	if err != nil {
 		return err
@@ -1585,9 +1591,10 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 			lastTry = time.Now()
 			s.report().Warn("%v", err)
 		case forced || dueAt(st.IssuedAt, st.NotAfter, time.Now()):
+			err := RenewNow(ctx, s.Dirs, s.ctl, s.report())
 			lastTry = time.Now()
 
-			if err := RenewNow(ctx, s.Dirs, s.ctl, s.report()); errors.Is(err, ErrRenewedByApp) {
+			if errors.Is(err, ErrRenewedByApp) {
 				// Nothing to keep current: the app pushes each renewal.
 				return
 			} else if ctx.Err() != nil {
@@ -1612,13 +1619,7 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 			wait = sleepUntilRenewal(st.IssuedAt, st.NotAfter, time.Now())
 		}
 
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-
+		// Go 1.23+ guarantees Timer.Reset drains any stale tick on channel-based timers.
 		timer.Reset(wait)
 
 		select {
@@ -1630,13 +1631,6 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 
 			if !lastTry.IsZero() {
 				if rem := minSleep - time.Since(lastTry); rem > 0 {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-
 					timer.Reset(rem)
 
 					select {
@@ -1756,10 +1750,17 @@ func Permanent(err error) bool {
 		// read: it will not start until the file goes, which `conflux up --subnet` or
 		// `--no-subnet` does (dropSubnetsOrder).
 		"the subnet list a subnets order wrote",
+		// A read-only filesystem (such as ProtectHome=read-only) will not become writable on retry.
+		"read-only file system",
 	} {
 		if strings.Contains(s, phrase) {
 			return true
 		}
+	}
+
+	if (strings.Contains(s, "s3_credentials_file") || strings.Contains(s, "atomicfile:") || strings.Contains(s, "datanode:")) &&
+		(strings.Contains(s, "permission denied") || strings.Contains(s, "access is denied")) {
+		return true
 	}
 
 	// The kernel's answer to a TUN name another interface holds. Only a TUN's: a serial
@@ -1875,10 +1876,8 @@ func currentChainDigest(d paths.Dirs) string {
 		return st.ChainTaken
 	}
 
-	if env, err := config.LoadManifest(d); err == nil {
-		if m, err := enrol.Decode(env); err == nil {
-			return m.ChainDigest()
-		}
+	if m := storedManifest(d); m != nil {
+		return m.ChainDigest()
 	}
 
 	return ""

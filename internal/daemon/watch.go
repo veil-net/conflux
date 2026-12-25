@@ -109,7 +109,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 	device := devicePath(cfg.Uplink)
 
 	anchor, observer, dataNode := newKeeper(), newKeeper(), newKeeper()
-	anchoring, observing, dataKeeping := cfg.Anchor(), cfg.Observer != nil, cfg.Anchor() && cfg.DataEnabled()
+	anchoring, observing, dataKeeping := cfg.Anchor(), cfg.Observer != nil, cfg.DataEnabled()
 
 	if start != nil {
 		anchor.failed(start)
@@ -121,20 +121,25 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 	// zeroSince is when the connection count was first seen at zero, or the zero
 	// time when the link is carrying something.
+	// pendingLinkReopen remembers a link-triggered rebuild whose attempt failed
+	// (e.g. while an unplugged device was still absent), so the next rebuild that
+	// succeeds after the device returns still increments LinkReopens even though
+	// lost() then sees "anchord holds no anchor any more" (link=false).
 	var (
-		zeroSince   time.Time
-		dataRefused error
+		zeroSince         time.Time
+		pendingLinkReopen bool
+		dataRefused       error
 	)
 
 	checkData := func(ctx context.Context) (bool, error) {
 		if err := s.ensureDataNode(ctx, cfg); err != nil {
-			end, fatal := s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing)
+			end, refused := s.handleDataStartErr(ctx, cfg, err, dataNode, &dataKeeping, observing)
 			if end {
-				return true, fatal
+				return true, refused
 			}
 
-			if !dataKeeping && cfg.Mode == config.ModeDataNode && dataRefused == nil {
-				dataRefused = dataNodeRefusedErr(err)
+			if refused != nil && dataRefused == nil {
+				dataRefused = refused
 			}
 
 			return false, nil
@@ -172,9 +177,17 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 				anchorConfirmed = confirmed
 				if confirmed {
 					anchor.ok()
+					if read == nil && zeroSince.IsZero() {
+						pendingLinkReopen = false
+					}
 				}
 			} else {
-				res, rebuiltID := s.rebuildAnchor(ctx, cfg, why, link, anchor, readyID != "")
+				if link {
+					pendingLinkReopen = true
+				}
+
+				deferReady := cfg.Mode == config.ModeDataNode
+				res, rebuiltID := s.rebuildAnchor(ctx, cfg, why, pendingLinkReopen, anchor, deferReady)
 				switch res {
 				case respawned:
 					return false, nil
@@ -185,10 +198,12 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 
 					anchoring = false
 					dataKeeping = false
+					pendingLinkReopen = false
 				case kept:
 					// Whatever the state was, it is a fresh anchor now.
 					zeroSince = time.Time{}
-					if readyID != "" && rebuiltID != "" {
+					pendingLinkReopen = false
+					if cfg.Mode == config.ModeDataNode && rebuiltID != "" {
 						readyID = rebuiltID
 					}
 
@@ -204,7 +219,7 @@ func (s *Supervisor) watch(ctx context.Context, cfg *config.Config, every time.D
 			}
 		}
 
-		if !dataChecked && dataKeeping && anchoring && dataNode.due() {
+		if !dataChecked && dataKeeping && dataNode.due() {
 			anchorUp := anchorConfirmed || (st != nil && st.Running)
 			if !anchorUp && st == nil {
 				st = s.status(ctx)
@@ -274,19 +289,16 @@ func (s *Supervisor) handleDataStartErr(ctx context.Context, cfg *config.Config,
 	if k.failed(err) {
 		refused := dataNodeRefusedErr(err)
 		*keeping = false
+		s.report().Warn("%v\n  conflux stops restarting it until the service is started again", refused)
 
 		if cfg.Mode == config.ModeDataNode {
-			s.report().Warn("%v\n  conflux stops restarting it until the service is started again", refused)
-
 			if observing {
 				s.refused(refused)
-				return false, nil
+				return false, refused
 			}
 
 			return true, refused
 		}
-
-		s.report().Warn("%v\n  conflux stops restarting it until the service is started again", refused)
 
 		return false, nil
 	}
@@ -359,7 +371,7 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 		s.clearReady()
 	}
 
-	s.report().Warn("the observer stopped (%s); starting it again", strings.TrimPrefix(was.Note, "not observing: "))
+	s.report().Warn("the observer stopped (%s); starting it again", strings.TrimPrefix(was.Note, anchorctl.NotObservingPrefix))
 
 	err := s.reloadObserver(ctx, cfg)
 	if err == nil {

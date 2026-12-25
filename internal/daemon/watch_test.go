@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,6 +126,13 @@ func TestWhatIsPermanent(t *testing.T) {
 			"socket: operation not permitted (it needs CAP_NET_RAW)\n  packet capture requires CAP_NET_RAW (Linux), " +
 			"/dev/bpf* read access (macOS), or Administrators / Performance Log Users (Windows); grant access and re-run " +
 			"\"anchorctl observe -start\""),
+		"read-only file system":                 anchorctlSaid("anchorctl: data: open /home/alice/s3.ini: read-only file system"),
+		"s3_credentials_file permission denied": anchorctlSaid("anchorctl: data: s3_credentials_file /root/s3.ini: permission denied"),
+		"atomicfile permission denied":          anchorctlSaid("anchorctl: atomicfile: write /var/lib/x/s3.ini: permission denied"),
+		"datanode permission denied":            anchorctlSaid("anchorctl: datanode: mkdir /var/lib/x/shards: permission denied"),
+		"s3_credentials_file access is denied":  anchorctlSaid(`anchorctl: data: s3_credentials_file C:\secret\s3.ini: Access is denied.`),
+		"atomicfile access is denied":           anchorctlSaid(`anchorctl: atomicfile: write C:\data\s3.ini: Access is denied.`),
+		"datanode access is denied":             anchorctlSaid(`anchorctl: datanode: mkdir C:\data\shards: Access is denied.`),
 		"a usage error": func() error {
 			// The stand-in answers exit 2, anchorctl's usage error, to a status it was
 			// not told how to give.
@@ -307,6 +315,157 @@ func TestAReopenedLinkIsCounted(t *testing.T) {
 
 	if st.LinkReopens != 2 || st.LastLinkReopen.IsZero() {
 		t.Errorf("after two reopens the state says %d, last %v", st.LinkReopens, st.LastLinkReopen)
+	}
+}
+
+// TestAReopenedLinkIsCountedAfterDeviceReturns: when an uplink device disappears, the
+// watcher's first rebuild fails with the device gone and leaves anchord holding no anchor.
+// Once the device returns, the next tick sees "anchord holds no anchor any more" (link=false),
+// yet the rebuild is still completing that link reopen and must increment LinkReopens exactly
+// once, clearing pendingLinkReopen so a follow-up non-link rebuild leaves LinkReopens at 1.
+func TestAReopenedLinkIsCountedAfterDeviceReturns(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	dev := filepath.Join(t.TempDir(), "ttyUPLINK")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlFailEnv, "metrics")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "uplink: opening "+dev+": no such file or directory")
+
+	s, log := supervised(t, "1")
+	s.priv.Dir = s.Dirs.RootAnchorDir()
+	fetchingDriver(t, log, nil)
+	credentialed(t, s.Dirs)
+	cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, Uplink: dev + ":115200"}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := inBackground(t, "watch-reopen-returned", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, 5*time.Millisecond, nil, nil, "")
+	})
+	defer stop()
+
+	countCmd := func(name string) int {
+		n := 0
+		for _, c := range ran(t, log) {
+			if c == name {
+				n++
+			}
+		}
+		return n
+	}
+
+	eventually(t, "initial failed uplink rebuild attempted", func() bool {
+		return countCmd("start") >= 1
+	})
+
+	// Restore the device while start still fails, and wait until the watcher takes the
+	// metrics-failed/status-none path (link=false) with the device present.
+	if err := os.WriteFile(dev, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "metrics probed after device returned", func() bool {
+		return countCmd("metrics") >= 1
+	})
+
+	t.Setenv(fakeAnchorctlStartSaysEnv, "")
+
+	var startsAfterFirst int
+	eventually(t, "rebuilt anchor state saved", func() bool {
+		st, err := config.LoadState(s.Dirs)
+		if err == nil && st.AnchorID != "" {
+			startsAfterFirst = countCmd("start")
+			return true
+		}
+		return false
+	})
+
+	// Let at least one full follow-up non-link rebuild (metrics fails, status=none) run and save
+	// state, confirming pendingLinkReopen was cleared on kept.
+	eventually(t, "follow-up non-link rebuild completed", func() bool {
+		return countCmd("start") >= startsAfterFirst+2
+	})
+	stop()
+
+	st, err := config.LoadState(s.Dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LinkReopens != 1 || st.LastLinkReopen.IsZero() {
+		t.Fatalf("after device returned and follow-up non-link rebuild, linkReopens = %d, lastLinkReopen = %v; want 1 and non-zero", st.LinkReopens, st.LastLinkReopen)
+	}
+}
+
+// TestPendingLinkReopenClearedOnSelfRecovery: if a missing uplink device sets
+// pendingLinkReopen and the anchor recovers on its own (metrics reports conns > 0), a later
+// non-link rebuild must not count that earlier link drop as a LinkReopen.
+func TestPendingLinkReopenClearedOnSelfRecovery(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	dev := filepath.Join(t.TempDir(), "ttyUPLINK")
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchorctlFailEnv, "")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "uplink: opening "+dev+": no such file or directory")
+
+	s, log := supervised(t, "1")
+	s.priv.Dir = s.Dirs.RootAnchorDir()
+	fetchingDriver(t, log, nil)
+	credentialed(t, s.Dirs)
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, Uplink: dev + ":115200"}
+	if err := config.Save(s.Dirs, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := inBackground(t, "watch-pending-clear", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, 5*time.Millisecond, nil, nil, "")
+	})
+	defer stop()
+
+	countCmd := func(name string) int {
+		n := 0
+		for _, c := range ran(t, log) {
+			if c == name {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Tick 1: device missing (link=true), start fails -> pendingLinkReopen=true.
+	eventually(t, "initial failed uplink rebuild attempted", func() bool {
+		return countCmd("start") >= 1
+	})
+
+	// Tick 2: device restored, fakeMetrics reports anchor_connections 1 -> self-recovery.
+	if err := os.WriteFile(dev, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "healthy metrics observed after device returned", func() bool {
+		return countCmd("metrics") >= 1
+	})
+
+	// Tick 3: metrics fails and status reports no anchor running (link=false), start succeeds.
+	startsBefore := countCmd("start")
+	t.Setenv(fakeAnchorctlFailEnv, "metrics")
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlStartSaysEnv, "")
+
+	eventually(t, "follow-up non-link rebuild completed", func() bool {
+		st, err := config.LoadState(s.Dirs)
+		return err == nil && st.AnchorID != "" && countCmd("start") > startsBefore
+	})
+	stop()
+
+	st, err := config.LoadState(s.Dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LinkReopens != 0 {
+		t.Fatalf("after self-recovery and later non-link rebuild, linkReopens = %d (last=%v); want 0", st.LinkReopens, st.LastLinkReopen)
 	}
 }
 
@@ -704,8 +863,9 @@ func TestWatchModeDataNodeDefersReadyAndRecordsRefusal(t *testing.T) {
 		for range rebuildRefusals {
 			end, fatal = s.handleDataStartErr(t.Context(), cfg, perm, k, &keeping, true)
 		}
-		if end || fatal != nil {
-			t.Errorf("handleDataStartErr with observer = (%v, %v), want (false, nil)", end, fatal)
+		var dataRefused *dataNodeRefusedError
+		if end || !errors.As(fatal, &dataRefused) {
+			t.Errorf("handleDataStartErr with observer = (%v, %v), want (false, *dataNodeRefusedError)", end, fatal)
 		}
 		if keeping {
 			t.Error("keeping remained true after permanent failure")
@@ -757,6 +917,41 @@ func TestHasShardsIgnoresSymlinkedShardsDir(t *testing.T) {
 	}
 }
 
+func TestHasShardsFindsNestedAndBeyond64Entries(t *testing.T) {
+	t.Run("depth-2 subdirectory shard", func(t *testing.T) {
+		dir := t.TempDir()
+		nested := filepath.Join(dir, "shards", "a", "b")
+		if err := os.MkdirAll(nested, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "deep.shard"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !hasShards(dir) {
+			t.Error("hasShards missed regular shard file at depth 2 under shards/")
+		}
+	})
+
+	t.Run("regular shard after more than 64 empty subdirs", func(t *testing.T) {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "shards", "bucket")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 70 {
+			if err := os.Mkdir(filepath.Join(sub, fmt.Sprintf("d%02d", i)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(sub, "d69", "late.shard"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !hasShards(dir) {
+			t.Error("hasShards missed regular shard file past the first 64 directory entries")
+		}
+	})
+}
+
 func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {
 	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
 	rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, 5*time.Millisecond
@@ -789,5 +984,56 @@ func TestWatchModeDataNodeThenObserverBothGiveUp(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "this configuration will not start the data node") {
 		t.Errorf("watch err = %q, want data node refusal message", err)
+	}
+}
+
+func TestWatchModeDataNodeDefersReadyAfterAnchorRecovery(t *testing.T) {
+	origMin, origMax := rebuildBackoffMin, rebuildBackoffMax
+	rebuildBackoffMin, rebuildBackoffMax = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { rebuildBackoffMin, rebuildBackoffMax = origMin, origMax })
+
+	d := benchSite(t)
+	cfg := &config.Config{
+		Mode:     config.ModeDataNode,
+		Taints:   []string{"bench"},
+		Observer: &config.Observer{},
+		Data:     &config.DataNode{Enabled: true},
+	}
+	if err := config.Save(d, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv(fakeAnchorctlLogEnv, log)
+	t.Setenv(fakeAnchorctlStatusEnv, "none")
+	t.Setenv(fakeAnchorctlObserverEnv, "running")
+	t.Setenv(fakeAnchorctlDataEnv, "fail")
+
+	s := &Supervisor{
+		Dirs:    d,
+		ctl:     fakeCtl(t),
+		Ready:   make(chan struct{}),
+		started: time.Now(),
+		priv:    Privilege{Dir: d.RootAnchorDir()},
+	}
+
+	stop := inBackground(t, "watch-datanode-defer-ready", func(ctx context.Context) {
+		_, _ = s.watch(ctx, cfg, time.Millisecond, errors.New("initial anchor start failed"), nil, "")
+	})
+
+	eventually(t, "anchor rebuilt and data attempted", func() bool {
+		cmds := ran(t, log)
+		return slices.Contains(cmds, "start") && slices.Contains(cmds, "data")
+	})
+	stop()
+
+	select {
+	case <-s.Ready:
+		t.Fatal("s.Ready was closed after anchor rebuilt while DataNode start failed; want deferred")
+	default:
+	}
+
+	if IsReady(d) {
+		t.Fatal("IsReady(d) = true after anchor rebuilt while DataNode start failed; want false")
 	}
 }

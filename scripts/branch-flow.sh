@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Say whether a pull request goes where this repository's branches allow, from where it may.
+# Say whether a pull request goes where this repository's branches allow.
 #
 #   BASE=main HEAD_REF=feature/x HEAD_REPO=veil-net/conflux REPO=veil-net/conflux \
 #     RELEASE=main ./scripts/branch-flow.sh
@@ -9,8 +9,8 @@
 # names alone, and nothing of the pull request is built or run. The branch (docs/testing.md,
 # "Branches"):
 #
-#   - RELEASE is the one long-lived branch: a feature or maintenance branch is cut from it and
-#     its pull request is opened against it, from this repository, never from a fork.
+#   - RELEASE is the one long-lived branch: every pull request targets it, whether from a
+#     branch of this repository or from a community fork.
 #
 # Each refusal names what to do instead. Fails, rather than skips, on every other base: a skipped
 # required check counts as passing.
@@ -20,8 +20,10 @@ set -euo pipefail
 
 die() { echo "::error::branch-flow: $*" >&2; exit 1; }
 
-[ "$HEAD_REPO" = "$REPO" ] ||
-  die "this pull request is from $HEAD_REPO, a fork. A change reaches $REPO from a branch of $REPO itself, cut from $RELEASE."
 [ "$BASE" = "$RELEASE" ] ||
   die "a pull request goes into $RELEASE, and this one goes into $BASE. Retarget it to $RELEASE."
-echo "branch-flow: $HEAD_REF into $RELEASE"
+if [ "$HEAD_REPO" = "$REPO" ]; then
+  echo "branch-flow: $HEAD_REF ($HEAD_REPO) into $RELEASE"
+else
+  echo "branch-flow: $HEAD_REF (fork $HEAD_REPO) into $RELEASE"
+fi

@@ -229,7 +229,7 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 	if cfg.Mode == config.ModeObserve {
 		ui.Field("mode", "observe — this host's traffic inventoried; no anchor, no realm")
 
-		// The anchor's settings are kept for the next up, proxy or seed, and describe nothing
+		// The anchor's settings are kept for the next up, proxy, seed or datanode, and describe nothing
 		// that runs now.
 		return
 	}
@@ -261,7 +261,7 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 	}
 
-	// What it serves: a seed keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	// What it serves: a seed or datanode keeps an IPv4, subnets and exits for up and proxy, and serves none.
 	served := cfg.Served()
 
 	reportExit(served)

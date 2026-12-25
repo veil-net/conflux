@@ -14,11 +14,14 @@ the why.
 ## Before asking
 
 - **A dev build:** the branch holds `main`'s tip (merge `main` into it first if not), and
-  a run of `ci.yml` passed on its head. With a pull request into `main`, that is the pull
-  request's run. Without one, run it by hand, against the anchor the build embeds:
-  `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, and wait for green.
-- **A release** is of `main`'s tip, once a run of `ci.yml` passed on that commit (where none
-  has, `gh workflow run ci.yml --ref main`, and wait for green). A merge publishes nothing.
+  a same-repo run of `ci.yml` passed on its head testing anchor's `dev-latest` channel. With
+  a pull request into `main`, that run satisfies the gate only when the pull request carries
+  the `anchor-dev` label. Without one (or without the label), run it by hand against the
+  anchor the build embeds: `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, and
+  wait for green.
+- **A release** is of `main`'s tip, once a same-repo run of `ci.yml` passed on that commit
+  testing anchor's `latest` channel (where none has, `gh workflow run ci.yml --ref main -f channel=latest`,
+  and wait for green). A merge publishes nothing.
   `VERSION` moves in the pull request (the maintenance pass's step 9); a release that leaves it
   alone replaces what is at that tag. What goes out: the pull requests merged into `main`
   since the previous version's tag.
@@ -31,11 +34,11 @@ the why.
 |---|---|
 | both or neither of `release` and `branch` | ask for one |
 | `release=true` on a ref other than `main` | run it with `--ref main` |
-| no successful `ci.yml` run on `main`'s tip | run CI on it (above), wait for green, ask again |
+| no successful `ci.yml` run on `main`'s tip testing anchor channel `latest` | run `gh workflow run ci.yml --ref main -f channel=latest`, wait for green, ask again |
 | a dev build asked on a ref other than `main` | run it with `--ref main` |
 | the branch is `main`, or does not exist | name another branch |
 | the branch is behind `main` | merge `main` into it, let CI pass, ask again |
-| no successful `ci.yml` run on the head | run CI on it (above), wait for green, ask again |
+| no successful `ci.yml` run on the head testing anchor channel `dev-latest` | run `gh workflow run ci.yml --ref <name> -f channel=dev-latest`, or run the PR with the `anchor-dev` label, wait for green, ask again |
 
 ## The container image
 

@@ -1,7 +1,7 @@
 name: branch-flow
 
-# Whether a pull request goes where this repository's branch allows: into main, from this
-# repository (docs/testing.md, "Branches"; scripts/branch-flow.sh).
+# Whether a pull request goes where this repository's branch allows: into main, from a branch
+# of this repository or a community fork (docs/testing.md, "Branches"; scripts/branch-flow.sh).
 #
 # A workflow of its own rather than a job in ci.yml, for its triggers. Moving an open pull
 # request's base fires `edited` and nothing else, so this has to run on it

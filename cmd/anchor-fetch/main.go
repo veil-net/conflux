@@ -30,7 +30,7 @@ func main() {
 	api := flag.String("api", anchorrelease.DefaultAPI, "the GitHub API to read the release from")
 	repo := flag.String("repo", anchorrelease.DefaultRepo, "the owner/name holding the release")
 	tag := flag.String("tag", anchorrelease.DefaultTag, "the release tag to fetch")
-	dest := flag.String("dest", "anchor/bin", "where to write the binaries")
+	dest := flag.String("dest", "anchor/bin", "existing directory to write the binaries into")
 	want := flag.String("want", "", "comma-separated file names to fetch (required)")
 
 	flag.Parse()

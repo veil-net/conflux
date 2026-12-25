@@ -177,12 +177,8 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 	}
 
 	if raw, ok := m.Raw("listenPort"); ok {
-		var port uint32
-		_ = json.Unmarshal(raw, &port) // enrol.Decode already verified listenPort is a uint32
-
-		if port > 65535 {
-			return fmt.Errorf("the manifest's listenPort, %d, is out of range (0 or 1024..65535)", port)
-		}
+		var port uint16
+		_ = json.Unmarshal(raw, &port) // enrol.Decode already verified listenPort is in 0..65535
 
 		if port > 0 && port < 1024 {
 			return fmt.Errorf("the manifest's listenPort, %d, is one only root may bind: an app's credential takes 1024 or above", port)

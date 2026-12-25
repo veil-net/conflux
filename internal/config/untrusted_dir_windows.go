@@ -19,6 +19,12 @@ import (
 // on itself or any ancestor, is owned by SYSTEM, Administrators, or the current user, and
 // its DACL does not grant write/create/delete/ACL rights to untrusted SIDs.
 func CheckDataDir(path string, _ int) error {
+	return CheckDataDirWithSID(path, nil)
+}
+
+// CheckDataDirWithSID is CheckDataDir with an optional extra trusted SID (such as the
+// installation's NT SERVICE\conflux SID when anchord runs as its dropped account).
+func CheckDataDirWithSID(path string, extraSID *windows.SID) error {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return errors.New("data dir must be a non-empty path without NUL bytes")
 	}
@@ -74,11 +80,11 @@ func CheckDataDir(path string, _ int) error {
 	}
 
 	isTrusted := func(sid *windows.SID) bool {
-		return paths.IsAdmin(sid) || paths.IsCurrentUser(sid)
+		return paths.IsAdmin(sid) || paths.IsCurrentUser(sid) || (extraSID != nil && sid.Equals(extraSID))
 	}
 
 	if !isTrusted(owner) {
-		return fmt.Errorf("data dir %q owner %s is not SYSTEM, Administrators, or the current user", clean, owner)
+		return fmt.Errorf("data dir %q owner %s is not SYSTEM, Administrators, the current user, or the service SID", clean, owner)
 	}
 
 	if err := paths.CheckTrustedDACL(clean, sd, isTrusted); err != nil {

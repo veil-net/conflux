@@ -27,6 +27,7 @@ person sets moves it:
 | `conflux` (`conflux.exe` on Windows) | the copy of conflux the boot service runs; see [service.md](service.md) |
 | `bin/<setID>/` | the extracted anchor pair |
 | `anchor/`, `anchor.root/` | `anchord`'s `-dir`: the first for an `anchord` running as its own account, the second for one running as root |
+| `data/`, `data.root/` | managed DataNode PQC RAID shard directories: the first for a dropped `anchord`, the second for one running as root/SYSTEM |
 | `run/` | `token`, `ready`, `refused`, `anchord.pid`, and `anchord/sock`, anchord's own control socket (not the [control channel](control.md)'s, which is outside the root) — what lasts as long as one supervisor, which empties it as it starts |
 | `rc.pid` | on FreeBSD, the supervisor's pid as `daemon(8)` records it for `rc.subr` |
 
@@ -76,7 +77,7 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 | Field | Meaning |
 |---|---|
 | `mode` | `tun`, `proxy`, `seed`, `datanode` (a dedicated PQC RAID data node; userspace by default or TUN when `data.tun` is `true`, keeping served fields unused as `seed` does), or `observe`, which runs the observer and no anchor. Under `seed` and `datanode` the anchor's `ipv4`, `subnets`, exits, `gateway`, `outboundOnly`, `cryptoGate` and `dnsListen` are kept, unused, for the next `up` or `proxy`, and under `observe` all its fields below for the next `up`, `proxy`, `seed` or `datanode`; `proxies` is refused under any of those. See [modes.md](modes.md). |
-| `data` | managed PQC RAID DataNode (`anchor/data/1`) configuration: `enabled`, `tun` (used under `mode: "datanode"`; kept, unused, in other modes), `dir` (optional custom absolute path, which must be outside `<root>` — omit `--data-dir` to use conflux's managed data directory — and is refused with `--ephemeral`), `zone`, `dataShards` & `parityShards` (both `0` or both `1..16`), `scrubInterval` (Go duration >= 0), `s3Listen` (`overlay:<port>` or explicit non-wildcard `<ip>:<port>`), `s3Region` (`[a-z0-9-]`, <= 64, default `veilnet`), `s3AccessKeyId` & `s3SecretAccessKey` (both set or both omitted; secret is redacted when formatted, never accepted as a CLI flag, and passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv), `s3CredentialsFile` (absolute path for `0600` AWS INI file). Default storage uses `<root>/data` (unprivileged account) or `<root>/data.root` (root/SYSTEM). |
+| `data` | managed PQC RAID DataNode (`anchor/data/1`) configuration: `enabled`, `tun` (used under `mode: "datanode"`; kept, unused, in other modes), `dir` (optional custom absolute path, which must be outside `<root>` — omit `--data-dir` to use conflux's managed data directory — and is refused with `--ephemeral`), `zone`, `dataShards` & `parityShards` (both `0` or both `1..16`), `scrubInterval` (Go duration >= 0), `s3Listen` (`overlay:<port>` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:<port>` directly — or explicit non-wildcard `<ip>:<port>`), `s3Region` (`[a-z0-9-]`, <= 64, default `veilnet`), `s3AccessKeyId` & `s3SecretAccessKey` (both set or both omitted; secret is redacted when formatted, never accepted as a CLI flag, and passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv), `s3CredentialsFile` (absolute path for `0600` AWS INI file; for non-ephemeral service runs it must resolve outside `<root>`, and on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` because the systemd unit sets `PrivateTmp=yes` and `ProtectHome=read-only`). Default storage uses `<root>/data` (unprivileged account) or `<root>/data.root` (root/SYSTEM). |
 | `observer` | `{}`, with `loopback` and `hideNames` each `true` where asked for: the daemon's observer runs, beside an anchor or, with `mode` `observe`, alone. Absent is off. Refused on FreeBSD and OpenBSD, which have no capture. Its records go out with the export's `flows`. See [observe.md](observe.md). |
 | `taints` | the compartments this machine's credential grants. Before enrolment they are the request: the one `--taint` named or `up`, `proxy`, `seed`, `datanode` or `observe` minted, which the enrolment asks for exactly. After it they mirror the grant, and every start checks them against the manifest, refusing for good when the two disagree: a credential's taints never change. One emptied by hand asks for nothing, so the start takes the grant and writes it back here. Empty only for an issued credential that grants none, which is its issuer realm's default compartment. Never written from the running anchor, which a member's Taints order may have moved. See [credentials.md](credentials.md#taints-are-the-credentials). |
 | `ipv4` | this machine's IPv4, an address or `address/length`. `tun` or `proxy`; kept, unused, under `seed`, `datanode` and `observe`. `""` records that the operator declined one, and absent that nobody has been asked yet — the difference is what keeps the question to once. |
@@ -103,10 +104,10 @@ which holds its socket, are the account's own; a root anchord is given `anchor.r
 | `fallbackAfter` | non-negative Go duration (e.g. `"10s"`) without UDP connectivity before dialling configured or gossiped stream-fallback endpoints. Absent uses anchor's default (`10s`). Refused beside `uplink`. |
 | `tunName` | the interface name `--interface` asked for. `tun` only. Absent is the usual case: the anchor then names the interface after itself, `anchor` and the start of its AnchorID, on Linux and Windows, and macOS and the BSDs number their own. `conflux status` names the one it holds. |
 | `apiBaseUrl` | where enrolment and renewal are asked, as `--api` gave it: an absolute `https` URL. Absent means the default, `https://api.veilnet.com.au`. One that is not absolute, has no host name (a port alone is none), or is not `https` is refused at every start, and by `conflux enrol` before it installs one. |
-| `installedBy` | `"app"` where the [control channel](control.md#install-credential)'s `install-credential` wrote the file, for an app, which may then change it over the channel; nothing else writes it. Absent is an administrator's, which the channel will not change. Root's `up`, `proxy`, `seed`, `observe` and `enrol` refuse a configuration marked so, until `conflux reset`: a machine the app installed is the app's. |
+| `installedBy` | `"app"` where the [control channel](control.md#install-credential)'s `install-credential` wrote the file, for an app, which may then change it over the channel; nothing else writes it. Absent is an administrator's, which the channel will not change. Root's `up`, `proxy`, `seed`, `datanode`, `observe` and `enrol` refuse a configuration marked so, until `conflux reset`: a machine the app installed is the app's. |
 | `renewedBy` | `"app"` where `install-credential` was told the credential is the app's to renew (`appRenewed`): conflux never calls its renewal URL, and one that has expired is not started and waits for a renewal the app pushes. Absent, conflux renews it. See [control.md](control.md#install-credential). |
 
-This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed` and `observe`
+This file is the whole of what a reboot needs. Every `up`, `proxy`, `seed`, `datanode` and `observe`
 rewrites it, so it is always the current desired state.
 
 Editing it by hand is supported; `conflux start` restarts from whatever it says, and
@@ -184,7 +185,7 @@ Three things can configure export and they disagree by design:
 
 | | Lasts |
 |---|---|
-| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy`, `seed` or `observe` writes, keeping the rest of it | until you change it |
+| this block, rendered to `anchord.json` on every spawn — which `--export HOST:PORT` on `up`, `proxy`, `seed`, `datanode` or `observe` writes, keeping the rest of it | until you change it |
 | `conflux anchorctl export -endpoint …` | until the next restart or SIGHUP |
 | a SIGHUP | re-reads the file, discarding the call above |
 
@@ -338,6 +339,8 @@ into it. See [windows.md](windows.md#file-permissions).
 | `manifest.b64` | kept | kept | kept | **deleted, permanently** | **deleted, permanently** |
 | `state.json` | kept | kept | kept | deleted | deleted |
 | `anchord.json` | kept | rewritten | rewritten | deleted | deleted |
+| `data/`, `data.root/` | kept | kept | kept | deleted (warns with shard count & bytes first) | deleted (warns with shard count & bytes first) |
+| external `--data-dir` | kept | kept | kept | left untouched | left untouched |
 | extracted binaries | kept | kept | kept | deleted | deleted |
 | the installed `conflux` | kept | kept | kept | kept | deleted |
 | the control group | kept | kept | made, or adopted | removed, but where it is some account's primary group | removed, but where it is some account's primary group |

@@ -537,19 +537,21 @@ func TestDecodeRejectsWrongFieldTypes(t *testing.T) {
 	base := `{"formatVersion":1,"kind":"anchor","identity":"aa","genesis":"bb","chain":"YQ=="`
 
 	for name, extra := range map[string]string{
-		"taints string":        `,"taints":"prod"`,
-		"fallbackPeers string": `,"fallbackPeers":"x"`,
-		"bootstrap string":     `,"bootstrap":"host:4700"`,
-		"listenPort string":    `,"listenPort":"4700"`,
-		"listenPort negative":  `,"listenPort":-1`,
-		"exit string":          `,"exit":"true"`,
-		"gateway int":          `,"gateway":1`,
-		"fallbackAfter int":    `,"fallbackAfter":15`,
-		"renewalUrl int":       `,"renewalUrl":123`,
-		"renewalAuth bool":     `,"renewalAuth":true`,
-		"renewalSecret array":  `,"renewalSecret":[]`,
-		"ipv4 int":             `,"ipv4":10`,
-		"outboundOnly string":  `,"outboundOnly":"true"`,
+		"taints string":         `,"taints":"prod"`,
+		"fallbackPeers string":  `,"fallbackPeers":"x"`,
+		"bootstrap string":      `,"bootstrap":"host:4700"`,
+		"listenPort string":     `,"listenPort":"4700"`,
+		"listenPort negative":   `,"listenPort":-1`,
+		"listenPort 65536":      `,"listenPort":65536`,
+		"listenPort max uint32": `,"listenPort":4294967295`,
+		"exit string":           `,"exit":"true"`,
+		"gateway int":           `,"gateway":1`,
+		"fallbackAfter int":     `,"fallbackAfter":15`,
+		"renewalUrl int":        `,"renewalUrl":123`,
+		"renewalAuth bool":      `,"renewalAuth":true`,
+		"renewalSecret array":   `,"renewalSecret":[]`,
+		"ipv4 int":              `,"ipv4":10`,
+		"outboundOnly string":   `,"outboundOnly":"true"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := base + extra + "}"

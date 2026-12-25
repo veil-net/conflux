@@ -389,6 +389,11 @@ func chooseAPIBase(m *enrol.Manifest, flagValue string) (string, error) {
 	switch {
 	case raw == "" && m.FixedTerm():
 		return flagValue, nil
+	case raw == "" && m.RenewalAuth() == "" && m.RenewalSecret() != "":
+		return "", errors.New(
+			"the manifest carries renewalSecret with no renewalAuth or renewalUrl.\n" +
+				"  It holds a renewal secret but says neither how to authenticate nor where to send one,\n" +
+				"  so nothing would ever renew it. The issuer has to set them")
 	case raw == "":
 		return "", fmt.Errorf(
 			"the manifest says renewalAuth %q and carries no renewalUrl.\n"+
@@ -549,14 +554,14 @@ func seedFallback(cfg *config.Config, m *enrol.Manifest) error {
 func saveImported(d paths.Dirs, cfg *config.Config, env config.Envelope) error {
 	// Mode is whatever it already was, or TUN for a machine with no configuration
 	// yet: this verb installs a credential and does not decide what the machine
-	// does with it. `up`, `proxy`, `seed` and `observe` still own that, and any of them
+	// does with it. `up`, `proxy`, `seed`, `datanode` and `observe` still own that, and any of them
 	// run after this reads the identity that is there rather than drawing one.
 	if cfg.Mode == "" {
 		cfg.Mode = config.ModeTUN
 	}
 
 	// config.Save and not Validate: what lands here is half a configuration on purpose.
-	// `up`, `proxy`, `seed` and `observe` own the mode and everything else a machine does,
+	// `up`, `proxy`, `seed`, `datanode` and `observe` own the mode and everything else a machine does,
 	// and the half that matters here is apiBaseUrl and the taints the credential grants.
 	if err := config.Save(d, cfg); err != nil {
 		return err

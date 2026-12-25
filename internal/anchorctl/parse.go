@@ -85,10 +85,13 @@ type Observer struct {
 // notObserving is how the row of an observer that is not running begins.
 const notObserving = "not observing"
 
+// NotObservingPrefix begins the row of an observer whose capture ended with a reason.
+const NotObservingPrefix = notObserving + ": "
+
 // Failed says the observer stopped of itself, its capture having ended, rather than being
 // stopped or never started: anchor records why only then.
 func (o Observer) Failed() bool {
-	return strings.HasPrefix(o.Note, notObserving+": ")
+	return strings.HasPrefix(o.Note, NotObservingPrefix)
 }
 
 // ParseStatus reads the output of `anchorctl status`.
@@ -302,42 +305,76 @@ func ParseDataStatus(stdout string) DataStatus {
 				st.S3Listen = strings.TrimSpace(v)
 			}
 		} else if v, ok := cutRow(line, "buckets:"); ok {
-			parseKVUint(v, map[string]*uint64{
-				"buckets:":        &st.Buckets,
-				"objects:":        &st.Objects,
-				"shards:":         &st.Shards,
-				"active_streams:": &st.ActiveStreams,
-			}, &st.Buckets)
+			parseRowCounts(v, &st.Buckets, func(key string, n uint64) {
+				switch key {
+				case "objects:":
+					st.Objects = n
+				case "shards:":
+					st.Shards = n
+				case "active_streams:":
+					st.ActiveStreams = n
+				}
+			})
 		} else if v, ok := cutRow(line, "ops:"); ok {
-			parseKVUint(v, map[string]*uint64{
-				"ops:":      &st.TotalOps,
-				"refused:":  &st.TotalRefused,
-				"repairs:":  &st.TotalRepairs,
-				"bitrot:":   &st.TotalBitrot,
-				"canaries:": &st.TotalCanaries,
-			}, &st.TotalOps)
+			parseRowCounts(v, &st.TotalOps, func(key string, n uint64) {
+				switch key {
+				case "refused:":
+					st.TotalRefused = n
+				case "repairs:":
+					st.TotalRepairs = n
+				case "bitrot:":
+					st.TotalBitrot = n
+				case "canaries:":
+					st.TotalCanaries = n
+				}
+			})
 		}
 	}
 
 	return st
 }
 
-// parseKVUint parses a leading numeric value (assigned to first) followed by "key: N" pairs.
-func parseKVUint(rest string, targets map[string]*uint64, first *uint64) {
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return
+// parseRowCounts parses a status row of the form "<num>  <key> <num> ..." without
+// allocating a slice.
+func parseRowCounts(rest string, first *uint64, set func(string, uint64)) {
+	nextToken := func() (string, bool) {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return "", false
+		}
+
+		if i := strings.IndexAny(rest, " \t"); i >= 0 {
+			tok := rest[:i]
+			rest = rest[i:]
+
+			return tok, true
+		}
+
+		tok := rest
+		rest = ""
+
+		return tok, true
 	}
 
-	if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
-		*first = n
+	if tok, ok := nextToken(); ok {
+		if n, err := strconv.ParseUint(tok, 10, 64); err == nil {
+			*first = n
+		}
 	}
 
-	for i := 1; i+1 < len(fields); i++ {
-		if dst, ok := targets[fields[i]]; ok {
-			if n, err := strconv.ParseUint(fields[i+1], 10, 64); err == nil {
-				*dst = n
-			}
+	for {
+		key, ok := nextToken()
+		if !ok {
+			return
+		}
+
+		val, ok := nextToken()
+		if !ok {
+			return
+		}
+
+		if n, err := strconv.ParseUint(val, 10, 64); err == nil {
+			set(key, n)
 		}
 	}
 }

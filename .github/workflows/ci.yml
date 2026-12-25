@@ -3,11 +3,15 @@ name: ci
 # Pull requests, and a hand-run. Nothing else.
 #
 # This is where a change is tested: on the branch, before it is merged. Work goes into main,
-# the one branch, by a pull request (branch-flow.yml), which runs this in full. GitHub tests
-# refs/pull/N/merge, the branch already merged into main, so a green pull request is a green
-# merge result. What makes that a guarantee rather than a hope is branch protection on main:
-# require a pull request, require these checks and branch-flow's, and require the branch to be
-# up to date before merging.
+# the one branch, by a pull request (branch-flow.yml), which runs this in full for branches
+# of this repository, or runs the hosted `fork-check` job (unit tests under -race, `make cross`,
+# `make buildcheck`, no secrets, no live API, never the self-hosted runner) for community fork
+# pull requests. GitHub tests refs/pull/N/merge, the branch already merged into main, so a
+# green pull request is a green merge result. What makes that a guarantee rather than a hope is
+# branch protection on main: require a pull request, require these checks and branch-flow's,
+# and require the branch to be up to date before merging. On fork PRs only `fork-check` runs
+# (GitHub treats skipped required checks as passing), so full CI stays maintainer-run on an
+# in-repo branch.
 #
 # A pull request is tested against the anchor its merge will release with (`latest`), unless
 # it carries the `anchor-dev` label, which tests it against anchor's `dev-latest` (and re-runs
@@ -59,11 +63,12 @@ env:
   CONFLUX_VERSION: ${{ (inputs.channel == 'dev-latest' || contains(github.event.pull_request.labels.*.name, 'anchor-dev')) && 'dev-latest' || '' }}
 
 # A superseded run holds the one self-hosted machine the run that replaced it is
-# waiting for. Unrelated label toggles use a separate non-canceling group so they
-# never interrupt an in-flight CI run.
+# waiting for. Unrelated label toggles — and any label toggle on a fork PR, where only
+# `fork-check` runs — use a separate non-canceling group so they never interrupt an
+# in-flight CI run.
 concurrency:
-  group: ci-${{ github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'anchor-dev' && 'ignore' || 'run' }}
-  cancel-in-progress: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev' }}
+  group: ci-${{ github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && (github.event.label.name != 'anchor-dev' || github.event.pull_request.head.repo.full_name != github.repository) && 'ignore' || 'run' }}
+  cancel-in-progress: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || (github.event.label.name == 'anchor-dev' && github.event.pull_request.head.repo.full_name == github.repository) }}
 
 jobs:
   # The Go suite on Linux, on veilnet-dev, in one job: it is one machine and one runner
@@ -87,7 +92,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -226,11 +232,12 @@ jobs:
   # The container suites, on a hosted runner: the boot service under a real systemd --
   # with every branch of what anchord runs as taken, the hosts it depends on made inside
   # the container, and the observer under one credential enrolled at $VEILNET_API --
-  # and five nodes against that API, whose anchord is
-  # conflux's own account, with CAP_NET_ADMIN alone for an interface. The third reaches the
-  # realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake
-  # gets through to it. A hosted runner is thrown away, so nothing here reaps after the
-  # suites; fork pull requests are refused so untrusted code does not run against the live API.
+  # the integration suite (overlay, S3/erasure, host defense, proxy, DNS, security,
+  # fallback, and late-join nodes against that API, whose anchord is conflux's own
+  # account with CAP_NET_ADMIN alone for an interface), the published container image,
+  # and two --network none nodes over a shared PTY uplink. A hosted runner is thrown away,
+  # so nothing here reaps after the suites; fork pull requests are refused so untrusted
+  # code does not run against the live API.
   integration:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'anchor-dev')
     runs-on: ubuntu-latest
@@ -246,7 +253,8 @@ jobs:
           cache-key: integration
 
       # Every pair, not only linux-amd64: `dist` builds every target, with the size gate.
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -254,14 +262,15 @@ jobs:
       - name: what this runner gives the container suites
         run: ./test/preflight.sh
 
-      # One invocation, so `dist` is built once for the three suites, which then run side by
+      # One invocation, so `dist` is built once for the four suites, which then run side by
       # side: they run containers of different names, and each enrols in a random taint of
       # its own at $VEILNET_API, service-test the one credential its observer runs under.
       # container-test runs the published image (container/Dockerfile), built from that
-      # `dist` as image.yml builds it from a release's. -O keeps each suite's output
+      # `dist` as image.yml builds it from a release's. uplink-test runs two `--network none`
+      # nodes over a shared PTY link with drop/reopen. -O keeps each suite's output
       # together, in one block per suite.
-      - name: the boot service, five nodes, and the published image, against the live API
-        run: make -j3 -O service-test integration container-test
+      - name: the boot service, integration nodes, published image, and PTY uplink, against the live API
+        run: make -j4 -O service-test integration container-test uplink-test
 
   # FreeBSD and OpenBSD, which no hosted runner is: each in a VM on a hosted Linux runner.
   # First install.sh, as a person runs it, against the published release of the channel
@@ -295,7 +304,8 @@ jobs:
         with:
           cache-key: bsd-${{ matrix.os }}
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -353,7 +363,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
-      - uses: ./.github/actions/anchor-bins
+      - name: anchor-bins (${{ env.ANCHOR_TAG }})
+        uses: ./.github/actions/anchor-bins
         with:
           token: ${{ github.token }}
           tag: ${{ env.ANCHOR_TAG }}
@@ -487,3 +498,38 @@ jobs:
           Write-Host $out
           $tag = if ($env:CONFLUX_VERSION) { $env:CONFLUX_VERSION } else { 'latest' }
           if (-not $out.Contains("is already the $tag release")) { throw "the second run did not find the $tag release already installed" }
+
+  # Offline verification for community fork pull requests on a hosted runner: no secrets, no
+  # live API calls, and never touches the self-hosted runner. Full self-hosted and live-API CI
+  # stays maintainer-run on a branch of this repository before merge.
+  fork-check:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: fork-check
+      - name: anchor-bins (latest)
+        uses: ./.github/actions/anchor-bins
+        with:
+          token: ${{ github.token }}
+          tag: latest
+          targets: linux-amd64
+      - name: the suite under -race, with the real binaries, nothing skipped
+        run: |
+          set -euo pipefail
+          go test -exec 'env GODEBUG=fips140=only' -race -count=1 -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
+          if grep -q -- '--- SKIP' test.log; then
+            echo "::error::a test skipped in the job that provides the anchor binaries" >&2
+            grep -B1 -- '--- SKIP' test.log >&2
+            exit 1
+          fi
+          ./scripts/tests-ran.sh test.log PASS
+      - name: every target vets, test files included
+        run: make cross
+      - name: the stamped build is the pair's own, and runs in FIPS 140-3 mode
+        run: make buildcheck

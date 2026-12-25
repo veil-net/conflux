@@ -59,16 +59,29 @@ var (
 	oidDESEDE3CBC = asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7}
 )
 
-// prfs are the HMACs read, by OID: SHA-2's, which the module approves for PBKDF2.
-var prfs = []struct {
+type prf struct {
 	oid  asn1.ObjectIdentifier
 	name string
 	new  func() hash.Hash
-}{
+}
+
+// prfs are the HMACs read, by OID: SHA-2's, which the module approves for PBKDF2.
+var prfs = []prf{
 	{oidHMACSHA224, "HMAC-SHA-224", sha256.New224},
 	{oidHMACSHA256, "HMAC-SHA-256", sha256.New},
 	{oidHMACSHA384, "HMAC-SHA-384", sha512.New384},
 	{oidHMACSHA512, "HMAC-SHA-512", sha512.New},
+}
+
+// lookupPRF returns the approved SHA-2 HMAC PRF entry for oid.
+func lookupPRF(oid asn1.ObjectIdentifier) (prf, bool) {
+	for _, p := range prfs {
+		if oid.Equal(p.oid) {
+			return p, true
+		}
+	}
+
+	return prf{}, false
 }
 
 // ciphers are the AES-CBC key sizes read, by OID.
@@ -255,22 +268,17 @@ func parseScheme(algo pkix.AlgorithmIdentifier, data []byte) (pbes2Scheme, error
 		return pbes2Scheme{}, errors.New("this key's PBKDF2 parameters are damaged")
 	}
 
-	switch prf := kdf.PRF.Algorithm; {
-	case len(prf) == 0, prf.Equal(oidHMACSHA1):
+	switch oid := kdf.PRF.Algorithm; {
+	case len(oid) == 0, oid.Equal(oidHMACSHA1):
 		// Absent, the PRF is HMAC-SHA-1 (RFC 8018, A.2).
 		return pbes2Scheme{}, refuseScheme("PBKDF2 with HMAC-SHA-1")
 	default:
-		for _, p := range prfs {
-			if prf.Equal(p.oid) {
-				s.prf, s.newHash = p.name, p.new
-
-				break
-			}
+		p, ok := lookupPRF(oid)
+		if !ok {
+			return pbes2Scheme{}, refuseScheme("PBKDF2 with PRF " + oid.String())
 		}
 
-		if s.newHash == nil {
-			return pbes2Scheme{}, refuseScheme("PBKDF2 with PRF " + prf.String())
-		}
+		s.prf, s.newHash = p.name, p.new
 	}
 
 	switch {

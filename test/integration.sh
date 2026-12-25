@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Five conflux nodes, one taint, reaching each other over the overlay.
+# Conflux nodes on one taint, reaching each other over the overlay, plus temporary
+# fallback (`cfx-fb`/`cfx-fb-gw`) and LAN-subnet (`cfx-lan`) helpers.
 #
-# This enrols six times against the live API, and renews once. That is deliberate
+# This enrols seven times against the live API, and renews once. That is deliberate
 # and cheap: the routes are anonymous, store nothing, and the taint below is random --
 # every credential is issued in it, so the nodes sit in a compartment of their own and
 # can exchange data with nobody else in the realm.
@@ -18,22 +19,23 @@ set -euo pipefail
 IMAGE=${IMAGE:-conflux-systemd-test}
 TAINT="cfx-ci-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 API=${VEILNET_API:-https://api.veilnet.com.au}
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 say() { printf '\n== %s\n' "$*"; }
 
-# boot NAME [notun]: a node, given /dev/net/tun unless notun says it is to have none.
-# boot starts a node on this run's own network, NET. notun takes its TUN device away: --privileged
-# gives a container every device the host has, so it is removed once the node is up, and its
-# absence checked.
-boot() {
-  local name=$1 tun=(--device /dev/net/tun)
-  [ "${2:-}" = notun ] && tun=()
+# boot_on NAME NET [notun]: a node on Docker network NET, given /dev/net/tun unless
+# notun says it is to have none. --privileged gives a container every device the host
+# has, so notun removes /dev/net/tun once systemd is up and checks its absence.
+boot_on() {
+  local name=$1 net=$2 tun=(--device /dev/net/tun)
+  [ "${3:-}" = notun ] && tun=()
   docker rm -f "$name" >/dev/null 2>&1 || true
-  docker run -d --name "$name" --network "$NET" --privileged --cgroupns=host \
+  docker run -d --name "$name" --network "$net" --privileged --cgroupns=host \
     -v /sys/fs/cgroup:/sys/fs/cgroup:rw ${tun[@]+"${tun[@]}"} "$IMAGE" >/dev/null
   for _ in $(seq 40); do
     if [ "$(docker exec "$name" systemctl is-system-running 2>/dev/null)" = running ]; then
-      [ "${2:-}" = notun ] || return 0
+      docker cp "$SCRIPT_DIR/e2e-probe.py" "$name:/usr/local/bin/e2e-probe.py" >/dev/null
+      [ "${3:-}" = notun ] || return 0
       docker exec "$name" sh -c 'rm -f /dev/net/tun && test ! -e /dev/net/tun' && return 0
       echo "$name: /dev/net/tun could not be taken away" >&2
       return 1
@@ -42,6 +44,39 @@ boot() {
   done
   echo "$name: systemd did not come up" >&2
   return 1
+}
+
+# boot NAME [notun]: a node on this run's main network, NET.
+boot() {
+  boot_on "$1" "$NET" "${2:-}"
+}
+
+# overlay_ip returns the node's overlay IPv6 address from `conflux status`, without /48.
+overlay_ip() {
+  docker exec "$1" conflux status 2>/dev/null |
+    awk '$1 == "overlay" && !n { sub(/\/.*/, "", $2); print $2; n = 1 }'
+}
+
+# data_attached returns 0 when `conflux data` reports both running: true and anchor_attached: true.
+data_attached() {
+  local out
+  out=$(docker exec "$1" conflux data 2>/dev/null || true)
+  grep -qE '^running:[[:space:]]+true' <<<"$out" &&
+    grep -qE '^anchor_attached:[[:space:]]+true' <<<"$out"
+}
+
+# start_bg NODE PIDFILE CMD...: starts CMD detached inside NODE and records its PID.
+start_bg() {
+  local node=$1 pidfile=$2 log
+  log="${pidfile%.pid}.log"
+  shift 2
+  docker exec "$node" sh -c 'pidfile=$1; log=$2; shift 2; setsid "$@" >"$log" 2>&1 </dev/null & echo $! > "$pidfile"' _ "$pidfile" "$log" "$@"
+}
+
+# kill_bg NODE PIDFILE: stops the background helper recorded in PIDFILE, if still alive.
+kill_bg() {
+  local node=$1 pidfile=$2
+  docker exec "$node" sh -c 'if [ -f "$1" ]; then pid=$(cat "$1"); kill "$pid" 2>/dev/null || true; rm -f "$1"; fi' _ "$pidfile" >/dev/null 2>&1 || true
 }
 
 # wait_active waits for the service to say the anchor is up -- Type=notify, so active is
@@ -101,6 +136,8 @@ NOWHERE=192.0.2.1:4700
 # of another suite running beside this one could be found on the link, and carry A and B to the
 # live realm, where nothing here could tell its introduction from the one a leg is proving.
 NET=cfx-it
+NET_LAN=cfx-it-lan
+NET_FB=cfx-it-fb
 
 # Reaped before as well as after. The trap does not fire when a run is cancelled -- a
 # SIGTERM ends bash without it, and SIGKILL is not catchable at all -- and on a machine
@@ -110,8 +147,8 @@ NET=cfx-it
 before=$(docker ps -aq | wc -l)
 reap() {
   rm -f "${log:-}"
-  docker rm -f cfx-a cfx-b cfx-c cfx-d cfx-e >/dev/null 2>&1 || true
-  docker network rm "$NET" >/dev/null 2>&1 || true
+  docker rm -f cfx-a cfx-b cfx-c cfx-d cfx-e cfx-lan cfx-fb-gw cfx-fb >/dev/null 2>&1 || true
+  docker network rm "$NET" "$NET_LAN" "$NET_FB" >/dev/null 2>&1 || true
 }
 reap
 echo "containers on this machine: $before before this run"
@@ -480,6 +517,163 @@ grep -qE ':8443[[:space:]]' <<<"$e_tcp" \
   || { printf '%s\n' "$e_tcp" >&2; echo "TCP 8443 fallback listener is not bound on E" >&2; exit 1; }
 grep -qE '127\.0\.0\.1:19000[[:space:]]' <<<"$e_tcp" \
   || { printf '%s\n' "$e_tcp" >&2; echo "TCP 19000 S3 listener is not bound on E" >&2; exit 1; }
+
+say "E exercises DataNode CRUD and local S3 SigV4 gateway"
+docker exec cfx-e conflux data -create-bucket ci-crud >/dev/null
+docker exec cfx-e conflux data -put -bucket ci-crud -key k1 -data "hello-crud" >/dev/null
+crud_list=$(docker exec cfx-e conflux data -list -bucket ci-crud)
+grep -q 'k1' <<<"$crud_list" \
+  || { printf '%s\n' "$crud_list" >&2; echo "conflux data -list did not show k1" >&2; exit 1; }
+crud_got=$(docker exec cfx-e conflux data -get -bucket ci-crud -key k1)
+[ "$crud_got" = "hello-crud" ] \
+  || { echo "conflux data -get returned '$crud_got', want 'hello-crud'" >&2; exit 1; }
+docker exec cfx-e conflux data -delete -bucket ci-crud -key k1 >/dev/null
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-test \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/s3.ini ci-s3 obj.txt "s3-sigv4-payload"
+echo "  local DataNode CRUD and SigV4 S3 test passed on E"
+
+say "A co-locates a DataNode with overlay S3; E erasure-codes a 96 KiB object read back on A; B fetches over IPv6 S3"
+A6=$(overlay_ip cfx-a)
+[ -n "$A6" ] || { echo "A has no overlay IPv6 address" >&2; exit 1; }
+docker exec cfx-a sh -c 'mkdir -p /var/lib/cfx-a-s3 && chown conflux:conflux /var/lib/cfx-a-s3 && chmod 700 /var/lib/cfx-a-s3'
+docker exec cfx-a conflux up --data --data-zone z1 --data-shards 1 --data-parity-shards 1 \
+  --s3-listen "[$A6]:19001" --s3-credentials-file /var/lib/cfx-a-s3/s3.ini
+SECONDS=0
+while [ "$SECONDS" -lt 60 ]; do
+  if data_attached cfx-e && data_attached cfx-a; then
+    break
+  fi
+  sleep 1
+done
+if ! data_attached cfx-e || ! data_attached cfx-a; then
+  echo "DataNode did not attach on both E and A" >&2
+  docker exec cfx-e conflux data >&2 || true
+  docker exec cfx-a conflux data >&2 || true
+  exit 1
+fi
+# Wait for A and E to hold peers and A to reach B over overlay again after restart.
+# E is a userspace seed with no TUN interface, so probe reachability via A and connections.
+SECONDS=0
+until [ "$(connections cfx-a)" -gt 0 ] && [ "$(connections cfx-e)" -gt 0 ] &&
+  docker exec cfx-a ping -c1 -W1 10.128.0.2 >/dev/null 2>&1; do
+  [ "$SECONDS" -lt 60 ] || { echo "A/E did not reconnect after A enabled DataNode" >&2; exit 1; }
+  sleep 1
+done
+docker exec cfx-e conflux data -create-bucket ci-raid >/dev/null
+RAID_SHA=$(docker exec cfx-e python3 -c '
+import hashlib
+data = (b"RAID-E2E-BLOCK-" * 6554)[:98304]
+open("/tmp/raid-in.bin", "wb").write(data)
+print(hashlib.sha256(data).hexdigest())
+')
+# Retry briefly until OffersData gossip converges across E and A.
+put_ok=0
+put_out=""
+SECONDS=0
+while [ "$SECONDS" -lt 45 ]; do
+  if put_out=$(docker exec cfx-e conflux data -put -bucket ci-raid -key raid.bin -file /tmp/raid-in.bin 2>&1); then
+    if grep -qF 'mode=erasure(1+1, stored=2)' <<<"$put_out"; then
+      put_ok=1
+      break
+    fi
+  fi
+  sleep 2
+done
+[ "$put_ok" = 1 ] || { printf '%s\n' "$put_out" >&2; echo "E did not erasure-code raid.bin across E and A" >&2; exit 1; }
+echo "  $put_out"
+got_ok=0
+got_sha=""
+got_err=""
+SECONDS=0
+while [ "$SECONDS" -lt 30 ]; do
+  if got_err=$(docker exec cfx-a conflux data -get -bucket ci-raid -key raid.bin -out /tmp/raid-check.bin 2>&1); then
+    got_sha=$(docker exec cfx-a sha256sum /tmp/raid-check.bin | awk '{print $1}')
+    [ "$got_sha" = "$RAID_SHA" ] && { got_ok=1; break; }
+  fi
+  sleep 1
+done
+if [ "$got_ok" != 1 ]; then
+  printf 'last data -get output:\n%s\n' "$got_err" >&2
+  echo "=== E data ===" >&2
+  docker exec cfx-e conflux data >&2 || true
+  echo "=== A data ===" >&2
+  docker exec cfx-a conflux data >&2 || true
+  echo "A read raid.bin sha256='${got_sha:-missing}', want '$RAID_SHA'" >&2
+  exit 1
+fi
+echo "  A reconstructed raid.bin (96 KiB, sha256 match)"
+
+# Overlay S3 SigV4 GET from B to A's [$A6]:19001 listener over IPv6.
+docker exec cfx-a conflux data -put -bucket ci-raid -key s3-peer.txt -data "overlay-s3-ok" >/dev/null
+docker exec cfx-a cat /var/lib/cfx-a-s3/s3.ini | docker exec -i cfx-b sh -c 'umask 077 && cat > /tmp/a-s3.ini'
+s3_peer_ok=0
+SECONDS=0
+while [ "$SECONDS" -lt 30 ]; do
+  if docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-raid s3-peer.txt "overlay-s3-ok" >/dev/null 2>&1; then
+    s3_peer_ok=1
+    break
+  fi
+  sleep 1
+done
+if [ "$s3_peer_ok" != 1 ]; then
+  docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-raid s3-peer.txt "overlay-s3-ok" || true
+  echo "B failed overlay S3 SigV4 GET from http://[$A6]:19001" >&2
+  exit 1
+fi
+echo "  B fetched ci-raid/s3-peer.txt over IPv6 overlay S3 (403 unsigned, 200 signed)"
+docker exec cfx-b rm -f /tmp/a-s3.ini
+docker exec cfx-e rm -f /tmp/raid-in.bin
+docker exec cfx-a rm -f /tmp/raid-check.bin
+docker exec cfx-a conflux up --no-data
+docker exec cfx-a rm -rf /var/lib/cfx-a-s3
+SECONDS=0
+until docker exec cfx-a ping -c1 -W1 10.128.0.2 >/dev/null 2>&1 &&
+  docker exec cfx-b ping -c1 -W1 10.128.0.1 >/dev/null 2>&1; do
+  [ "$SECONDS" -lt 60 ] || { echo "A and B did not reconnect after A disabled DataNode" >&2; exit 1; }
+  sleep 1
+done
+
+say "stream-fallback failover (TLS and HTTPS) through an isolated internal network with zero UDP path"
+docker network create --internal "$NET_FB" >/dev/null
+docker run -d --name cfx-fb-gw --network "$NET" --entrypoint /bin/sh "$IMAGE" \
+  -c "exec socat TCP-LISTEN:8443,fork,reuseaddr TCP:${E_IP}:8443" >/dev/null
+docker network connect "$NET_FB" cfx-fb-gw
+FB_GW_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET_FB\").IPAddress}}" cfx-fb-gw)
+[ -n "$FB_GW_IP" ] || { echo "cfx-fb-gw has no IP on $NET_FB" >&2; exit 1; }
+boot_on cfx-fb "$NET_FB"
+fb_manifest=$(fetch_alpha)
+printf '%s' "$fb_manifest" | docker exec -i cfx-fb conflux enrol --api "$API" --manifest -
+unset fb_manifest
+docker exec cfx-fb conflux up --taint "$TAINT" --ipv4 10.128.0.7/24 --peers "$NOWHERE" \
+  --lan-discovery no --fallback-peers "$E_ID@tls://$FB_GW_IP:8443" --fallback-after 1s
+SECONDS=0
+until docker exec cfx-fb ping -c2 -W2 10.128.0.1 >/dev/null 2>&1; do
+  if [ "$SECONDS" -ge 60 ]; then
+    echo "cfx-fb did not reach A over TLS stream fallback after ${SECONDS}s" >&2
+    docker exec cfx-fb conflux status >&2 || true
+    docker exec cfx-e conflux status >&2 || true
+    exit 1
+  fi
+  sleep 1
+done
+echo "  TLS stream fallback reached A after ${SECONDS}s"
+docker exec cfx-fb conflux up --fallback-peers "$E_ID@https://$FB_GW_IP:8443/fb" --fallback-after 1s
+SECONDS=0
+until docker exec cfx-fb ping -c2 -W2 10.128.0.1 >/dev/null 2>&1; do
+  if [ "$SECONDS" -ge 60 ]; then
+    echo "cfx-fb did not reach A over HTTPS stream fallback after ${SECONDS}s" >&2
+    docker exec cfx-fb conflux status >&2 || true
+    docker exec cfx-e conflux status >&2 || true
+    exit 1
+  fi
+  sleep 1
+done
+echo "  HTTPS stream fallback reached A after ${SECONDS}s"
+docker rm -f cfx-fb cfx-fb-gw >/dev/null
+docker network rm "$NET_FB" >/dev/null
+
 e_reset=$(docker exec cfx-e conflux reset --yes 2>&1)
 grep -q '/var/lib/cfx-data-ext' <<<"$e_reset" \
   || { printf '%s\n' "$e_reset" >&2; echo "E reset did not note external --data-dir" >&2; exit 1; }
@@ -501,18 +695,94 @@ if [ "$dup_enrol_code" = 0 ] || ! grep -q 'already has a credential' <<<"$dup_en
   echo "duplicate conflux enrol exited $dup_enrol_code; want refusal saying already has a credential" >&2
   exit 1
 fi
-# Userspace gateway mode: anchor forwards without host nft/iptables (absent from this image),
-# and eth0 names the container's attached bridge subnet. Switch back to TUN before reset.
-docker exec cfx-c conflux proxy --gateway --serve-exit --no-ipv4 --subnet "eth0@$TAINT"
+say "C proxies TCP with allow-taint and PROXY v2, denies wrong taint, and proxies UDP"
+start_bg cfx-c /tmp/p-v2.pid python3 /usr/local/bin/e2e-probe.py proxy-v2-server 127.0.0.1 28081
+start_bg cfx-c /tmp/p-deny.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 127.0.0.1 28082 DENIED-BACKEND:
+start_bg cfx-c /tmp/p-udp.pid python3 /usr/local/bin/e2e-probe.py udp-echo 127.0.0.1 28083 UDP-OK:
+# E was removed above, so switch C from E's dead address to LAN discovery on NET to meet A and B.
+docker exec cfx-c conflux proxy \
+  "18081=127.0.0.1:28081;allow-taint=$TAINT;proxy-v2" \
+  "18082=127.0.0.1:28082;allow-taint=denied-other-taint" \
+  "18083/udp=127.0.0.1:28083" \
+  --peers "$NOWHERE" --lan-discovery yes --no-ipv4
+C6=$(overlay_ip cfx-c)
+[ -n "$C6" ] || { echo "C has no overlay IPv6 address" >&2; exit 1; }
+proxy_ok=0
+SECONDS=0
+while [ "$SECONDS" -lt 90 ]; do
+  if docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
+    "$C6" 18081 "hello-v2" "PROXYV2-OK:hello-v2" >/dev/null 2>&1; then
+    proxy_ok=1
+    break
+  fi
+  sleep 1
+done
+if [ "$proxy_ok" != 1 ]; then
+  docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
+    "$C6" 18081 "hello-v2" "PROXYV2-OK:hello-v2" || true
+  echo "A could not reach C's allow-taint+proxy-v2 TCP listener on [$C6]:18081" >&2
+  exit 1
+fi
+docker exec cfx-c python3 /usr/local/bin/e2e-probe.py tcp-client 127.0.0.1 28082 "ctrl" "DENIED-BACKEND:ctrl"
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client-fail "$C6" 18082
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py udp-client "$C6" 18083 "hello-udp" "UDP-OK:hello-udp"
+echo "  allow-taint allowed (PROXY v2 verified after ${SECONDS}s), wrong taint denied, UDP echoed"
+kill_bg cfx-c /tmp/p-v2.pid
+kill_bg cfx-c /tmp/p-deny.pid
+kill_bg cfx-c /tmp/p-udp.pid
+
+# Userspace gateway mode: anchor forwards without host nft/iptables (absent from this image).
+say "C forwards a private LAN subnet in userspace --gateway mode to A"
+docker network create --internal "$NET_LAN" >/dev/null
+docker run -d --name cfx-lan --network "$NET_LAN" --entrypoint /bin/sh "$IMAGE" -c 'exec sleep 600' >/dev/null
+docker cp "$SCRIPT_DIR/e2e-probe.py" cfx-lan:/usr/local/bin/e2e-probe.py >/dev/null
+start_bg cfx-lan /tmp/lan-echo.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 0.0.0.0 18088 LAN-OK:
+LAN_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET_LAN\").IPAddress}}" cfx-lan)
+[ -n "$LAN_IP" ] || { echo "cfx-lan has no IP on $NET_LAN" >&2; exit 1; }
+c_ifs_before=$(docker exec cfx-c sh -c "ls /sys/class/net | sort")
+docker network connect "$NET_LAN" cfx-c
+LAN_IF=""
+for _ in $(seq 10); do
+  c_ifs_after=$(docker exec cfx-c sh -c "ls /sys/class/net | sort")
+  LAN_IF=$(comm -13 <(printf '%s\n' "$c_ifs_before") <(printf '%s\n' "$c_ifs_after") | head -n1 || true)
+  [ -n "$LAN_IF" ] && break
+  sleep 1
+done
+[ -n "$LAN_IF" ] || { echo "could not detect new LAN interface on C" >&2; exit 1; }
+# Negative control: before C advertises the subnet, A cannot reach cfx-lan.
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client-fail "$LAN_IP" 18088
+docker exec cfx-c conflux proxy --gateway --serve-exit --no-ipv4 --subnet "${LAN_IF}@$TAINT"
 c_status=$(docker exec cfx-c conflux status)
 grep -q 'gateway mode' <<<"$c_status" \
   || { printf '%s\n' "$c_status" >&2; echo "C status does not show gateway mode" >&2; exit 1; }
-grep -qF "eth0@$TAINT" <<<"$c_status" \
-  || { printf '%s\n' "$c_status" >&2; echo "C status does not show forwarding eth0@$TAINT" >&2; exit 1; }
+grep -qF "${LAN_IF}@$TAINT" <<<"$c_status" \
+  || { printf '%s\n' "$c_status" >&2; echo "C status does not show forwarding ${LAN_IF}@$TAINT" >&2; exit 1; }
 c_routes=$(docker exec cfx-c conflux routes)
 awk '$1 == "0.0.0.0/0" && $3 == "served" { ok = 1 } END { exit !ok }' <<<"$c_routes" \
   || { printf '%s\n' "$c_routes" >&2; echo "C routes does not list served routes" >&2; exit 1; }
+gw_ok=0
+SECONDS=0
+while [ "$SECONDS" -lt 60 ]; do
+  if docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
+    "$LAN_IP" 18088 "via-gw" "LAN-OK:via-gw" >/dev/null 2>&1; then
+    gw_ok=1
+    break
+  fi
+  sleep 1
+done
+if [ "$gw_ok" != 1 ]; then
+  docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
+    "$LAN_IP" 18088 "via-gw" "LAN-OK:via-gw" || true
+  docker exec cfx-a ip route >&2 || true
+  docker exec cfx-c conflux routes >&2 || true
+  echo "A could not reach cfx-lan ($LAN_IP:18088) via C's userspace gateway ($LAN_IF)" >&2
+  exit 1
+fi
+echo "  A reached cfx-lan ($LAN_IP:18088) through C's userspace gateway ($LAN_IF) after ${SECONDS}s"
 docker exec cfx-c conflux up --no-gateway --no-serve-exit --no-subnet --no-ipv4
+docker network disconnect "$NET_LAN" cfx-c >/dev/null 2>&1 || true
+docker rm -f cfx-lan >/dev/null
+docker network rm "$NET_LAN" >/dev/null
 
 say "reset leaves C as just installed: the identity gone, conflux kept"
 C_ID=$(anchor_id cfx-c)
@@ -591,6 +861,39 @@ until docker exec cfx-a ping -c1 -W1 "$B6" >/dev/null 2>&1; do
 done
 echo "A reaches B again after ${SECONDS}s"
 
+say "A exercises all 5 host-defense bindings (canary blackhole/banner, tarpit, mirage, redirect to B) and event watch"
+B_ID=$(anchor_id cfx-b)
+# host-defense -kind redirect dials the target's overlay IPv6 address (B6), not its IPv4 alias.
+start_bg cfx-b /tmp/hd-echo.pid python3 /usr/local/bin/e2e-probe.py tcp-echo "$B6" 18080 HONEYPOT-OK:
+sleep 1
+docker exec cfx-a sh -c 'rm -f /tmp/hd-watch.log; setsid conflux host-defense -watch >/tmp/hd-watch.log 2>&1 </dev/null & echo $! > /tmp/hd-watch.pid'
+sleep 1
+docker exec cfx-a conflux host-defense -add -id ci-cbh -kind canary -listen 127.0.0.1:19901 -action blackhole >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-cban -kind canary -listen 127.0.0.1:19902 -action banner -banner 'CANARY-BANNER' >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-tarpit -kind tarpit -listen 127.0.0.1:19903 -banner 'TARPIT-SLOW' -trickle-interval 200ms -trickle-bytes 2 -tiny-window >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-mirage -kind mirage -listen 127.0.0.1:19904 -banners 'MIRAGE-ALPHA|MIRAGE-BETA' -rotate-interval 1s >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-redir -kind redirect -listen 127.0.0.1:19905 -target "$B_ID" -target-port 18080 >/dev/null
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-blackhole 127.0.0.1 19901
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-banner 127.0.0.1 19902 CANARY-BANNER
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test tarpit 127.0.0.1 19903 TARPIT-SLOW 300
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test mirage 127.0.0.1 19904 MIRAGE-ALPHA MIRAGE-BETA
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test redirect 127.0.0.1 19905 probe HONEYPOT-OK:probe
+sleep 1
+hd_watch=$(docker exec cfx-a cat /tmp/hd-watch.log)
+for id in ci-cbh ci-cban ci-tarpit ci-mirage ci-redir; do
+  grep -qF "$id" <<<"$hd_watch" \
+    || { printf '%s\n' "$hd_watch" >&2; echo "host-defense -watch missed event for $id" >&2; exit 1; }
+  docker exec cfx-a conflux host-defense -remove "$id" >/dev/null
+done
+hd_after=$(docker exec cfx-a conflux host-defense)
+grep -q 'no active host-defense bindings' <<<"$hd_after" \
+  || { printf '%s\n' "$hd_after" >&2; echo "host-defense still listed bindings after removal" >&2; exit 1; }
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test refused 127.0.0.1 19901
+kill_bg cfx-a /tmp/hd-watch.pid
+kill_bg cfx-b /tmp/hd-echo.pid
+docker exec cfx-a rm -f /tmp/hd-watch.log
+echo "  all 5 host-defense decoys, watch stream, and removal verified"
+
 say "B refuses conflicting exit flags and applies custom interface, security, rate-limit, crypto-gate, DNS stub, and renewal-lead flags"
 mut_code=0
 docker exec cfx-b conflux up --serve-exit --use-exit >/dev/null 2>&1 || mut_code=$?
@@ -614,7 +917,37 @@ done
 b_udp=$(docker exec cfx-b ss -lunH)
 grep -qE '127\.0\.0\.1:5353[[:space:]]' <<<"$b_udp" \
   || { printf '%s\n' "$b_udp" >&2; echo "UDP 127.0.0.1:5353 DNS stub is not listening on B" >&2; exit 1; }
+docker exec cfx-b python3 /usr/local/bin/e2e-probe.py dns-query 127.0.0.1 5353 test.internal
+start_bg cfx-b /tmp/out-b.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 10.128.0.2 18090 INBOUND-OK:
+start_bg cfx-a /tmp/out-a.pid python3 /usr/local/bin/e2e-probe.py tcp-echo 10.128.0.1 18091 OUTBOUND-OK:
+out_ok=0
+SECONDS=0
+while [ "$SECONDS" -lt 45 ]; do
+  if docker exec cfx-b python3 /usr/local/bin/e2e-probe.py tcp-client \
+    10.128.0.1 18091 "hello" "OUTBOUND-OK:hello" >/dev/null 2>&1; then
+    out_ok=1
+    break
+  fi
+  sleep 1
+done
+[ "$out_ok" = 1 ] || { echo "B outbound to A:18091 failed with --outbound-only" >&2; exit 1; }
+docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client-fail 10.128.0.2 18090
 docker exec cfx-b conflux up --no-outbound-only --no-crypto-gate --no-rate-limit --no-dns-listen --no-cred-renewal-lead
+in_ok=0
+SECONDS=0
+while [ "$SECONDS" -lt 45 ]; do
+  if docker exec cfx-a python3 /usr/local/bin/e2e-probe.py tcp-client \
+    10.128.0.2 18090 "after-disable" "INBOUND-OK:after-disable" >/dev/null 2>&1; then
+    in_ok=1
+    break
+  fi
+  sleep 1
+done
+[ "$in_ok" = 1 ] || { echo "A inbound to B:18090 did not recover after disabling --outbound-only" >&2; exit 1; }
+docker exec cfx-b python3 /usr/local/bin/e2e-probe.py dns-closed 127.0.0.1 5353 test.internal
+kill_bg cfx-b /tmp/out-b.pid
+kill_bg cfx-a /tmp/out-a.pid
+echo "  DNS stub REFUSED/drop/closed and --outbound-only block/allow verified"
 
 say "down leaves the registration, the configuration, and the service serving the channel"
 docker exec cfx-b conflux down

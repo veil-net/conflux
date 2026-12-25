@@ -64,7 +64,7 @@ identity:
    its taints, its `apiBaseUrl` if it has one (none means the production API), and its
    mode's own, a proxy's services among them.
 2. `conflux reset`, which removes `.conflux`, `conflux.json` with it, and keeps conflux.
-3. Run `conflux up`, `proxy`, `seed` or `observe`, as the machine ran, with the copy's settings:
+3. Run `conflux up`, `proxy`, `seed`, `datanode` or `observe`, as the machine ran, with the copy's settings:
    `--taint` for each taint, `--api` with its `apiBaseUrl` where it has one, and the mode's
    own flags or specs. Without `--taint` a new taint is minted, for a network of its own.
 
@@ -342,7 +342,8 @@ never consulted again.
 
 `outboundOnly` is never copied either: like `exit` and `gateway`, `conflux enrol` only
 prints a hint suggesting `--outbound-only`, because conflux passes `-outbound-only=true|false`
-explicitly on every start. `install-credential` rejects manifests that set `outboundOnly: true`.
+explicitly on every start. `install-credential` rejects manifests that carry `outboundOnly`
+(even when set to `false`).
 
 `dataNode` is likewise only a hint: `conflux enrol` prints `Next: sudo conflux datanode`
 (or `--data` beside exit/gateway hints) without enabling the DataNode automatically.

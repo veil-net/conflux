@@ -142,6 +142,12 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		}
 	}
 
+	if !ephemeral && dn.S3CredentialsFile != "" {
+		if err := config.CheckServiceS3CredentialsFile(root, dn.S3CredentialsFile); err != nil {
+			return err
+		}
+	}
+
 	cfg.Data = dn
 
 	return nil

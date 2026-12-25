@@ -275,7 +275,7 @@ func fakeAnchorctl(args []string) int {
 			fmt.Println("buckets:         0  objects: 0  shards: 0  active_streams: 0")
 			return 0
 		default:
-			if os.Getenv(fakeAnchorctlDataEnv) == "stopped" {
+			if state := os.Getenv(fakeAnchorctlDataEnv); state == "stopped" || state == "fail" {
 				fmt.Println("running:         false")
 				fmt.Println("anchor_attached: false")
 				return 0

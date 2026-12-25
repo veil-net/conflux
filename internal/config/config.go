@@ -2,7 +2,7 @@
 //
 // Three files, three lifetimes, deliberately not one:
 //
-//   - conflux.json  what the operator asked for. Written by up, proxy, seed, observe and
+//   - conflux.json  what the operator asked for. Written by up, proxy, seed, datanode, observe and
 //     enrol, and put back in conflux's form by every start.
 //   - state.json    what conflux derived. Written by the supervisor.
 //   - manifest.b64  the identity. Written once, at enrolment, and never replaced
@@ -28,12 +28,13 @@ import (
 	"github.com/veil-net/conflux/internal/paths"
 )
 
-// Mode is what this machine runs: one of anchor's two shapes, a seed, or no anchor at all.
+// Mode is what this machine runs: one of anchor's two shapes, a seed, a data node, or no anchor at all.
 // The two shapes are mutually exclusive in anchor itself, not merely in conflux: a
 // config carrying both a host interface and a reverse proxy is refused by
 // anchor.Config.validate before anything starts. A seed is the userspace shape with
-// nothing served. The observer is no shape of an anchor's, and runs beside any of them
-// or alone; see Observer.
+// nothing served; a data node serves storage with nothing else served, in userspace or
+// with a TUN when data.tun is set. The observer is no shape of an anchor's, and runs
+// beside any of them or alone; see Observer.
 type Mode string
 
 const (
@@ -221,8 +222,8 @@ type Config struct {
 	// and dials its destination from a socket of its own.
 	//
 	// The list it starts with. A member's Subnets order replaces it until the next
-	// `up` or `proxy` that sets one, or the next `seed`, which sets it to nothing: the last
-	// set is what is served. A seed serves none of this list, which it keeps for the next
+	// `up` or `proxy` that sets one, or the next `seed` or `datanode`, which sets it to nothing: the last
+	// set is what is served. A seed or datanode serves none of this list, which it keeps for the next
 	// `up` or `proxy`, but an order still reaches it.
 	Subnets []string `json:"subnets,omitempty"`
 
@@ -238,7 +239,7 @@ type Config struct {
 	//
 	// Orthogonal to Mode, which is the other question: the uplink is what the
 	// anchor talks to the realm over, and the mode is what this machine gets out
-	// of it. Every anchor -- tun, proxy or seed -- runs on either medium; observe, which runs
+	// of it. Every anchor -- tun, proxy, seed or datanode -- runs on either medium; observe, which runs
 	// no anchor, keeps it unused.
 	Uplink string `json:"uplink,omitempty"`
 

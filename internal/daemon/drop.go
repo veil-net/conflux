@@ -168,7 +168,7 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}
 
-		if err := config.CheckDataDir(cfg.Data.Dir, dataAllowedUID(p)); err != nil {
+		if err := checkDataDir(cfg.Data.Dir, p); err != nil {
 			return "", &permanentError{path: cfg.Data.Dir, err: err}
 		}
 
@@ -203,56 +203,14 @@ func (s *Supervisor) prepareDataDir(p Privilege, cfg *config.Config) (string, er
 // hasShards reports whether dir/shards contains at least one regular shard file without
 // following symlinks (including intra-root symlinks).
 func hasShards(dir string) bool {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
+	found := false
+	config.WalkShards(dir, func(os.DirEntry) bool {
+		found = true
+
 		return false
-	}
-	defer root.Close()
+	})
 
-	f, err := root.OpenFile("shards", config.OpenUntrusted, 0)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	if fi, err := f.Stat(); err != nil || !fi.IsDir() {
-		return false
-	}
-
-	for {
-		entries, err := f.ReadDir(64)
-		for _, e := range entries {
-			if e.Type().IsRegular() {
-				return true
-			}
-
-			if !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-
-			sf, err := root.OpenFile(filepath.Join("shards", e.Name()), config.OpenUntrusted, 0)
-			if err != nil {
-				continue
-			}
-			sfi, serr := sf.Stat()
-			if serr == nil && sfi.IsDir() {
-				sub, _ := sf.ReadDir(64)
-				for _, se := range sub {
-					if se.Type().IsRegular() {
-						_ = sf.Close()
-						return true
-					}
-				}
-			}
-			_ = sf.Close()
-		}
-
-		if err != nil || len(entries) == 0 {
-			break
-		}
-	}
-
-	return false
+	return found
 }
 
 // anchorDir is the anchor directory for p's identity -- the account's, or root's -- made if
@@ -421,7 +379,7 @@ func anchordEnv(p Privilege, token string) []string {
 	for _, kv := range src {
 		k, _, _ := strings.Cut(kv, "=")
 
-		if anchorctl.EnvEqual(k, anchorctl.SocketEnv) || anchorctl.EnvEqual(k, anchorctl.TokenEnv) {
+		if anchorctl.EnvEqual(k, anchorctl.SocketEnv) || anchorctl.EnvEqual(k, anchorctl.TokenEnv) || strings.EqualFold(k, anchorctl.S3SecretEnv) {
 			continue
 		}
 

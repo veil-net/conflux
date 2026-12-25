@@ -92,7 +92,7 @@ done
 # And what a fetch that was killed part way left: its temporary files are dotfiles,
 # which the glob above does not see, and on the persistent runner nothing else would.
 # Only stale ones: a job beside this one sharing the cache may be fetching into it now.
-find "$DEST" -maxdepth 1 -name '.anchor-fetch-*' -mmin +60 -exec rm -f {} +
+find "$DEST" -maxdepth 1 \( -name '.anchor-fetch-*' -o -name '.anchor-bak-*' \) -mmin +60 -exec rm -f {} +
 
 # release/ is the pinned, garbled build users get. dist/ is the unpinned development
 # cross-build, which joins any tree and is wrong for anything shipped -- so it is

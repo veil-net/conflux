@@ -89,7 +89,7 @@ shape, and it is worth being honest about how it is bounded:
 
 The boot service is held to the same rule. It runs as root (SYSTEM on Windows) and
 starts whatever file it names at every boot, so it names a copy of conflux in the same
-`.conflux`, which `up`, `proxy`, `seed`, `observe`, `install`, `start` and `update` refresh, and never the file
+`.conflux`, which `up`, `proxy`, `seed`, `datanode`, `observe`, `install`, `start` and `update` refresh, and never the file
 conflux was run from — a home directory or a download that another account could swap
 for a program of its own, to be run as root at the next start. On Windows the root's
 DACL is set by the first conflux command that creates it, extraction included, and a
@@ -128,7 +128,7 @@ the same manifest, it installs the identity, its taints, an IPv4 address, the pe
 dials (`bootstrap`, `fallbackPeers`, `fallbackAfter`), a port of 1024 or above where it names
 one, and whether the anchor relays for others and announces itself on the LAN (`relay`,
 `lanDiscovery`): no export block (telemetry, and files root would read for it), no
-stream-fallback listener, no `listenPort` below 1024, and no IPv4 range, whose length anchor would route into the tunnel for every user. A
+stream-fallback listener, no `outboundOnly`, no `listenPort` below 1024, and no IPv4 range, whose length anchor would route into the tunnel for every user. A
 field spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would
 read past conflux's checks, is refused, for `enrol` too, and at every start: a credential stored
 with one before this check starts no anchor, its key named, until `conflux reset` removes it, after which `enrol`, or `up`
@@ -147,12 +147,12 @@ configuring refuses a machine the app installed until `conflux reset`. It
 owns the root-only state — the identity, and the binaries root executes — and it is the
 part that hands `anchord` exactly what its mode needs.
 
-| | `conflux proxy` (userspace) | `conflux up` (TUN) | `conflux observe` |
-|---|---|---|---|
-| Linux | the account `conflux`, no capabilities, `no_new_privs` | `conflux` with `CAP_NET_ADMIN` | `conflux` with `CAP_NET_RAW`, `no_new_privs` |
-| macOS | the account `_conflux` | root: only root gets a utun | `_conflux`, its group given read access to `/dev/bpf*` |
-| FreeBSD, OpenBSD | the account (`conflux`, `_conflux`) | root: only root gets a tun | refused: no capture |
-| Windows | `LOCAL SERVICE`, every privilege but `SeChangeNotify` removed, `NT SERVICE\conflux` added | SYSTEM: wintun | `LOCAL SERVICE`, as userspace |
+| | `conflux proxy` (userspace) | `conflux up` (TUN) | `conflux datanode` | `conflux observe` |
+|---|---|---|---|---|
+| Linux | the account `conflux`, no capabilities, `no_new_privs` | `conflux` with `CAP_NET_ADMIN` | `conflux` (no caps by default; `+CAP_NET_ADMIN` with `--tun`, `+CAP_NET_BIND_SERVICE` for a low host S3 port) | `conflux` with `CAP_NET_RAW`, `no_new_privs` |
+| macOS | the account `_conflux` | root: only root gets a utun | `_conflux` (root with `--tun`) | `_conflux`, its group given read access to `/dev/bpf*` |
+| FreeBSD, OpenBSD | the account (`conflux`, `_conflux`) | root: only root gets a tun | the account (root with `--tun`) | refused: no capture |
+| Windows | `LOCAL SERVICE`, every privilege but `SeChangeNotify` removed, `NT SERVICE\conflux` added | SYSTEM: wintun | `LOCAL SERVICE` (SYSTEM with `--tun`) | `LOCAL SERVICE`, as userspace |
 
 The observer beside an anchor, `--observe`, adds its column's capture to the anchor's: `CAP_NET_RAW`
 beside a TUN's `CAP_NET_ADMIN` on Linux, read access to `/dev/bpf*` beside userspace on macOS,
@@ -172,8 +172,8 @@ What changes that, and why:
   past `net.core.rmem_max`/`wmem_max` with `SO_RCVBUFFORCE`, which is `CAP_NET_ADMIN`'s.
   Where those limits are under 3670016 the account is given `CAP_NET_ADMIN` for it; raise
   them (`sysctl -w net.core.rmem_max=7340032 net.core.wmem_max=7340032`) and it is not.
-- **A port below 1024** — conflux.json's UDP `port`, the credential's `listenPort`, or a TCP
-  `fallbackListen` port such as `:443` — adds `CAP_NET_BIND_SERVICE` on Linux (unless
+- **A port below 1024** — conflux.json's UDP `port`, the credential's `listenPort`, a TCP
+  `fallbackListen` port such as `:443`, `dnsListen`, or a host `s3Listen` port — adds `CAP_NET_BIND_SERVICE` on Linux (unless
   `ip_unprivileged_port_start` already allows it), and keeps `anchord` root on OpenBSD and
   on FreeBSD below `reservedhigh`.
 - **An uplink's device** is opened through its group (`dialout`, `uucp`), which the account
@@ -182,7 +182,7 @@ What changes that, and why:
 - **`/dev/net/tun`** that only root may open keeps a TUN's `anchord` root.
 - **The observer** is given its capture and nothing more. Observing alone, the anchor's kept
   settings grant nothing: no port is bound and no uplink opened, so a `port` below 1024 or a
-  root-only uplink in `conflux.json` waits for the next `up`, `proxy` or `seed`. On Linux a kernel with
+  root-only uplink in `conflux.json` waits for the next `up`, `proxy`, `seed` or `datanode`. On Linux a kernel with
   no ambient set keeps an observing `anchord` root, and one that cannot be given `CAP_NET_RAW`
   at all — a container that holds it back — has its observer refused, for good. On macOS the
   BPF devices are only root's until the supervisor gives the account's group read access to
@@ -206,6 +206,8 @@ What changes that, and why:
 | `anchord.json` | whoever `anchord` runs as | `0600` |
 | `anchor/` — the account's `-dir` | `conflux` | `0700` |
 | `anchor.root/` — a root anchord's `-dir` | root | `0700` |
+| `data/` — the account's managed DataNode shards | `conflux` | `0700` |
+| `data.root/` — a root anchord's managed DataNode shards | root | `0700` |
 | `run/` | root, group `conflux` | `0710` |
 | `run/anchord/` — the socket and its lock | whoever `anchord` runs as | `0700`, made afresh at every start |
 | the configuration, the manifest, the state, the token, the pid record, the service's copy | root | unchanged |

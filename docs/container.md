@@ -33,8 +33,8 @@ $ docker run --rm ghcr.io/veil-net/conflux version
 
 ## Running it
 
-`up --ephemeral`, `proxy --ephemeral` and `seed --ephemeral` are what the image is for. A plain
-`up`, `proxy` or `seed` saves an identity and registers a boot service, which a container has
+`up --ephemeral`, `proxy --ephemeral`, `seed --ephemeral` and `datanode --ephemeral` are what the image is for. A plain
+`up`, `proxy`, `seed` or `datanode` saves an identity and registers a boot service, which a container has
 neither the disk nor the init system for: a machine that keeps its place on the overlay installs
 conflux on the host.
 
@@ -101,6 +101,7 @@ ends anchord with conflux, and nothing of the run outlives the container.
 | `proxy --ephemeral` | nothing: an ordinary user, `--cap-drop ALL`, a read-only root with `--tmpfs /tmp` |
 | `up --ephemeral` | root, `--cap-add NET_ADMIN --device /dev/net/tun` |
 | `seed --ephemeral` | as `proxy --ephemeral`, with its `--port` published (`-p 4700:4700/udp`) |
+| `datanode --ephemeral` | as `proxy --ephemeral` (add root, `--cap-add NET_ADMIN --device /dev/net/tun` with `--tun`; `--data-dir` is refused with `--ephemeral`) |
 | `--observe` on any | `--cap-add NET_RAW` as well, and root ([observe.md](observe.md)). It sees the container's own network namespace: the host's traffic only with `--network host` |
 | `--subnet` or an exit | forwarding on before it starts, since a container cannot write `/proc/sys`: `--sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1`, the IPv4 one alone where the kernel has no IPv6 ([modes.md](modes.md)) |
 
@@ -125,5 +126,5 @@ calls it after it publishes, for that channel's tags, and a hand-run on `main` m
 of a release already published (`gh workflow run image.yml --ref main -f release=latest`). It
 pushes by digest, runs `conflux version` on each platform's image to check it carries the build
 asked for, attests it, and only then tags it. CI builds the same Dockerfile from its own
-`dist/` and runs both ephemeral modes in it against the live API (`make container-test`,
+`dist/` and runs the ephemeral modes in it against the live API (`make container-test`,
 [testing.md](testing.md)).

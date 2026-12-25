@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"runtime"
-	"time"
 )
 
 // EnsureControlGroup makes the control group where there is none, and adopts the one there is.
@@ -41,17 +40,9 @@ func EnsureControlGroup() error {
 		}
 	}
 
-	// macOS's directory service answers for a group a moment after dscl has made it.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		g, err := lookupGroup(name)
-		if g != nil || err != nil {
-			return err
-		}
+	_, err = waitDSCL(func() (*user.Group, error) { return lookupGroup(name) }, fmt.Sprintf("the group %s was created and cannot be found", name))
 
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the group %s was created and cannot be found", name)
-		}
-	}
+	return err
 }
 
 // RemoveControlGroup removes the control group, members and all, where there is one, and leaves

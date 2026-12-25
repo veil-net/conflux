@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,5 +125,72 @@ func TestUntilRenewalNonRenewingWithoutNotAfter(t *testing.T) {
 
 	if got := untilRenewal(m); got != maxSleep {
 		t.Errorf("untilRenewal(fixed-term without notAfter) = %v, want %v", got, maxSleep)
+	}
+}
+
+func TestRenewLoopStampsLastTryAfterCompletion(t *testing.T) {
+	t.Setenv(config.InsecureAPIEnv, "1")
+
+	origMin := minSleep
+	minSleep = 60 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	firstReturned := make(chan time.Time, 1)
+	secondStarted := make(chan time.Time, 1)
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		if n == 1 {
+			time.Sleep(minSleep + 40*time.Millisecond)
+			http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+			firstReturned <- time.Now()
+			return
+		}
+		if n == 2 {
+			secondStarted <- time.Now()
+		}
+		http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	// Already due so attempt 1 runs immediately on renewLoop start.
+	d := machine(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	wake := make(chan struct{}, 1)
+	s := &Supervisor{Dirs: d, ctl: fakeCtl(t), Reporter: &warnings{}}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.renewLoop(ctx, wake)
+	}()
+
+	var attempt1End time.Time
+	select {
+	case attempt1End = <-firstReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first renewal attempt")
+	}
+
+	wake <- struct{}{}
+
+	var attempt2Start time.Time
+	select {
+	case attempt2Start = <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second renewal attempt")
+	}
+
+	cancel()
+	<-done
+
+	if gap := attempt2Start.Sub(attempt1End); gap < minSleep-5*time.Millisecond {
+		t.Errorf("second renewal started %v after first returned, want >= %v", gap, minSleep)
 	}
 }

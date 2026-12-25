@@ -33,9 +33,16 @@ export GOFIPS140
 # there: "unknown GOFIPS140 version". Asked with the module switched off, `go env GOROOT`
 # names the toolchain go.mod selects, downloading it if need be, and its go is then the one
 # found.
-GOROOT_BIN := $(shell GOFIPS140=off $(GO) env GOROOT 2>/dev/null)
+ifeq ($(findstring ;,$(PATH)),)
+GOROOT_BIN := $(shell p=$$(GOFIPS140=off $(GO) env GOROOT 2>/dev/null); if [ -n "$$p" ] && command -v cygpath >/dev/null 2>&1; then cygpath -u "$$p"; else printf '%s' "$$p"; fi)
 ifneq ($(GOROOT_BIN),)
 export PATH := $(GOROOT_BIN)/bin:$(PATH)
+endif
+else
+GOROOT_BIN := $(shell GOFIPS140=off $(GO) env GOROOT 2>/dev/null)
+ifneq ($(GOROOT_BIN),)
+export PATH := $(GOROOT_BIN)\bin;$(PATH)
+endif
 endif
 
 # fips names the GOFIPS140 a target builds with: off for OpenBSD, the pin for every other.
@@ -109,7 +116,7 @@ ANCHOR_TAG ?=
 IMAGE ?= conflux-systemd-test
 CONTAINER ?= conflux-container-test
 
-.PHONY: all anchor-bins build buildcheck test race vet fmt fmtcheck lint vulncheck tidycheck docscheck golden cross dist image service-test integration container container-test clean help
+.PHONY: all anchor-bins build buildcheck test race vet fmt fmtcheck lint vulncheck tidycheck docscheck golden cross dist image service-test integration container container-test uplink-test clean help
 
 # Every check that needs neither Docker nor the network. The utility checks --
 # fmtcheck, lint, tidycheck, docscheck -- run here and not in CI, which verifies that
@@ -309,7 +316,7 @@ dist:
 	@cd $(DIST) && (sha256sum conflux-* > SHA256SUMS 2>/dev/null || shasum -a 256 conflux-* > SHA256SUMS)
 	@echo "  wrote $(DIST)/SHA256SUMS"
 
-# The systemd test image, and the two suites that run in it. Docker, /dev/net/tun, a
+# The systemd test image, and the three suites that run in it. Docker, /dev/net/tun, a
 # cgroup mount and real anchor binaries, so deliberately not in `make all`. CI runs the
 # same targets a developer does.
 image: dist
@@ -326,6 +333,9 @@ service-test: image
 
 integration: image
 	@IMAGE=$(IMAGE) ./test/integration.sh
+
+uplink-test: image
+	@IMAGE=$(IMAGE) ./test/uplink.sh
 
 # The published image (container/Dockerfile, ghcr.io/veil-net/conflux), built for this
 # machine from $(DIST) as image.yml builds it from a release's assets, and its ephemeral runs
@@ -357,7 +367,8 @@ help:
 	@echo "  make golden      rewrite the argv and cert show goldens after an intended change"
 	@echo "  make image       build the systemd test image from $(DIST)/conflux-linux-amd64"
 	@echo "  make service-test  install and uninstall in a container that boots systemd"
-	@echo "  make integration   five nodes, one taint, over the real API (needs Docker)"
+	@echo "  make integration   nodes, DataNode/S3, fallback, host-defense, proxy, gateway, DNS/outbound (needs Docker)"
+	@echo "  make uplink-test   two --network none nodes over a PTY uplink with drop/reopen (needs Docker)"
 	@echo "  make container   build the published image (container/Dockerfile) from $(DIST)/"
 	@echo "  make container-test  ephemeral runs in that image against the real API (needs Docker)"
 	@echo "  the checks run before a push, which CI does not run:"

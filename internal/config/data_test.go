@@ -3,7 +3,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -164,6 +166,67 @@ func TestS3CredentialsFileRejections(t *testing.T) {
 		dn := &DataNode{Enabled: true, S3Listen: "127.0.0.1:9000", S3CredentialsFile: bad}
 		if err := dn.Validate(); err == nil {
 			t.Errorf("S3CredentialsFile %q validated, want error", bad)
+		}
+	}
+}
+
+func TestCheckServiceS3CredentialsFile(t *testing.T) {
+	root := "/var/lib/conflux-test-root"
+	if runtime.GOOS == "windows" {
+		root = t.TempDir()
+	}
+
+	for name, p := range map[string]string{
+		"equal root":  root,
+		"inside root": filepath.Join(root, "s3.ini"),
+		"nested root": filepath.Join(root, "sub", "s3.ini"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := CheckServiceS3CredentialsFile(root, p)
+			if err == nil || !strings.Contains(err.Error(), "must be outside") {
+				t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want 'must be outside'", root, p, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "--data-dir") {
+				t.Errorf("CheckServiceS3CredentialsFile error leaked --data-dir wording: %v", err)
+			}
+		})
+	}
+
+	safe := "/var/lib/conflux-test/s3.ini"
+	if runtime.GOOS == "windows" {
+		safe = filepath.Join(t.TempDir(), "s3.ini")
+	}
+	if err := CheckServiceS3CredentialsFile(root, safe); err != nil {
+		t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want nil", root, safe, err)
+	}
+
+	if runtime.GOOS == "linux" {
+		for name, tc := range map[string]struct {
+			path string
+			want string
+		}{
+			"tmp":      {path: "/tmp/s3.ini", want: "PrivateTmp=yes"},
+			"var-tmp":  {path: "/var/tmp/s3.ini", want: "PrivateTmp=yes"},
+			"home":     {path: "/home/alice/s3.ini", want: "ProtectHome=read-only"},
+			"root-dir": {path: "/root/s3.ini", want: "ProtectHome=read-only"},
+			"run-user": {path: "/run/user/1000/s3.ini", want: "ProtectHome=read-only"},
+		} {
+			t.Run("linux-"+name, func(t *testing.T) {
+				err := CheckServiceS3CredentialsFile(root, tc.path)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want substring %q", root, tc.path, err, tc.want)
+				}
+			})
+		}
+
+		// Symlink inside /tmp pointing to a safe directory outside /tmp is still refused
+		// under PrivateTmp=yes because the symlink itself lives inside the private mount.
+		link := filepath.Join(t.TempDir(), "to-safe")
+		if err := os.Symlink("/var/lib/conflux-test", link); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini")); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
+			t.Errorf("symlink under /tmp: err = %v, want PrivateTmp=yes", err)
 		}
 	}
 }

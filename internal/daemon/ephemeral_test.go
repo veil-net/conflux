@@ -704,6 +704,88 @@ func TestEphemeralDrainsStaleWakeAfterSuccess(t *testing.T) {
 	}
 }
 
+func TestKeepEphemeralStampsLastTryAfterCompletion(t *testing.T) {
+	sigDir := t.TempDir()
+	t.Setenv(config.InsecureAPIEnv, "1")
+	t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-repeat")
+	t.Setenv(fakeAnchorctlEventsSignalEnv, sigDir)
+
+	origMin := minSleep
+	minSleep = 60 * time.Millisecond
+	t.Cleanup(func() { minSleep = origMin })
+
+	firstReturned := make(chan time.Time, 1)
+	secondStarted := make(chan time.Time, 1)
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		if n == 1 {
+			time.Sleep(minSleep + 40*time.Millisecond)
+			if err := os.WriteFile(filepath.Join(sigDir, "in-flight"), nil, 0o600); err != nil {
+				t.Errorf("write in-flight marker: %v", err)
+			}
+			emitted2 := filepath.Join(sigDir, "emitted-2")
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(emitted2); err == nil {
+					break
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+			firstReturned <- time.Now()
+			return
+		}
+		if n == 2 {
+			secondStarted <- time.Now()
+		}
+		http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	is := &issuer{srv: srv}
+	m, err := enrol.Decode(handed(t, is, time.Now().Add(-25*24*time.Hour), time.Now().Add(5*24*time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{Mode: config.ModeProxy, Taints: []string{"t"}, APIBaseURL: srv.URL}
+	s := &Supervisor{ctl: fakeCtl(t), tail: newRing(tailLines), Reporter: &warnings{}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.keepEphemeral(ctx, &child{exited: make(chan struct{})}, cfg, m, fakeAnchorID, time.Hour)
+	}()
+
+	var attempt1End time.Time
+	select {
+	case attempt1End = <-firstReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first ephemeral renewal attempt")
+	}
+
+	var attempt2Start time.Time
+	select {
+	case attempt2Start = <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second ephemeral renewal attempt")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("keepEphemeral = %v, want nil", err)
+	}
+
+	if gap := attempt2Start.Sub(attempt1End); gap < minSleep-5*time.Millisecond {
+		t.Errorf("second ephemeral renewal started %v after first returned, want >= %v", gap, minSleep)
+	}
+}
+
 func TestEphemeralDataNodeRefusesCustomDir(t *testing.T) {
 	e := &Ephemeral{
 		Dirs:   dirs(t),

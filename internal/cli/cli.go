@@ -264,10 +264,11 @@ func flagName(arg string) (name string, ok bool) {
 //
 // flags is every flag, each with the value it takes after it, for fs.Parse, which refuses what is
 // no flag's spelling (flagName) as bad syntax; positional the arguments, in the order given; and
-// foreign the first flag fs does not define, but for a help flag (helpFlag), which fs answers
-// without its being defined, or "".
+// foreign the first flag fs does not define (when no earlier flag had bad syntax), but for a
+// help flag (helpFlag), which fs answers without its being defined, or "".
 func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string, foreign string) {
 	expectValue := false
+	badSyntax := false
 
 	for i, a := range args {
 		switch {
@@ -283,12 +284,14 @@ func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string, fo
 
 			name, ok := flagName(a)
 			if !ok {
+				// Let fs.Parse report the bad flag syntax before blaming a later foreign flag.
+				badSyntax = true
 				continue
 			}
 
 			if fl := fs.Lookup(name); fl != nil {
 				expectValue = !strings.Contains(a, "=") && !isBoolFlag(fl)
-			} else if foreign == "" && !helpFlag(a) {
+			} else if !badSyntax && foreign == "" && !helpFlag(a) {
 				foreign = a
 			}
 		}

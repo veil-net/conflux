@@ -132,6 +132,13 @@ func TestHelpBeforeForeignFlagPrintsUsage(t *testing.T) {
 	}
 }
 
+func TestBadFlagSyntaxBeforeForeignFlag(t *testing.T) {
+	_, errOut, code := capture(t, "observe", "---x", "-start")
+	if code != ExitUsage || !strings.Contains(errOut, "bad flag syntax") {
+		t.Errorf("observe ---x -start exited %d (want %d)\nstderr:\n%s", code, ExitUsage, errOut)
+	}
+}
+
 func TestBareProxyExplainsUsage(t *testing.T) {
 	_, errOut, code := capture(t, "proxy")
 

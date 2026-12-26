@@ -200,28 +200,47 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 
 			continue
 		}
+		peeked := rec[0]
 		clear(rec[:])
 
 		got, err := ops.readConsole(h, u16[:])
 		if got == 0 && err == nil {
-			// Consume the stuck record so the loop cannot spin on the same event.
-			if _, err := ops.readInput(h, rec[:]); err != nil {
-				readErr = err
+			// Only consume if the exact peeked record is still at the head of the queue,
+			// so a record ReadConsole already consumed never causes readInput to block or drop the next key.
+			pn, perr := ops.peek(h, rec[:])
+			if perr != nil {
+				readErr = perr
 				clear(rec[:])
+				peeked = inputRecord{}
 
 				break
 			}
+			same := pn > 0 && rec[0] == peeked
 			clear(rec[:])
+			peeked = inputRecord{}
+			if same {
+				rn, rerr := ops.readInput(h, rec[:])
+				clear(rec[:])
+				if rerr != nil {
+					readErr = rerr
+
+					break
+				}
+				if rn == 0 {
+					break
+				}
+			}
 
 			continue
 		}
+		peeked = inputRecord{}
 		for i := range int(got) {
 			ch := u16[i]
 			switch ch {
 			case '\r', '\n':
 				done = true
 				if ch == '\r' && i+1 == int(got) {
-					drainTrailingLF(h, ops, &rec)
+					drainTrailingLF(ctx, h, ops, &rec)
 				}
 			case '\b', 0x7f:
 				units = dropLastCodepoint(units)
@@ -244,7 +263,7 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		}
 	}
 
-	if readErr != nil && errors.Is(readErr, ctx.Err()) {
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		return nil, readErr
 	}
 
@@ -254,8 +273,12 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 // drainTrailingLF discards a queued '\n' key-down record (and any intervening non-char
 // records such as '\r' key-up) after a '\r' that ended the current ReadConsole call, so
 // a split "\r\n" paste does not make a consecutive AskSecret call return immediately.
-func drainTrailingLF(h windows.Handle, ops consoleOps, rec *[1]inputRecord) {
-	for {
+func drainTrailingLF(ctx context.Context, h windows.Handle, ops consoleOps, rec *[1]inputRecord) {
+	for range 64 {
+		if ctx.Err() != nil {
+			return
+		}
+
 		n, err := ops.peek(h, rec[:])
 		if err != nil || n == 0 {
 			clear(rec[:])
@@ -274,12 +297,11 @@ func drainTrailingLF(h windows.Handle, ops consoleOps, rec *[1]inputRecord) {
 			return
 		}
 
-		if _, err := ops.readInput(h, rec[:]); err != nil {
-			clear(rec[:])
-
+		rn, err := ops.readInput(h, rec[:])
+		clear(rec[:])
+		if err != nil || rn == 0 {
 			return
 		}
-		clear(rec[:])
 	}
 }
 

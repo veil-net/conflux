@@ -355,4 +355,164 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 			t.Errorf("readConsole calls = %d, want 1", calls)
 		}
 	})
+
+	t.Run("readConsole returning zero after consuming record with empty queue skips readInput", func(t *testing.T) {
+		events := []inputRecord{keyRecord(1, 'z')}
+		readCalls := 0
+		readInputCalls := 0
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				if len(events) == 0 {
+					return 0, nil
+				}
+				buf[0] = events[0]
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+				readInputCalls++
+				t.Fatal("readInput should not be called when queue is empty after readConsole consumed the record")
+				return 0, nil
+			},
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				readCalls++
+				if readCalls == 1 {
+					events = events[1:]
+					return 0, nil
+				}
+				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
+			},
+		}
+
+		var got []byte
+		var err error
+		ctx, cancel := context.WithCancel(t.Context())
+		ops.wait = func(windows.Handle, uint32) (uint32, error) {
+			if readCalls == 1 {
+				cancel()
+			}
+			return windows.WAIT_OBJECT_0, nil
+		}
+		got, err = readConsoleSecret(ctx, 0, ops)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if got != nil {
+			t.Errorf("got = %#v, want nil", got)
+		}
+		if readInputCalls != 0 {
+			t.Errorf("readInputCalls = %d, want 0", readInputCalls)
+		}
+	})
+
+	t.Run("readConsole returning zero after consuming record preserves next queued key", func(t *testing.T) {
+		events := []inputRecord{
+			keyRecord(1, 'z'),
+			keyRecord(1, 'o'),
+		}
+		readCalls := 0
+		readInputCalls := 0
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				if len(events) == 0 {
+					return 0, nil
+				}
+				buf[0] = events[0]
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+				readInputCalls++
+				t.Fatal("readInput should not drop the next queued key after readConsole consumed the previous record")
+				return 0, nil
+			},
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				readCalls++
+				if readCalls == 1 {
+					events = events[1:]
+					return 0, nil
+				}
+				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if err != nil {
+			t.Fatalf("readConsoleSecret: %v", err)
+		}
+		if string(got) != "ok" {
+			t.Errorf("got = %q, want %q", string(got), "ok")
+		}
+		if readInputCalls != 0 {
+			t.Errorf("readInputCalls = %d, want 0", readInputCalls)
+		}
+	})
+
+	t.Run("drainTrailingLF terminates on continuous non-char events and zero readInput", func(t *testing.T) {
+		var rec [1]inputRecord
+		readCalls := 0
+		ops := consoleOps{
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = inputRecord{eventType: 0x0010}
+				return 1, nil
+			},
+			readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				readCalls++
+				buf[0] = inputRecord{eventType: 0x0010}
+				return 1, nil
+			},
+		}
+		drainTrailingLF(t.Context(), 0, ops, &rec)
+		if readCalls != 64 {
+			t.Errorf("drainTrailingLF continuous non-char readInput calls = %d, want 64", readCalls)
+		}
+
+		zeroCalls := 0
+		ops.readInput = func(windows.Handle, []inputRecord) (uint32, error) {
+			zeroCalls++
+			return 0, nil
+		}
+		drainTrailingLF(t.Context(), 0, ops, &rec)
+		if zeroCalls != 1 {
+			t.Errorf("drainTrailingLF zero-read readInput calls = %d, want 1", zeroCalls)
+		}
+	})
+
+	t.Run("non-EOF Win32 error with partial input returns nil", func(t *testing.T) {
+		wantErr := errors.New("win32 console error")
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = keyRecord(1, 'p')
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				return uint32(copy(buf, []uint16{'p', 'w'})), wantErr
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if got != nil {
+			t.Errorf("got = %#v, want nil on non-EOF Win32 error", got)
+		}
+	})
 }

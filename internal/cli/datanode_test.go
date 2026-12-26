@@ -131,10 +131,13 @@ func TestChooseDataFlags(t *testing.T) {
 		"data-dir inside root": {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
 		"data-dir dangling":    {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
 		"creds inside root":    {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
-		"no-data with data":    {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":    {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"s3-listen and no-s3":  {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"shards overflow":      {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
+		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},
+		"no-s3 and empty s3-region":     {root: root, args: []string{"--no-s3", "--s3-region", ""}, want: "contradict"},
+		"shards overflow":               {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)

@@ -75,8 +75,8 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		}
 	}
 
-	if typed["s3-listen"] && typed["no-s3"] {
-		return errors.New("--s3-listen and --no-s3 contradict each other")
+	if typed["no-s3"] && (typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]) {
+		return errors.New("--no-s3 contradicts --s3-listen, --s3-region and --s3-credentials-file")
 	}
 
 	if df.dataShards > config.MaxDataShards || df.parityShards > config.MaxDataShards {

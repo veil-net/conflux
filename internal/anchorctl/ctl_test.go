@@ -102,9 +102,9 @@ func TestConfluxsOwnCallsReachConfluxsDaemon(t *testing.T) {
 
 // TestACredentialRefusalIsToldFromOtherFailures: anchor's refusal of a credential -- one that
 // does not verify, for another AnchorID among them; one for another place in the realm tree; one
-// granting other taints; one from another tree than the pinned genesis; none at all -- is told,
-// in the words anchord answers with and anchorctl relays, from a run that failed for any other
-// reason, which says nothing about the credential.
+// granting other taints; one missing protect or datanode capability; one from another tree than
+// the pinned genesis; none at all -- is told, in the words anchord answers with and anchorctl
+// relays, from a run that failed for any other reason, which says nothing about the credential.
 func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 	refused := map[string]string{
 		"another AnchorID": "anchorctl: cred: anchor: the realm credential was refused: " +
@@ -113,8 +113,10 @@ func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 			"re-delegating an anchor is a restart, not a renewal\n  issue the credential for the realm its holder is already in",
 		"other taints": "anchorctl: anchor: the realm credential does not grant this anchor's taints; " +
 			"moving an anchor's compartments is a restart, not a renewal",
-		"another tree": "anchorctl: start: anchor: realm root is not the pinned genesis: have x, want y",
-		"none at all":  "anchorctl: cred: anchor: this realm requires a realm credential",
+		"no protect capability":  "anchorctl: anchor: this anchor's realm credential does not grant protect",
+		"no datanode capability": "anchorctl: anchor: this anchor's realm credential does not grant datanode",
+		"another tree":           "anchorctl: start: anchor: realm root is not the pinned genesis: have x, want y",
+		"none at all":            "anchorctl: cred: anchor: this realm requires a realm credential",
 	}
 
 	for name, stderr := range refused {

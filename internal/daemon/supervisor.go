@@ -1742,6 +1742,10 @@ func Permanent(err error) bool {
 		// the issuer's names and checks them first, so this is the issuer's mistake, and
 		// a credential's taints never change.
 		"does not grant this anchor's taints",
+		// A credential missing CapProtect (ErrProtectCapability) or CapDataNode
+		// (ErrDataNodeCapability): retrying the same credential will not grant it.
+		"does not grant protect",
+		"does not grant datanode",
 		// A host that will not let the daemon capture, or a platform with no capture:
 		// anchorctl's hint for REASON_CAPTURE_UNAVAILABLE, which no retry changes. The
 		// privilege is the supervisor's to give at a spawn, and it gave what it could.

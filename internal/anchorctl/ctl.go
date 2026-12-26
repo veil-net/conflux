@@ -339,12 +339,15 @@ func said(err error, words string) bool {
 // credRefusals are anchor's words for a credential it will not run an anchor on, at a start or
 // a renewal: the messages of its ErrCredRefused (one that does not verify, for another AnchorID
 // among them), ErrCredMoved (another place in the realm tree), ErrCredTaints (other taints),
-// ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's refusals carry
-// and anchorctl relays.
+// ErrProtectCapability (missing protect capability), ErrDataNodeCapability (missing datanode
+// capability), ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's
+// refusals carry and anchorctl relays.
 var credRefusals = []string{
 	"the realm credential was refused",
 	"names a different realm path",
 	"does not grant this anchor's taints",
+	"does not grant protect",
+	"does not grant datanode",
 	"is not the pinned genesis",
 	"this realm requires a realm credential",
 }

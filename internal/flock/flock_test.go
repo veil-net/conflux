@@ -1,8 +1,10 @@
 package flock
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,4 +90,22 @@ func TestTryAcquireOutlastsAQuestion(t *testing.T) {
 	}
 
 	release()
+}
+
+// TestHeldUntrustedRefusesOversizedLock: a regular single-link lock file larger than lockMax
+// bytes is refused with an error naming the bound.
+func TestHeldUntrustedRefusesOversizedLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "oversized.lock")
+	if err := os.WriteFile(path, make([]byte, lockMax+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wantBound := fmt.Sprintf("at most %d bytes", lockMax)
+	held, err := HeldUntrusted(path)
+	if err == nil {
+		t.Fatalf("HeldUntrusted(%s) = %v, nil; want error mentioning %q", path, held, wantBound)
+	}
+	if !strings.Contains(err.Error(), wantBound) {
+		t.Errorf("HeldUntrusted(%s) error = %q; want substring %q", path, err.Error(), wantBound)
+	}
 }

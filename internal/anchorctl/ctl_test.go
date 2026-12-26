@@ -181,11 +181,12 @@ func TestWatchEvents(t *testing.T) {
 
 		want := []string{"peer-connected", EventKindCredRenewalDue}
 		if !slices.Equal(got, want) {
-			t.Errorf("events = %v, want %v", got, want)
+			t.Fatalf("events = %v, want %v", got, want)
 		}
 
-		if details[1] == "" {
-			t.Errorf("cred-renewal-due detail was empty, want event detail")
+		wantDetails := []string{"abcd123456", "expires soon"}
+		if !slices.Equal(details, wantDetails) {
+			t.Errorf("details = %v, want %v", details, wantDetails)
 		}
 	})
 

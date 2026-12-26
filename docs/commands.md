@@ -58,7 +58,7 @@ names them:
 | `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `defense` (write) |
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
-| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) |
+| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
 | `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |

@@ -159,7 +159,7 @@ conflux exposes both host-local decoys and realm-wide active-defense policies:
 
 ### Host / underlay decoys (`conflux host-defense`)
 
-Works on any running `conflux` host without requiring realm `policy` capability. Decoy listeners are strictly isolated from anchor's own ports:
+Works on any running `conflux` host without requiring realm `defense` capability. Decoy listeners are strictly isolated from anchor's own ports:
 
 ```console
 # Slow-trickle TCP tarpit
@@ -173,7 +173,7 @@ $ sudo conflux host-defense -add -id db-canary -kind canary \
 
 # Other mechanisms:
 #   rotating mirage:   -kind mirage -banners "A|B" -rotate-interval 1h
-#   honeypot redirect (dials target's overlay IPv6 address over userspace or TUN): -kind redirect -target <HONEYPOT_ANCHORID> -target-port 2222
+#   honeypot redirect (dials a unicast IPv4 or IPv6 address over overlay or host): -kind redirect -target <HONEYPOT_IP> -target-port 2222
 
 # Inspect, stream live alerts, and remove bindings
 $ sudo conflux host-defense

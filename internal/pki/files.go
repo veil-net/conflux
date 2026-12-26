@@ -352,6 +352,7 @@ func looksLikeKey(raw []byte) bool {
 			break
 		}
 
+		clear(block.Bytes)
 		if _, legacy := block.Headers["DEK-Info"]; legacy || strings.Contains(block.Type, "PRIVATE KEY") {
 			return true
 		}

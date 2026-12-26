@@ -137,6 +137,24 @@ func TestWriteKeepsKeys(t *testing.T) {
 		t.Errorf("a public key over an OPENSSH PRIVATE KEY without --force: %v", err)
 	}
 
+	spacedPath := filepath.Join(dir, "spaced-dek.pem")
+	spaced := []byte("-----BEGIN UNKNOWN-----\nProc-Type: 4,ENCRYPTED\nDEK-Info : AES-256-CBC,00000000000000000000000000000000\n\nAAAA\n-----END UNKNOWN-----\n")
+	if err := os.WriteFile(spacedPath, spaced, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(spacedPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over a spaced DEK-Info PEM without --force: %v", err)
+	}
+
+	truncPath := filepath.Join(dir, "truncated-key.pem")
+	trunc := []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIF\n")
+	if err := os.WriteFile(truncPath, trunc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(truncPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over a truncated ENCRYPTED PRIVATE KEY PEM without --force: %v", err)
+	}
+
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		permPath := filepath.Join(dir, "unreadable.pem")
 		if err := os.WriteFile(permPath, key[0].PEM(), 0o000); err != nil {
@@ -159,9 +177,9 @@ func TestWriteKeepsKeys(t *testing.T) {
 		}
 	}
 
-	wantFiles := 6
+	wantFiles := 8
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		wantFiles = 7
+		wantFiles = 9
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != wantFiles {
 		t.Errorf("the writes left %d files, want the %d named", len(entries), wantFiles)

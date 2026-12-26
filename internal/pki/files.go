@@ -139,6 +139,10 @@ func Parse(b []byte) ([]Object, error) {
 
 		o, err := fromPEM(block)
 		if err != nil {
+			for _, prev := range out {
+				clear(prev.DER)
+			}
+
 			return nil, err
 		}
 
@@ -154,6 +158,8 @@ func Parse(b []byte) ([]Object, error) {
 
 func fromPEM(block *pem.Block) (Object, error) {
 	if _, legacy := block.Headers["DEK-Info"]; legacy {
+		clear(block.Bytes)
+
 		return Object{}, fmt.Errorf("this %s is encrypted the way OpenSSL's legacy PEM is, with a key MD5 derives, "+
 			"which FIPS 140-3 does not approve. To re-encrypt it with OpenSSL:\n  %s", block.Type, reencrypt)
 	}
@@ -166,6 +172,8 @@ func fromPEM(block *pem.Block) (Object, error) {
 	}
 
 	if parse, ok := legacyKeys[block.Type]; ok {
+		defer clear(block.Bytes)
+
 		k, err := parse(block.Bytes)
 		if err != nil {
 			return Object{}, fmt.Errorf("this %s does not parse: %w", block.Type, err)
@@ -178,6 +186,8 @@ func fromPEM(block *pem.Block) (Object, error) {
 
 		return Object{KindPrivateKey, p8}, nil
 	}
+
+	clear(block.Bytes)
 
 	return Object{}, fmt.Errorf("a %q PEM block is nothing this reads", block.Type)
 }

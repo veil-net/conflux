@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/pem"
@@ -193,4 +194,84 @@ func TestWriteKeepsKeys(t *testing.T) {
 	if err := Write("-", key, false, false); err == nil || !strings.Contains(err.Error(), "terminal") {
 		t.Errorf("a key to a terminal: %v", err)
 	}
+}
+
+func TestFromPEMClearsBlockBytes(t *testing.T) {
+	_, rk := ca(t, ECDSAP256, "CN=clear-test", 30)
+	sec1, err := x509.MarshalECPrivateKey(rk.(*ecdsa.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p8, err := MarshalPrivateKey(rk)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	isZero := func(b []byte) bool {
+		return bytes.Equal(b, make([]byte, len(b)))
+	}
+
+	t.Run("legacy encrypted error clears block.Bytes", func(t *testing.T) {
+		raw := []byte("secret-bytes")
+		block := &pem.Block{
+			Type:    "EC PRIVATE KEY",
+			Headers: map[string]string{"DEK-Info": "AES-256-CBC,00000000000000000000000000000000"},
+			Bytes:   raw,
+		}
+		if _, err := fromPEM(block); err == nil {
+			t.Fatal("expected error for legacy encrypted PEM")
+		}
+		if !isZero(raw) {
+			t.Errorf("block.Bytes was not cleared on legacy encrypted error: %x", raw)
+		}
+	})
+
+	t.Run("unknown block type error clears block.Bytes", func(t *testing.T) {
+		raw := []byte("unknown-secret")
+		block := &pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: raw}
+		if _, err := fromPEM(block); err == nil {
+			t.Fatal("expected error for unknown PEM block")
+		}
+		if !isZero(raw) {
+			t.Errorf("block.Bytes was not cleared on unknown block error: %x", raw)
+		}
+	})
+
+	t.Run("legacy key parse error clears block.Bytes", func(t *testing.T) {
+		raw := []byte("not-a-valid-sec1-key")
+		block := &pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}
+		if _, err := fromPEM(block); err == nil {
+			t.Fatal("expected error for invalid SEC 1 key")
+		}
+		if !isZero(raw) {
+			t.Errorf("block.Bytes was not cleared on legacy key parse error: %x", raw)
+		}
+	})
+
+	t.Run("legacy key conversion clears block.Bytes and keeps DER", func(t *testing.T) {
+		raw := bytes.Clone(sec1)
+		block := &pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}
+		obj, err := fromPEM(block)
+		if err != nil {
+			t.Fatalf("fromPEM(SEC 1): %v", err)
+		}
+		if !isZero(raw) {
+			t.Errorf("block.Bytes was not cleared after legacy key conversion")
+		}
+		if k, err := ParsePrivateKey(obj.DER); err != nil || !SamePublicKey(k.Public(), rk.Public()) {
+			t.Fatalf("converted legacy key invalid: %v", err)
+		}
+	})
+
+	t.Run("direct return does not clear aliased block.Bytes", func(t *testing.T) {
+		raw := bytes.Clone(p8)
+		block := &pem.Block{Type: string(KindPrivateKey), Bytes: raw}
+		obj, err := fromPEM(block)
+		if err != nil {
+			t.Fatalf("fromPEM(PRIVATE KEY): %v", err)
+		}
+		if isZero(obj.DER) || !bytes.Equal(obj.DER, p8) {
+			t.Fatalf("returned Object.DER was unexpectedly altered")
+		}
+	})
 }

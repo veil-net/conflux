@@ -94,6 +94,9 @@ type Supervisor struct {
 	// decidePriv overrides s.privilegeFor in tests.
 	decidePriv func(*config.Config) Privilege
 
+	// onEvent, where set in a test, is called after watchEvents processes an event.
+	onEvent func(kind, detail string)
+
 	// channelRetry and retry are the first waits before the channel, and a start that failed
 	// short of the anchor, are tried again: channelRetryDelay and retryDelay, but in a test.
 	channelRetry, retry time.Duration
@@ -951,7 +954,7 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 				switch {
 				case s.renewalDue && s.renewalDueChain != "" && s.renewalDueChain != digest:
 					s.renewalDue, s.renewalDueChain, s.renewalDueExpiry = false, "", time.Time{}
-				case s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() && !expiry.IsZero() && s.renewalDueExpiry.Before(expiry):
+				case s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() && !expiry.IsZero() && !s.renewalDueExpiry.Equal(expiry):
 					s.renewalDue, s.renewalDueChain, s.renewalDueExpiry = false, "", time.Time{}
 				}
 				s.mu.Unlock()
@@ -968,6 +971,9 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 					evExpiry, _ := anchorctl.ParseCredRenewalDueExpiry(detail)
 					digest, curExpiry := currentChain(s.Dirs)
 					s.MarkRenewalDueFor(digest, curExpiry, evExpiry)
+					if s.onEvent != nil {
+						s.onEvent(kind, detail)
+					}
 
 					return
 				}
@@ -1869,7 +1875,16 @@ func (s *Supervisor) MarkRenewalDue(chainDigest string) {
 // binding to the old digest) so ClearRenewalDue on the replaced chain cannot erase them.
 func (s *Supervisor) MarkRenewalDueFor(chainDigest string, curExpiry, evExpiry time.Time) {
 	if evExpiry.IsZero() {
-		s.MarkRenewalDue(chainDigest)
+		s.mu.Lock()
+		if s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() {
+			s.mu.Unlock()
+
+			return
+		}
+		s.renewalDue = true
+		s.renewalDueChain = chainDigest
+		s.renewalDueExpiry = time.Time{}
+		s.mu.Unlock()
 
 		return
 	}
@@ -1925,7 +1940,23 @@ func (s *Supervisor) RenewalDue(chainDigest string) bool {
 
 	// Pending for an incoming chain whose expiry is exp: read currentChain without holding s.mu.
 	curDigest, curExpiry := currentChain(s.Dirs)
-	if curExpiry.IsZero() || !curExpiry.Equal(exp) {
+	if curExpiry.IsZero() {
+		return false
+	}
+
+	if curExpiry.After(exp) {
+		s.mu.Lock()
+		if s.renewalDue && s.renewalDueChain == "" && s.renewalDueExpiry.Equal(exp) {
+			s.renewalDue = false
+			s.renewalDueChain = ""
+			s.renewalDueExpiry = time.Time{}
+		}
+		s.mu.Unlock()
+
+		return false
+	}
+
+	if !curExpiry.Equal(exp) {
 		return false
 	}
 
@@ -1936,8 +1967,12 @@ func (s *Supervisor) RenewalDue(chainDigest string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.renewalDue || s.renewalDueChain != "" || !s.renewalDueExpiry.Equal(exp) {
+	if !s.renewalDue || !s.renewalDueExpiry.Equal(exp) {
 		return false
+	}
+
+	if s.renewalDueChain != "" {
+		return chainDigest == "" || s.renewalDueChain == chainDigest
 	}
 
 	if curDigest != "" {

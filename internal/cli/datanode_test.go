@@ -442,6 +442,34 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 			t.Errorf("dropped-proxies notice was printed before choosePeers/Validate succeeded:\n%s", errOut)
 		}
 	})
+
+	t.Run("invalid peers refused before confirmDataNodeSwitch", func(t *testing.T) {
+		for _, mode := range []config.Mode{config.ModeTUN, config.ModeProxy} {
+			t.Run(string(mode), func(t *testing.T) {
+				d := pathstest.Root(t)
+				asRoot(t, true)
+				was := atTerminal
+				atTerminal = func() bool { return false }
+				t.Cleanup(func() { atTerminal = was })
+
+				prev := &config.Config{Mode: mode, Taints: []string{"edge"}}
+				if mode == config.ModeProxy {
+					prev.Proxies = []string{"8080=127.0.0.1:3000"}
+				}
+				if err := config.Save(d, prev); err != nil {
+					t.Fatal(err)
+				}
+
+				_, errOut, code := capture(t, "datanode", "--peers", "not-a-peer")
+				if code != ExitError {
+					t.Fatalf("datanode --peers not-a-peer on %s exited %d, want %d:\n%s", mode, code, ExitError, errOut)
+				}
+				if strings.Contains(errOut, "Pass --yes to confirm") || strings.Contains(errOut, "switching") {
+					t.Errorf("confirmDataNodeSwitch ran before validating --peers:\n%s", errOut)
+				}
+			})
+		}
+	})
 }
 
 func TestRunDataNode(t *testing.T) {

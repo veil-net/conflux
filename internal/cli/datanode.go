@@ -263,10 +263,6 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if run == nil && (prev.Mode == config.ModeTUN || prev.Mode == config.ModeProxy) && !confirmDataNodeSwitch(&prev, *yes) {
-		return ExitUsage
-	}
-
 	cfg.Mode = config.ModeDataNode
 	cfg.Proxies = nil
 
@@ -284,11 +280,15 @@ func runDataNode(ctx context.Context, args []string) int {
 		}
 	}
 
-	if err := chooseTaints(cfg, taints, held); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fail(err)
 	}
 
-	if err := cfg.Validate(); err != nil {
+	if run == nil && (prev.Mode == config.ModeTUN || prev.Mode == config.ModeProxy) && !confirmDataNodeSwitch(&prev, *yes) {
+		return ExitUsage
+	}
+
+	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
 

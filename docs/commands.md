@@ -54,11 +54,11 @@ names them:
 | `policy-rules [-target ID] [-rule S] [-default-deny] [-outbound-only] [-delete]` | lists, publishes, or deletes L3/L4 policy rules | `policy` (write) |
 | `rate-limits [-target ID] [-pps N] [-flows N] [-syns N] [-ttl D] [-delete]` | lists, publishes, or deletes per-identity L3 rate limits | `policy` (write) |
 | `residency [-target ID] [...]` | lists, publishes, or deletes path-residency policies | `policy` (write) |
-| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `policy` (write) |
-| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `policy` (write) |
+| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `defense` (write) |
+| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `defense` (write) |
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
-| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) |
+| `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
 | `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
@@ -582,7 +582,8 @@ address, the export block and any stream-fallback fields (`fallbackPeers`,
 leaves the machine exactly as it found it.
 
 **A document with no renewal fields at all is fixed-term, not broken.** That is what
-traveller hands out for a node in one of VeilNet's own ghost realms or a genesis host: a
+traveller hands out for a node in one of VeilNet's own ghost realms or an official genesis
+host (community genesis nodes use 30-day renewable `node-secret` credentials): a
 century-long credential and no renewal route. It installs with no `--api`, prints
 `renewal: none`, and is refused only if it has already expired, because nothing will ever
 bring it back. A document that names a `renewalAuth` but no `renewalUrl` is still refused:

@@ -392,7 +392,7 @@ func (s *Supervisor) keepEphemeral(
 	if m.Renews() {
 		renewWake = make(chan struct{}, 1)
 		evWG.Go(func() {
-			s.watchEvents(evCtx, func(kind string) {
+			s.watchEvents(evCtx, func(kind, _ string) {
 				if kind == anchorctl.EventKindCredRenewalDue {
 					select {
 					case renewWake <- struct{}{}:

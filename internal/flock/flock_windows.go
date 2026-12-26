@@ -70,7 +70,7 @@ func Held(path string) (bool, error) {
 	defer f.Close()
 
 	if fi, err := f.Stat(); err != nil || !config.Untrusted(fi, lockMax) {
-		return false, fmt.Errorf("the lock %s is not a regular file", path)
+		return false, fmt.Errorf("the lock %s is not a regular file of at most %d bytes", path, lockMax)
 	}
 
 	h := windows.Handle(f.Fd())

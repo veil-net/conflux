@@ -15,6 +15,8 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -444,6 +446,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 	pubout := fs.String("pubout", "", "also write the public key here")
 	pass := registerPass(fs, "", "to encrypt with")
 	out := registerOut(fs, "")
+	fs.Lookup("force").Usage = "replace a key already at --out or --pubout, which is otherwise refused"
 
 	if _, code, ok := certParse(fs, args, none); !ok {
 		return code
@@ -451,6 +454,14 @@ func runCertGenkey(ctx context.Context, args []string) int {
 
 	if err := required(fs, "out"); err != nil {
 		return fail(err)
+	}
+
+	if *pubout != "" && *out.out != "-" && *pubout != "-" && samePath(*out.out, *pubout) {
+		return fail(errors.New("--pubout must differ from --out, so the public key does not overwrite the private key"))
+	}
+
+	if *pubout != "" && *pubout != "-" && !*out.force && pki.HoldsKey(*pubout) {
+		return fail(fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", *pubout))
 	}
 
 	if pass.given() && !*encrypt {
@@ -502,7 +513,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 			return fail(err)
 		}
 
-		if err := pki.Write(*pubout, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, *out.der, false); err != nil {
+		if err := pki.Write(*pubout, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, *out.der, *out.force); err != nil {
 			return fail(err)
 		}
 
@@ -512,6 +523,157 @@ func runCertGenkey(ctx context.Context, args []string) int {
 	}
 
 	return ExitOK
+}
+
+// samePath reports whether a and b name the same file, whether they already exist (via
+// os.SameFile, following symlinks) or not (resolving existing parent symlinks, dangling symlink
+// targets, and OS case-folding on Windows and macOS).
+func samePath(a, b string) bool {
+	if fiA, errA := os.Stat(a); errA == nil {
+		if fiB, errB := os.Stat(b); errB == nil {
+			return os.SameFile(fiA, fiB)
+		}
+	}
+
+	ra, rb := resolvePath(a), resolvePath(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(ra, rb)
+	}
+
+	return ra == rb
+}
+
+func splitPathSegments(p string, isSep func(byte) bool) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r <= 0x7f && isSep(uint8(r))
+	})
+}
+
+// resolvePathAnchor normalizes absolute, Windows UNC/device/NT, Windows drive-root-relative
+// (\...), and Windows drive-relative (D:...) paths against baseVol (and driveCwd for
+// drive-letter-relative paths). It returns anchored=false for plain relative paths.
+func resolvePathAnchor(p, baseVol string, volumeName func(string) string, driveCwd func(string) (string, error), isSep func(byte) bool, sep string) (cur, rest string, anchored bool, err error) {
+	vol := volumeName(p)
+	tail := p[len(vol):]
+
+	switch {
+	case vol != "" && len(tail) > 0 && isSep(tail[0]),
+		len(vol) >= 2 && isSep(vol[0]) && isSep(vol[1]),
+		tail == "" && len(vol) >= 3 && isSep(vol[0]) && vol[1] == '?' && vol[2] == '?' && (len(vol) == 3 || isSep(vol[3])):
+		if !isSep(vol[len(vol)-1]) {
+			return vol + sep, tail, true, nil
+		}
+		return vol, tail, true, nil
+	case len(vol) == 2 && vol[1] == ':':
+		absVol, err := driveCwd(vol)
+		if err != nil {
+			return "", "", false, err
+		}
+		aVol := volumeName(absVol)
+		aTail := absVol[len(aVol):]
+		if tail != "" && (len(aTail) == 0 || !isSep(aTail[len(aTail)-1])) {
+			aTail += sep
+		}
+		return aVol + sep, aTail + tail, true, nil
+	case len(p) > 0 && isSep(p[0]):
+		return baseVol + sep, p, true, nil
+	default:
+		return "", "", false, nil
+	}
+}
+
+func resolvePath(p string) string {
+	return resolvePathFor(p, filepath.VolumeName, func(vol string) (string, error) {
+		return filepath.Abs(vol + ".")
+	}, os.IsPathSeparator, string(filepath.Separator))
+}
+
+func resolvePathFor(p string, volumeName func(string) string, driveCwd func(string) (string, error), isSep func(byte) bool, sep string) string {
+	raw := p
+	var baseVol string
+	if !filepath.IsAbs(raw) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return filepath.Clean(p)
+		}
+		baseVol = volumeName(wd)
+		if volumeName(raw) == "" && !(len(raw) > 0 && isSep(raw[0])) {
+			raw = wd + sep + raw
+		}
+	}
+
+	cur, rest, anchored, err := resolvePathAnchor(raw, baseVol, volumeName, driveCwd, isSep, sep)
+	if err != nil || !anchored {
+		return filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
+	}
+
+	// Walk segments before cleaning so lexical ".." cannot erase a symlink prefix
+	// (e.g. dir/a/../fresh.pem where dir/a -> other/nested), while still following
+	// dangling symlinks up to 16 hops.
+	parts := splitPathSegments(rest, isSep)
+	missingDepth := 0
+	hops := 0
+
+	for len(parts) > 0 {
+		seg := parts[0]
+		parts = parts[1:]
+
+		if seg == "" || seg == "." {
+			continue
+		}
+
+		if seg == ".." {
+			if missingDepth > 0 {
+				missingDepth--
+			}
+
+			cur = filepath.Dir(cur)
+			continue
+		}
+
+		next := filepath.Join(cur, seg)
+		if missingDepth > 0 {
+			missingDepth++
+			cur = next
+			continue
+		}
+
+		if resolved, err := filepath.EvalSymlinks(next); err == nil {
+			cur = resolved
+			continue
+		}
+
+		if fi, err := os.Lstat(next); err == nil && fi.Mode()&os.ModeSymlink != 0 && hops < 16 {
+			if target, rerr := os.Readlink(next); rerr == nil {
+				hops++
+				tCur, tRest, anchored, aerr := resolvePathAnchor(target, volumeName(cur), volumeName, driveCwd, isSep, sep)
+				if aerr != nil {
+					missingDepth = 1
+					cur = next
+					continue
+				}
+				if anchored {
+					cur = tCur
+					if resolved, eerr := filepath.EvalSymlinks(cur); eerr == nil {
+						cur = resolved
+					}
+					parts = append(splitPathSegments(tRest, isSep), parts...)
+				} else {
+					parts = append(splitPathSegments(target, isSep), parts...)
+				}
+				continue
+			}
+		}
+
+		// Missing entry, unreadable entry, or symlink hop limit exceeded.
+		missingDepth = 1
+		cur = next
+	}
+
+	return filepath.Clean(cur)
 }
 
 func algNames() string {
@@ -992,7 +1154,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	pass := registerPass(fs, "", "to open the key")
 	newPass := registerPass(fs, "new-", "to encrypt with")
 	out := outFlags{out: fs.String("out", "", "where to write it; - is stdout"), der: new(bool),
-		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused")}
+		force: fs.Bool("force", false, "replace a key already at --out or --pubout, which is otherwise refused")}
 
 	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {
@@ -1023,7 +1185,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	defer clearSecrets(objs)
 
 	if *pubout != "" {
-		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
+		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, *out.force, pass)
 	}
 
 	for i, o := range objs {
@@ -1094,7 +1256,7 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 	return pki.KeyObject(k, np)
 }
 
-func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {
+func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der, force bool, pass passFlags) int {
 	pub, err := publicKeyOf(ctx, objs[0], path, pass)
 	if err != nil {
 		return fail(err)
@@ -1105,7 +1267,7 @@ func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der 
 		return fail(err)
 	}
 
-	if err := pki.Write(to, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, der, false); err != nil {
+	if err := pki.Write(to, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, der, force); err != nil {
 		return fail(err)
 	}
 

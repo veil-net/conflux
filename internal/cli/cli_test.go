@@ -132,6 +132,13 @@ func TestHelpBeforeForeignFlagPrintsUsage(t *testing.T) {
 	}
 }
 
+func TestBadFlagSyntaxBeforeForeignFlag(t *testing.T) {
+	_, errOut, code := capture(t, "observe", "---x", "-start")
+	if code != ExitUsage || !strings.Contains(errOut, "bad flag syntax") {
+		t.Errorf("observe ---x -start exited %d (want %d)\nstderr:\n%s", code, ExitUsage, errOut)
+	}
+}
+
 func TestBareProxyExplainsUsage(t *testing.T) {
 	_, errOut, code := capture(t, "proxy")
 
@@ -511,8 +518,8 @@ func TestStatusSaysWhereTheDaemonExports(t *testing.T) {
 		},
 		{
 			"as configured", configured,
-			"exporting to  a.example:4317\n  signals     flows\n  set by      the config file\n",
-			[]string{"set by the config file"}, []string{"exports to", "not exporting"},
+			"exporting to  a.example:4317\n  signals     flows\n  set by      config file\n",
+			[]string{"set by config file"}, []string{"exports to", "not exporting"},
 		},
 		{"none, as configured", none, "not exporting\n", nil, []string{"not exporting"}},
 	} {

@@ -168,7 +168,36 @@ func withService(scAccess, access uint32, f func(*mgr.Service) error) error {
 // alone would race the process for its own files. Its handle is opened before the stop is
 // asked for, and kept only if the service still names that pid after, so it cannot be a
 // process given the pid since.
+type stopTarget interface {
+	Query() (svc.Status, error)
+	Control(svc.Cmd) (svc.Status, error)
+}
+
+type stopOps struct {
+	openProc  func(pid uint32) (windows.Handle, error)
+	waitProc  func(windows.Handle, time.Duration) (uint32, error)
+	closeProc func(windows.Handle) error
+	timeout   time.Duration
+	poll      time.Duration
+}
+
+var defaultStopOps = stopOps{
+	openProc: func(pid uint32) (windows.Handle, error) {
+		return windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	},
+	waitProc: func(h windows.Handle, wait time.Duration) (uint32, error) {
+		return windows.WaitForSingleObject(h, uint32(wait.Milliseconds()))
+	},
+	closeProc: windows.CloseHandle,
+	timeout:   45 * time.Second,
+	poll:      300 * time.Millisecond,
+}
+
 func stopService(s *mgr.Service) error {
+	return stopServiceWith(s, defaultStopOps)
+}
+
+func stopServiceWith(s stopTarget, ops stopOps) error {
 	status, err := s.Query()
 	if err != nil {
 		return err
@@ -184,7 +213,7 @@ func stopService(s *mgr.Service) error {
 	)
 	defer func() {
 		if proc != 0 {
-			_ = windows.CloseHandle(proc)
+			_ = ops.closeProc(proc)
 		}
 	}()
 
@@ -194,17 +223,17 @@ func stopService(s *mgr.Service) error {
 		}
 
 		if proc != 0 {
-			_ = windows.CloseHandle(proc)
+			_ = ops.closeProc(proc)
 			proc = 0
 			procPID = 0
 		}
 
-		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+		if h, err := ops.openProc(pid); err == nil {
 			if again, err := s.Query(); err == nil && again.ProcessId == pid {
 				proc = h
 				procPID = pid
 			} else {
-				_ = windows.CloseHandle(h)
+				_ = ops.closeProc(h)
 			}
 		}
 	}
@@ -212,15 +241,15 @@ func stopService(s *mgr.Service) error {
 	openProc(status.ProcessId)
 
 	// The handler's own stop budget is thirty seconds; the rest is the process's exit.
-	deadline := time.Now().Add(45 * time.Second)
+	deadline := time.Now().Add(ops.timeout)
 
-	for asked := false; ; time.Sleep(300 * time.Millisecond) {
+	for asked := false; ; time.Sleep(ops.poll) {
 		if !asked {
 			switch _, err := s.Control(svc.Stop); {
-			case err == nil, errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE):
+			case err == nil:
 				asked = true
-			case errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL):
-				// Between states; asked again on the next round.
+			case errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE), errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL):
+				// Between states, or restarted under a new PID before Stop landed; asked again on the next round.
 			default:
 				return err
 			}
@@ -238,14 +267,14 @@ func stopService(s *mgr.Service) error {
 		}
 
 		if time.Now().After(deadline) {
-			return errors.New("the service did not stop within 45s")
+			return fmt.Errorf("the service did not stop within %s", ops.timeout)
 		}
 	}
 
 	if proc != 0 {
 		wait := max(time.Until(deadline), time.Second)
 
-		if event, err := windows.WaitForSingleObject(proc, uint32(wait.Milliseconds())); err != nil || event != windows.WAIT_OBJECT_0 {
+		if event, err := ops.waitProc(proc, wait); err != nil || event != windows.WAIT_OBJECT_0 {
 			return errors.New("the service reported it had stopped and its process did not exit")
 		}
 	}
@@ -277,7 +306,13 @@ func (scm) Remove() error {
 // service writes its output to (cli.serveAsService), with the system's own message file;
 // one already there is kept.
 func eventSource() error {
-	err := eventlog.InstallAsEventCreate(ServiceName, eventlog.Error|eventlog.Warning|eventlog.Info)
+	return eventSourceWith(func() error {
+		return eventlog.InstallAsEventCreate(ServiceName, eventlog.Error|eventlog.Warning|eventlog.Info)
+	})
+}
+
+func eventSourceWith(install func() error) error {
+	err := install()
 	if err != nil && !strings.Contains(err.Error(), "already exists") {
 		return fmt.Errorf("register the event source: %w", err)
 	}

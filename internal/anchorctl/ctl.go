@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -184,7 +183,7 @@ func (c *Ctl) runWithEnv(ctx context.Context, stdin []byte, extraEnv []string, a
 	cmd.Stderr = &errBuf
 
 	if err := cmd.Run(); err != nil {
-		return out.String(), &Error{Args: args, Stderr: errBuf.String(), Err: err}
+		return "", &Error{Args: args, Stderr: errBuf.String(), Err: err}
 	}
 
 	return out.String(), nil
@@ -339,12 +338,15 @@ func said(err error, words string) bool {
 // credRefusals are anchor's words for a credential it will not run an anchor on, at a start or
 // a renewal: the messages of its ErrCredRefused (one that does not verify, for another AnchorID
 // among them), ErrCredMoved (another place in the realm tree), ErrCredTaints (other taints),
-// ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's refusals carry
-// and anchorctl relays.
+// ErrProtectCapability (missing protect capability), ErrDataNodeCapability (missing datanode
+// capability), ErrRealmRootPinned (another tree) and ErrNoCred (none at all), which anchord's
+// refusals carry and anchorctl relays.
 var credRefusals = []string{
 	"the realm credential was refused",
 	"names a different realm path",
 	"does not grant this anchor's taints",
+	"does not grant protect",
+	"does not grant datanode",
 	"is not the pinned genesis",
 	"this realm requires a realm credential",
 }
@@ -430,9 +432,9 @@ func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
 }
 
 // WatchEvents streams `anchorctl events` until ctx is canceled or the process exits, invoking
-// onEvent for each parsed event kind. A clean EOF or context cancellation returns nil or
-// ctx.Err() after waiting for the child process to exit.
-func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error {
+// onEvent for each parsed event kind and detail. A clean EOF or context cancellation returns nil
+// or ctx.Err() after waiting for the child process to exit.
+func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind, detail string)) error {
 	args := EventsArgs()
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
 	cmd.Env = c.Env()
@@ -453,19 +455,14 @@ func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error 
 	scanner.Buffer(make([]byte, 64<<10), 256<<10)
 
 	for scanner.Scan() {
-		if kind, ok := ParseEventLine(scanner.Text()); ok && onEvent != nil {
-			onEvent(kind)
+		if kind, detail, ok := ParseEvent(scanner.Text()); ok && onEvent != nil {
+			onEvent(kind, detail)
 		}
 	}
 
 	scanErr := scanner.Err()
 	if scanErr != nil && ctx.Err() == nil {
 		_ = cmd.Process.Kill()
-	}
-	// Drain any remaining output only if context is still active so Wait does not block on a
-	// stuck writer after cancellation; CommandContext kills the process on cancellation.
-	if ctx.Err() == nil && scanErr == nil {
-		_, _ = io.Copy(io.Discard, stdout)
 	}
 
 	waitErr := cmd.Wait()

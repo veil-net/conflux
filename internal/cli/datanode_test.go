@@ -127,14 +127,17 @@ func TestChooseDataFlags(t *testing.T) {
 		ephemeral bool
 		want      string
 	}{
-		"data-dir ephemeral":   {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
-		"data-dir inside root": {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
-		"data-dir dangling":    {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
-		"creds inside root":    {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
-		"no-data with data":    {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":    {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"s3-listen and no-s3":  {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"shards overflow":      {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"data-dir ephemeral":            {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
+		"data-dir inside root":          {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"data-dir dangling":             {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
+		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
+		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
+		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},
+		"no-s3 and empty s3-region":     {root: root, args: []string{"--no-s3", "--s3-region", ""}, want: "contradict"},
+		"shards overflow":               {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)
@@ -437,6 +440,34 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 		}
 		if strings.Contains(errOut, "dropped") {
 			t.Errorf("dropped-proxies notice was printed before choosePeers/Validate succeeded:\n%s", errOut)
+		}
+	})
+
+	t.Run("invalid peers refused before confirmDataNodeSwitch", func(t *testing.T) {
+		for _, mode := range []config.Mode{config.ModeTUN, config.ModeProxy} {
+			t.Run(string(mode), func(t *testing.T) {
+				d := pathstest.Root(t)
+				asRoot(t, true)
+				was := atTerminal
+				atTerminal = func() bool { return false }
+				t.Cleanup(func() { atTerminal = was })
+
+				prev := &config.Config{Mode: mode, Taints: []string{"edge"}}
+				if mode == config.ModeProxy {
+					prev.Proxies = []string{"8080=127.0.0.1:3000"}
+				}
+				if err := config.Save(d, prev); err != nil {
+					t.Fatal(err)
+				}
+
+				_, errOut, code := capture(t, "datanode", "--peers", "not-a-peer")
+				if code != ExitError {
+					t.Fatalf("datanode --peers not-a-peer on %s exited %d, want %d:\n%s", mode, code, ExitError, errOut)
+				}
+				if strings.Contains(errOut, "Pass --yes to confirm") || strings.Contains(errOut, "switching") {
+					t.Errorf("confirmDataNodeSwitch ran before validating --peers:\n%s", errOut)
+				}
+			})
 		}
 	})
 }

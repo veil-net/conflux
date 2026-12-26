@@ -75,8 +75,8 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		}
 	}
 
-	if typed["s3-listen"] && typed["no-s3"] {
-		return errors.New("--s3-listen and --no-s3 contradict each other")
+	if typed["no-s3"] && (typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]) {
+		return errors.New("--no-s3 contradicts --s3-listen, --s3-region and --s3-credentials-file")
 	}
 
 	if df.dataShards > config.MaxDataShards || df.parityShards > config.MaxDataShards {
@@ -263,10 +263,6 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if run == nil && (prev.Mode == config.ModeTUN || prev.Mode == config.ModeProxy) && !confirmDataNodeSwitch(&prev, *yes) {
-		return ExitUsage
-	}
-
 	cfg.Mode = config.ModeDataNode
 	cfg.Proxies = nil
 
@@ -284,11 +280,15 @@ func runDataNode(ctx context.Context, args []string) int {
 		}
 	}
 
-	if err := chooseTaints(cfg, taints, held); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fail(err)
 	}
 
-	if err := cfg.Validate(); err != nil {
+	if run == nil && (prev.Mode == config.ModeTUN || prev.Mode == config.ModeProxy) && !confirmDataNodeSwitch(&prev, *yes) {
+		return ExitUsage
+	}
+
+	if err := chooseTaints(cfg, taints, held); err != nil {
 		return fail(err)
 	}
 

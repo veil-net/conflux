@@ -115,7 +115,9 @@ func TestWhatIsPermanent(t *testing.T) {
 			"forward for the realm: nft: command not found"),
 		"taints the credential does not grant": anchorctlSaid("anchorctl: config: anchor: the realm credential does not " +
 			"grant this anchor's taints: Taints names [\"dev\"]: realm: the credential does not grant these taints"),
-		"conflux's own taints refusal": &permanentError{path: "manifest.b64", err: &enrol.TaintsError{Alpha: true}},
+		"protect capability the credential does not grant":  anchorctlSaid("anchorctl: anchor: this anchor's realm credential does not grant protect"),
+		"datanode capability the credential does not grant": anchorctlSaid("anchorctl: anchor: this anchor's realm credential does not grant datanode"),
+		"conflux's own taints refusal":                      &permanentError{path: "manifest.b64", err: &enrol.TaintsError{Alpha: true}},
 		// anchor's buildOffers, for a subnets.json a Subnets order wrote that it cannot read: the
 		// anchor will not start until the file goes, which no retry does.
 		"a Subnets order's list anchor cannot read": anchorctlSaid("anchorctl: starting: anchor: the subnet list a " +
@@ -524,6 +526,10 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 
 	if IsReady(s.Dirs) {
 		t.Error("observe-only ready marker was not cleared when observer failed and was given up on")
+	}
+
+	if _, why, ok := Refused(s.Dirs); !ok || !strings.Contains(why, "the observer cannot start:") {
+		t.Errorf("Refused() = (why=%q, ok=%v), want ok=true containing %q", why, ok, "the observer cannot start:")
 	}
 
 	if n := strings.Count(strings.Join(ran(t, log), "\n"), "observe"); n != rebuildRefusals {

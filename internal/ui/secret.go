@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 )
 
 // ErrNoTerminal is a secret asked for where nobody can type it.
@@ -49,6 +50,33 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 
 	fmt.Fprint(Errw, prompt)
 
+	line, err := readSecret(ctx, tty)
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		fmt.Fprintln(Errw)
+		clear(line)
+
+		return nil, ctxErr
+	}
+
+	// The newline typed is not echoed where the terminal has no ECHONL: say it.
+	if !echoesNewline {
+		fmt.Fprintln(Errw)
+	}
+
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+		clear(line)
+
+		return nil, err
+	}
+
+	return line, nil
+}
+
+// readSecretFromReader reads one line in a goroutine so ctx cancellation returns promptly.
+// On Unix, closing tty unblocks the read; on Windows, this is used only for non-console
+// readers (such as pipes in tests), while real consoles use readConsoleSecret so Cancel/Close
+// never blocks in poll.FD.Close.
+func readSecretFromReader(ctx context.Context, tty *os.File) ([]byte, error) {
 	type answer struct {
 		line []byte
 		err  error
@@ -69,27 +97,16 @@ func AskSecret(ctx context.Context, prompt string) ([]byte, error) {
 
 	select {
 	case a := <-got:
-		// The newline typed is not echoed where the terminal has no ECHONL: say it.
-		if !echoesNewline {
-			fmt.Fprintln(Errw)
-		}
-
-		if a.err != nil && (!errors.Is(a.err, io.EOF) || len(a.line) == 0) {
-			clear(a.line)
-
-			return nil, a.err
-		}
-
-		return a.line, nil
+		return a.line, a.err
 	case <-ctx.Done():
-		fmt.Fprintln(Errw)
-
 		return nil, ctx.Err()
 	}
 }
 
 // readSecretLine reads one line directly into a cleared stack buffer without bufio's
-// unzeroed internal buffer.
+// unzeroed internal buffer. Used on Unix terminals and for non-console readers (such as
+// pipes in tests) on Windows; real Windows consoles use readConsoleSecret in
+// secret_windows.go to stay cancellable and avoid stdlib readConsole's unzeroed buffers.
 func readSecretLine(r io.Reader) ([]byte, error) {
 	var (
 		b       [1]byte

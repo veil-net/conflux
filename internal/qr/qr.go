@@ -138,8 +138,7 @@ func Encode(data string) (*Code, error) {
 	placeDataBits(base, isFunc, size, allBits)
 
 	bestPenalty := -1
-	var bestModules []bool
-
+	bestModules := make([]bool, size*size)
 	candidate := make([]bool, size*size)
 	for mask := range 8 {
 		copy(candidate, base)
@@ -148,8 +147,7 @@ func Encode(data string) (*Code, error) {
 		p := computePenalty(candidate, size)
 		if bestPenalty < 0 || p < bestPenalty {
 			bestPenalty = p
-			bestModules = make([]bool, len(candidate))
-			copy(bestModules, candidate)
+			candidate, bestModules = bestModules, candidate
 		}
 	}
 

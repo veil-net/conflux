@@ -361,14 +361,27 @@ func RemoveNamed(name string) error {
 
 	_, useraddErr := exec.LookPath("userdel")
 
-	var errs []error
+	return removeAccount(name, useraddErr == nil, lookupGroup, groupUsers, run)
+}
 
-	for i, c := range removeCommands(runtime.GOOS, name, useraddErr == nil) {
+func removeAccount(
+	name string,
+	hasUserdel bool,
+	lookupGroupFn func(string) (*user.Group, error),
+	groupUsersFn func(name, gid string) ([]string, error),
+	runFn func([]string) error,
+) error {
+	var (
+		errs        []error
+		userDeleted bool
+	)
+
+	for i, c := range removeCommands(runtime.GOOS, name, hasUserdel) {
 		// The group, which userdel and pw take with the account where the host is set to,
 		// left alone when another account still uses it. A failed lookup or membership read
 		// is reported rather than silently leaving the group behind.
 		if i > 0 {
-			g, err := lookupGroup(name)
+			g, err := lookupGroupFn(name)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("look up group %s: %w", name, err))
 				continue
@@ -378,10 +391,16 @@ func RemoveNamed(name string) error {
 				continue
 			}
 
-			others, err := groupUsers(name, g.Gid)
+			others, err := groupUsersFn(name, g.Gid)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("read who group %s lets in: %w", name, err))
 				continue
+			}
+
+			// Directory/passwd caches (notably macOS dscl) can briefly keep listing the
+			// account after step 0 succeeded; ignore only that name when deleting it succeeded.
+			if userDeleted {
+				others = slices.DeleteFunc(others, func(u string) bool { return u == name })
 			}
 
 			if len(others) > 0 {
@@ -389,8 +408,13 @@ func RemoveNamed(name string) error {
 			}
 		}
 
-		if err := run(c); err != nil {
+		if err := runFn(c); err != nil {
 			errs = append(errs, err)
+			continue
+		}
+
+		if i == 0 {
+			userDeleted = true
 		}
 	}
 

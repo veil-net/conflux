@@ -507,3 +507,46 @@ func TestCRLValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSerial(t *testing.T) {
+	valid := map[string]string{
+		"123":      "123",
+		"0x123":    "123",
+		"0X123":    "123",
+		"01:ab":    "1ab",
+		"01:AB:ff": "1abff",
+	}
+	for in, wantHex := range valid {
+		got, err := ParseSerial(in)
+		if err != nil {
+			t.Errorf("ParseSerial(%q) unexpected error: %v", in, err)
+			continue
+		}
+		if got.Text(16) != wantHex {
+			t.Errorf("ParseSerial(%q) = %s, want %s", in, got.Text(16), wantHex)
+		}
+	}
+
+	invalid := []string{
+		"01:6",
+		"01:02:6",
+		"01:",
+		":01",
+		"01::02",
+		"01:a",
+		"0x01:ab",
+		"0X01:ab",
+		"0x0X1",
+		"+1",
+		"0x+1",
+		"00:00",
+		"0",
+		"-1",
+		"",
+	}
+	for _, in := range invalid {
+		if got, err := ParseSerial(in); err == nil {
+			t.Errorf("ParseSerial(%q) = %s, want error", in, got.Text(16))
+		}
+	}
+}

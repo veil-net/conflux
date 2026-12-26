@@ -277,7 +277,7 @@ func (e *Export) UnmarshalJSON(b []byte) error {
 		case "insecure":
 			err = json.Unmarshal(raw, &e.Insecure)
 		case "headers":
-			err = json.Unmarshal(raw, &e.Headers)
+			e.Headers, err = protoStringMap(raw)
 		case "metrics":
 			err = json.Unmarshal(raw, &e.Metrics)
 		case "traces":
@@ -293,7 +293,7 @@ func (e *Export) UnmarshalJSON(b []byte) error {
 		case "serviceName":
 			err = json.Unmarshal(raw, &e.ServiceName)
 		case "resourceAttributes":
-			err = json.Unmarshal(raw, &e.ResourceAttributes)
+			e.ResourceAttributes, err = protoStringMap(raw)
 		case "exportTimeoutNanos":
 			e.ExportTimeoutNanos, err = protoInt64(raw)
 		case "shutdownTimeoutNanos":
@@ -372,7 +372,10 @@ func protoFields(b []byte, names map[string]string, owner string) (map[string]js
 			return nil, err
 		}
 
-		key, _ := tok.(string)
+		key, ok := tok.(string)
+		if !ok {
+			return nil, fmt.Errorf("want a string key, got %T", tok)
+		}
 
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
@@ -399,7 +402,75 @@ func protoFields(b []byte, names map[string]string, owner string) (map[string]js
 		}
 	}
 
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, fmt.Errorf("want closing '}', got %v", end)
+	}
+
 	return fields, nil
+}
+
+// protoStringMap reads a JSON object of string keys to string values as protojson does:
+// refusing non-objects, non-string keys, duplicate keys, non-string values (including
+// null), and missing closing braces.
+func protoStringMap(raw json.RawMessage) (map[string]string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+
+	if tok != json.Delim('{') {
+		return nil, fmt.Errorf("want an object, got %s", raw)
+	}
+
+	out := map[string]string{}
+
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+
+		key, ok := tok.(string)
+		if !ok {
+			return nil, fmt.Errorf("want a string key, got %T", tok)
+		}
+
+		if _, dup := out[key]; dup {
+			return nil, fmt.Errorf("%q is given twice", key)
+		}
+
+		valTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+
+		val, ok := valTok.(string)
+		if !ok {
+			if valTok == nil {
+				return nil, fmt.Errorf("%q has null value, want a string", key)
+			}
+
+			return nil, fmt.Errorf("%q value must be a string, got %T", key, valTok)
+		}
+
+		out[key] = val
+	}
+
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, fmt.Errorf("want closing '}', got %v", end)
+	}
+
+	return out, nil
 }
 
 // protoInt64 reads an int64 as protojson does: a number, or a string holding exactly

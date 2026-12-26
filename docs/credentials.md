@@ -13,6 +13,7 @@ says which it is about.
 | who is recorded | nobody. There is no account and no record | the machine, by the operator who commissioned it |
 | renewal | unauthenticated; the route is gated on nothing | a bearer minted for that one machine, carried in the manifest |
 | revocation | **none, and none is possible** | the guardian refusing to renew |
+| capabilities | `protect` (TUN, reverse proxy, and uplink modes); local observation/inventory/CBOM, local host-defense, and local single-node DataNode with host-bound S3 require no capability bit; `discovery` gates observer OTLP export, `defense` gates replicated active-defense policies and active-defense OTLP export, and `datanode` gates multi-node overlay DataNode, `overlay:` S3, and DataNode OTLP export | whatever the operator grants |
 | the window | thirty days | whatever the operator chose; anchor sets no ceiling |
 | addresses | derived from the identity | derived, plus an IPv4 the operator may allocate |
 
@@ -181,8 +182,9 @@ The renewal route is checked against nothing and gated on nothing:
 `POST /ghosts/alpha/renew` takes an AnchorID, which is the public half, and the taints
 the manifest names, `{"anchorId": "anchor…", "taints": ["…"]}` — the API keeps no record
 of them — and signs a fresh chain for it in those taints, answering
-`{"chain": "…", "notAfter": "…", "bootstrap": ["…"], "fallbackPeers": ["…"]}` (`fallbackPeers`
-optional). It works after expiry. An answer
+`{"chain": "…", "notAfter": "…", "bootstrap": ["…"], "fallbackPeers": ["…"]}` (traveller
+always requires and includes `fallbackPeers`; conflux treats it as optional for guardian
+and older issuers). It works after expiry. An answer
 whose `notAfter` has already passed by the issuer's clock — this one's, moved by the skew its
 `Date` measured, ahead or behind — is refused as a bad answer, as one whose chain is not
 base64 is, and counts as a failed renewal.
@@ -353,7 +355,9 @@ explicitly on every start. `install-credential` rejects manifests that carry `ou
 Renewal is the same exchange with a header on it: `POST` the renewal URL with the same
 body, `{"anchorId": "anchor…", "taints": [...]}` — the taints the manifest names, `[]`
 for a credential granting none — and `Authorization: Bearer <renewalSecret>`, and get
-back the same shape, `{"chain": "…", "notAfter": "…", "bootstrap": [...], "fallbackPeers": [...]}` (`fallbackPeers` optional). That URL is
+back the same shape, `{"chain": "…", "notAfter": "…", "bootstrap": [...], "fallbackPeers": [...]}` (traveller
+always requires and includes `fallbackPeers`; conflux treats it as optional for guardian
+and older issuers). That URL is
 where the configured API base came from in the first place — enrol reads it out of the
 document — so the two agree unless `--api` was passed to say otherwise, in which case
 they are checked against each other. Both are held, at enrol, to the rule every start holds
@@ -375,8 +379,9 @@ A document carrying no renewal fields at all, no `renewalUrl` and no `renewalAut
 
 That is not a third issuer so much as a third answer to "who renews this", and the one
 case that produces it today is VeilNet's own fleet. traveller commissions the nodes it
-runs in its two ghost realms (beta exits, alpha bootstraps) from its admin routes under
-`/ghosts/realms/:realm/nodes`. It mints their credentials for **a century**, as long as
+runs in its ghost realms `alpha` and `beta` (beta exits, alpha bootstraps; a third ghost
+realm, `gamma`, has no fleet nodes) and its official external genesis nodes from its admin
+routes under `/ghosts/realms/:realm/nodes`. It mints their credentials for **a century**, as long as
 the realm's delegation above them, and serves **no node renewal route**. Taking one of
 those nodes out of its realm means going to the host, which is the trade traveller makes
 so that an outage in a renewal path cannot take the fleet down. anchor's own manifest

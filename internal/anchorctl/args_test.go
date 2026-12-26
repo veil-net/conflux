@@ -305,7 +305,7 @@ func TestModeIsAlwaysExplicit(t *testing.T) {
 		// flag is a field anchorctl takes from the manifest, so each of these must
 		// appear with an explicit =true or =false whichever way it was set.
 		for _, must := range []string{
-			"-tun=", "-serve-exit=", "-gateway=", "-use-exit=",
+			"-tun=", "-serve-exit=", "-gateway=", "-use-exit=", "-outbound-only=",
 			"-fallback-listen=", "-fallback-domain=", "-fallback-path=", "-fallback-after=",
 		} {
 			if !strings.Contains(args, must) {

@@ -102,19 +102,21 @@ func TestConfluxsOwnCallsReachConfluxsDaemon(t *testing.T) {
 
 // TestACredentialRefusalIsToldFromOtherFailures: anchor's refusal of a credential -- one that
 // does not verify, for another AnchorID among them; one for another place in the realm tree; one
-// granting other taints; one from another tree than the pinned genesis; none at all -- is told,
-// in the words anchord answers with and anchorctl relays, from a run that failed for any other
-// reason, which says nothing about the credential.
+// granting other taints; one missing protect or datanode capability; one from another tree than
+// the pinned genesis; none at all -- is told, in the words anchord answers with and anchorctl
+// relays, from a run that failed for any other reason, which says nothing about the credential.
 func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 	refused := map[string]string{
 		"another AnchorID": "anchorctl: cred: anchor: the realm credential was refused: " +
 			"realm: credential names a different anchor",
 		"another place in the tree": "anchorctl: anchor: the replacement credential names a different realm path; " +
-			"re-delegating an anchor is a restart, not a renewal\n  issue the credential for the realm its holder is already in",
+			"re-delegating an anchor is a restart, not a renewal\n  issue credential for the current realm (anchor or observer), or restart in the new realm",
 		"other taints": "anchorctl: anchor: the realm credential does not grant this anchor's taints; " +
 			"moving an anchor's compartments is a restart, not a renewal",
-		"another tree": "anchorctl: start: anchor: realm root is not the pinned genesis: have x, want y",
-		"none at all":  "anchorctl: cred: anchor: this realm requires a realm credential",
+		"no protect capability":  "anchorctl: anchor: this anchor's realm credential does not grant protect",
+		"no datanode capability": "anchorctl: anchor: this anchor's realm credential does not grant datanode",
+		"another tree":           "anchorctl: start: anchor: realm root is not the pinned genesis: have x, want y",
+		"none at all":            "anchorctl: cred: anchor: this realm requires a realm credential",
 	}
 
 	for name, stderr := range refused {
@@ -169,15 +171,22 @@ func TestWatchEvents(t *testing.T) {
 		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-exit")
 
 		var got []string
-		if err := c.WatchEvents(t.Context(), func(kind string) {
+		var details []string
+		if err := c.WatchEvents(t.Context(), func(kind, detail string) {
 			got = append(got, kind)
+			details = append(details, detail)
 		}); err != nil {
 			t.Fatalf("WatchEvents: %v", err)
 		}
 
 		want := []string{"peer-connected", EventKindCredRenewalDue}
 		if !slices.Equal(got, want) {
-			t.Errorf("events = %v, want %v", got, want)
+			t.Fatalf("events = %v, want %v", got, want)
+		}
+
+		wantDetails := []string{"abcd123456", "expires soon"}
+		if !slices.Equal(details, wantDetails) {
+			t.Errorf("details = %v, want %v", details, wantDetails)
 		}
 	})
 
@@ -188,7 +197,7 @@ func TestWatchEvents(t *testing.T) {
 		defer cancel()
 
 		var got []string
-		err := c.WatchEvents(ctx, func(kind string) {
+		err := c.WatchEvents(ctx, func(kind, _ string) {
 			got = append(got, kind)
 			if kind == EventKindCredRenewalDue {
 				cancel()

@@ -264,7 +264,7 @@ right; `conflux status` reports what it can without it. A new identity — an en
 described the old one. The manifest, recoverable from nowhere, is a file of its own.
 
 It is separate from `conflux.json` for a second reason: the renewal timer rewrites
-`notAfter` at every renewal from the supervisor while `up`, `proxy`, `seed` or `observe` may be
+`notAfter` at every renewal from the supervisor while `up`, `proxy`, `seed`, `datanode` or `observe` may be
 rewriting `conflux.json` from a terminal, and one file would make that a lost update.
 
 ## `anchord.json` — rendered, not edited

@@ -221,7 +221,12 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 
 		// Symlink inside /tmp pointing to a safe directory outside /tmp is still refused
 		// under PrivateTmp=yes because the symlink itself lives inside the private mount.
-		link := filepath.Join(t.TempDir(), "to-safe")
+		tmpDir, err := os.MkdirTemp("/tmp", "conflux-s3-tmp-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+		link := filepath.Join(tmpDir, "to-safe")
 		if err := os.Symlink("/var/lib/conflux-test", link); err != nil {
 			t.Fatal(err)
 		}

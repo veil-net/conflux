@@ -16,8 +16,9 @@ import (
 	"github.com/veil-net/conflux/internal/wintun"
 )
 
-// ErrNotConfigured means there is nothing to start. The boot service exits 78 on it
-// so that systemd stops rather than restarting every five seconds forever.
+// ErrNotConfigured means there is nothing to start. On BSDs and under --foreground the boot
+// service exits 78 on it so that systemd/init stops rather than restarting forever; on Linux,
+// macOS and Windows the service stays up to serve the control channel.
 var ErrNotConfigured = errors.New("this machine has no conflux configuration")
 
 // Reporter is how bringUp says what it is doing.
@@ -95,9 +96,10 @@ const MaxSkew = 10 * time.Minute
 // bringUp takes a daemon that is up and answering, and leaves it running what this machine
 // is configured for: the observer, where observe is given, and the anchor.
 //
-// One function, shared verbatim by `conflux up`, `conflux proxy` and every boot, so
-// that the three cannot drift into starting subtly different anchors. Everything
-// that differs between them is in the config file by the time this runs.
+// One function, shared verbatim by `conflux up`, `conflux proxy`, `conflux seed`,
+// `conflux datanode`, `conflux observe` and every boot, so that they cannot drift into starting
+// subtly different anchors. Everything that differs between them is in the config file by the
+// time this runs.
 //
 // The credential comes first, enrolled or renewed as needed, because both run under it: the
 // observer as the identity it names, and the anchor. observe starts the observer under it and

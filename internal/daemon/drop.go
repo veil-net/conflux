@@ -39,13 +39,8 @@ const copyFileMax = 16 << 20
 // smokeTimeout bounds the anchord -h privilege smoke check.
 const smokeTimeout = 10 * time.Second
 
-// privilege decides who anchord runs as, and settles what the supervisor can give.
-func (s *Supervisor) privilege(ctx context.Context, cfg *config.Config) Privilege {
-	return s.privilegeFor(ctx, cfg, manifestPort(s))
-}
-
-// privilegeFor is privilege for a credential naming port, or 0 before there is one. The
-// decision it gives is kept, for redecided.
+// privilegeFor decides who anchord runs as for a credential naming port (or 0 before there is
+// one), and settles what the supervisor can give. The decision it gives is kept, for redecided.
 func (s *Supervisor) privilegeFor(ctx context.Context, cfg *config.Config, port int) Privilege {
 	p := s.decision(ctx, cfg, port)
 	s.decided = p

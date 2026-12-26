@@ -51,6 +51,7 @@ const (
 	fakeAnchorctlStartSaysEnv    = "CONFLUX_TEST_FAKE_ANCHORCTL_START_SAYS"
 	fakeAnchorctlWorksUntilEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_WORKS_UNTIL"
 	fakeAnchorctlEventsEnv       = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS"
+	fakeAnchorctlEventsFileEnv   = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS_FILE"
 	fakeAnchorctlEventsSignalEnv = "CONFLUX_TEST_FAKE_ANCHORCTL_EVENTS_SIGNAL"
 	fakeAnchorctlDataEnv         = "CONFLUX_TEST_FAKE_ANCHORCTL_DATA"
 	fakeAnchordEnv               = "CONFLUX_TEST_FAKE_ANCHORD"
@@ -117,7 +118,7 @@ const fakeStarted = `anchor ` + fakeAnchorID + `
 const (
 	fakeWorksUntil = "2027-01-12T00:00:00Z"
 	fakeRenewed    = "renewed in realm 7be1a0c4\n  renew by     " + fakeWorksUntil + "  (in 720h0m0s)\n" +
-		"  works until  " + fakeWorksUntil + "\n  cut depth 0  joined to the whole tree\n"
+		"  works until  " + fakeWorksUntil + "\n  cut depth 0  joined to full tree\n"
 )
 
 func fakeAnchorctl(args []string) int {
@@ -258,6 +259,21 @@ func fakeAnchorctl(args []string) int {
 				time.Sleep(50 * time.Millisecond)
 				fmt.Println("10:40:46  cred-renewal-due      expires soon")
 				_ = os.Stdout.Sync()
+			}
+		case "file":
+			if path := os.Getenv(fakeAnchorctlEventsFileEnv); path != "" {
+				var pos int64
+				for {
+					if data, err := os.ReadFile(path); err == nil && int64(len(data)) > pos {
+						chunk := data[pos:]
+						if nl := strings.LastIndexByte(string(chunk), '\n'); nl >= 0 {
+							_, _ = os.Stdout.Write(chunk[:nl+1])
+							_ = os.Stdout.Sync()
+							pos += int64(nl + 1)
+						}
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
 			}
 		}
 		time.Sleep(30 * time.Second)

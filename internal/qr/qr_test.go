@@ -961,3 +961,25 @@ func TestTestPenaltyN4Symmetry(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkEncode(b *testing.B) {
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{"min_1B", "a"},
+		{"typical_80B", strings.Repeat("veilnet-qr-payload-", 4) + "1234"},
+		{"v14m_362B", strings.Repeat("0123456789abcdef", 22) + "0123456789"},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := qr.Encode(tc.payload); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

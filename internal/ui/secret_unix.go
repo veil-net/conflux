@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -31,4 +32,8 @@ func noEcho(fd uintptr) (func(uintptr), error) {
 	}
 
 	return func(fd uintptr) { _ = unix.IoctlSetTermios(int(fd), ioctlWriteTermios, was) }, nil
+}
+
+func readSecret(ctx context.Context, tty *os.File) ([]byte, error) {
+	return readSecretFromReader(ctx, tty)
 }

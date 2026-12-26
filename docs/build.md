@@ -16,7 +16,7 @@ targets, run `make anchor-bins` first.
 
 ## Where the anchor binaries come from
 
-**They are not in git.** Fourteen release builds are about 477 MiB, and committing that
+**They are not in git.** Fourteen release builds are about 493 MiB, and committing that
 costs it permanently — on every clone, for every contributor, every time they are
 refreshed. So `anchor/bin/` is ignored, and `make build` or `make anchor-bins` populates it:
 
@@ -195,7 +195,7 @@ skip, and `make dist` refuses:
 
 ### Why not committed, or LFS
 
-**Committed**, the fourteen cost about 477 MiB per refresh, permanently, on every clone.
+**Committed**, the fourteen cost about 493 MiB per refresh, permanently, on every clone.
 
 **Git LFS** is worse than it looks. The Go module proxy serves LFS *pointer files*, so
 `go install github.com/veil-net/conflux@latest` would embed 130 bytes of text and ship
@@ -227,10 +227,10 @@ var anchorctl []byte
 ```
 
 A file whose build tag is false is never compiled, so its `//go:embed` never runs — a
-linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~477 MiB in `bin/`.
+linux/amd64 conflux carries the ~70 MiB pair it needs and not the ~493 MiB in `bin/`.
 
 **Never `//go:embed bin`, and never a glob.** That would pull in all fourteen and
-produce a ~487 MiB binary per platform. `make dist` gates every artifact between 62 and
+produce a ~501–503 MiB binary per platform. `make dist` gates every artifact between 62 and
 90 MiB precisely so that mistake fails the build rather than reaching a release. A real
 pair is 65 to 71 MiB, and conflux adds 8 to 10 of its own, so a real artifact is 73 to
 81 MiB. A real anchord beside a placeholder anchorctl comes to 53.8 to 59.2 MiB, which
@@ -301,9 +301,10 @@ parameters. Why v1.26.0 and not the certified v1.0.0, and what may be claimed, i
 | `make golden` | rewrite the argv and `cert show` golden fixtures after an intended change |
 | `make image` | the systemd test image, from `dist/conflux-linux-amd64` |
 | `make container` | the published container image (`container/Dockerfile`), from `dist/` |
-| `make container-test` | run ephemeral proxy and TUN checks against the container image (needs Docker) |
+| `make container-test` | run ephemeral `version`, `proxy`, `seed`, `datanode`, and `up` checks against the container image (needs Docker) |
+| `make uplink-test` | two `--network none` nodes over a PTY uplink with drop/reopen (needs Docker) |
 | `make service-test` | install and uninstall, in a container that boots systemd |
-| `make integration` | five nodes, one taint, over the real API (needs Docker) |
+| `make integration` | six anchor nodes, seven enrolments, one taint, over the real API (needs Docker) |
 | `make fmtcheck` `make lint` `make tidycheck` `make vulncheck` `make docscheck` | the utility checks, which run here rather than in CI |
 | `make all` | every check that needs neither Docker nor the network |
 

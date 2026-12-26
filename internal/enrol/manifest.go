@@ -325,7 +325,12 @@ func (e *TaintsError) Error() string {
 
 	taints := "TAINT"
 	if len(e.Wanted) > 0 {
-		taints = strings.Join(e.Wanted, " --taint ")
+		quoted := make([]string, len(e.Wanted))
+		for i, w := range e.Wanted {
+			quoted[i] = config.ShellWord(w)
+		}
+
+		taints = strings.Join(quoted, " --taint ")
 	}
 
 	fmt.Fprintf(&b, "    conflux up --taint %s        (or conflux proxy ... --taint %s)", taints, taints)

@@ -391,16 +391,26 @@ func DecodePKCS12(der, passphrase []byte) (crypto.Signer, []*x509.Certificate, e
 	}
 
 	// The key's certificate first, the rest in the order given.
-	for i, c := range certs {
-		if SamePublicKey(c.PublicKey, keys[0].Public()) {
-			copy(certs[1:i+1], certs[:i])
-			certs[0] = c
-
-			return keys[0], certs, nil
-		}
+	if LeafFirst(certs, keys[0].Public()) {
+		return keys[0], certs, nil
 	}
 
 	return nil, nil, errors.New("no certificate in this PKCS#12 bundle is the key's")
+}
+
+// LeafFirst moves the first certificate matching pub to certs[0], preserving the relative
+// order of the remaining certificates, and reports whether one matched.
+func LeafFirst(certs []*x509.Certificate, pub crypto.PublicKey) bool {
+	for i, c := range certs {
+		if SamePublicKey(c.PublicKey, pub) {
+			copy(certs[1:i+1], certs[:i])
+			certs[0] = c
+
+			return true
+		}
+	}
+
+	return false
 }
 
 func macHash(oid asn1.ObjectIdentifier) func() hash.Hash {

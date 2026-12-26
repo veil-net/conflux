@@ -94,7 +94,7 @@ $ make build
 
 `make build` **automatically fetches** the host platform's pinned, garbled `anchord` and lockdown `anchorctl` binaries from the public [`veil-net/anchor-public-releases`](https://github.com/veil-net/anchor-public-releases) repository and verifies their SHA-256 digests — **no manual download, no anchor checkout, and no GitHub token required**.
 
-For cross-compilation across all seven targets, run `make anchor-bins` followed by `make dist`. For offline formatting, linting, and unit tests without network access, run `make anchor-bins FETCH=0` to write zero-byte placeholders. See [build.md](docs/build.md).
+For cross-compilation across all seven targets, run `make anchor-bins` followed by `make dist`. For offline formatting, linting, and unit tests without network access, run `make anchor-bins FETCH=0` to write two-line placeholder text files. See [build.md](docs/build.md).
 
 ## S3-compatible storage
 
@@ -123,7 +123,7 @@ $ conflux datanode --ephemeral --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf \
 
 Listen addresses and credentials:
 
-- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` in userspace mode (`datanode`, `proxy`, `seed`) to serve peers in the same taint over the encrypted overlay. In TUN mode (`up --data` or `datanode --tun`), bind `[<overlay-ipv6>]:9000` directly. Wildcard binds such as `0.0.0.0` are refused.
+- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` (requires `datanode`) in userspace mode (`datanode`, `proxy`, `seed`) to serve peers in the same taint over the encrypted overlay. In TUN mode (`up --data` or `datanode --tun`), bind `[<overlay-ipv6>]:9000` directly. Wildcard binds such as `0.0.0.0` are refused.
 - **Credentials file.** `--s3-credentials-file` writes a `0600` AWS INI file (`[default]` profile, default region `veilnet`) with auto-generated `crypto/rand` keys. Those keys are regenerated on each restart unless static `s3AccessKeyId` and `s3SecretAccessKey` are set in `conflux.json`. On Linux service runs, keep the path outside `/var/lib/.conflux`, `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` (systemd runs the service with `PrivateTmp=yes` and `ProtectHome=read-only`).
 
 ### Using the S3 gateway with `aws` CLI
@@ -151,7 +151,7 @@ $ sudo conflux data -list -bucket backups
 $ sudo conflux data -get -bucket backups -key hello.txt
 ```
 
-For multi-node erasure coding across failure domains, pass `--data-zone <ZONE>`, `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
+For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>`, `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
 
 ## Active defense
 
@@ -159,7 +159,7 @@ conflux exposes both host-local decoys and realm-wide active-defense policies:
 
 ### Host / underlay decoys (`conflux host-defense`)
 
-Works on any running `conflux` host without requiring realm `policy` capability. Decoy listeners are strictly isolated from anchor's own ports:
+Works on any running `conflux` host without requiring realm `defense` capability. Decoy listeners are strictly isolated from anchor's own ports:
 
 ```console
 # Slow-trickle TCP tarpit
@@ -173,7 +173,7 @@ $ sudo conflux host-defense -add -id db-canary -kind canary \
 
 # Other mechanisms:
 #   rotating mirage:   -kind mirage -banners "A|B" -rotate-interval 1h
-#   honeypot redirect (dials target's overlay IPv6 address over userspace or TUN): -kind redirect -target <HONEYPOT_ANCHORID> -target-port 2222
+#   honeypot redirect (dials a unicast IPv4 or IPv6 address over overlay or host): -kind redirect -target <HONEYPOT_IP> -target-port 2222
 
 # Inspect, stream live alerts, and remove bindings
 $ sudo conflux host-defense
@@ -183,7 +183,7 @@ $ sudo conflux host-defense -remove ssh-tarpit
 
 ### In-overlay active defense (`conflux active-defense` & `conflux canary`)
 
-Publishes TTL-bounded (≤ 7d) active-defense policies (`tarpit`, `mirage`, `freeze-egress`, `redirect`) against a suspect peer across the overlay, and L3/L4 deception canaries via `conflux canary`. These require a realm credential with the `policy` capability (such as a self-hosted guardian deployment):
+Publishes TTL-bounded (≤ 7d) active-defense policies (`tarpit`, `mirage`, `freeze-egress`, `redirect`) against a suspect peer across the overlay, and L3/L4 deception canaries via `conflux canary`. These require a realm credential with the `defense` capability (DNS canary rules under `conflux dns` additionally require `policy`):
 
 ```console
 # Tarpit a suspect peer hitting port 22 for 1 hour
@@ -262,7 +262,7 @@ SERVICE        PORT     PROTOCOL  KEY EXCHANGE  GROUP           LAGGING  ROLE   
 a.example      443/tcp  tls       hybrid        X25519MLKEM768  -        client  interfaces  curl     3
 ```
 
-The observer passively inspects handshake starts copied by the host without sitting inline on traffic. It runs under the host's realm credential (enrolling automatically if none exists) and persists across reboots. Passing `--export` streams records to an OpenTelemetry collector; otherwise records stay in the local inventory queried by `conflux inventory` (or `conflux inventory -cbom` for CycloneDX CBOM output). Capture uses `CAP_NET_RAW` on Linux, read access to `/dev/bpf*` on macOS, and Windows packet capture; FreeBSD and OpenBSD do not support host capture.
+The observer passively inspects handshake starts copied by the host without sitting inline on traffic. It runs under the host's realm credential (enrolling automatically if none exists) and persists across reboots. Passing `--export` streams records to an OpenTelemetry collector (requires `discovery`, not included on auto-enrolled alpha credentials); otherwise records stay in the local inventory queried by `conflux inventory` (or `conflux inventory -cbom` for CycloneDX CBOM output). Capture uses `CAP_NET_RAW` on Linux, read access to `/dev/bpf*` on macOS, and Windows packet capture; FreeBSD and OpenBSD do not support host capture.
 
 Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` runs the observer alongside the overlay node, covering both host interfaces and overlay traffic. Switching an active overlay node to `conflux observe` stops the node and prompts for confirmation unless `--yes` is passed. See [observe.md](docs/observe.md).
 

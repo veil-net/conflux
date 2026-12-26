@@ -38,12 +38,6 @@ func WriteFileAtomicAs(path string, data []byte, perm fs.FileMode, uid, gid int)
 	return writeAtomicAs(path, perm, uid, gid, data)
 }
 
-// writeAtomic is WriteFileAtomic for content in pieces, written one after another, so a
-// caller adding a newline need not copy what it was given to add it.
-func writeAtomic(path string, perm fs.FileMode, chunks ...[]byte) error {
-	return writeAtomicAs(path, perm, -1, -1, chunks...)
-}
-
 func writeAtomicAs(path string, perm fs.FileMode, uid, gid int, chunks ...[]byte) (err error) {
 	dir := filepath.Dir(path)
 

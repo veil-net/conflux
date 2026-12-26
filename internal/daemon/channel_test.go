@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -867,4 +868,409 @@ func TestSupervisorRenewalDueLifecycle(t *testing.T) {
 	if s.RenewalDue("ccc") {
 		t.Error("RenewalDue(ccc) = true after ClearRenewalDue(\"\"), want false")
 	}
+}
+
+// saveAppCred writes an app-renewed manifest and state.json with ChainTaken/NotAfter for chain.
+func saveAppCred(t *testing.T, d paths.Dirs, renewalURL string, chain []byte, notAfter time.Time) string {
+	t.Helper()
+
+	notAfter = notAfter.UTC().Truncate(time.Second)
+	issued := notAfter.Add(-30 * 24 * time.Hour)
+	saveDoc(t, d, map[string]any{
+		"formatVersion": 1, "kind": "anchor", "identity": "aa", "genesis": "bb",
+		"chain":      base64.StdEncoding.EncodeToString(chain),
+		"issuedAt":   issued.Format(enrol.ManifestTime),
+		"notAfter":   notAfter.Format(enrol.ManifestTime),
+		"taints":     []string{"t"},
+		"bootstrap":  []string{"genesis.veilnet.com.au:4700"},
+		"renewalUrl": renewalURL, "renewalAuth": "anchor-id",
+	})
+
+	digest := enrol.ChainDigest(chain)
+	st := &config.State{
+		AnchorID:   "anc-test",
+		IssuedAt:   issued,
+		NotAfter:   notAfter,
+		ChainTaken: digest,
+	}
+	if err := config.SaveState(d, st); err != nil {
+		t.Fatal(err)
+	}
+
+	return digest
+}
+
+func appendEventLine(t *testing.T, path, line string) {
+	t.Helper()
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAppRenewedCycleRenewalDue(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchordListenEnv, "1")
+
+	t.Run("clears stale digest on cycle start", func(t *testing.T) {
+		is := newIssuer(t)
+		s, log := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		digestB := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-b"), time.Now().Add(30*24*time.Hour))
+		s.MarkRenewalDue("stale-digest-a")
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "watchEvents started", func() bool {
+			return slices.Contains(ran(t, log), "events")
+		})
+
+		if s.RenewalDue("stale-digest-a") || s.RenewalDue(digestB) {
+			t.Fatalf("stale renewalDue was not cleared at cycle start")
+		}
+
+		if got := is.calls.Load(); got != 0 {
+			t.Fatalf("issuer renewals = %d, want 0 for app-renewed credential", got)
+		}
+	})
+
+	t.Run("keeps matching digest on cycle start", func(t *testing.T) {
+		is := newIssuer(t)
+		s, log := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		digestA := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-a"), time.Now().Add(30*24*time.Hour))
+		s.MarkRenewalDue(digestA)
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "watchEvents started", func() bool {
+			return slices.Contains(ran(t, log), "events")
+		})
+
+		if !s.RenewalDue(digestA) {
+			t.Fatalf("matching renewalDue for %s was cleared at cycle start, want kept", digestA)
+		}
+
+		if got := is.calls.Load(); got != 0 {
+			t.Fatalf("issuer renewals = %d, want 0 for app-renewed credential", got)
+		}
+	})
+
+	t.Run("cred-renewal-due-once marks due without calling issuer", func(t *testing.T) {
+		t.Setenv(fakeAnchorctlEventsEnv, "cred-renewal-due-once")
+
+		is := newIssuer(t)
+		s, _ := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		digestA := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-a"), time.Now().Add(30*24*time.Hour))
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "renewalDue marked from cred-renewal-due-once", func() bool {
+			return s.RenewalDue(digestA)
+		})
+
+		if got := is.calls.Load(); got != 0 {
+			t.Fatalf("issuer renewals = %d, want 0 for app-renewed credential", got)
+		}
+	})
+}
+
+func TestAppRenewedCredRenewalDueRaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console control event needs the console this test shares")
+	}
+
+	t.Setenv(fakeAnchorctlStatusEnv, "running")
+	t.Setenv(fakeAnchordListenEnv, "1")
+	t.Setenv(fakeAnchorctlEventsEnv, "file")
+
+	t.Run("delayed event for old chain A ignored after B stored", func(t *testing.T) {
+		evFile := filepath.Join(t.TempDir(), "events.log")
+		t.Setenv(fakeAnchorctlEventsFileEnv, evFile)
+
+		is := newIssuer(t)
+		s, log := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+		digestB := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-b"), tB)
+
+		// ClearRenewalDue for A already ran when push-renewal finished storing B.
+		s.ClearRenewalDue(enrol.ChainDigest([]byte("chain-a")))
+
+		processed := make(chan string, 1)
+		s.onEvent = func(kind, detail string) {
+			processed <- kind + ": " + detail
+		}
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "watchEvents started", func() bool {
+			return slices.Contains(ran(t, log), "events")
+		})
+
+		appendEventLine(t, evFile, fmt.Sprintf("10:40:44  cred-renewal-due      this anchor's own credential expires at %s and is due for renewal", tA.Format(time.RFC3339)))
+
+		select {
+		case <-processed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("delayed cred-renewal-due event for old chain A was not processed")
+		}
+
+		if s.RenewalDue(digestB) {
+			t.Fatalf("delayed cred-renewal-due for old chain A (exp %s) marked new chain B (exp %s) as due", tA.Format(time.RFC3339), tB.Format(time.RFC3339))
+		}
+	})
+
+	t.Run("early event for new chain B survives ClearRenewalDue(A) before B stored", func(t *testing.T) {
+		evFile := filepath.Join(t.TempDir(), "events.log")
+		t.Setenv(fakeAnchorctlEventsFileEnv, evFile)
+
+		is := newIssuer(t)
+		s, log := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+		digestA := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-a"), tA)
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "watchEvents started", func() bool {
+			return slices.Contains(ran(t, log), "events")
+		})
+
+		// Event for B arrives right after renewHot installed B, before state.json/manifest.b64 hold B.
+		appendEventLine(t, evFile, fmt.Sprintf("10:40:44  cred-renewal-due      this anchor's own credential expires at %s and is due for renewal", tB.Format(time.RFC3339)))
+
+		eventually(t, "early event consumed", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.renewalDue
+		})
+
+		if s.RenewalDue(digestA) {
+			t.Fatalf("early cred-renewal-due for incoming chain B (exp %s) reported due for old chain A (exp %s)", tB.Format(time.RFC3339), tA.Format(time.RFC3339))
+		}
+
+		// A delayed event for A arriving before B is written must not clobber B's pending expiry.
+		s.MarkRenewalDueFor(digestA, tA, tA)
+
+		// push-renewal finishes writing B and clears A.
+		digestB := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-b"), tB)
+		s.ClearRenewalDue(digestA)
+
+		if !s.RenewalDue(digestB) {
+			t.Fatalf("early cred-renewal-due for incoming chain B (exp %s) was lost after ClearRenewalDue(%s)", tB.Format(time.RFC3339), digestA)
+		}
+	})
+
+	t.Run("concurrent RenewalDue promotion returns true for all callers", func(t *testing.T) {
+		is := newIssuer(t)
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+
+		for range 50 {
+			d := dirs(t)
+			digestB := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-b"), tB)
+			s := &Supervisor{Dirs: d}
+			s.MarkRenewalDueFor("digest-a", tA, tB)
+
+			const workers = 16
+			start := make(chan struct{})
+			results := make(chan bool, workers)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Go(func() {
+					<-start
+					results <- s.RenewalDue(digestB)
+				})
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+
+			for got := range results {
+				if !got {
+					t.Fatalf("concurrent RenewalDue(%s) returned false during promotion, want true", digestB)
+				}
+			}
+			if !s.RenewalDue(digestB) {
+				t.Fatalf("repeat RenewalDue(%s) after promotion returned false, want true", digestB)
+			}
+		}
+	})
+
+	t.Run("superseding chain C prunes pending expiry for B", func(t *testing.T) {
+		is := newIssuer(t)
+		d := dirs(t)
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(20 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tC := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+
+		s := &Supervisor{Dirs: d}
+		s.MarkRenewalDueFor("digest-a", tA, tB)
+		digestC := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-c"), tC)
+
+		if s.RenewalDue(digestC) {
+			t.Fatalf("RenewalDue(%s) = true for superseding chain C (exp %s) with pending B (exp %s)", digestC, tC.Format(time.RFC3339), tB.Format(time.RFC3339))
+		}
+
+		s.mu.Lock()
+		due, chain, exp := s.renewalDue, s.renewalDueChain, s.renewalDueExpiry
+		s.mu.Unlock()
+		if due || chain != "" || !exp.IsZero() {
+			t.Fatalf("pending expiry for B was not pruned after superseding C: due=%v chain=%q exp=%s", due, chain, exp)
+		}
+	})
+
+	t.Run("cycle reload on older stored chain A clears stale pending expiry for B", func(t *testing.T) {
+		evFile := filepath.Join(t.TempDir(), "events.log")
+		t.Setenv(fakeAnchorctlEventsFileEnv, evFile)
+
+		is := newIssuer(t)
+		s, log := supervised(t, "serve")
+		cfg := &config.Config{Mode: config.ModeTUN, Taints: []string{"t"}, RenewedBy: config.RenewedByApp}
+		if err := config.Save(s.Dirs, cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+		digestA := saveAppCred(t, s.Dirs, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-a"), tA)
+
+		// Unpersisted hot install of B left pending (true, "", tB) before cycle() restarted on stored A.
+		s.MarkRenewalDueFor(digestA, tA, tB)
+
+		s.Ready = make(chan struct{})
+		stop := cycling(t, s)
+		defer func() { _ = stop() }()
+
+		select {
+		case <-s.Ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("cycle did not become ready")
+		}
+
+		eventually(t, "watchEvents started", func() bool {
+			return slices.Contains(ran(t, log), "events")
+		})
+
+		appendEventLine(t, evFile, fmt.Sprintf("10:40:44  cred-renewal-due      this anchor's own credential expires at %s and is due for renewal", tA.Format(time.RFC3339)))
+
+		eventually(t, "renewalDue marked for reloaded chain A", func() bool {
+			return s.RenewalDue(digestA)
+		})
+	})
+
+	t.Run("untimestamped event does not clobber pending incoming expiry", func(t *testing.T) {
+		is := newIssuer(t)
+		d := dirs(t)
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+		digestA := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-a"), tA)
+
+		s := &Supervisor{Dirs: d}
+		s.MarkRenewalDueFor(digestA, tA, tB)
+		s.MarkRenewalDueFor(digestA, tA, time.Time{})
+
+		digestB := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-b"), tB)
+		s.ClearRenewalDue(digestA)
+
+		if !s.RenewalDue(digestB) {
+			t.Fatalf("pending expiry for incoming chain B was clobbered by untimestamped event for A")
+		}
+	})
+
+	t.Run("untimestamped event for superseding chain C replaces stale pending expiry B", func(t *testing.T) {
+		is := newIssuer(t)
+		d := dirs(t)
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(20 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tC := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+
+		s := &Supervisor{Dirs: d}
+		s.MarkRenewalDueFor("digest-a", tA, tB)
+
+		digestC := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-c"), tC)
+		s.MarkRenewalDueFor(digestC, tC, time.Time{})
+
+		if s.RenewalDue("other-digest") {
+			t.Fatalf("RenewalDue(other-digest) = true after untimestamped event bound to %s, want false", digestC)
+		}
+		s.ClearRenewalDue("digest-b")
+		if !s.RenewalDue(digestC) {
+			t.Fatalf("RenewalDue(%s) = false after untimestamped event for superseding chain C (exp %s) with stale pending B (exp %s), want true", digestC, tC.Format(time.RFC3339), tB.Format(time.RFC3339))
+		}
+	})
 }

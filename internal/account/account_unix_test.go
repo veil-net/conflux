@@ -3,6 +3,8 @@
 package account
 
 import (
+	"errors"
+	"os/user"
 	"slices"
 	"testing"
 )
@@ -93,5 +95,67 @@ func TestAControlGroupSomeoneLivesInIsLeft(t *testing.T) {
 		if got := primaryUsersFrom(tc.goos, tc.users, tc.gid); !slices.Equal(got, tc.livedIn) {
 			t.Errorf("%s, users %q: the group is the primary group of %q, want %q", tc.goos, tc.users, got, tc.livedIn)
 		}
+	}
+}
+
+// TestRemoveNamedGroupCacheLag: after deleting the user succeeds, passwd/dscl may still
+// briefly list that same user in the group; the group must still be removed unless another
+// user remains, or deleting the user failed.
+func TestRemoveNamedGroupCacheLag(t *testing.T) {
+	const name = "conflux"
+
+	for _, tc := range []struct {
+		desc       string
+		userErr    error
+		users      []string
+		wantGroup  bool
+		wantErrStr string
+	}{
+		{
+			desc:      "user deleted, cache still lists only removed user",
+			users:     []string{name},
+			wantGroup: true,
+		},
+		{
+			desc:      "user deleted, another user remains",
+			users:     []string{name, "alice"},
+			wantGroup: false,
+		},
+		{
+			desc:       "user delete failed, user still in group",
+			userErr:    errors.New("userdel failed"),
+			users:      []string{name},
+			wantGroup:  false,
+			wantErrStr: "userdel failed",
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			var ran [][]string
+			err := removeAccount(
+				name,
+				true,
+				func(string) (*user.Group, error) { return &user.Group{Name: name, Gid: "997"}, nil },
+				func(string, string) ([]string, error) { return slices.Clone(tc.users), nil },
+				func(argv []string) error {
+					ran = append(ran, argv)
+					if len(ran) == 1 {
+						return tc.userErr
+					}
+					return nil
+				},
+			)
+
+			if tc.wantErrStr == "" && err != nil {
+				t.Fatalf("removeAccount err = %v, want nil", err)
+			}
+			if tc.wantErrStr != "" && (err == nil || !errors.Is(err, tc.userErr)) {
+				t.Fatalf("removeAccount err = %v, want %v", err, tc.userErr)
+			}
+
+			gotGroup := len(ran) == 2
+			if gotGroup != tc.wantGroup {
+				t.Errorf("group command ran = %v (cmds: %v), want %v", gotGroup, ran, tc.wantGroup)
+			}
+		})
 	}
 }

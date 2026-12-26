@@ -16,10 +16,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 
+	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -264,10 +264,11 @@ func flagName(arg string) (name string, ok bool) {
 //
 // flags is every flag, each with the value it takes after it, for fs.Parse, which refuses what is
 // no flag's spelling (flagName) as bad syntax; positional the arguments, in the order given; and
-// foreign the first flag fs does not define, but for a help flag (helpFlag), which fs answers
-// without its being defined, or "".
+// foreign the first flag fs does not define (when no earlier flag had bad syntax), but for a
+// help flag (helpFlag), which fs answers without its being defined, or "".
 func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string, foreign string) {
 	expectValue := false
+	badSyntax := false
 
 	for i, a := range args {
 		switch {
@@ -283,12 +284,14 @@ func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string, fo
 
 			name, ok := flagName(a)
 			if !ok {
+				// Let fs.Parse report the bad flag syntax before blaming a later foreign flag.
+				badSyntax = true
 				continue
 			}
 
 			if fl := fs.Lookup(name); fl != nil {
 				expectValue = !strings.Contains(a, "=") && !isBoolFlag(fl)
-			} else if foreign == "" && !helpFlag(a) {
+			} else if !badSyntax && foreign == "" && !helpFlag(a) {
 				foreign = a
 			}
 		}
@@ -387,26 +390,10 @@ func needsRoot(what, verb string, args []string) error {
 
 // typed is a command as it would be typed again, each word quoted where it has to be.
 func typed(name string, args ...string) string {
-	words := []string{shellWord(name)}
+	words := []string{config.ShellWord(name)}
 	for _, a := range args {
-		words = append(words, shellWord(a))
+		words = append(words, config.ShellWord(a))
 	}
 
 	return strings.Join(words, " ")
-}
-
-// shellWord quotes a word for the shell the refusal will be pasted into, when it holds
-// anything but the characters every shell reads literally.
-func shellWord(w string) string {
-	if w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_%+=:./-") == "" {
-		return w
-	}
-
-	// PowerShell, where an Administrator retries, doubles a quote; a POSIX shell closes
-	// the quoting around one.
-	if runtime.GOOS == "windows" {
-		return "'" + strings.ReplaceAll(w, "'", "''") + "'"
-	}
-
-	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 }

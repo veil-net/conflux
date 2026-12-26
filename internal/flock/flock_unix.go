@@ -100,7 +100,7 @@ func held(path string, untrusted bool) (bool, error) {
 
 	switch {
 	case untrusted && (err != nil || !config.Untrusted(fi, lockMax)):
-		return false, fmt.Errorf("the lock %s is not a regular file with one name", path)
+		return false, fmt.Errorf("the lock %s is not a regular file with one name of at most %d bytes", path, lockMax)
 	case err != nil || !fi.Mode().IsRegular():
 		return false, fmt.Errorf("the lock %s is not a regular file", path)
 	}

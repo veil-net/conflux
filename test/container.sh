@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The published image (container/Dockerfile), run as docs/container.md says to run it.
 #
-# Three things, each against the live API in a random taint of its own, as integration.sh
-# enrols: that the image carries the conflux `make dist` built; that `proxy --ephemeral` comes
-# up as an ordinary user with every capability dropped and a read-only root, and that
-# `up --ephemeral` comes up with a TUN given CAP_NET_ADMIN and /dev/net/tun alone; and that
-# each, stopped as Docker stops a container, ends cleanly and says nothing of it remains.
+# Five checks, each against the live API in a random taint of its own, as integration.sh
+# enrols: that the image reports the version `make dist` built; that `proxy --ephemeral`,
+# `seed --ephemeral` and `datanode --ephemeral` come up as an ordinary user with every
+# capability dropped and a read-only root; and that `up --ephemeral` comes up with a TUN given
+# CAP_NET_ADMIN and /dev/net/tun alone — and that each, stopped as Docker stops a container,
+# ends cleanly and says nothing of it remains.
 #
 # The API is $VEILNET_API, and production's when that is unset: the one whose tree the
 # embedded anchord is pinned to (docs/testing.md, "The genesis node"). CONTAINER_ARGS is put on

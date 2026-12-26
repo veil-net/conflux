@@ -523,13 +523,6 @@ func ValidateAnchorID(s string) error {
 	return err
 }
 
-// ValidateRealmID accepts exactly what anchor's id.ParseRealm does.
-func ValidateRealmID(s string) error {
-	_, err := validatePrefixedID(s, realmIDPrefix, "RealmID")
-
-	return err
-}
-
 func validatePrefixedID(s, prefix, kind string) ([32]byte, error) {
 	if len(s) != len(prefix)+anchorIDPayloadLen ||
 		!strings.EqualFold(s[:len(prefix)], prefix) {
@@ -597,7 +590,8 @@ func splitBinding(entry string) (spec string, names []string) {
 	return entry[:i], strings.Split(entry[i+1:], "+")
 }
 
-// ValidateSubnet refuses the entries anchor refuses without looking at the host.
+// validateSubnet refuses the entries anchor refuses without looking at the host,
+// returning the compartments the entry binds to as well so a list is split once.
 //
 // An entry is an interface name, which anchor expands to every private network on
 // it; a prefix, which must match an attached private network exactly; or *, every
@@ -612,14 +606,6 @@ func splitBinding(entry string) (spec string, names []string) {
 // A comma is refused, since -serve-subnets is a comma-separated flag, and so is a
 // slash outside a prefix, since no interface name holds one. Whether a binding names
 // this machine's own compartments is ValidateSubnets', which knows them.
-func ValidateSubnet(entry string) error {
-	_, err := validateSubnet(entry)
-
-	return err
-}
-
-// validateSubnet is ValidateSubnet, returning the compartments the entry binds to as well,
-// so a list is split once.
 func validateSubnet(entry string) ([]string, error) {
 	if strings.Contains(entry, ",") {
 		return nil, fmt.Errorf(
@@ -1041,9 +1027,11 @@ var (
 // ValidateFallbackAdvertise checks a stream-fallback advertisement list, matching
 // anchor's Config.validateFallback and fallback.ValidateGossipURL: either a single
 // "none" entry to opt out of gossiping fallback endpoints, or up to 4 unique
-// globally routable tls://host:port / https://host[:port][/path] URLs (<= 256 bytes
-// canonical). Commas are refused because anchorctl's -fallback-advertise is
-// comma-separated.
+// tls://host:port / https://host[:port][/path] URLs (<= 256 bytes canonical) whose
+// hosts pass isSpecialGossipHost/isReservedGossipAddr (refusing local, invalid,
+// non-unicast, and reserved/special hosts while still allowing private unicast
+// addresses such as RFC 1918, CGNAT, and ULA). Commas are refused because anchorctl's
+// -fallback-advertise is comma-separated.
 func ValidateFallbackAdvertise(entries []string) error {
 	if len(entries) == 0 {
 		return nil

@@ -214,31 +214,53 @@ func ParseMetric(stdout, name string) (float64, bool) {
 // EventKindCredRenewalDue is the name `anchorctl events` prints for EventCredRenewalDue.
 const EventKindCredRenewalDue = "cred-renewal-due"
 
-// ParseEventLine reads one line from `anchorctl events`:
-// `<HH:MM:SS>  <kind> <shortID> <detail>`. Dropped-event notices (`... N events were dropped`)
+// ParseEvent reads one line from `anchorctl events`:
+// `<HH:MM:SS>  <kind> [<detail>]`. Dropped-event notices (`... N events dropped (watcher behind)`)
 // and malformed/blank lines return ok=false.
-func ParseEventLine(line string) (kind string, ok bool) {
+func ParseEvent(line string) (kind, detail string, ok bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
-		return "", false
+		return "", "", false
 	}
 
 	// TimeOnly timestamp followed by whitespace and the event kind (or "...").
 	i := strings.IndexAny(trimmed, " \t")
 	if i < 0 || !isTimeOnly(trimmed[:i]) {
-		return "", false
+		return "", "", false
 	}
 
 	rest := strings.TrimLeft(trimmed[i:], " \t")
 	if rest == "" || strings.HasPrefix(rest, "...") {
-		return "", false
+		return "", "", false
 	}
 
 	if j := strings.IndexAny(rest, " \t"); j >= 0 {
-		rest = rest[:j]
+		return rest[:j], strings.TrimSpace(rest[j:]), true
 	}
 
-	return rest, rest != ""
+	return rest, "", true
+}
+
+// ParseCredRenewalDueExpiry extracts the credential expiry timestamp from anchor's
+// cred-renewal-due event detail ("... expires at <RFC3339> ..."). Returns ok=false
+// when the detail carries no parseable RFC3339 timestamp.
+func ParseCredRenewalDueExpiry(detail string) (time.Time, bool) {
+	_, after, found := strings.Cut(detail, "expires at ")
+	if !found {
+		return time.Time{}, false
+	}
+
+	tok := after
+	if i := strings.IndexAny(tok, " \t"); i >= 0 {
+		tok = tok[:i]
+	}
+
+	t, err := time.Parse(time.RFC3339, tok)
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	return t.UTC().Truncate(time.Second), true
 }
 
 // isTimeOnly reports whether s has the exact shape HH:MM:SS (time.TimeOnly).

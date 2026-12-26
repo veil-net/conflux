@@ -182,3 +182,158 @@ func TestRemoveSaysWhatItCouldNotRemove(t *testing.T) {
 		gone(root, wantsPath, dropin)
 	})
 }
+
+func TestInstallSkipReloadFastPath(t *testing.T) {
+	setupRoot := func(t *testing.T) (root, unit, wants, logFile string) {
+		t.Helper()
+
+		root = t.TempDir()
+		for _, dir := range []string{
+			filepath.Join(root, "run/systemd/system"),
+			filepath.Join(root, filepath.Dir(unitPath)),
+			filepath.Join(root, filepath.Dir(wantsPath)),
+		} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		unit = filepath.Join(root, unitPath)
+		wants = filepath.Join(root, wantsPath)
+		logFile = filepath.Join(t.TempDir(), "systemctl.log")
+
+		onPath(t, map[string]string{
+			"systemctl": "#!/bin/sh\necho \"$*\" >> \"" + logFile + "\"\nexit 0\n",
+		})
+
+		return root, unit, wants, logFile
+	}
+
+	const exe = "/usr/local/bin/conflux"
+	args := []string{"serve"}
+
+	t.Run("unchanged unit and matching wants link skips reload and enable", func(t *testing.T) {
+		root, unit, wants, logFile := setupRoot(t)
+		if err := os.WriteFile(unit, []byte(systemdUnit(exe, args)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(unit, wants); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := install(root, exe, args...); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+
+		if raw, err := os.ReadFile(logFile); err == nil && len(raw) > 0 {
+			t.Errorf("systemctl was called (%q); want fast path to skip daemon-reload and enable", string(raw))
+		}
+	})
+
+	t.Run("drop-in present triggers reload and enable", func(t *testing.T) {
+		root, unit, wants, logFile := setupRoot(t)
+		if err := os.WriteFile(unit, []byte(systemdUnit(exe, args)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(unit, wants); err != nil {
+			t.Fatal(err)
+		}
+
+		dropin := filepath.Join(root, dropinDirs[0])
+		if err := os.MkdirAll(dropin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := install(root, exe, args...); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+
+		raw, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := string(raw)
+		if !strings.Contains(calls, "daemon-reload") || !strings.Contains(calls, "enable "+unitName) {
+			t.Errorf("systemctl calls = %q; want daemon-reload and enable %s", calls, unitName)
+		}
+	})
+
+	t.Run("changed unit triggers reload and enable", func(t *testing.T) {
+		root, unit, wants, logFile := setupRoot(t)
+		if err := os.WriteFile(unit, []byte("[Unit]\nDescription=old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(unit, wants); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := install(root, exe, args...); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+
+		raw, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := string(raw)
+		if !strings.Contains(calls, "daemon-reload") || !strings.Contains(calls, "enable "+unitName) {
+			t.Errorf("systemctl calls = %q; want daemon-reload and enable %s", calls, unitName)
+		}
+	})
+}
+
+func TestDescribePropertyParsing(t *testing.T) {
+	t.Run("not installed", func(t *testing.T) {
+		if got := describe(t.TempDir()); got != "not installed" {
+			t.Errorf("describe = %q, want %q", got, "not installed")
+		}
+	})
+
+	t.Run("installed parses ActiveState and UnitFileState", func(t *testing.T) {
+		root := t.TempDir()
+		unit := filepath.Join(root, unitPath)
+		if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(unit, []byte("[Unit]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		onPath(t, map[string]string{
+			"systemctl": "#!/bin/sh\nprintf 'ActiveState=active\\nUnitFileState=enabled\\n'\n",
+		})
+
+		want := "active (systemd: conflux.service, enabled at boot)"
+		if got := describe(root); got != want {
+			t.Errorf("describe = %q, want %q", got, want)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		out  string
+		want string
+	}{
+		{
+			name: "empty output defaults to unknown",
+			out:  "",
+			want: "unknown (systemd: conflux.service, unknown at boot)",
+		},
+		{
+			name: "empty values ignored",
+			out:  "ActiveState=\nUnitFileState=disabled\n",
+			want: "unknown (systemd: conflux.service, disabled at boot)",
+		},
+		{
+			name: "ignores unrelated keys",
+			out:  "SubState=running\nActiveState=activating\nUnitFileState=static\n",
+			want: "activating (systemd: conflux.service, static at boot)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseSystemdDescribe(tc.out); got != tc.want {
+				t.Errorf("parseSystemdDescribe = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

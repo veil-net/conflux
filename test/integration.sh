@@ -532,7 +532,7 @@ docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-test \
   http://127.0.0.1:19000 /var/lib/cfx-data-ext/s3.ini ci-s3 obj.txt "s3-sigv4-payload"
 echo "  local DataNode CRUD and SigV4 S3 test passed on E"
 
-say "A co-locates a DataNode with overlay S3; E erasure-codes a 96 KiB object read back on A; B fetches over IPv6 S3"
+say "A co-locates a local DataNode with IPv6 S3; E encodes a 96 KiB object locally (alpha lacks CapDataNode); B fetches from A over IPv6 S3"
 A6=$(overlay_ip cfx-a)
 [ -n "$A6" ] || { echo "A has no overlay IPv6 address" >&2; exit 1; }
 docker exec cfx-a sh -c 'mkdir -p /var/lib/cfx-a-s3 && chown conflux:conflux /var/lib/cfx-a-s3 && chmod 700 /var/lib/cfx-a-s3'
@@ -566,51 +566,36 @@ data = (b"RAID-E2E-BLOCK-" * 6554)[:98304]
 open("/tmp/raid-in.bin", "wb").write(data)
 print(hashlib.sha256(data).hexdigest())
 ')
-# Retry briefly until OffersData gossip converges across E and A.
-put_ok=0
-put_out=""
-SECONDS=0
-while [ "$SECONDS" -lt 45 ]; do
-  if put_out=$(docker exec cfx-e conflux data -put -bucket ci-raid -key raid.bin -file /tmp/raid-in.bin 2>&1); then
-    if grep -qF 'mode=erasure(1+1, stored=2)' <<<"$put_out"; then
-      put_ok=1
-      break
-    fi
-  fi
-  sleep 2
-done
-[ "$put_ok" = 1 ] || { printf '%s\n' "$put_out" >&2; echo "E did not erasure-code raid.bin across E and A" >&2; exit 1; }
+# Alpha credentials grant protect only (no CapDataNode), so E encodes the 96 KiB object locally.
+put_out=$(docker exec cfx-e conflux data -put -bucket ci-raid -key raid.bin -file /tmp/raid-in.bin 2>&1) \
+  || { printf '%s\n' "$put_out" >&2; echo "E failed to put ci-raid/raid.bin" >&2; exit 1; }
+grep -qF 'mode=erasure(1+1, stored=2)' <<<"$put_out" \
+  || { printf '%s\n' "$put_out" >&2; echo "E did not erasure-code raid.bin locally" >&2; exit 1; }
 echo "  $put_out"
-got_ok=0
-got_sha=""
-got_err=""
-SECONDS=0
-while [ "$SECONDS" -lt 30 ]; do
-  if got_err=$(docker exec cfx-a conflux data -get -bucket ci-raid -key raid.bin -out /tmp/raid-check.bin 2>&1); then
-    got_sha=$(docker exec cfx-a sha256sum /tmp/raid-check.bin | awk '{print $1}')
-    [ "$got_sha" = "$RAID_SHA" ] && { got_ok=1; break; }
-  fi
-  sleep 1
-done
-if [ "$got_ok" != 1 ]; then
-  printf 'last data -get output:\n%s\n' "$got_err" >&2
-  echo "=== E data ===" >&2
-  docker exec cfx-e conflux data >&2 || true
-  echo "=== A data ===" >&2
-  docker exec cfx-a conflux data >&2 || true
-  echo "A read raid.bin sha256='${got_sha:-missing}', want '$RAID_SHA'" >&2
+docker exec cfx-e conflux data -get -bucket ci-raid -key raid.bin -out /tmp/raid-check.bin
+got_sha=$(docker exec cfx-e sha256sum /tmp/raid-check.bin | awk '{print $1}')
+if [ "$got_sha" != "$RAID_SHA" ]; then
+  echo "E read raid.bin sha256='${got_sha:-missing}', want '$RAID_SHA'" >&2
   exit 1
 fi
-echo "  A reconstructed raid.bin (96 KiB, sha256 match)"
+a_get_code=0
+a_get_out=$(docker exec cfx-a conflux data -get -bucket ci-raid -key raid.bin -out /tmp/raid-check.bin 2>&1) || a_get_code=$?
+if [ "$a_get_code" = 0 ] || ! grep -q 'not found' <<<"$a_get_out"; then
+  printf '%s\n' "$a_get_out" >&2
+  echo "A read ci-raid/raid.bin (exit $a_get_code); want not found without CapDataNode" >&2
+  exit 1
+fi
+echo "  E read back raid.bin locally (96 KiB, sha256 match); A did not receive it without CapDataNode"
 
-# Overlay S3 SigV4 GET from B to A's [$A6]:19001 listener over IPv6.
-docker exec cfx-a conflux data -put -bucket ci-raid -key s3-peer.txt -data "overlay-s3-ok" >/dev/null
+# IPv6 S3 SigV4 GET from B to A's local DataNode on [$A6]:19001.
+docker exec cfx-a conflux data -create-bucket ci-a-s3 >/dev/null
+docker exec cfx-a conflux data -put -bucket ci-a-s3 -key s3-peer.txt -data "ipv6-s3-ok" >/dev/null
 docker exec cfx-a cat /var/lib/cfx-a-s3/s3.ini | docker exec -i cfx-b sh -c 'umask 077 && cat > /tmp/a-s3.ini'
 s3_peer_ok=0
 SECONDS=0
 while [ "$SECONDS" -lt 30 ]; do
   if docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
-    "http://[$A6]:19001" /tmp/a-s3.ini ci-raid s3-peer.txt "overlay-s3-ok" >/dev/null 2>&1; then
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "ipv6-s3-ok" >/dev/null 2>&1; then
     s3_peer_ok=1
     break
   fi
@@ -618,14 +603,13 @@ while [ "$SECONDS" -lt 30 ]; do
 done
 if [ "$s3_peer_ok" != 1 ]; then
   docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
-    "http://[$A6]:19001" /tmp/a-s3.ini ci-raid s3-peer.txt "overlay-s3-ok" || true
-  echo "B failed overlay S3 SigV4 GET from http://[$A6]:19001" >&2
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "ipv6-s3-ok" || true
+  echo "B failed IPv6 S3 SigV4 GET from http://[$A6]:19001" >&2
   exit 1
 fi
-echo "  B fetched ci-raid/s3-peer.txt over IPv6 overlay S3 (403 unsigned, 200 signed)"
+echo "  B fetched ci-a-s3/s3-peer.txt over IPv6 S3 (403 unsigned, 200 signed)"
 docker exec cfx-b rm -f /tmp/a-s3.ini
-docker exec cfx-e rm -f /tmp/raid-in.bin
-docker exec cfx-a rm -f /tmp/raid-check.bin
+docker exec cfx-e rm -f /tmp/raid-in.bin /tmp/raid-check.bin
 docker exec cfx-a conflux up --no-data
 docker exec cfx-a rm -rf /var/lib/cfx-a-s3
 SECONDS=0
@@ -742,7 +726,7 @@ docker network connect "$NET_LAN" cfx-c
 LAN_IF=""
 for _ in $(seq 10); do
   c_ifs_after=$(docker exec cfx-c sh -c "ls /sys/class/net | sort")
-  LAN_IF=$(comm -13 <(printf '%s\n' "$c_ifs_before") <(printf '%s\n' "$c_ifs_after") | head -n1 || true)
+  LAN_IF=$(comm -13 <(printf '%s\n' "$c_ifs_before") <(printf '%s\n' "$c_ifs_after") | sed -n 1p)
   [ -n "$LAN_IF" ] && break
   sleep 1
 done
@@ -869,7 +853,6 @@ done
 echo "A reaches B again after ${SECONDS}s"
 
 say "A exercises all 5 host-defense bindings (canary blackhole/banner, tarpit, mirage, redirect to B) and event watch"
-B_ID=$(anchor_id cfx-b)
 # host-defense -kind redirect dials the target's overlay IPv6 address (B6), not its IPv4 alias.
 start_bg cfx-b /tmp/hd-echo.pid python3 /usr/local/bin/e2e-probe.py tcp-echo "$B6" 18080 HONEYPOT-OK:
 sleep 1
@@ -879,7 +862,7 @@ docker exec cfx-a conflux host-defense -add -id ci-cbh -kind canary -listen 127.
 docker exec cfx-a conflux host-defense -add -id ci-cban -kind canary -listen 127.0.0.1:19902 -action banner -banner 'CANARY-BANNER' >/dev/null
 docker exec cfx-a conflux host-defense -add -id ci-tarpit -kind tarpit -listen 127.0.0.1:19903 -banner 'TARPIT-SLOW' -trickle-interval 200ms -trickle-bytes 2 -tiny-window >/dev/null
 docker exec cfx-a conflux host-defense -add -id ci-mirage -kind mirage -listen 127.0.0.1:19904 -banners 'MIRAGE-ALPHA|MIRAGE-BETA' -rotate-interval 1s >/dev/null
-docker exec cfx-a conflux host-defense -add -id ci-redir -kind redirect -listen 127.0.0.1:19905 -target "$B_ID" -target-port 18080 >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-redir -kind redirect -listen 127.0.0.1:19905 -target "$B6" -target-port 18080 >/dev/null
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-blackhole 127.0.0.1 19901
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-banner 127.0.0.1 19902 CANARY-BANNER
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test tarpit 127.0.0.1 19903 TARPIT-SLOW 300
@@ -903,8 +886,12 @@ echo "  all 5 host-defense decoys, watch stream, and removal verified"
 
 say "B refuses conflicting exit flags and applies custom interface, security, rate-limit, crypto-gate, DNS stub, and renewal-lead flags"
 mut_code=0
-docker exec cfx-b conflux up --serve-exit --use-exit >/dev/null 2>&1 || mut_code=$?
-[ "$mut_code" != 0 ] || { echo "conflux up --serve-exit --use-exit succeeded; want mutual-exclusion refusal" >&2; exit 1; }
+mut_out=$(docker exec cfx-b conflux up --serve-exit --use-exit 2>&1) || mut_code=$?
+if [ "$mut_code" = 0 ] || ! grep -q 'serveExit and useExit are both set' <<<"$mut_out"; then
+  printf '%s\n' "$mut_out" >&2
+  echo "conflux up --serve-exit --use-exit exited $mut_code; want mutual-exclusion refusal" >&2
+  exit 1
+fi
 docker exec cfx-b conflux up --interface cfxtun0 --low-latency --outbound-only \
   --crypto-gate-mode audit --crypto-gate-deny-plaintext --crypto-gate-min-tls 1.2 \
   --crypto-gate-require-pqc --crypto-gate-unknown allow --crypto-gate-exempt-dns \

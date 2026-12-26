@@ -172,3 +172,58 @@ func TestProtoNumberRejectsQuotedNull(t *testing.T) {
 		t.Fatalf(`protoNumber("null") = %q, nil; want error`, got)
 	}
 }
+
+func TestExportMapValidation(t *testing.T) {
+	for name, in := range map[string]string{
+		"headers null value":                  `{"headers": {"x-a": null}}`,
+		"headers duplicate key":               `{"headers": {"x-a": "1", "x-a": "2"}}`,
+		"headers non-string value":            `{"headers": {"x-a": 1}}`,
+		"headers not an object":               `{"headers": ["a"]}`,
+		"resourceAttributes null value":       `{"resourceAttributes": {"k": null}}`,
+		"resourceAttributes duplicate key":    `{"resourceAttributes": {"k": "1", "k": "2"}}`,
+		"resourceAttributes non-string value": `{"resourceAttributes": {"k": true}}`,
+		"resourceAttributes not an object":    `{"resourceAttributes": "x"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := json.Unmarshal([]byte(in), new(Export)); err == nil {
+				t.Errorf("%s was accepted: %s", name, in)
+			}
+		})
+	}
+
+	var good Export
+	if err := json.Unmarshal([]byte(`{"headers":{"x-a":"1"},"resourceAttributes":{"env":"prod"}}`), &good); err != nil {
+		t.Fatalf("valid maps rejected: %v", err)
+	}
+	want := Export{
+		Headers:            map[string]string{"x-a": "1"},
+		ResourceAttributes: map[string]string{"env": "prod"},
+	}
+	if !reflect.DeepEqual(good, want) {
+		t.Errorf("read %+v, want %+v", good, want)
+	}
+
+	var empty Export
+	if err := json.Unmarshal([]byte(`{"headers":{},"resourceAttributes":{}}`), &empty); err != nil {
+		t.Fatalf("empty maps rejected: %v", err)
+	}
+	if empty.Headers == nil || len(empty.Headers) != 0 {
+		t.Errorf("empty headers = %#v, want non-nil empty map", empty.Headers)
+	}
+	if empty.ResourceAttributes == nil || len(empty.ResourceAttributes) != 0 {
+		t.Errorf("empty resourceAttributes = %#v, want non-nil empty map", empty.ResourceAttributes)
+	}
+
+	if _, err := protoFields([]byte(`{"enabled":true`), exportNames, "anchord"); err == nil {
+		t.Error("protoFields accepted object missing closing '}', want error")
+	}
+	if _, err := protoFields([]byte(`{`), exportNames, "anchord"); err == nil {
+		t.Error("protoFields accepted unclosed '{', want error")
+	}
+	if _, err := protoStringMap(json.RawMessage(`{"a":"b"`)); err == nil {
+		t.Error("protoStringMap accepted object missing closing '}', want error")
+	}
+	if _, err := protoStringMap(json.RawMessage(`{`)); err == nil {
+		t.Error("protoStringMap accepted unclosed '{', want error")
+	}
+}

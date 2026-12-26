@@ -8,10 +8,12 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +144,10 @@ func TestCRLRefusesHoldAndDuplicates(t *testing.T) {
 
 	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
 		"--from", "hold.crl", "--out", "out.crl")
+
+	// Malformed colon-separated serial must be refused rather than silently collapsing to 0x16.
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01:6", "--out", "bad-serial.crl")
 }
 
 // TestCRLValidatesNumberAndDaysBeforeLoadingKey: a negative --number or out-of-range --days is
@@ -202,6 +208,164 @@ func TestKeysAreKept(t *testing.T) {
 	out, _ := certIn(t, dir, ExitOK, "convert", "k.pem", "--pubout", "-")
 	if !strings.Contains(out, "BEGIN PUBLIC KEY") || strings.Contains(out, "PRIVATE") {
 		t.Errorf("--pubout - wrote:\n%s", out)
+	}
+
+	// genkey --out and --pubout naming the same path (directly, via ./ alias, or via symlink).
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "same.pem", "--pubout", "same.pem")
+	if !strings.Contains(stderr, "--pubout") {
+		t.Errorf("genkey with identical --out and --pubout said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "same.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey wrote same.pem despite matching --pubout: %v", err)
+	}
+
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "same2.pem", "--pubout", "./same2.pem")
+	if !strings.Contains(stderr, "--pubout") {
+		t.Errorf("genkey with ./ alias --pubout said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "same2.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey wrote same2.pem despite ./ alias --pubout: %v", err)
+	}
+
+	link := filepath.Join(dir, "k-link.pem")
+	if err := os.Symlink(filepath.Join(dir, "k.pem"), link); err == nil {
+		beforeK, _ := os.ReadFile(filepath.Join(dir, "k.pem"))
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "k.pem", "--pubout", "k-link.pem", "--force")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with symlink --pubout said: %s", stderr)
+		}
+		if afterK, _ := os.ReadFile(filepath.Join(dir, "k.pem")); string(afterK) != string(beforeK) {
+			t.Error("genkey overwrote k.pem despite symlink --pubout")
+		}
+	}
+
+	// convert --pubout refusing to overwrite k.pem or another private key without --force.
+	beforeK, _ := os.ReadFile(filepath.Join(dir, "k.pem"))
+	_, stderr = certIn(t, dir, ExitError, "convert", "k.pem", "--pubout", "k.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("convert --pubout over k.pem said: %s", stderr)
+	}
+	if afterK, _ := os.ReadFile(filepath.Join(dir, "k.pem")); string(afterK) != string(beforeK) {
+		t.Error("convert --pubout overwrote k.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "other.pem")
+	beforeOther, _ := os.ReadFile(filepath.Join(dir, "other.pem"))
+	_, stderr = certIn(t, dir, ExitError, "convert", "k.pem", "--pubout", "other.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("convert --pubout over other.pem without --force said: %s", stderr)
+	}
+	if afterOther, _ := os.ReadFile(filepath.Join(dir, "other.pem")); string(afterOther) != string(beforeOther) {
+		t.Error("convert --pubout overwrote other.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "convert", "k.pem", "--pubout", "other.pem", "--force")
+	if afterOther, _ := os.ReadFile(filepath.Join(dir, "other.pem")); !strings.Contains(string(afterOther), "BEGIN PUBLIC KEY") {
+		t.Errorf("convert --pubout --force wrote:\n%s", afterOther)
+	}
+
+	// Dir symlink collision for non-existent file.
+	realSub := filepath.Join(dir, "real-sub")
+	if err := os.Mkdir(realSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subLink := filepath.Join(dir, "sub-link")
+	if err := os.Symlink(realSub, subLink); err == nil {
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", filepath.Join("real-sub", "fresh.pem"), "--pubout", filepath.Join("sub-link", "fresh.pem"))
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with dir-symlink --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(realSub, "fresh.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote real-sub/fresh.pem despite dir-symlink --pubout: %v", err)
+		}
+	}
+
+	// Dangling symlink collision for non-existent target.
+	dangling := filepath.Join(dir, "dangling-link.pem")
+	if err := os.Symlink(filepath.Join(dir, "dangling-target.pem"), dangling); err == nil {
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "dangling-target.pem", "--pubout", "dangling-link.pem")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with dangling-symlink --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "dangling-target.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote dangling-target.pem despite dangling-symlink --pubout: %v", err)
+		}
+	}
+
+	// Symlink followed by .. resolves the symlink before collapsing ..
+	otherNested := filepath.Join(dir, "other", "nested")
+	if err := os.MkdirAll(otherNested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(dir, "dir")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dirLink := filepath.Join(subDir, "a")
+	if err := os.Symlink(otherNested, dirLink); err == nil {
+		outRel := filepath.FromSlash("dir/a/../fresh.pem")
+		pubRel := filepath.FromSlash("other/fresh.pem")
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", outRel, "--pubout", pubRel, "--force")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with symlink/.. --out and --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "other", "fresh.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote other/fresh.pem despite symlink/.. collision: %v", err)
+		}
+	}
+
+	// Distinct existing files are never reported as the same path on any OS
+	// (including those differing only in case on case-sensitive filesystems).
+	da := filepath.Join(dir, "distinct-a.pem")
+	db := filepath.Join(dir, "distinct-b.pem")
+	if err := os.WriteFile(da, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if samePath(da, db) {
+		t.Errorf("samePath reported distinct existing files %s and %s as the same", da, db)
+	}
+
+	f1 := filepath.Join(dir, "distinct.pem")
+	f2 := filepath.Join(dir, "DISTINCT.PEM")
+	if err := os.WriteFile(f1, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.OpenFile(f2, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+		_, werr := f.Write([]byte("b"))
+		cerr := f.Close()
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		if cerr != nil {
+			t.Fatal(cerr)
+		}
+		if samePath(f1, f2) {
+			t.Errorf("samePath reported distinct existing files %s and %s as the same", f1, f2)
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+
+	// genkey --out new.pem --pubout other-key.pem: refused without --force leaving no new.pem; succeeds with --force.
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "other-key.pem")
+	beforeOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem"))
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "new.pem", "--pubout", "other-key.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("genkey --pubout over existing key without --force said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey left new.pem behind after refusing --pubout over existing key: %v", err)
+	}
+	if afterOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem")); string(afterOtherKey) != string(beforeOtherKey) {
+		t.Error("genkey overwrote other-key.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "new.pem", "--pubout", "other-key.pem", "--force")
+	if afterOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem")); !strings.Contains(string(afterOtherKey), "BEGIN PUBLIC KEY") {
+		t.Errorf("genkey --pubout --force wrote:\n%s", afterOtherKey)
 	}
 }
 
@@ -725,5 +889,203 @@ func TestPassphraseFlagsRequireEncryption(t *testing.T) {
 
 	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--no-encrypt") {
 		t.Errorf("ca init with --no-encrypt and --passphrase-env said: %s", stderr)
+	}
+}
+
+func TestResolvePathForWindowsTargets(t *testing.T) {
+	dir := t.TempDir()
+	realDir := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		realDir = r
+	}
+	dCwd := filepath.Join(realDir, "d-cwd")
+
+	isSep := func(b byte) bool {
+		return b == '/' || b == '\\'
+	}
+	hasPrefixFold := func(s, prefix string) bool {
+		if len(s) < len(prefix) {
+			return false
+		}
+		for i := range len(prefix) {
+			if isSep(prefix[i]) {
+				if !isSep(s[i]) {
+					return false
+				}
+			} else if !strings.EqualFold(s[i:i+1], prefix[i:i+1]) {
+				return false
+			}
+		}
+		return len(s) == len(prefix) || isSep(s[len(prefix)])
+	}
+	uncLen := func(s string, prefixLen int) int {
+		count := 0
+		for i := prefixLen; i < len(s); i++ {
+			if isSep(s[i]) {
+				count++
+				if count == 2 {
+					return i
+				}
+			}
+		}
+		return len(s)
+	}
+	validVol := func(p string, n int) string {
+		for rest := p[:n]; rest != ""; {
+			i := strings.IndexAny(rest, `\/`)
+			part := rest
+			if i >= 0 {
+				part, rest = rest[:i], rest[i+1:]
+			} else {
+				rest = ""
+			}
+			if part == ".." {
+				return ""
+			}
+		}
+		return p[:n]
+	}
+	volName := func(p string) string {
+		switch {
+		case len(p) >= 2 && p[1] == ':':
+			return p[:2]
+		case len(p) == 0 || !isSep(p[0]):
+			return ""
+		case hasPrefixFold(p, `\\.`) || hasPrefixFold(p, `\\?`) || hasPrefixFold(p, `\??`):
+			if len(p) == 3 {
+				return p
+			}
+			if hasPrefixFold(p[4:], "UNC") {
+				return validVol(p, uncLen(p, len(`\\.\UNC\`)))
+			}
+			i := strings.IndexAny(p[4:], `\/`)
+			if i < 0 {
+				return validVol(p, len(p))
+			}
+			return validVol(p, 4+i)
+		case len(p) >= 2 && isSep(p[1]):
+			return validVol(p, uncLen(p, 2))
+		default:
+			return ""
+		}
+	}
+	driveCwd := func(vol string) (string, error) {
+		if vol == "D:" {
+			return dCwd, nil
+		}
+		return "", errors.New("unexpected volume " + vol)
+	}
+	sep := string(filepath.Separator)
+
+	// 1. Symlink targeting a Windows drive-root-relative path (\other\fresh.pem).
+	rootLink := filepath.Join(dir, "root-link")
+	if err := os.Symlink(`\other\fresh.pem`, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	wantRoot := filepath.Clean(volName(realDir) + sep + filepath.Join("other", "fresh.pem"))
+	if got := resolvePathFor(rootLink, volName, driveCwd, isSep, sep); got != wantRoot {
+		t.Errorf("resolvePathFor(root-relative symlink) = %q, want %q", got, wantRoot)
+	}
+
+	// 2. Symlink targeting a Windows drive-relative path (D:fresh.pem).
+	// On Windows, CreateSymbolicLinkW expands drive-relative symlink targets against the
+	// process's D: cwd at creation time, so os.Readlink returns an already-absolute path
+	// rather than "D:fresh.pem". Sections 3 and 4 below still test driveCwd on Windows.
+	wantDrive := filepath.Join(dCwd, "fresh.pem")
+	if runtime.GOOS != "windows" {
+		driveLink := filepath.Join(dir, "drive-link")
+		if err := os.Symlink(`D:fresh.pem`, driveLink); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
+			t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
+		}
+	}
+
+	// 3. Initial raw drive-relative and drive-root-relative paths.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRawRoot := filepath.Clean(volName(wd) + sep + filepath.Join("other", "fresh.pem"))
+	if got := resolvePathFor(`D:fresh.pem`, volName, driveCwd, isSep, sep); got != wantDrive {
+		t.Errorf("resolvePathFor(raw drive-relative) = %q, want %q", got, wantDrive)
+	}
+	if got := resolvePathFor(`\other\fresh.pem`, volName, driveCwd, isSep, sep); got != wantRawRoot {
+		t.Errorf("resolvePathFor(raw root-relative) = %q, want %q", got, wantRawRoot)
+	}
+
+	// 4. Windows volume semantics for resolvePathAnchor.
+	winCwd := func(vol string) (string, error) {
+		if vol == "D:" {
+			return `D:\sub`, nil
+		}
+		if vol == "E:" {
+			return `E:\`, nil
+		}
+		return "", errors.New("unexpected volume " + vol)
+	}
+	noDriveCwd := func(string) (string, error) {
+		return "", errors.New("driveCwd must not be called for non-drive volume")
+	}
+	for _, p := range []string{
+		`\\server\..\foo`,
+		`\\?\..\foo`,
+		`\??\..\foo`,
+		`\\.\UNC\server\..\foo`,
+	} {
+		cur, rest, anchored, err := resolvePathAnchor(p, "C:", volName, noDriveCwd, isSep, `\`)
+		if err != nil || cur != `C:\` || rest != p || !anchored {
+			t.Errorf("resolvePathAnchor(%q, %q) = (%q, %q, %v, %v), want (%q, %q, true, nil)",
+				p, "C:", cur, rest, anchored, err, `C:\`, p)
+		}
+	}
+	for _, tc := range []struct {
+		p, baseVol   string
+		wantCur      string
+		wantRest     string
+		wantAnchored bool
+		wantErr      bool
+		cwdFn        func(string) (string, error)
+	}{
+		{p: `\other\fresh.pem`, baseVol: "D:", wantCur: `D:\`, wantRest: `\other\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:fresh.pem`, baseVol: "C:", wantCur: `D:\`, wantRest: `\sub\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:`, baseVol: "C:", wantCur: `D:\`, wantRest: `\sub`, wantAnchored: true, cwdFn: winCwd},
+		{p: `E:fresh.pem`, baseVol: "C:", wantCur: `E:\`, wantRest: `\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:\abs\fresh.pem`, baseVol: "C:", wantCur: `D:\`, wantRest: `\abs\fresh.pem`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\server\share`, baseVol: "C:", wantCur: `\\server\share\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\server\share\dir`, baseVol: "C:", wantCur: `\\server\share\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\server\`, baseVol: "C:", wantCur: `\\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\C:`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\C:\dir`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\\dir`, baseVol: "C:", wantCur: `\\?\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\UNC\server\share`, baseVol: "C:", wantCur: `\\?\UNC\server\share\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\UNC\server\`, baseVol: "C:", wantCur: `\\?\UNC\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\UNC\server\\dir`, baseVol: "C:", wantCur: `\\?\UNC\server\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\.\NUL`, baseVol: "C:", wantCur: `\\.\NUL\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\.`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\.\`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?`, baseVol: "C:", wantCur: `\\?\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\`, baseVol: "C:", wantCur: `\\?\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??`, baseVol: "C:", wantCur: `\??\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??\`, baseVol: "C:", wantCur: `\??\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??\C:`, baseVol: "C:", wantCur: `\??\C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??\C:\dir`, baseVol: "C:", wantCur: `\??\C:\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `//?/C:`, baseVol: "C:", wantCur: `//?/C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `rel\fresh.pem`, baseVol: "C:", wantAnchored: false, cwdFn: winCwd},
+		{p: `Z:fresh.pem`, baseVol: "C:", wantErr: true, cwdFn: winCwd},
+	} {
+		cur, rest, anchored, err := resolvePathAnchor(tc.p, tc.baseVol, volName, tc.cwdFn, isSep, `\`)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("resolvePathAnchor(%q, %q) err = %v, wantErr %v", tc.p, tc.baseVol, err, tc.wantErr)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if cur != tc.wantCur || rest != tc.wantRest || anchored != tc.wantAnchored {
+			t.Errorf("resolvePathAnchor(%q, %q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.p, tc.baseVol, cur, rest, anchored, tc.wantCur, tc.wantRest, tc.wantAnchored)
+		}
 	}
 }

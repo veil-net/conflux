@@ -19,7 +19,11 @@ const (
 	target    = "system/" + Label
 )
 
-type launchd struct{}
+const defaultUnloadTimeout = 35 * time.Second
+
+type launchd struct {
+	unloadTimeout time.Duration
+}
 
 func newManager() Manager { return launchd{} }
 
@@ -39,8 +43,10 @@ func (l launchd) Install(exe string, args ...string) error {
 	// the one just written, so an upgrade that moved the executable would keep running
 	// the old path until something unloaded it. Unloading here is also what makes the
 	// next Restart take the bootstrap branch, which is the single start.
-	_ = run("launchctl", "bootout", target)
-	l.waitUnloaded()
+	bootout := run("launchctl", "bootout", target)
+	if unloadErr := l.waitUnloaded(); unloadErr != nil {
+		return errors.Join(bootout, unloadErr)
+	}
 
 	enableIfDisabled()
 
@@ -146,12 +152,12 @@ func (l launchd) Remove() error {
 
 func (l launchd) remove(plist string) error {
 	bootout := run("launchctl", "bootout", target)
-	l.waitUnloaded()
+	unloadErr := l.waitUnloaded()
 
 	rmErr := config.RemoveIfThere(plist)
 
-	if installed, _ := exists(plist); installed {
-		return errors.Join(bootout, rmErr)
+	if installed, _ := exists(plist); installed || unloadErr != nil {
+		return errors.Join(bootout, unloadErr, rmErr)
 	}
 
 	return rmErr
@@ -159,11 +165,23 @@ func (l launchd) remove(plist string) error {
 
 // waitUnloaded waits for launchd to finish unloading the job after bootout, which returns
 // asynchronously while the supervisor is still tearing down anchord.
-func (l launchd) waitUnloaded() {
-	deadline := time.Now().Add(35 * time.Second)
-	for l.loaded() && time.Now().Before(deadline) {
-		time.Sleep(250 * time.Millisecond)
+func (l launchd) waitUnloaded() error {
+	timeout := l.unloadTimeout
+	if timeout <= 0 {
+		timeout = defaultUnloadTimeout
 	}
+
+	poll := min(250*time.Millisecond, max(timeout/4, time.Millisecond))
+	deadline := time.Now().Add(timeout)
+	for l.loaded() {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the job did not unload within %s", timeout)
+		}
+
+		time.Sleep(poll)
+	}
+
+	return nil
 }
 
 // Restart asks first whether the job is loaded, and that is the question that keeps a

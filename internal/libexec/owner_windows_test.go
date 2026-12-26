@@ -107,13 +107,12 @@ func TestIntactChecksDACLsOnWindows(t *testing.T) {
 	}
 
 	// anchord.exe must reject any non-admin write, modify, delete, or ACL-modification ACE.
-	const fileDeleteChild = 0x0040
 	for _, mask := range []windows.ACCESS_MASK{
 		windows.FILE_WRITE_DATA,
 		windows.FILE_APPEND_DATA,
 		windows.FILE_WRITE_EA,
 		windows.FILE_WRITE_ATTRIBUTES,
-		fileDeleteChild,
+		paths.FileDeleteChild,
 		windows.DELETE,
 		windows.WRITE_DAC,
 		windows.WRITE_OWNER,

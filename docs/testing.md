@@ -87,8 +87,10 @@ binaries rather than pretending.
 A skip is green, so the job that fetches the real binaries asserts that none of the
 tests needing them skipped: a job that provides the binaries and then reports "no
 anchor pair" has lost them, and saying so is the difference between a gate and a
-decoration. On Linux and macOS nothing in the module skips once real anchor binaries are
-present, so any `--- SKIP` fails the leg; on Windows, where Unix-only tests skip for the
+decoration. On Linux and macOS CI runs unprivileged with symlinks available, so any
+`--- SKIP` fails the leg once real anchor binaries are present (locally, individual tests
+may still skip under root or group-0 accounts, when symlinks are unavailable, or when a
+directory cannot be made read-only); on Windows, where Unix-only tests skip for the
 platform, the gate looks for `"no anchor pair"` rather than a list of names a new test
 would be missing from. A test that never runs is green too, so every job that tests also
 holds the tests that ran, by name, to the ones the source declares for its platform
@@ -246,7 +248,7 @@ beside an anchor, and before `uninstall`. Each leg reads anchord's uid, capabili
 | back to userspace | the account, starting from root's state, as its own |
 | DataNode silent legs (userspace `s3Listen` 444, userspace `overlay:9000`, `tun: true`, dummy shard) | `CAP_NET_BIND_SERVICE` for port 444, no extra capability for `overlay:9000`, `CAP_NET_ADMIN` for `tun: true`; `tidyRoot` preserves `/var/lib/.conflux/data/shards/aa/test.shard` and non-tty `conflux reset` warns about it |
 | observing alone, enrolling its credential | the account with `CAP_NET_RAW` alone, `no_new_privs`; status shows the capture (`af_packet`) and the records kept here, the inventory a connection to port 443, and `manifest.b64` holds the credential |
-| observing alone, exporting | the same, with every record reaching an OpenTelemetry collector as it is made |
+| observing alone, exporting | the same (`CAP_NET_RAW` alone, `no_new_privs`); status reports the configured collector endpoint, local inventory still captures port 443, and OTLP delivery stays suppressed without `CapDiscovery` on an alpha credential |
 | observing beside a userspace and a TUN anchor | `CAP_NET_RAW` added to what each mode has, under the same credential; non-tty `conflux observe` while on TUN exits 2 |
 | observing with `loopback` and `hideNames`, and control-channel JSON refusals | `CAP_NET_RAW` alone and `af_packet`; unknown op (`refused-unknown`), invalid JSON (`refused-malformed`), and `exit`, `push-renewal`, and `install-credential` on admin config (`refused-admin-owned`) |
 | `start` over a unit changed by hand | the unit replaced by this conflux's |
@@ -348,11 +350,14 @@ While E runs with TLS stream fallback (`:8443`) and a co-located DataNode (`--da
 - **Local DataNode CRUD and SigV4 S3:** `conflux data` creates bucket `ci-crud`, puts/lists/gets/deletes
   `k1`, and `e2e-probe.py s3-test` checks unsigned `403`, then signed AWS SigV4 `PUT` bucket,
   `PUT` object, `GET` exact match, `list-type=2`, `DELETE` (`204`), and post-delete `404`.
-- **Cross-node erasure coding and overlay IPv6 S3:** A co-locates a DataNode with
-  `--s3-listen [<A6>]:19001` (TUN mode binds the overlay IPv6 address directly); E puts a 96 KiB
-  object (`> 64 KiB` inline threshold) into `ci-raid` until `mode=erasure(1+1` / `stored=2`, A
-  reconstructs it and matches SHA-256, and B performs an IPv6 SigV4 `s3-get` (`403` unsigned,
-  `200` signed) against A's `[<A6>]:19001` listener.
+- **Local erasure coding, gated cross-node replication, and IPv6 S3:** E and A pass explicit
+  `--data-shards 1 --data-parity-shards 1` (producing local `mode=erasure(1+1, stored=2)`). A
+  co-locates a local DataNode with `--s3-listen [<A6>]:19001` (TUN mode binds the overlay IPv6
+  address directly); E puts a 96 KiB object (`> 64 KiB` inline threshold) into `ci-raid`
+  (`mode=erasure(1+1, stored=2)`), reads it back locally with matching SHA-256, and A reports
+  `not found` because public alpha credentials lack `CapDataNode`. A creates `ci-a-s3/s3-peer.txt`
+  locally and B performs an IPv6 SigV4 `s3-get` (`403` unsigned, `200` signed) against A's
+  `[<A6>]:19001` listener.
 - **Stream-fallback failover (TLS and HTTPS):** `cfx-fb` boots on an `--internal` Docker network
   (`cfx-it-fb`) with zero UDP path, reaching E's `:8443` listener solely through a `socat` TCP
   relay (`cfx-fb-gw`). `cfx-fb` must ping A (`10.128.0.1`) over `tls://` and then over `https://.../fb`.
@@ -439,7 +444,7 @@ API rate limits — see [build.md](build.md).
 | job | machine | what it runs |
 |---|---|---|
 | `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; an offline smoke across all 14 `conflux cert` subcommands (`genkey --encrypt`, `req`, `selfsign`, `sign`, `verify --require-pq`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, and `serve --once` + `probe` on loopback), offline `conflux pair` help/usage/stray-arg/mutex checks, and offline `conflux update --yes` refusal (exit 2); live GitHub `conflux update --check` and `--dev --check` checks; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
-| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j4 -O service-test integration container-test uplink-test` — `dist` with the size gate for every target, once, then the boot service, the integration suite (discovery, DataNode/S3 SigV4, erasure coding, TLS/HTTPS stream fallback, host-defense decoys, proxy ACL/PROXY v2/UDP, userspace gateway forwarding, DNS stub/`--outbound-only`, seed, reset, and ephemeral), the published image, and two `--network none` nodes over a shared PTY uplink with drop/reopen, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
+| `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j4 -O service-test integration container-test uplink-test` — `dist` with the size gate for every target, once, then the boot service, the integration suite (discovery, DataNode/S3 SigV4, local erasure coding, TLS/HTTPS stream fallback, host-defense decoys, proxy ACL/PROXY v2/UDP, userspace gateway forwarding, DNS stub/`--outbound-only`, seed, reset, and ephemeral), the published image, and two `--network none` nodes over a shared PTY uplink with drop/reopen, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
 | `fork-check` | GitHub Ubuntu | for community fork pull requests only: the suite under `-race` and `fips140=only` with `latest`'s `linux-amd64` pair, nothing skipped and every test the source declares for Linux passing; `make cross`; `make buildcheck`. No secrets, no live API calls, and never touches veilnet-dev |
@@ -447,7 +452,7 @@ API rate limits — see [build.md](build.md).
 `linux` is one job because veilnet-dev is one machine with one runner process: separate
 jobs would queue anyway, each paying a checkout and a fetch. Its fetch goes through the
 runner's tool cache, which survives between runs, so an unchanged release costs a read of
-the files the fetcher already holds rather than some 477 MiB. For the same
+the files the fetcher already holds rather than some 493 MiB. For the same
 reason the Go build and module caches are not restored or saved there: the machine keeps
 its own on disk, and round-tripping them through the Actions cache cost ten minutes a
 run where the suite itself takes seconds. The hosted jobs start empty and do use it,

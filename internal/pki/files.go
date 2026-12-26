@@ -139,6 +139,10 @@ func Parse(b []byte) ([]Object, error) {
 
 		o, err := fromPEM(block)
 		if err != nil {
+			for _, prev := range out {
+				clear(prev.DER)
+			}
+
 			return nil, err
 		}
 
@@ -154,6 +158,8 @@ func Parse(b []byte) ([]Object, error) {
 
 func fromPEM(block *pem.Block) (Object, error) {
 	if _, legacy := block.Headers["DEK-Info"]; legacy {
+		clear(block.Bytes)
+
 		return Object{}, fmt.Errorf("this %s is encrypted the way OpenSSL's legacy PEM is, with a key MD5 derives, "+
 			"which FIPS 140-3 does not approve. To re-encrypt it with OpenSSL:\n  %s", block.Type, reencrypt)
 	}
@@ -166,6 +172,8 @@ func fromPEM(block *pem.Block) (Object, error) {
 	}
 
 	if parse, ok := legacyKeys[block.Type]; ok {
+		defer clear(block.Bytes)
+
 		k, err := parse(block.Bytes)
 		if err != nil {
 			return Object{}, fmt.Errorf("this %s does not parse: %w", block.Type, err)
@@ -178,6 +186,8 @@ func fromPEM(block *pem.Block) (Object, error) {
 
 		return Object{KindPrivateKey, p8}, nil
 	}
+
+	clear(block.Bytes)
 
 	return Object{}, fmt.Errorf("a %q PEM block is nothing this reads", block.Type)
 }
@@ -226,8 +236,9 @@ func sniff(der []byte) (Object, error) {
 }
 
 // Write puts objects at path, PEM unless der, replacing what is there; - is stdout. A
-// private key in the clear is written 0600, never to a terminal, and never over a file that
-// is already there unless force says so: a key overwritten is a key lost.
+// private key in the clear is written 0600 and never to a terminal. Neither a key write over
+// an existing file nor any write over an existing private key (clear or encrypted) proceeds
+// unless force says so: a key overwritten is a key lost.
 func Write(path string, objs []Object, der, force bool) error {
 	var (
 		data   []byte
@@ -289,12 +300,84 @@ func Write(path string, objs []Object, der, force bool) error {
 		perm = 0o600
 	}
 
+	if !force && !isKey && HoldsKey(path) {
+		return fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", path)
+	}
+
 	err := WriteFile(path, data, perm, isKey && !force)
 	if errors.Is(err, ErrExists) {
 		return fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", path)
 	}
 
 	return err
+}
+
+// HoldsKey reports whether path already exists as a regular file (following symlinks) holding a
+// private key (in the clear, encrypted, legacy encrypted PEM, PKCS#12, or an unsupported
+// PRIVATE KEY PEM block), or cannot be read due to permission error.
+func HoldsKey(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil {
+		return errors.Is(err, os.ErrPermission)
+	}
+	if !st.Mode().IsRegular() {
+		return false
+	}
+
+	raw, err := ReadRaw(path, "certificate, request, list or key")
+	if err != nil {
+		return errors.Is(err, os.ErrPermission)
+	}
+	defer clear(raw)
+
+	objs, err := Parse(raw)
+	if err != nil {
+		return looksLikeKey(raw)
+	}
+
+	found := false
+	for _, o := range objs {
+		if o.Kind == KindPrivateKey || o.Kind == KindEncryptedKey {
+			found = true
+		}
+
+		if o.Secret() {
+			clear(o.DER)
+		}
+	}
+
+	return found
+}
+
+// looksLikeKey conservatively flags unparseable files that appear to hold key material:
+// PKCS#12 bundles, legacy encrypted PEM (DEK-Info:), or any BEGIN ... PRIVATE KEY PEM block.
+func looksLikeKey(raw []byte) bool {
+	if IsPKCS12(raw) || bytes.Contains(raw, []byte("DEK-Info:")) {
+		return true
+	}
+
+	for rest := raw; ; {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+
+		clear(block.Bytes)
+		if _, legacy := block.Headers["DEK-Info"]; legacy || strings.Contains(block.Type, "PRIVATE KEY") {
+			return true
+		}
+
+		rest = next
+	}
+
+	for line := range bytes.Lines(raw) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasPrefix(line, []byte("-----BEGIN ")) && bytes.HasSuffix(line, []byte("PRIVATE KEY-----")) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ErrExists is a name WriteFile was asked to keep that is already taken.

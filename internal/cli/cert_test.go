@@ -313,8 +313,20 @@ func TestKeysAreKept(t *testing.T) {
 		}
 	}
 
-	// Distinct existing files (even differing only in case on case-sensitive filesystems)
-	// are never reported as the same path.
+	// Distinct existing files are never reported as the same path on any OS
+	// (including those differing only in case on case-sensitive filesystems).
+	da := filepath.Join(dir, "distinct-a.pem")
+	db := filepath.Join(dir, "distinct-b.pem")
+	if err := os.WriteFile(da, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if samePath(da, db) {
+		t.Errorf("samePath reported distinct existing files %s and %s as the same", da, db)
+	}
+
 	f1 := filepath.Join(dir, "distinct.pem")
 	f2 := filepath.Join(dir, "DISTINCT.PEM")
 	if err := os.WriteFile(f1, []byte("a"), 0o600); err != nil {

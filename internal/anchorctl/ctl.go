@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -464,11 +463,6 @@ func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error 
 	scanErr := scanner.Err()
 	if scanErr != nil && ctx.Err() == nil {
 		_ = cmd.Process.Kill()
-	}
-	// Drain any remaining output only if context is still active so Wait does not block on a
-	// stuck writer after cancellation; CommandContext kills the process on cancellation.
-	if ctx.Err() == nil && scanErr == nil {
-		_, _ = io.Copy(io.Discard, stdout)
 	}
 
 	waitErr := cmd.Wait()

@@ -17,10 +17,13 @@ import (
 )
 
 // ancestorUntrustedMask matches the write/delete/ACL rights that would let an untrusted
-// SID rename, delete, or re-ACL an ancestor directory. Create-only FILE_APPEND_DATA and
-// read/traverse rights stay allowed so standard OS ancestors (e.g. C:\, C:\ProgramData)
+// SID rename, delete, alter attributes/EAs, or re-ACL an ancestor directory. Including
+// FILE_WRITE_EA and FILE_WRITE_ATTRIBUTES also catches NTFS's MapGenericMask expansion of
+// GENERIC_WRITE to FILE_GENERIC_WRITE on disk. Create-only FILE_WRITE_DATA/FILE_APPEND_DATA
+// and read/traverse rights stay allowed so standard OS ancestors (e.g. C:\, C:\ProgramData)
 // remain valid.
 const ancestorUntrustedMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
+	windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
 	paths.FileDeleteChild | windows.DELETE |
 	windows.WRITE_DAC | windows.WRITE_OWNER
 
@@ -40,7 +43,10 @@ var trustedInstallerSID = sync.OnceValue(func() *windows.SID {
 // on itself or any ancestor, is owned by SYSTEM, Administrators, or the current user (with
 // ancestors also allowing NT SERVICE\TrustedInstaller), its leaf DACL does not grant
 // write/create/delete/ACL rights to untrusted SIDs, and its ancestors do not grant
-// delete/ACL/generic-write rights to untrusted SIDs.
+// delete/ACL/generic-write/FILE_WRITE_EA/FILE_WRITE_ATTRIBUTES rights to untrusted SIDs
+// (catching NTFS's MapGenericMask expansion of GENERIC_WRITE while keeping create-only
+// FILE_WRITE_DATA/FILE_APPEND_DATA and read/traverse rights allowed so standard OS ancestors
+// such as C:\ and C:\ProgramData remain valid).
 func CheckDataDir(path string, _ int) error {
 	return CheckDataDirWithSID(path, nil)
 }
@@ -141,8 +147,10 @@ func CheckDataDirWithSID(path string, extraSID *windows.SID) error {
 // checkAncestorDACL mirrors paths.CheckTrustedDACL for ancestor directories: it requires
 // a non-empty DACL, skips inherit-only ACEs (which do not apply to the ancestor itself),
 // rejects unsupported allow ACE types, and refuses DELETE/FILE_DELETE_CHILD/WRITE_DAC/
-// WRITE_OWNER/GENERIC_ALL/GENERIC_WRITE grants to untrusted SIDs while permitting
-// create-only FILE_APPEND_DATA and read/traverse rights.
+// WRITE_OWNER/GENERIC_ALL/GENERIC_WRITE/FILE_WRITE_EA/FILE_WRITE_ATTRIBUTES grants to
+// untrusted SIDs (which also catches NTFS's MapGenericMask expansion of GENERIC_WRITE)
+// while permitting create-only FILE_WRITE_DATA/FILE_APPEND_DATA and read/traverse rights
+// so standard OS ancestors (e.g. C:\, C:\ProgramData) remain valid.
 func checkAncestorDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted func(*windows.SID) bool) error {
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil || dacl.AceCount == 0 {

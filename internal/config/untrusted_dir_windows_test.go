@@ -273,8 +273,8 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 	base := t.TempDir()
 
 	// Clean ancestor chain control: Admin-owned protected child under an Admin-owned
-	// protected parent (with an optional Users FILE_APPEND_DATA create-subfolder ACE
-	// matching %ProgramData% semantics).
+	// protected parent (with a Users FILE_WRITE_DATA|FILE_APPEND_DATA create-only ACE
+	// matching C:\ProgramData's WD|AD semantics).
 	cleanParent := filepath.Join(base, "clean-parent")
 	if err := (paths.Dirs{Root: cleanParent}).EnsureAll(); err != nil {
 		t.Fatalf("EnsureAll(cleanParent): %v", err)
@@ -297,7 +297,7 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 	}
 	appendACL, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
 		{
-			AccessPermissions: windows.FILE_APPEND_DATA,
+			AccessPermissions: windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA,
 			AccessMode:        windows.GRANT_ACCESS,
 			Inheritance:       windows.NO_INHERITANCE,
 			Trustee: windows.TRUSTEE{
@@ -329,7 +329,7 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		t.Fatalf("EnsureAll(cleanChild): %v", err)
 	}
 	if err := CheckDataDir(cleanChild, 0); err != nil {
-		t.Errorf("CheckDataDir(cleanChild) with FILE_APPEND_DATA parent = %v, want nil", err)
+		t.Errorf("CheckDataDir(cleanChild) with FILE_WRITE_DATA|FILE_APPEND_DATA parent = %v, want nil", err)
 	}
 
 	// Untrusted-owner parent holding an Admin-owned protected child is rejected.
@@ -357,12 +357,14 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 
 	// Admin-owned parent granting Users dangerous write/delete/ACL rights is rejected.
 	for name, perm := range map[string]windows.ACCESS_MASK{
-		"DELETE":            windows.DELETE,
-		"FILE_DELETE_CHILD": paths.FileDeleteChild,
-		"WRITE_DAC":         windows.WRITE_DAC,
-		"WRITE_OWNER":       windows.WRITE_OWNER,
-		"GENERIC_WRITE":     windows.GENERIC_WRITE,
-		"GENERIC_ALL":       windows.GENERIC_ALL,
+		"DELETE":                windows.DELETE,
+		"FILE_DELETE_CHILD":     paths.FileDeleteChild,
+		"WRITE_DAC":             windows.WRITE_DAC,
+		"WRITE_OWNER":           windows.WRITE_OWNER,
+		"FILE_WRITE_EA":         windows.FILE_WRITE_EA,
+		"FILE_WRITE_ATTRIBUTES": windows.FILE_WRITE_ATTRIBUTES,
+		"GENERIC_WRITE":         windows.GENERIC_WRITE,
+		"GENERIC_ALL":           windows.GENERIC_ALL,
 	} {
 		t.Run("parent-"+name, func(t *testing.T) {
 			parent := filepath.Join(base, "bad-dacl-"+name)

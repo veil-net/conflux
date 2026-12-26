@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,6 +132,21 @@ func TestDownloadWith(t *testing.T) {
 		}
 	})
 
+	t.Run("oversized body refused", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.CopyN(w, zeroReader{}, maxZip+1)
+		}))
+		defer srv.Close()
+
+		_, err := downloadWith(t.Context(), downloadClient(), srv.URL, strings.Repeat("0", 64))
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Errorf("downloadWith(maxZip+1) = %v, want size-limit error containing %q", err, "exceeds")
+		}
+		if err != nil && strings.Contains(err.Error(), "expected sha256") {
+			t.Errorf("downloadWith(maxZip+1) reached sha256 check: %v", err)
+		}
+	})
+
 	t.Run("cross-host redirect refused", func(t *testing.T) {
 		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			t.Error("redirect target must not be reached")
@@ -167,4 +183,11 @@ func TestDownloadWith(t *testing.T) {
 			t.Errorf("downloadWith = %q, want %q", got, body)
 		}
 	})
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

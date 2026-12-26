@@ -203,6 +203,60 @@ func TestKeysAreKept(t *testing.T) {
 	if !strings.Contains(out, "BEGIN PUBLIC KEY") || strings.Contains(out, "PRIVATE") {
 		t.Errorf("--pubout - wrote:\n%s", out)
 	}
+
+	// genkey --out and --pubout naming the same path (directly, via ./ alias, or via symlink).
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "same.pem", "--pubout", "same.pem")
+	if !strings.Contains(stderr, "--pubout") {
+		t.Errorf("genkey with identical --out and --pubout said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "same.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey wrote same.pem despite matching --pubout: %v", err)
+	}
+
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "same2.pem", "--pubout", "./same2.pem")
+	if !strings.Contains(stderr, "--pubout") {
+		t.Errorf("genkey with ./ alias --pubout said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "same2.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey wrote same2.pem despite ./ alias --pubout: %v", err)
+	}
+
+	link := filepath.Join(dir, "k-link.pem")
+	if err := os.Symlink(filepath.Join(dir, "k.pem"), link); err == nil {
+		beforeK, _ := os.ReadFile(filepath.Join(dir, "k.pem"))
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "k.pem", "--pubout", "k-link.pem", "--force")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with symlink --pubout said: %s", stderr)
+		}
+		if afterK, _ := os.ReadFile(filepath.Join(dir, "k.pem")); string(afterK) != string(beforeK) {
+			t.Error("genkey overwrote k.pem despite symlink --pubout")
+		}
+	}
+
+	// convert --pubout refusing to overwrite k.pem or another private key without --force.
+	beforeK, _ := os.ReadFile(filepath.Join(dir, "k.pem"))
+	_, stderr = certIn(t, dir, ExitError, "convert", "k.pem", "--pubout", "k.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("convert --pubout over k.pem said: %s", stderr)
+	}
+	if afterK, _ := os.ReadFile(filepath.Join(dir, "k.pem")); string(afterK) != string(beforeK) {
+		t.Error("convert --pubout overwrote k.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "other.pem")
+	beforeOther, _ := os.ReadFile(filepath.Join(dir, "other.pem"))
+	_, stderr = certIn(t, dir, ExitError, "convert", "k.pem", "--pubout", "other.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("convert --pubout over other.pem without --force said: %s", stderr)
+	}
+	if afterOther, _ := os.ReadFile(filepath.Join(dir, "other.pem")); string(afterOther) != string(beforeOther) {
+		t.Error("convert --pubout overwrote other.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "convert", "k.pem", "--pubout", "other.pem", "--force")
+	if afterOther, _ := os.ReadFile(filepath.Join(dir, "other.pem")); !strings.Contains(string(afterOther), "BEGIN PUBLIC KEY") {
+		t.Errorf("convert --pubout --force wrote:\n%s", afterOther)
+	}
 }
 
 // TestRefusesUnapprovedEncryptionBeforePassphrasePrompt: an unapproved encrypted key or

@@ -89,6 +89,25 @@ func TestWriteKeepsKeys(t *testing.T) {
 		t.Errorf("a forced write: %v", err)
 	}
 
+	pub := []Object{{KindPublicKey, []byte("p")}}
+	if err := Write(path, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over a private key without --force: %v", err)
+	}
+
+	encPath := filepath.Join(dir, "ek.pem")
+	enc := []Object{{KindEncryptedKey, []byte("e")}}
+	if err := Write(encPath, enc, false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Write(encPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over an encrypted private key without --force: %v", err)
+	}
+
+	if err := Write(path, pub, false, true); err != nil {
+		t.Errorf("a forced public key write over a private key: %v", err)
+	}
+
 	cert := filepath.Join(dir, "c.pem")
 	for range 2 {
 		if err := Write(cert, []Object{{KindCertificate, []byte("c")}}, false, false); err != nil {
@@ -96,8 +115,8 @@ func TestWriteKeepsKeys(t *testing.T) {
 		}
 	}
 
-	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
-		t.Errorf("the writes left %d files, want the 2 named", len(entries))
+	if entries, _ := os.ReadDir(dir); len(entries) != 3 {
+		t.Errorf("the writes left %d files, want the 3 named", len(entries))
 	}
 
 	was := StdoutIsTerminal

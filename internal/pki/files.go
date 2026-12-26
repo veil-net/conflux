@@ -226,8 +226,9 @@ func sniff(der []byte) (Object, error) {
 }
 
 // Write puts objects at path, PEM unless der, replacing what is there; - is stdout. A
-// private key in the clear is written 0600, never to a terminal, and never over a file that
-// is already there unless force says so: a key overwritten is a key lost.
+// private key in the clear is written 0600 and never to a terminal. Neither a key write over
+// an existing file nor any write over an existing private key (clear or encrypted) proceeds
+// unless force says so: a key overwritten is a key lost.
 func Write(path string, objs []Object, der, force bool) error {
 	var (
 		data   []byte
@@ -289,12 +290,43 @@ func Write(path string, objs []Object, der, force bool) error {
 		perm = 0o600
 	}
 
+	if !force && !isKey && holdsKey(path) {
+		return fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", path)
+	}
+
 	err := WriteFile(path, data, perm, isKey && !force)
 	if errors.Is(err, ErrExists) {
 		return fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", path)
 	}
 
 	return err
+}
+
+// holdsKey reports whether path already exists as a regular file (following symlinks) holding a
+// private key (in the clear or encrypted).
+func holdsKey(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+
+	objs, err := ReadFile(path)
+	if err != nil {
+		return false
+	}
+
+	found := false
+	for _, o := range objs {
+		if o.Kind == KindPrivateKey || o.Kind == KindEncryptedKey {
+			found = true
+		}
+
+		if o.Secret() {
+			clear(o.DER)
+		}
+	}
+
+	return found
 }
 
 // ErrExists is a name WriteFile was asked to keep that is already taken.

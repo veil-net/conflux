@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -453,6 +454,10 @@ func runCertGenkey(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
+	if *pubout != "" && *out.out != "-" && *pubout != "-" && samePath(*out.out, *pubout) {
+		return fail(errors.New("--pubout must differ from --out, so the public key does not overwrite the private key"))
+	}
+
 	if pass.given() && !*encrypt {
 		return fail(errors.New("--passphrase-file and --passphrase-env require --encrypt"))
 	}
@@ -512,6 +517,22 @@ func runCertGenkey(ctx context.Context, args []string) int {
 	}
 
 	return ExitOK
+}
+
+// samePath reports whether a and b name the same file, whether they already exist (via
+// sameFile, following symlinks) or not (via filepath.Abs and filepath.Clean).
+func samePath(a, b string) bool {
+	if sameFile(a, b) {
+		return true
+	}
+
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+
+	return filepath.Clean(absA) == filepath.Clean(absB)
 }
 
 func algNames() string {
@@ -1023,7 +1044,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	defer clearSecrets(objs)
 
 	if *pubout != "" {
-		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, pass)
+		return convertPublic(ctx, objs, pos[0], *pubout, *out.der, *out.force, pass)
 	}
 
 	for i, o := range objs {
@@ -1094,7 +1115,7 @@ func convertOne(ctx context.Context, o pki.Object, path string, encrypt, decrypt
 	return pki.KeyObject(k, np)
 }
 
-func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der bool, pass passFlags) int {
+func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der, force bool, pass passFlags) int {
 	pub, err := publicKeyOf(ctx, objs[0], path, pass)
 	if err != nil {
 		return fail(err)
@@ -1105,7 +1126,7 @@ func convertPublic(ctx context.Context, objs []pki.Object, path, to string, der 
 		return fail(err)
 	}
 
-	if err := pki.Write(to, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, der, false); err != nil {
+	if err := pki.Write(to, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, der, force); err != nil {
 		return fail(err)
 	}
 

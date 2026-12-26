@@ -582,7 +582,8 @@ address, the export block and any stream-fallback fields (`fallbackPeers`,
 leaves the machine exactly as it found it.
 
 **A document with no renewal fields at all is fixed-term, not broken.** That is what
-traveller hands out for a node in one of VeilNet's own ghost realms or a genesis host: a
+traveller hands out for a node in one of VeilNet's own ghost realms or an official genesis
+host (community genesis nodes use 30-day renewable `node-secret` credentials): a
 century-long credential and no renewal route. It installs with no `--api`, prints
 `renewal: none`, and is refused only if it has already expired, because nothing will ever
 bring it back. A document that names a `renewalAuth` but no `renewalUrl` is still refused:

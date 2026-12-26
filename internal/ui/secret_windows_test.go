@@ -183,3 +183,176 @@ func TestReadConsoleSecretEOFWithPartialInput(t *testing.T) {
 		t.Errorf("got = %q, want %q", string(got), "ok")
 	}
 }
+
+func TestReadConsoleSecretEdgeCases(t *testing.T) {
+	t.Run("readInput error stops loop", func(t *testing.T) {
+		wantErr := errors.New("input failed")
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = inputRecord{eventType: 0x0010} // FOCUS_EVENT
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+				return 0, wantErr
+			},
+			readConsole: func(windows.Handle, []uint16) (uint32, error) {
+				t.Fatal("readConsole should not be called on non-char event")
+				return 0, nil
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if len(got) != 0 {
+			t.Errorf("got = %q, want empty", got)
+		}
+	})
+
+	t.Run("readConsole returning zero consumes stuck record", func(t *testing.T) {
+		events := []inputRecord{
+			keyRecord(1, 'z'), // stuck record causing ReadConsole -> (0, nil)
+			keyRecord(1, 'o'),
+		}
+		readCalls := 0
+		discarded := 0
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				if len(events) == 0 {
+					return 0, nil
+				}
+				buf[0] = events[0]
+				return 1, nil
+			},
+			readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = events[0]
+				events = events[1:]
+				discarded++
+				return 1, nil
+			},
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				readCalls++
+				if readCalls == 1 {
+					return 0, nil
+				}
+				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if err != nil {
+			t.Fatalf("readConsoleSecret: %v", err)
+		}
+		if string(got) != "ok" {
+			t.Errorf("got = %q, want %q", string(got), "ok")
+		}
+		if discarded != 1 {
+			t.Errorf("discarded stuck records = %d, want 1", discarded)
+		}
+	})
+
+	t.Run("split CRLF paste drained across consecutive reads", func(t *testing.T) {
+		events := []inputRecord{
+			keyRecord(1, 'a'),
+			keyRecord(0, '\r'),
+			keyRecord(1, '\n'),
+			keyRecord(1, 'b'),
+		}
+		chunks := [][]uint16{
+			{'a', '\r'},
+			{'b', '\r'},
+		}
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				if len(events) == 0 {
+					return 0, nil
+				}
+				buf[0] = events[0]
+				return 1, nil
+			},
+			readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = events[0]
+				events = events[1:]
+				return 1, nil
+			},
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				chunk := chunks[0]
+				chunks = chunks[1:]
+				// Consume the matching key-down record(s) up to '\r'.
+				if len(events) > 0 && events[0].eventType == inputEventKey {
+					events = events[1:]
+				}
+				return uint32(copy(buf, chunk)), nil
+			},
+		}
+
+		first, err := readConsoleSecret(t.Context(), 0, ops)
+		if err != nil {
+			t.Fatalf("first readConsoleSecret: %v", err)
+		}
+		if string(first) != "a" {
+			t.Errorf("first = %q, want %q", string(first), "a")
+		}
+
+		second, err := readConsoleSecret(t.Context(), 0, ops)
+		if err != nil {
+			t.Fatalf("second readConsoleSecret: %v", err)
+		}
+		if string(second) != "b" {
+			t.Errorf("second = %q, want %q", string(second), "b")
+		}
+	})
+
+	t.Run("ctx cancellation error skips UTF-16 encoding", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = keyRecord(1, 'p')
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				calls++
+				cancel()
+				return uint32(copy(buf, []uint16{'p', 'w'})), ctx.Err()
+			},
+		}
+
+		got, err := readConsoleSecret(ctx, 0, ops)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if got != nil {
+			t.Errorf("got = %#v, want nil (UTF-16 encoding skipped on cancel)", got)
+		}
+		if calls != 1 {
+			t.Errorf("readConsole calls = %d, want 1", calls)
+		}
+	})
+}

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -189,7 +190,12 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		}
 
 		if _, ok := rec[0].keyChar(); !ok {
-			_, _ = ops.readInput(h, rec[:])
+			if _, err := ops.readInput(h, rec[:]); err != nil {
+				readErr = err
+				clear(rec[:])
+
+				break
+			}
 			clear(rec[:])
 
 			continue
@@ -197,11 +203,26 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		clear(rec[:])
 
 		got, err := ops.readConsole(h, u16[:])
+		if got == 0 && err == nil {
+			// Consume the stuck record so the loop cannot spin on the same event.
+			if _, err := ops.readInput(h, rec[:]); err != nil {
+				readErr = err
+				clear(rec[:])
+
+				break
+			}
+			clear(rec[:])
+
+			continue
+		}
 		for i := range int(got) {
 			ch := u16[i]
 			switch ch {
 			case '\r', '\n':
 				done = true
+				if ch == '\r' && i+1 == int(got) {
+					drainTrailingLF(h, ops, &rec)
+				}
 			case '\b', 0x7f:
 				units = dropLastCodepoint(units)
 			case 0x04, 0x1a:
@@ -223,7 +244,43 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		}
 	}
 
+	if readErr != nil && errors.Is(readErr, ctx.Err()) {
+		return nil, readErr
+	}
+
 	return trimEnding(encodeUTF16Cleared(units)), readErr
+}
+
+// drainTrailingLF discards a queued '\n' key-down record (and any intervening non-char
+// records such as '\r' key-up) after a '\r' that ended the current ReadConsole call, so
+// a split "\r\n" paste does not make a consecutive AskSecret call return immediately.
+func drainTrailingLF(h windows.Handle, ops consoleOps, rec *[1]inputRecord) {
+	for {
+		n, err := ops.peek(h, rec[:])
+		if err != nil || n == 0 {
+			clear(rec[:])
+
+			return
+		}
+
+		ch, ok := rec[0].keyChar()
+		clear(rec[:])
+		if ok {
+			if ch == '\n' {
+				_, _ = ops.readInput(h, rec[:])
+				clear(rec[:])
+			}
+
+			return
+		}
+
+		if _, err := ops.readInput(h, rec[:]); err != nil {
+			clear(rec[:])
+
+			return
+		}
+		clear(rec[:])
+	}
 }
 
 func appendUnitCleared(units []uint16, ch uint16) []uint16 {

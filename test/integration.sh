@@ -589,13 +589,13 @@ echo "  E read back raid.bin locally (96 KiB, sha256 match); A did not receive i
 
 # IPv6 S3 SigV4 GET from B to A's local DataNode on [$A6]:19001.
 docker exec cfx-a conflux data -create-bucket ci-a-s3 >/dev/null
-docker exec cfx-a conflux data -put -bucket ci-a-s3 -key s3-peer.txt -data "overlay-s3-ok" >/dev/null
+docker exec cfx-a conflux data -put -bucket ci-a-s3 -key s3-peer.txt -data "ipv6-s3-ok" >/dev/null
 docker exec cfx-a cat /var/lib/cfx-a-s3/s3.ini | docker exec -i cfx-b sh -c 'umask 077 && cat > /tmp/a-s3.ini'
 s3_peer_ok=0
 SECONDS=0
 while [ "$SECONDS" -lt 30 ]; do
   if docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
-    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "overlay-s3-ok" >/dev/null 2>&1; then
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "ipv6-s3-ok" >/dev/null 2>&1; then
     s3_peer_ok=1
     break
   fi
@@ -603,7 +603,7 @@ while [ "$SECONDS" -lt 30 ]; do
 done
 if [ "$s3_peer_ok" != 1 ]; then
   docker exec cfx-b python3 /usr/local/bin/e2e-probe.py s3-get \
-    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "overlay-s3-ok" || true
+    "http://[$A6]:19001" /tmp/a-s3.ini ci-a-s3 s3-peer.txt "ipv6-s3-ok" || true
   echo "B failed IPv6 S3 SigV4 GET from http://[$A6]:19001" >&2
   exit 1
 fi

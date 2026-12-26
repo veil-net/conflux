@@ -18,6 +18,8 @@ $ sudo conflux observe
 What it has seen, by service and key exchange:  conflux inventory   (-cbom for a CycloneDX CBOM)
 ```
 
+OTLP export via `--export` requires a credential granting `discovery` (see [Where the records go](#where-the-records-go)).
+
 It **carries nothing**: what it reads is a copy, so it can slow, break or reroute no connection,
 and if it stops nothing on the host notices but the inventory. It **runs under the machine's
 credential**: anchor's observer runs only as an identity its realm admits, checked as an
@@ -40,7 +42,7 @@ goes to two places:
   `conflux.json`'s `export` block says: headers, which are credentials and are never taken on a
   command line, TLS material, intervals, other signals. With `metrics` on, the observer's own
   counters go too: flows by protocol and key exchange, flows held, copies the capture lost.
-  Streaming OTLP telemetry (`anchor.observed_flow` and observer metrics) requires a credential
+  Streaming OTLP telemetry (`anchor.observed_flow`, `anchor.observed_probe`, and observer metrics) requires a credential
   granting `discovery`; public alpha credentials grant `protect` only, so local inventory and
   CBOM work while OTLP export stays suppressed until a credential with `discovery` is installed.
 - **The daemon's inventory**, always: what the records add up to since the daemon started, one
@@ -145,7 +147,7 @@ observer, which stays on: `--no-observe` turns it off.
 | `--loopback` | `--observe-loopback` | observe the loopback interfaces too; Windows' capture never sees them |
 | `--hide-names` | `--observe-hide-names` | leave every name a flow was reached by — a server name, a DNS answer's — out of the records and the inventory, the server's address in its place |
 | | `--no-observe` | stop observing |
-| `--export HOST:PORT` | `--export HOST:PORT` | send telemetry, and each record as it is made, to that collector |
+| `--export HOST:PORT` | `--export HOST:PORT` | send telemetry, and each record as it is made, to that collector (requires `discovery`; see [Where the records go](#where-the-records-go)) |
 | `--export-insecure` | `--export-insecure` | reach it without TLS |
 | `--yes` | | stop the anchor this machine runs without asking |
 

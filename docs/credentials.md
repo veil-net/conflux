@@ -13,7 +13,7 @@ says which it is about.
 | who is recorded | nobody. There is no account and no record | the machine, by the operator who commissioned it |
 | renewal | unauthenticated; the route is gated on nothing | a bearer minted for that one machine, carried in the manifest |
 | revocation | **none, and none is possible** | the guardian refusing to renew |
-| capabilities | `protect` only (local observation/inventory/CBOM, local host-defense, and local single-node DataNode with host-bound S3 work; OTLP telemetry export requires `discovery`, replicated active-defense policies require `defense`, and multi-node overlay DataNode / `overlay:` S3 require `datanode`) | whatever the operator grants |
+| capabilities | `protect` (TUN, reverse proxy, and uplink modes); local observation/inventory/CBOM, local host-defense, and local single-node DataNode with host-bound S3 require no capability bit; `discovery` gates observer OTLP export, `defense` gates replicated active-defense policies and active-defense OTLP export, and `datanode` gates multi-node overlay DataNode, `overlay:` S3, and DataNode OTLP export | whatever the operator grants |
 | the window | thirty days | whatever the operator chose; anchor sets no ceiling |
 | addresses | derived from the identity | derived, plus an IPv4 the operator may allocate |
 

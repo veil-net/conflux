@@ -40,6 +40,9 @@ goes to two places:
   `conflux.json`'s `export` block says: headers, which are credentials and are never taken on a
   command line, TLS material, intervals, other signals. With `metrics` on, the observer's own
   counters go too: flows by protocol and key exchange, flows held, copies the capture lost.
+  Streaming OTLP telemetry (`anchor.observed_flow` and observer metrics) requires a credential
+  granting `discovery`; public alpha credentials grant `protect` only, so local inventory and
+  CBOM work while OTLP export stays suppressed until a credential with `discovery` is installed.
 - **The daemon's inventory**, always: what the records add up to since the daemon started, one
   entry per service by protocol, key exchange, TLS version and suite, and owner. `conflux
   inventory` prints it, and `conflux inventory -cbom` gives it as a CycloneDX 1.6 cryptography

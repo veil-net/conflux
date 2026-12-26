@@ -248,7 +248,7 @@ beside an anchor, and before `uninstall`. Each leg reads anchord's uid, capabili
 | back to userspace | the account, starting from root's state, as its own |
 | DataNode silent legs (userspace `s3Listen` 444, userspace `overlay:9000`, `tun: true`, dummy shard) | `CAP_NET_BIND_SERVICE` for port 444, no extra capability for `overlay:9000`, `CAP_NET_ADMIN` for `tun: true`; `tidyRoot` preserves `/var/lib/.conflux/data/shards/aa/test.shard` and non-tty `conflux reset` warns about it |
 | observing alone, enrolling its credential | the account with `CAP_NET_RAW` alone, `no_new_privs`; status shows the capture (`af_packet`) and the records kept here, the inventory a connection to port 443, and `manifest.b64` holds the credential |
-| observing alone, exporting | the same, with every record reaching an OpenTelemetry collector as it is made |
+| observing alone, exporting | the same (`CAP_NET_RAW` alone, `no_new_privs`); status reports the configured collector endpoint, local inventory still captures port 443, and OTLP delivery stays suppressed without `CapDiscovery` on an alpha credential |
 | observing beside a userspace and a TUN anchor | `CAP_NET_RAW` added to what each mode has, under the same credential; non-tty `conflux observe` while on TUN exits 2 |
 | observing with `loopback` and `hideNames`, and control-channel JSON refusals | `CAP_NET_RAW` alone and `af_packet`; unknown op (`refused-unknown`), invalid JSON (`refused-malformed`), and `exit`, `push-renewal`, and `install-credential` on admin config (`refused-admin-owned`) |
 | `start` over a unit changed by hand | the unit replaced by this conflux's |

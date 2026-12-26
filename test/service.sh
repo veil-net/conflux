@@ -9,7 +9,8 @@
 # waits -- which is what makes this the cheap one to run when the question is only about the
 # unit and what it starts. The observer runs only under a credential, so its legs enrol one
 # anonymous alpha credential at $VEILNET_API, in a random taint, as service-host.sh does, and
-# run under it: alone, its records read back from the inventory and from a collector, and
+# run under it: alone, its records read back from the inventory (and with export configured,
+# local capture still works while OTLP delivery stays gated without CapDiscovery), and
 # beside each anchor.
 #
 # The hosts it needs are made inside the container, so every branch is taken on every
@@ -556,9 +557,10 @@ docker exec "$NAME" conflux inventory | grep ' 443/tcp ' \
 grep -q '^  records *kept here' <<<"$(docker exec "$NAME" conflux status)" \
   || { echo "status does not say the records are kept here" >&2; exit 1; }
 
-# Each record leaves as it is made, with no anchor: a collector that logs every record it is
-# sent, in detail, is the dashboard's side of it.
-say "observing alone, each record reaches the collector the export names"
+# With export configured on a protect-only alpha credential, conflux wires the collector
+# endpoint and local capture keeps working, while anchor's CapDiscovery gate suppresses
+# OTLP delivery.
+say "observing alone with export configured: local capture works and OTLP export is gated without CapDiscovery"
 cat > "$otelconf" <<'YAML'
 receivers:
   otlp:
@@ -581,13 +583,31 @@ start
 expect "observing, exporting" "uid=$uid caps=$(caps 0x2000) nnp=1 groups=" "CAP_NET_RAW to copy what the host's interfaces carry"
 observing
 traffic
-for _ in $(seq 60); do
-  grep -q 'anchor.observed_flow.key_exchange' <<<"$(docker logs "$OTEL" 2>&1)" && break
+status_out=$(docker exec "$NAME" conflux status 2>&1) || true
+grep -qF "$collector:4317" <<<"$status_out" \
+  || { printf '%s\n' "$status_out" >&2
+       echo "status does not report export endpoint $collector:4317" >&2
+       journal; exit 1; }
+inv_ok=0
+for _ in $(seq 15); do
+  inv_out=$(docker exec "$NAME" conflux inventory 2>&1) || true
+  if grep -q ' 443/tcp ' <<<"$inv_out"; then
+    inv_ok=1
+    break
+  fi
   sleep 2
 done
-grep -q 'anchor.observed_flow.key_exchange' <<<"$(docker logs "$OTEL" 2>&1)" \
-  || { echo "no anchor.observed_flow record reached the collector:" >&2
-       docker logs "$OTEL" 2>&1 | tail -20 >&2; journal; exit 1; }
+[ "$inv_ok" = 1 ] \
+  || { printf '%s\n' "$inv_out" >&2
+       echo "the inventory holds no connection to port 443 with export configured:" >&2
+       journal; exit 1; }
+sleep 5
+otel_logs=$(docker logs "$OTEL" 2>&1)
+if grep -q 'anchor.observed_flow.key_exchange' <<<"$otel_logs"; then
+  printf '%s\n' "$otel_logs" >&2
+  echo "anchor.observed_flow leaked to the collector without CapDiscovery" >&2
+  journal; exit 1
+fi
 docker rm -f "$OTEL" >/dev/null
 enrolled_once "the export leg"
 

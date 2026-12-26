@@ -100,7 +100,21 @@ func ParseSerial(s string) (*big.Int, error) {
 		}
 		h = b.String()
 	} else {
-		h = strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
+		if after, ok := strings.CutPrefix(s, "0x"); ok {
+			h = after
+		} else if after, ok := strings.CutPrefix(s, "0X"); ok {
+			h = after
+		} else {
+			h = s
+		}
+		if h == "" {
+			return nil, fmt.Errorf("%q is not a serial number in hex", s)
+		}
+		for i := range len(h) {
+			if !isHexDigit(h[i]) {
+				return nil, fmt.Errorf("%q is not a serial number in hex", s)
+			}
+		}
 	}
 
 	n, ok := new(big.Int).SetString(h, 16)

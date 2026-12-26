@@ -911,7 +911,7 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 				if !isSep(s[i]) {
 					return false
 				}
-			} else if strings.ToUpper(s[i:i+1]) != strings.ToUpper(prefix[i:i+1]) {
+			} else if !strings.EqualFold(s[i:i+1], prefix[i:i+1]) {
 				return false
 			}
 		}

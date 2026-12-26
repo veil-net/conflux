@@ -175,14 +175,14 @@ func TestProtoNumberRejectsQuotedNull(t *testing.T) {
 
 func TestExportMapValidation(t *testing.T) {
 	for name, in := range map[string]string{
-		"headers null value":                 `{"headers": {"x-a": null}}`,
-		"headers duplicate key":              `{"headers": {"x-a": "1", "x-a": "2"}}`,
-		"headers non-string value":           `{"headers": {"x-a": 1}}`,
-		"headers not an object":              `{"headers": ["a"]}`,
-		"resourceAttributes null value":      `{"resourceAttributes": {"k": null}}`,
-		"resourceAttributes duplicate key":   `{"resourceAttributes": {"k": "1", "k": "2"}}`,
+		"headers null value":                  `{"headers": {"x-a": null}}`,
+		"headers duplicate key":               `{"headers": {"x-a": "1", "x-a": "2"}}`,
+		"headers non-string value":            `{"headers": {"x-a": 1}}`,
+		"headers not an object":               `{"headers": ["a"]}`,
+		"resourceAttributes null value":       `{"resourceAttributes": {"k": null}}`,
+		"resourceAttributes duplicate key":    `{"resourceAttributes": {"k": "1", "k": "2"}}`,
 		"resourceAttributes non-string value": `{"resourceAttributes": {"k": true}}`,
-		"resourceAttributes not an object":   `{"resourceAttributes": "x"}`,
+		"resourceAttributes not an object":    `{"resourceAttributes": "x"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := json.Unmarshal([]byte(in), new(Export)); err == nil {

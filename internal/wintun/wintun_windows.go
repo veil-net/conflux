@@ -102,17 +102,23 @@ func present(path string) bool {
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && paths.AdminsAlone(path)
 }
 
+func downloadClient() *http.Client {
+	return &http.Client{
+		CheckRedirect: config.CheckRedirect(true, 10),
+	}
+}
+
 func download(ctx context.Context) ([]byte, error) {
+	return downloadWith(ctx, downloadClient(), ZipURL, ZipSHA256)
+}
+
+func downloadWith(ctx context.Context, client *http.Client, rawURL, wantSHA256 string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ZipURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
-	}
-
-	client := &http.Client{
-		CheckRedirect: config.CheckRedirect(true, 10),
 	}
 
 	resp, err := client.Do(req)
@@ -125,16 +131,19 @@ func download(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("wintun.net answered %s", resp.Status)
 	}
 
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxZip))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxZip+1))
 	if err != nil {
 		return nil, err
 	}
+	if len(b) > maxZip {
+		return nil, fmt.Errorf("the downloaded archive exceeds %d bytes", maxZip)
+	}
 
 	sum := sha256.Sum256(b)
-	if got := hex.EncodeToString(sum[:]); got != ZipSHA256 {
+	if got := hex.EncodeToString(sum[:]); got != wantSHA256 {
 		return nil, fmt.Errorf(
 			"the downloaded archive is not the pinned one.\n  expected sha256 %s\n  got      sha256 %s",
-			ZipSHA256, got)
+			wantSHA256, got)
 	}
 
 	return b, nil

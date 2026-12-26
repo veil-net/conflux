@@ -65,30 +65,39 @@ type systemd struct{}
 
 func newManager() Manager { return systemd{} }
 
-// running reports whether systemd is this machine's init, as sd_booted(3) decides it.
-func running() bool {
-	fi, err := os.Stat("/run/systemd/system")
+// runningAt reports whether systemd is this machine's init under root, "/" but in a test, as
+// sd_booted(3) decides it.
+func runningAt(root string) bool {
+	fi, err := os.Stat(filepath.Join(root, "/run/systemd/system"))
 
 	return err == nil && fi.IsDir()
 }
 
 func (s systemd) Install(exe string, args ...string) error {
+	return install("/", exe, args...)
+}
+
+// install is Install for the unit's files under root, "/" but in a test.
+func install(root, exe string, args ...string) error {
 	// Before anything is written: without systemd the unit would be written and then
 	// refused at daemon-reload, leaving a registration nothing will ever run.
-	if !running() {
+	if !runningAt(root) {
 		return errors.New("this machine is not running systemd, which is the only service manager " +
 			"conflux registers with on Linux")
 	}
 
 	// A drop-in in /etc or /run would make the unit that runs something other than this one.
-	dropins, err := removeDropins("/")
+	dropins, err := removeDropins(root)
 	if err != nil {
 		return err
 	}
 
+	unit := filepath.Join(root, unitPath)
+	wants := filepath.Join(root, wantsPath)
+
 	// Readable by all, as systemd expects a unit to be; written whole or not at all, and only
 	// where it differs.
-	wrote, err := config.WriteFileIfChanged(unitPath, []byte(systemdUnit(exe, args)), 0o644)
+	wrote, err := config.WriteFileIfChanged(unit, []byte(systemdUnit(exe, args)), 0o644)
 	if err != nil {
 		return err
 	}
@@ -97,8 +106,8 @@ func (s systemd) Install(exe string, args ...string) error {
 	// read and a stat, rather than a daemon-reload and an enable that would change nothing and
 	// cost most of what the restart that follows does.
 	if !wrote && !dropins {
-		if wantInfo, err := os.Stat(wantsPath); err == nil {
-			if unitInfo, err := os.Stat(unitPath); err == nil && os.SameFile(wantInfo, unitInfo) {
+		if wantInfo, err := os.Stat(wants); err == nil {
+			if unitInfo, err := os.Stat(unit); err == nil && os.SameFile(wantInfo, unitInfo) {
 				return nil
 			}
 		}
@@ -167,14 +176,21 @@ func (systemd) Restart() error {
 func (systemd) Installed() (bool, error) { return exists(unitPath) }
 
 // Describe asks systemd once for both answers it gives.
-func (s systemd) Describe() string {
-	installed, _ := s.Installed()
+func (s systemd) Describe() string { return describe("/") }
+
+// describe is Describe for the unit's file under root, "/" but in a test.
+func describe(root string) string {
+	installed, _ := exists(filepath.Join(root, unitPath))
 	if !installed {
 		return "not installed"
 	}
 
 	out, _ := query("systemctl", "show", unitName, "--property=ActiveState,UnitFileState")
 
+	return parseSystemdDescribe(out)
+}
+
+func parseSystemdDescribe(out string) string {
 	state, enabled := "unknown", "unknown"
 
 	for line := range strings.Lines(out) {

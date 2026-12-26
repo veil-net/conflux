@@ -259,6 +259,22 @@ func TestCheckTaints(t *testing.T) {
 	}
 }
 
+func TestTaintsErrorQuotesShellArgs(t *testing.T) {
+	te := &TaintsError{
+		Granted: []string{"office"},
+		Wanted:  []string{"prod;id", "team$1"},
+		Alpha:   true,
+	}
+
+	got := te.Error()
+	wantUp := "conflux up --taint 'prod;id' --taint 'team$1'"
+	wantProxy := "conflux proxy ... --taint 'prod;id' --taint 'team$1'"
+
+	if !strings.Contains(got, wantUp) || !strings.Contains(got, wantProxy) {
+		t.Errorf("TaintsError.Error() did not quote shell metacharacters:\n%s\nwant substrings:\n  %s\n  %s", got, wantUp, wantProxy)
+	}
+}
+
 // TestUnknownFieldsSurvive is the same guarantee stated against a field that does
 // not exist yet, which is the case that will actually happen.
 func TestUnknownFieldsSurvive(t *testing.T) {

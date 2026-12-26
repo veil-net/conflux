@@ -578,15 +578,47 @@ chmod 644 "$otelconf"
 docker run -d --name "$OTEL" -v "$otelconf:/etc/otel.yaml:ro" "$OTEL_IMAGE" --config /etc/otel.yaml >/dev/null
 collector=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$OTEL")
 [ -n "$collector" ] || { echo "the collector has no address" >&2; docker logs "$OTEL" >&2; exit 1; }
+otel_ready=0
+for _ in $(seq 60); do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$OTEL" 2>/dev/null || true)" != true ]; then
+    echo "the collector exited before becoming ready" >&2
+    docker logs "$OTEL" 2>&1 >&2 || true
+    exit 1
+  fi
+  otel_logs=$(docker logs "$OTEL" 2>&1)
+  if grep -q 'Everything is ready' <<<"$otel_logs"; then
+    otel_ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [ "$otel_ready" != 1 ]; then
+  echo "the collector did not become ready within 30s" >&2
+  docker logs "$OTEL" 2>&1 >&2 || true
+  exit 1
+fi
 configure observe "\"observer\":{},\"export\":{\"enabled\":true,\"endpoint\":\"$collector:4317\",\"insecure\":true,\"flows\":true}" "$TAINT" "$API"
 start
 expect "observing, exporting" "uid=$uid caps=$(caps 0x2000) nnp=1 groups=" "CAP_NET_RAW to copy what the host's interfaces carry"
 observing
 traffic
-status_out=$(docker exec "$NAME" conflux status 2>&1) || true
+if ! status_out=$(docker exec "$NAME" conflux status 2>&1); then
+  printf '%s\n' "$status_out" >&2
+  echo "conflux status failed during the export leg" >&2
+  journal
+  exit 1
+fi
 grep -qF "$collector:4317" <<<"$status_out" \
   || { printf '%s\n' "$status_out" >&2
        echo "status does not report export endpoint $collector:4317" >&2
+       journal; exit 1; }
+! grep -qE 'not exporting, the daemon says|the daemon exports to ' <<<"$status_out" \
+  || { printf '%s\n' "$status_out" >&2
+       echo "status reports daemon export disagreement" >&2
+       journal; exit 1; }
+grep -qF 'set by config file' <<<"$status_out" \
+  || { printf '%s\n' "$status_out" >&2
+       echo "status does not confirm export is set by config file" >&2
        journal; exit 1; }
 inv_ok=0
 for _ in $(seq 15); do
@@ -602,8 +634,14 @@ done
        echo "the inventory holds no connection to port 443 with export configured:" >&2
        journal; exit 1; }
 sleep 5
+if [ "$(docker inspect -f '{{.State.Running}}' "$OTEL" 2>/dev/null || true)" != true ]; then
+  echo "the collector is no longer running after the export wait" >&2
+  docker logs "$OTEL" 2>&1 >&2 || true
+  journal
+  exit 1
+fi
 otel_logs=$(docker logs "$OTEL" 2>&1)
-if grep -q 'anchor.observed_flow.key_exchange' <<<"$otel_logs"; then
+if grep -q 'anchor.observed_flow' <<<"$otel_logs"; then
   printf '%s\n' "$otel_logs" >&2
   echo "anchor.observed_flow leaked to the collector without CapDiscovery" >&2
   journal; exit 1

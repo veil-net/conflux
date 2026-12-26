@@ -556,20 +556,14 @@ func resolvePathAnchor(p, baseVol string, volumeName func(string) string, driveC
 	vol := volumeName(p)
 	tail := p[len(vol):]
 
-	anchorVol := func(v string) string {
-		if !isSep(v[len(v)-1]) {
-			return v + sep
-		}
-		return v
-	}
-
 	switch {
-	case vol != "" && len(tail) > 0 && isSep(tail[0]):
-		return anchorVol(vol), tail, true, nil
-	case len(vol) >= 2 && isSep(vol[0]) && isSep(vol[1]):
-		return anchorVol(vol), tail, true, nil
-	case tail == "" && len(vol) >= 3 && isSep(vol[0]) && vol[1] == '?' && vol[2] == '?' && (len(vol) == 3 || isSep(vol[3])):
-		return anchorVol(vol), tail, true, nil
+	case vol != "" && len(tail) > 0 && isSep(tail[0]),
+		len(vol) >= 2 && isSep(vol[0]) && isSep(vol[1]),
+		tail == "" && len(vol) >= 3 && isSep(vol[0]) && vol[1] == '?' && vol[2] == '?' && (len(vol) == 3 || isSep(vol[3])):
+		if !isSep(vol[len(vol)-1]) {
+			return vol + sep, tail, true, nil
+		}
+		return vol, tail, true, nil
 	case len(vol) == 2 && vol[1] == ':':
 		absVol, err := driveCwd(vol)
 		if err != nil {

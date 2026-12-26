@@ -1028,8 +1028,10 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 		`\??\..\foo`,
 		`\\.\UNC\server\..\foo`,
 	} {
-		if got := volName(p); got != "" {
-			t.Errorf("volName(%q) = %q, want empty", p, got)
+		cur, rest, anchored, err := resolvePathAnchor(p, "C:", volName, noDriveCwd, isSep, `\`)
+		if err != nil || cur != `C:\` || rest != p || !anchored {
+			t.Errorf("resolvePathAnchor(%q, %q) = (%q, %q, %v, %v), want (%q, %q, true, nil)",
+				p, "C:", cur, rest, anchored, err, `C:\`, p)
 		}
 	}
 	for _, tc := range []struct {
@@ -1050,8 +1052,10 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 		{p: `\\server\`, baseVol: "C:", wantCur: `\\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\C:`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\C:\dir`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\\dir`, baseVol: "C:", wantCur: `\\?\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\UNC\server\share`, baseVol: "C:", wantCur: `\\?\UNC\server\share\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\UNC\server\`, baseVol: "C:", wantCur: `\\?\UNC\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\UNC\server\\dir`, baseVol: "C:", wantCur: `\\?\UNC\server\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\.\NUL`, baseVol: "C:", wantCur: `\\.\NUL\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\.`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\.\`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},

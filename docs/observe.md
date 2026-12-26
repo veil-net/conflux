@@ -136,7 +136,7 @@ observer, which stays on: `--no-observe` turns it off.
 
 ## Options
 
-| `conflux observe` | `up`, `proxy` and `seed` | Means |
+| `conflux observe` | `up`, `proxy`, `seed` and `datanode` | Means |
 |---|---|---|
 | | `--observe` | observe beside the anchor |
 | `--loopback` | `--observe-loopback` | observe the loopback interfaces too; Windows' capture never sees them |

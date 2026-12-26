@@ -87,8 +87,10 @@ binaries rather than pretending.
 A skip is green, so the job that fetches the real binaries asserts that none of the
 tests needing them skipped: a job that provides the binaries and then reports "no
 anchor pair" has lost them, and saying so is the difference between a gate and a
-decoration. On Linux and macOS nothing in the module skips once real anchor binaries are
-present, so any `--- SKIP` fails the leg; on Windows, where Unix-only tests skip for the
+decoration. On Linux and macOS CI runs unprivileged with symlinks available, so any
+`--- SKIP` fails the leg once real anchor binaries are present (locally, individual tests
+may still skip under root or group-0 accounts, when symlinks are unavailable, or when a
+directory cannot be made read-only); on Windows, where Unix-only tests skip for the
 platform, the gate looks for `"no anchor pair"` rather than a list of names a new test
 would be missing from. A test that never runs is green too, so every job that tests also
 holds the tests that ran, by name, to the ones the source declares for its platform
@@ -447,7 +449,7 @@ API rate limits — see [build.md](build.md).
 `linux` is one job because veilnet-dev is one machine with one runner process: separate
 jobs would queue anyway, each paying a checkout and a fetch. Its fetch goes through the
 runner's tool cache, which survives between runs, so an unchanged release costs a read of
-the files the fetcher already holds rather than some 477 MiB. For the same
+the files the fetcher already holds rather than some 493 MiB. For the same
 reason the Go build and module caches are not restored or saved there: the machine keeps
 its own on disk, and round-tripping them through the Actions cache cost ten minutes a
 run where the suite itself takes seconds. The hosted jobs start empty and do use it,

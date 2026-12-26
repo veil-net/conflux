@@ -94,7 +94,7 @@ $ make build
 
 `make build` **automatically fetches** the host platform's pinned, garbled `anchord` and lockdown `anchorctl` binaries from the public [`veil-net/anchor-public-releases`](https://github.com/veil-net/anchor-public-releases) repository and verifies their SHA-256 digests — **no manual download, no anchor checkout, and no GitHub token required**.
 
-For cross-compilation across all seven targets, run `make anchor-bins` followed by `make dist`. For offline formatting, linting, and unit tests without network access, run `make anchor-bins FETCH=0` to write zero-byte placeholders. See [build.md](docs/build.md).
+For cross-compilation across all seven targets, run `make anchor-bins` followed by `make dist`. For offline formatting, linting, and unit tests without network access, run `make anchor-bins FETCH=0` to write two-line placeholder text files. See [build.md](docs/build.md).
 
 ## S3-compatible storage
 

@@ -350,13 +350,13 @@ func NoNonAdminWrite(path string) bool {
 	return CheckTrustedDACL(path, sd, IsAdmin) == nil
 }
 
-// fileDeleteChild is Win32 FILE_DELETE_CHILD (not exported by x/sys/windows v0.51.0).
-const fileDeleteChild = 0x0040
+// FileDeleteChild is Win32 FILE_DELETE_CHILD (not exported by x/sys/windows v0.51.0).
+const FileDeleteChild = 0x0040
 
 const untrustedWriteMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
 	windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA |
 	windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
-	fileDeleteChild | windows.DELETE |
+	FileDeleteChild | windows.DELETE |
 	windows.WRITE_DAC | windows.WRITE_OWNER
 
 // CheckTrustedDACL verifies that sd carries a non-empty DACL and grants no write, modify,

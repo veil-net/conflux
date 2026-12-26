@@ -16,15 +16,12 @@ import (
 	"github.com/veil-net/conflux/internal/paths"
 )
 
-// fileDeleteChild is Win32 FILE_DELETE_CHILD (not exported by x/sys/windows v0.51.0).
-const fileDeleteChild = 0x0040
-
 // ancestorUntrustedMask matches the write/delete/ACL rights that would let an untrusted
 // SID rename, delete, or re-ACL an ancestor directory. Create-only FILE_APPEND_DATA and
 // read/traverse rights stay allowed so standard OS ancestors (e.g. C:\, C:\ProgramData)
 // remain valid.
 const ancestorUntrustedMask = windows.GENERIC_ALL | windows.GENERIC_WRITE |
-	fileDeleteChild | windows.DELETE |
+	paths.FileDeleteChild | windows.DELETE |
 	windows.WRITE_DAC | windows.WRITE_OWNER
 
 // trustedInstallerSID returns NT SERVICE\TrustedInstaller, which owns standard OS
@@ -91,11 +88,8 @@ func CheckDataDirWithSID(path string, extraSID *windows.SID) error {
 
 	// Reject reparse points / junctions, untrusted owners, and untrusted delete/ACL/
 	// generic-write DACL grants on every ancestor up to the volume root.
+	// paths.SecurityInfo opens each ancestor via openNoReparse without TOCTOU.
 	for cur := filepath.Dir(clean); cur != clean; {
-		if err := checkNoReparsePoint(cur); err != nil {
-			return err
-		}
-
 		asd, err := paths.SecurityInfo(cur, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			return fmt.Errorf("data dir ancestor %q security info: %w", cur, err)
@@ -178,24 +172,6 @@ func checkAncestorDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted f
 		case 0x05, 0x09, 0x0B: // ACCESS_ALLOWED_OBJECT, ACCESS_ALLOWED_CALLBACK, ACCESS_ALLOWED_CALLBACK_OBJECT
 			return fmt.Errorf("%q DACL contains unsupported allow ACE type 0x%02x", path, ace.Header.AceType)
 		}
-	}
-
-	return nil
-}
-
-func checkNoReparsePoint(p string) error {
-	p16, err := windows.UTF16PtrFromString(p)
-	if err != nil {
-		return fmt.Errorf("data dir %q: %w", p, err)
-	}
-
-	attrs, err := windows.GetFileAttributes(p16)
-	if err != nil {
-		return fmt.Errorf("data dir %q: %w", p, err)
-	}
-
-	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return fmt.Errorf("data dir %q must not be or traverse a reparse point or junction", p)
 	}
 
 	return nil

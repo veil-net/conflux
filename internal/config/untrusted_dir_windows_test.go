@@ -355,10 +355,14 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		t.Error("CheckDataDir accepted child under LOCAL SERVICE-owned parent, want error")
 	}
 
-	// Admin-owned parent granting Users DELETE or WRITE_DAC is rejected.
+	// Admin-owned parent granting Users dangerous write/delete/ACL rights is rejected.
 	for name, perm := range map[string]windows.ACCESS_MASK{
-		"DELETE":    windows.DELETE,
-		"WRITE_DAC": windows.WRITE_DAC,
+		"DELETE":            windows.DELETE,
+		"FILE_DELETE_CHILD": paths.FileDeleteChild,
+		"WRITE_DAC":         windows.WRITE_DAC,
+		"WRITE_OWNER":       windows.WRITE_OWNER,
+		"GENERIC_WRITE":     windows.GENERIC_WRITE,
+		"GENERIC_ALL":       windows.GENERIC_ALL,
 	} {
 		t.Run("parent-"+name, func(t *testing.T) {
 			parent := filepath.Join(base, "bad-dacl-"+name)

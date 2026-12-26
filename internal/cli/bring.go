@@ -56,7 +56,9 @@ func bring(ctx context.Context, d paths.Dirs, cfg *config.Config, verb string, s
 
 	ui.Printf("\nStarting.\n")
 
-	since, err := restartService(d)
+	// Hand the machine to the boot service rather than running an anchor from this process so
+	// there is one supervisor, whatever started it.
+	since, err := restartWith(d, services())
 	if err != nil {
 		return fail(err)
 	}
@@ -96,16 +98,6 @@ func saveConfig(d paths.Dirs, cfg *config.Config) error {
 var errAppsMachine = errors.New("the app that installed this machine owns its configuration.\n" +
 	"  Run `conflux reset` first, which leaves the machine as the install script left it, its\n" +
 	"  credential, the boot service and the control group gone, and configure it then")
-
-// restartService hands the machine to the boot service rather than running an
-// anchor from this process.
-//
-// One supervisor, whatever started it. A `conflux up` that ran its own daemon would
-// leave two ideas of what is running -- the service manager's and ours -- and they
-// would disagree the moment either changed.
-func restartService(d paths.Dirs) (time.Time, error) {
-	return restartWith(d, services())
-}
 
 // restartWith withdraws the down a machine is kept in (daemon.MarkDown), since every caller
 // starts the anchor, then the readiness marker and the last supervisor's refusal, and then
@@ -274,7 +266,7 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 
 			return anchorctl.Status{}, fmt.Errorf(
 				"the service started but %s within %.0fs.\n"+
-					"  see what it said:  %s", what, startWait.Seconds(), journalHint())
+					"  see what it said:  %s", what, startWait.Seconds(), services().LogHint())
 		}
 
 		select {
@@ -595,9 +587,4 @@ func joinTaints(t []string) string {
 	}
 
 	return strings.Join(t, ",")
-}
-
-// journalHint names where the supervisor's output is.
-func journalHint() string {
-	return services().LogHint()
 }

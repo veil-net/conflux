@@ -273,8 +273,8 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 	base := t.TempDir()
 
 	// Clean ancestor chain control: Admin-owned protected child under an Admin-owned
-	// protected parent (with a Users FILE_WRITE_DATA|FILE_APPEND_DATA create-only ACE
-	// matching C:\ProgramData's WD|AD semantics).
+	// protected parent (with a Users (CI)(WD,AD,WEA,WA) ACE modeling C:\ProgramData's
+	// real default security descriptor).
 	cleanParent := filepath.Join(base, "clean-parent")
 	if err := (paths.Dirs{Root: cleanParent}).EnsureAll(); err != nil {
 		t.Fatalf("EnsureAll(cleanParent): %v", err)
@@ -297,9 +297,9 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 	}
 	appendACL, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
 		{
-			AccessPermissions: windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA,
+			AccessPermissions: windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES,
 			AccessMode:        windows.GRANT_ACCESS,
-			Inheritance:       windows.NO_INHERITANCE,
+			Inheritance:       windows.CONTAINER_INHERIT_ACE,
 			Trustee: windows.TRUSTEE{
 				TrusteeForm:  windows.TRUSTEE_IS_SID,
 				TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
@@ -329,7 +329,22 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		t.Fatalf("EnsureAll(cleanChild): %v", err)
 	}
 	if err := CheckDataDir(cleanChild, 0); err != nil {
-		t.Errorf("CheckDataDir(cleanChild) with FILE_WRITE_DATA|FILE_APPEND_DATA parent = %v, want nil", err)
+		t.Errorf("CheckDataDir(cleanChild) with (CI)(WD,AD,WEA,WA) parent = %v, want nil", err)
+	}
+
+	// Read-only check against the host's real ProgramData directory (e.g. C:\ProgramData).
+	if pd := os.Getenv("ProgramData"); pd != "" {
+		pdSD, err := paths.SecurityInfo(pd, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatalf("SecurityInfo(%q): %v", pd, err)
+		}
+		tiSID := trustedInstallerSID()
+		isTrustedAncestor := func(sid *windows.SID) bool {
+			return paths.IsAdmin(sid) || paths.IsCurrentUser(sid) || (tiSID != nil && sid.Equals(tiSID))
+		}
+		if err := checkAncestorDACL(pd, pdSD, isTrustedAncestor); err != nil {
+			t.Errorf("checkAncestorDACL(%q) = %v, want nil", pd, err)
+		}
 	}
 
 	// Untrusted-owner parent holding an Admin-owned protected child is rejected.
@@ -355,16 +370,13 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		t.Error("CheckDataDir accepted child under LOCAL SERVICE-owned parent, want error")
 	}
 
-	// Admin-owned parent granting Users dangerous write/delete/ACL rights is rejected.
+	// Admin-owned parent granting Users delete/ACL/full-control rights is rejected.
 	for name, perm := range map[string]windows.ACCESS_MASK{
-		"DELETE":                windows.DELETE,
-		"FILE_DELETE_CHILD":     paths.FileDeleteChild,
-		"WRITE_DAC":             windows.WRITE_DAC,
-		"WRITE_OWNER":           windows.WRITE_OWNER,
-		"FILE_WRITE_EA":         windows.FILE_WRITE_EA,
-		"FILE_WRITE_ATTRIBUTES": windows.FILE_WRITE_ATTRIBUTES,
-		"GENERIC_WRITE":         windows.GENERIC_WRITE,
-		"GENERIC_ALL":           windows.GENERIC_ALL,
+		"DELETE":            windows.DELETE,
+		"FILE_DELETE_CHILD": paths.FileDeleteChild,
+		"WRITE_DAC":         windows.WRITE_DAC,
+		"WRITE_OWNER":       windows.WRITE_OWNER,
+		"GENERIC_ALL":       windows.GENERIC_ALL,
 	} {
 		t.Run("parent-"+name, func(t *testing.T) {
 			parent := filepath.Join(base, "bad-dacl-"+name)

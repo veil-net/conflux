@@ -227,6 +227,8 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 					break
 				}
 				if rn == 0 {
+					readErr = errors.New("console input record could not be consumed")
+
 					break
 				}
 			}

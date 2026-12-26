@@ -515,4 +515,50 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 			t.Errorf("got = %#v, want nil on non-EOF Win32 error", got)
 		}
 	})
+
+	t.Run("readInput returning zero after partial input returns non-EOF error", func(t *testing.T) {
+		readCalls := 0
+		peekCalls := 0
+		readInputCalls := 0
+		stuck := keyRecord(1, 'z')
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				peekCalls++
+				if peekCalls == 1 {
+					buf[0] = keyRecord(1, 'p')
+					return 1, nil
+				}
+				buf[0] = stuck
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+				readInputCalls++
+				return 0, nil
+			},
+			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+				readCalls++
+				if readCalls == 1 {
+					return uint32(copy(buf, []uint16{'p', 'w'})), nil
+				}
+				return 0, nil
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if err == nil || errors.Is(err, io.EOF) {
+			t.Fatalf("err = %v, want non-EOF error", err)
+		}
+		if got != nil {
+			t.Errorf("got = %#v, want nil when readInput returns zero", got)
+		}
+		if readInputCalls != 1 {
+			t.Errorf("readInput calls = %d, want 1", readInputCalls)
+		}
+	})
 }

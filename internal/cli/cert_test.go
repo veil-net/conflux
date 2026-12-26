@@ -142,6 +142,10 @@ func TestCRLRefusesHoldAndDuplicates(t *testing.T) {
 
 	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
 		"--from", "hold.crl", "--out", "out.crl")
+
+	// Malformed colon-separated serial must be refused rather than silently collapsing to 0x16.
+	certIn(t, dir, ExitError, "crl", "--ca", "root.pem", "--ca-key", "root.key",
+		"--revoke", "01:6", "--out", "bad-serial.crl")
 }
 
 // TestCRLValidatesNumberAndDaysBeforeLoadingKey: a negative --number or out-of-range --days is

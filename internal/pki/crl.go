@@ -79,9 +79,29 @@ func ReasonName(code int) string {
 	return strconv.Itoa(code)
 }
 
-// ParseSerial reads a serial number in hex, with or without colons or 0x, as show prints it.
+// ParseSerial reads a serial number in hex, either with colon-separated byte pairs
+// (two hex digits per segment, no 0x prefix) or uncoloned hex with optional 0x/0X prefix,
+// as show prints it.
 func ParseSerial(s string) (*big.Int, error) {
-	h := strings.TrimPrefix(strings.TrimPrefix(strings.ReplaceAll(s, ":", ""), "0x"), "0X")
+	var h string
+	if strings.Contains(s, ":") {
+		if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+			return nil, fmt.Errorf("%q is not a serial number in hex", s)
+		}
+
+		parts := strings.Split(s, ":")
+		var b strings.Builder
+		b.Grow(len(parts) * 2)
+		for _, p := range parts {
+			if len(p) != 2 || !isHexDigit(p[0]) || !isHexDigit(p[1]) {
+				return nil, fmt.Errorf("%q is not a serial number in hex", s)
+			}
+			b.WriteString(p)
+		}
+		h = b.String()
+	} else {
+		h = strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
+	}
 
 	n, ok := new(big.Int).SetString(h, 16)
 	if !ok || n.Sign() <= 0 {
@@ -89,6 +109,10 @@ func ParseSerial(s string) (*big.Int, error) {
 	}
 
 	return n, nil
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // FormatSerial is a serial number as show prints it: hex in colon-separated bytes.

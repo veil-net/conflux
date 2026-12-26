@@ -16,10 +16,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 
+	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/privcheck"
 	"github.com/veil-net/conflux/internal/ui"
 )
@@ -390,26 +390,10 @@ func needsRoot(what, verb string, args []string) error {
 
 // typed is a command as it would be typed again, each word quoted where it has to be.
 func typed(name string, args ...string) string {
-	words := []string{shellWord(name)}
+	words := []string{config.ShellWord(name)}
 	for _, a := range args {
-		words = append(words, shellWord(a))
+		words = append(words, config.ShellWord(a))
 	}
 
 	return strings.Join(words, " ")
-}
-
-// shellWord quotes a word for the shell the refusal will be pasted into, when it holds
-// anything but the characters every shell reads literally.
-func shellWord(w string) string {
-	if w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_%+=:./-") == "" {
-		return w
-	}
-
-	// PowerShell, where an Administrator retries, doubles a quote; a POSIX shell closes
-	// the quoting around one.
-	if runtime.GOOS == "windows" {
-		return "'" + strings.ReplaceAll(w, "'", "''") + "'"
-	}
-
-	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 }

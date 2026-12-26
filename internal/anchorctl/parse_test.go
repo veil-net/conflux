@@ -29,11 +29,11 @@ const statusOutput = `10:40:44  reachability=nat-cone  mtu=65510  peers=3  up=2h
   underlay        203.0.113.9:41641
   fallback        [::]:443
   overlay         fd80:c4b9:99ae:c540:9d81:a45c:141a:1ce5/48
-  ipv4            10.128.0.7  sent from and answered at, translated
+  ipv4            10.128.0.7  egress and ingress, translated
   hardware        5a:f0:a9:da:4e:32
   fips140         on, Go Cryptographic Module v1.26.0
   realm           tglwuedqqa/snnfpxzuti
-  cut depth 0     joined to the whole tree
+  cut depth 0     joined to full tree
   renew by        2026-10-04T10:40:39Z
   works until     2026-10-04T10:40:39Z
   proxy 53/udp    [fd80:c4b9:99ae:c540:9d81:a45c:141a:1ce5]:53, 10.128.0.7:53 → 127.0.0.1:53  (1 live, 4 opened)
@@ -71,12 +71,12 @@ const tunObservingOutput = `04:16:16  reachability=unknown  mtu=65510  peers=0  
   anchor       anchorqsgwfbu4sk2mkzxmmsydbzcj2cg7rstcjrmsekf2bpaxsdiinmyq
   underlay     192.0.2.2:49055
   overlay      fd71:ff98:76e8:d537:85a5:1bce:c340:f9bb/48
-  ipv4         100.127.255.254  sent from, translated; not advertised, so peers cannot reach it
+  ipv4         100.127.255.254  egress only, translated; not advertised
   interface    anchorqsgwfbu4s
   hardware     6a:a7:8f:8b:b1:09
   fips140      on, Go Cryptographic Module v1.26.0
   realm        eocs6meuty
-  cut depth 0  joined to the whole tree
+  cut depth 0  joined to full tree
   renew by     2026-11-02T04:16:00Z
   works until  2026-11-02T04:16:00Z
   observer     af_packet, 5 flows held, 24 packets taken; overlay of qsgwfbu4sk, 0 flows held, 0 packets taken; credential valid until 2026-11-02T04:16:00Z
@@ -254,7 +254,7 @@ func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
 	const out = `renewed in realm 7be1a0c4
   renew by     2027-01-05T00:00:00Z  (in 523h0m0s)
   works until  2027-01-12T00:00:00Z
-  cut depth 0  joined to the whole tree
+  cut depth 0  joined to full tree
   sent to every peer connected now; a connection that has not taken it by the old expiry is cut then
 `
 

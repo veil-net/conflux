@@ -742,7 +742,7 @@ docker network connect "$NET_LAN" cfx-c
 LAN_IF=""
 for _ in $(seq 10); do
   c_ifs_after=$(docker exec cfx-c sh -c "ls /sys/class/net | sort")
-  LAN_IF=$(comm -13 <(printf '%s\n' "$c_ifs_before") <(printf '%s\n' "$c_ifs_after") | head -n1 || true)
+  LAN_IF=$(comm -13 <(printf '%s\n' "$c_ifs_before") <(printf '%s\n' "$c_ifs_after") | sed -n 1p)
   [ -n "$LAN_IF" ] && break
   sleep 1
 done
@@ -903,8 +903,12 @@ echo "  all 5 host-defense decoys, watch stream, and removal verified"
 
 say "B refuses conflicting exit flags and applies custom interface, security, rate-limit, crypto-gate, DNS stub, and renewal-lead flags"
 mut_code=0
-docker exec cfx-b conflux up --serve-exit --use-exit >/dev/null 2>&1 || mut_code=$?
-[ "$mut_code" != 0 ] || { echo "conflux up --serve-exit --use-exit succeeded; want mutual-exclusion refusal" >&2; exit 1; }
+mut_out=$(docker exec cfx-b conflux up --serve-exit --use-exit 2>&1) || mut_code=$?
+if [ "$mut_code" = 0 ] || ! grep -q 'serveExit and useExit are both set' <<<"$mut_out"; then
+  printf '%s\n' "$mut_out" >&2
+  echo "conflux up --serve-exit --use-exit exited $mut_code; want mutual-exclusion refusal" >&2
+  exit 1
+fi
 docker exec cfx-b conflux up --interface cfxtun0 --low-latency --outbound-only \
   --crypto-gate-mode audit --crypto-gate-deny-plaintext --crypto-gate-min-tls 1.2 \
   --crypto-gate-require-pqc --crypto-gate-unknown allow --crypto-gate-exempt-dns \

@@ -241,13 +241,6 @@ func ParseEvent(line string) (kind, detail string, ok bool) {
 	return rest, "", true
 }
 
-// ParseEventLine reads the event kind from one line of `anchorctl events`.
-func ParseEventLine(line string) (kind string, ok bool) {
-	kind, _, ok = ParseEvent(line)
-
-	return kind, ok
-}
-
 // ParseCredRenewalDueExpiry extracts the credential expiry timestamp from anchor's
 // cred-renewal-due event detail ("... expires at <RFC3339> ..."). Returns ok=false
 // when the detail carries no parseable RFC3339 timestamp.

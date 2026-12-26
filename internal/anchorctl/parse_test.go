@@ -291,9 +291,9 @@ func TestParseEventLine(t *testing.T) {
 		{"10:40:44", "", false},
 		{"10:40:44   ", "", false},
 	} {
-		kind, ok := ParseEventLine(tc.line)
+		kind, _, ok := ParseEvent(tc.line)
 		if kind != tc.kind || ok != tc.ok {
-			t.Errorf("ParseEventLine(%q) = (%q, %v), want (%q, %v)", tc.line, kind, ok, tc.kind, tc.ok)
+			t.Errorf("ParseEvent(%q) = (%q, _, %v), want (%q, %v)", tc.line, kind, ok, tc.kind, tc.ok)
 		}
 	}
 }

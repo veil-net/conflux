@@ -582,7 +582,7 @@ otel_ready=0
 for _ in $(seq 60); do
   if [ "$(docker inspect -f '{{.State.Running}}' "$OTEL" 2>/dev/null || true)" != true ]; then
     echo "the collector exited before becoming ready" >&2
-    docker logs "$OTEL" 2>&1 >&2 || true
+    docker logs "$OTEL" >&2 || true
     exit 1
   fi
   otel_logs=$(docker logs "$OTEL" 2>&1)
@@ -594,7 +594,7 @@ for _ in $(seq 60); do
 done
 if [ "$otel_ready" != 1 ]; then
   echo "the collector did not become ready within 30s" >&2
-  docker logs "$OTEL" 2>&1 >&2 || true
+  docker logs "$OTEL" >&2 || true
   exit 1
 fi
 configure observe "\"observer\":{},\"export\":{\"enabled\":true,\"endpoint\":\"$collector:4317\",\"insecure\":true,\"flows\":true}" "$TAINT" "$API"
@@ -636,7 +636,7 @@ done
 sleep 5
 if [ "$(docker inspect -f '{{.State.Running}}' "$OTEL" 2>/dev/null || true)" != true ]; then
   echo "the collector is no longer running after the export wait" >&2
-  docker logs "$OTEL" 2>&1 >&2 || true
+  docker logs "$OTEL" >&2 || true
   journal
   exit 1
 fi

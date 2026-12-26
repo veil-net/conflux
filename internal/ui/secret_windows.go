@@ -28,7 +28,22 @@ var (
 	kernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	procPeekConsoleInputW = kernel32.NewProc("PeekConsoleInputW")
 	procReadConsoleInputW = kernel32.NewProc("ReadConsoleInputW")
+
+	errRecordNotConsumed = errors.New("console input record could not be consumed")
 )
+
+func consumeInputRecord(h windows.Handle, ops consoleOps, rec *[1]inputRecord) error {
+	rn, err := ops.readInput(h, rec[:])
+	clear(rec[:])
+	if err != nil {
+		return err
+	}
+	if rn == 0 {
+		return errRecordNotConsumed
+	}
+
+	return nil
+}
 
 // inputRecord matches Win32 INPUT_RECORD on 32- and 64-bit Windows (20 bytes).
 type inputRecord struct {
@@ -190,16 +205,7 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		}
 
 		if _, ok := rec[0].keyChar(); !ok {
-			rn, err := ops.readInput(h, rec[:])
-			clear(rec[:])
-			if err != nil {
-				readErr = err
-
-				break
-			}
-			if rn == 0 {
-				readErr = errors.New("console input record could not be consumed")
-
+			if readErr = consumeInputRecord(h, ops, &rec); readErr != nil {
 				break
 			}
 
@@ -224,16 +230,7 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 			clear(rec[:])
 			peeked = inputRecord{}
 			if same {
-				rn, rerr := ops.readInput(h, rec[:])
-				clear(rec[:])
-				if rerr != nil {
-					readErr = rerr
-
-					break
-				}
-				if rn == 0 {
-					readErr = errors.New("console input record could not be consumed")
-
+				if readErr = consumeInputRecord(h, ops, &rec); readErr != nil {
 					break
 				}
 			}
@@ -304,9 +301,7 @@ func drainTrailingLF(ctx context.Context, h windows.Handle, ops consoleOps, rec 
 			return
 		}
 
-		rn, err := ops.readInput(h, rec[:])
-		clear(rec[:])
-		if err != nil || rn == 0 {
+		if consumeInputRecord(h, ops, rec) != nil {
 			return
 		}
 	}

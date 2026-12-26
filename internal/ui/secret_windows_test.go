@@ -23,6 +23,24 @@ func keyRecord(keyDown uint32, ch uint16) inputRecord {
 	return r
 }
 
+func testConsoleOps(
+	peek func(windows.Handle, []inputRecord) (uint32, error),
+	readInput func(windows.Handle, []inputRecord) (uint32, error),
+	readConsole func(windows.Handle, []uint16) (uint32, error),
+) consoleOps {
+	return consoleOps{
+		getMode: func(_ windows.Handle, m *uint32) error {
+			*m = windows.ENABLE_PROCESSED_INPUT
+			return nil
+		},
+		setMode:     func(windows.Handle, uint32) error { return nil },
+		wait:        func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+		peek:        peek,
+		readInput:   readInput,
+		readConsole: readConsole,
+	}
+}
+
 func TestInputRecordLayout(t *testing.T) {
 	if got := unsafe.Sizeof(inputRecord{}); got != 20 {
 		t.Fatalf("sizeof(inputRecord) = %d, want 20", got)
@@ -153,27 +171,18 @@ func TestReadConsoleSecretCancelRestoresMode(t *testing.T) {
 }
 
 func TestReadConsoleSecretEOFWithPartialInput(t *testing.T) {
-	initialMode := uint32(windows.ENABLE_PROCESSED_INPUT)
 	payload := []uint16{'o', 'k', 0x04}
 
-	ops := consoleOps{
-		getMode: func(_ windows.Handle, m *uint32) error {
-			*m = initialMode
-			return nil
-		},
-		setMode: func(windows.Handle, uint32) error { return nil },
-		wait: func(windows.Handle, uint32) (uint32, error) {
-			return windows.WAIT_OBJECT_0, nil
-		},
-		peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+	ops := testConsoleOps(
+		func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 			buf[0] = keyRecord(1, 'o')
 			return 1, nil
 		},
-		readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
-		readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+		func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+		func(_ windows.Handle, buf []uint16) (uint32, error) {
 			return uint32(copy(buf, payload)), nil
 		},
-	}
+	)
 
 	got, err := readConsoleSecret(t.Context(), 0, ops)
 	if !errors.Is(err, io.EOF) {
@@ -187,25 +196,19 @@ func TestReadConsoleSecretEOFWithPartialInput(t *testing.T) {
 func TestReadConsoleSecretEdgeCases(t *testing.T) {
 	t.Run("readInput error stops loop", func(t *testing.T) {
 		wantErr := errors.New("input failed")
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = inputRecord{eventType: 0x0010} // FOCUS_EVENT
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) {
 				return 0, wantErr
 			},
-			readConsole: func(windows.Handle, []uint16) (uint32, error) {
+			func(windows.Handle, []uint16) (uint32, error) {
 				t.Fatal("readConsole should not be called on non-char event")
 				return 0, nil
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if !errors.Is(err, wantErr) {
@@ -218,26 +221,20 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 
 	t.Run("non-char readInput returning zero stops loop with non-EOF error", func(t *testing.T) {
 		readInputCalls := 0
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = inputRecord{eventType: 0x0010} // FOCUS_EVENT
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) {
 				readInputCalls++
 				return 0, nil
 			},
-			readConsole: func(windows.Handle, []uint16) (uint32, error) {
+			func(windows.Handle, []uint16) (uint32, error) {
 				t.Fatal("readConsole should not be called on non-char event")
 				return 0, nil
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if err == nil || errors.Is(err, io.EOF) {
@@ -258,34 +255,28 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 		}
 		readCalls := 0
 		discarded := 0
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				if len(events) == 0 {
 					return 0, nil
 				}
 				buf[0] = events[0]
 				return 1, nil
 			},
-			readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = events[0]
 				events = events[1:]
 				discarded++
 				return 1, nil
 			},
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				readCalls++
 				if readCalls == 1 {
 					return 0, nil
 				}
 				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if err != nil {
@@ -310,26 +301,20 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 			{'a', '\r'},
 			{'b', '\r'},
 		}
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				if len(events) == 0 {
 					return 0, nil
 				}
 				buf[0] = events[0]
 				return 1, nil
 			},
-			readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = events[0]
 				events = events[1:]
 				return 1, nil
 			},
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				chunk := chunks[0]
 				chunks = chunks[1:]
 				// Consume the matching key-down record(s) up to '\r'.
@@ -338,7 +323,7 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 				}
 				return uint32(copy(buf, chunk)), nil
 			},
-		}
+		)
 
 		first, err := readConsoleSecret(t.Context(), 0, ops)
 		if err != nil {
@@ -360,24 +345,18 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 	t.Run("ctx cancellation error skips UTF-16 encoding", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		calls := 0
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = keyRecord(1, 'p')
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				calls++
 				cancel()
 				return uint32(copy(buf, []uint16{'p', 'w'})), ctx.Err()
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(ctx, 0, ops)
 		if !errors.Is(err, context.Canceled) {
@@ -395,26 +374,20 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 		events := []inputRecord{keyRecord(1, 'z')}
 		readCalls := 0
 		readInputCalls := 0
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				if len(events) == 0 {
 					return 0, nil
 				}
 				buf[0] = events[0]
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) {
 				readInputCalls++
 				t.Fatal("readInput should not be called when queue is empty after readConsole consumed the record")
 				return 0, nil
 			},
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				readCalls++
 				if readCalls == 1 {
 					events = events[1:]
@@ -422,7 +395,7 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 				}
 				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
 			},
-		}
+		)
 
 		var got []byte
 		var err error
@@ -452,26 +425,20 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 		}
 		readCalls := 0
 		readInputCalls := 0
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				if len(events) == 0 {
 					return 0, nil
 				}
 				buf[0] = events[0]
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) {
 				readInputCalls++
 				t.Fatal("readInput should not drop the next queued key after readConsole consumed the previous record")
 				return 0, nil
 			},
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				readCalls++
 				if readCalls == 1 {
 					events = events[1:]
@@ -479,7 +446,7 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 				}
 				return uint32(copy(buf, []uint16{'o', 'k', '\r'})), nil
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if err != nil {
@@ -525,22 +492,16 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 
 	t.Run("non-EOF Win32 error with partial input returns nil", func(t *testing.T) {
 		wantErr := errors.New("win32 console error")
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				buf[0] = keyRecord(1, 'p')
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				return uint32(copy(buf, []uint16{'p', 'w'})), wantErr
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if !errors.Is(err, wantErr) {
@@ -556,14 +517,8 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 		peekCalls := 0
 		readInputCalls := 0
 		stuck := keyRecord(1, 'z')
-		ops := consoleOps{
-			getMode: func(_ windows.Handle, m *uint32) error {
-				*m = windows.ENABLE_PROCESSED_INPUT
-				return nil
-			},
-			setMode: func(windows.Handle, uint32) error { return nil },
-			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
-			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+		ops := testConsoleOps(
+			func(_ windows.Handle, buf []inputRecord) (uint32, error) {
 				peekCalls++
 				if peekCalls == 1 {
 					buf[0] = keyRecord(1, 'p')
@@ -572,18 +527,18 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 				buf[0] = stuck
 				return 1, nil
 			},
-			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			func(windows.Handle, []inputRecord) (uint32, error) {
 				readInputCalls++
 				return 0, nil
 			},
-			readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			func(_ windows.Handle, buf []uint16) (uint32, error) {
 				readCalls++
 				if readCalls == 1 {
 					return uint32(copy(buf, []uint16{'p', 'w'})), nil
 				}
 				return 0, nil
 			},
-		}
+		)
 
 		got, err := readConsoleSecret(t.Context(), 0, ops)
 		if err == nil || errors.Is(err, io.EOF) {

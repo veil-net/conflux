@@ -71,7 +71,7 @@ type Status struct {
 	Installed bool `json:"installed"`
 	Running   bool `json:"running"`
 
-	// Mode is the configuration's: tun, proxy, seed or observe.
+	// Mode is the configuration's: tun, proxy, seed, datanode or observe.
 	Mode string `json:"mode,omitempty"`
 
 	// Exit is whether this machine sends its internet traffic over the overlay (--use-exit).

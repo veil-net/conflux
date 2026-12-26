@@ -141,9 +141,10 @@ type fileFacts struct {
 func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 	tun := cfg.NeedsTUN()
 
-	// What the configuration runs: an anchor, in any shape, a seed's included, and the
-	// observer, beside one or alone. Observing alone, the anchor's settings are kept for the
-	// next up, proxy or seed, and grant nothing now: no port is bound and no uplink opened.
+	// What the configuration runs: an anchor, in any shape, a seed's or datanode's included, and
+	// the observer, beside one or alone. Observing alone, the anchor's settings are kept for the
+	// next up, proxy, seed or datanode, and grant nothing now: no port is bound and no uplink
+	// opened.
 	anchor := cfg.Anchor()
 	observe := cfg.Observer != nil
 
@@ -193,8 +194,8 @@ func decide(goos string, cfg *config.Config, port int, h hostFacts) Privilege {
 	}
 
 	// Check every distinct port this anchor binds against the platform's privileged-port
-	// threshold: its UDP listen port and, when stream fallback listens on TCP, its
-	// fallback listen port.
+	// threshold: its UDP listen port, its stream fallback TCP listen port (FallbackListenPort),
+	// its DNS listen port (DNSListenPort), and its S3 listen port (S3ListenPort).
 	var bindPorts []int
 	if port > 0 {
 		bindPorts = append(bindPorts, port)

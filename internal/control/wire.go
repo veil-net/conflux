@@ -141,7 +141,8 @@ type Request struct {
 }
 
 // MarshalJSON writes r as a request of its operation: op, and the fields it takes, exit's on
-// always, since exit is refused without it, and any other where it is set.
+// and push-renewal's renewal always, since both operations are refused without them, and any
+// other where it is set.
 func (r Request) MarshalJSON() ([]byte, error) {
 	fields, _ := takes(r.Op)
 

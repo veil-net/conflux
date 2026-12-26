@@ -523,13 +523,6 @@ func ValidateAnchorID(s string) error {
 	return err
 }
 
-// ValidateRealmID accepts exactly what anchor's id.ParseRealm does.
-func ValidateRealmID(s string) error {
-	_, err := validatePrefixedID(s, realmIDPrefix, "RealmID")
-
-	return err
-}
-
 func validatePrefixedID(s, prefix, kind string) ([32]byte, error) {
 	if len(s) != len(prefix)+anchorIDPayloadLen ||
 		!strings.EqualFold(s[:len(prefix)], prefix) {

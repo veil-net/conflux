@@ -190,13 +190,18 @@ func readConsoleSecret(ctx context.Context, h windows.Handle, ops consoleOps) ([
 		}
 
 		if _, ok := rec[0].keyChar(); !ok {
-			if _, err := ops.readInput(h, rec[:]); err != nil {
+			rn, err := ops.readInput(h, rec[:])
+			clear(rec[:])
+			if err != nil {
 				readErr = err
-				clear(rec[:])
 
 				break
 			}
-			clear(rec[:])
+			if rn == 0 {
+				readErr = errors.New("console input record could not be consumed")
+
+				break
+			}
 
 			continue
 		}

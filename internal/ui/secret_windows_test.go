@@ -216,6 +216,41 @@ func TestReadConsoleSecretEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("non-char readInput returning zero stops loop with non-EOF error", func(t *testing.T) {
+		readInputCalls := 0
+		ops := consoleOps{
+			getMode: func(_ windows.Handle, m *uint32) error {
+				*m = windows.ENABLE_PROCESSED_INPUT
+				return nil
+			},
+			setMode: func(windows.Handle, uint32) error { return nil },
+			wait:    func(windows.Handle, uint32) (uint32, error) { return windows.WAIT_OBJECT_0, nil },
+			peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+				buf[0] = inputRecord{eventType: 0x0010} // FOCUS_EVENT
+				return 1, nil
+			},
+			readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+				readInputCalls++
+				return 0, nil
+			},
+			readConsole: func(windows.Handle, []uint16) (uint32, error) {
+				t.Fatal("readConsole should not be called on non-char event")
+				return 0, nil
+			},
+		}
+
+		got, err := readConsoleSecret(t.Context(), 0, ops)
+		if err == nil || errors.Is(err, io.EOF) {
+			t.Fatalf("err = %v, want non-EOF error", err)
+		}
+		if got != nil {
+			t.Errorf("got = %#v, want nil", got)
+		}
+		if readInputCalls != 1 {
+			t.Errorf("readInputCalls = %d, want 1", readInputCalls)
+		}
+	})
+
 	t.Run("readConsole returning zero consumes stuck record", func(t *testing.T) {
 		events := []inputRecord{
 			keyRecord(1, 'z'), // stuck record causing ReadConsole -> (0, nil)

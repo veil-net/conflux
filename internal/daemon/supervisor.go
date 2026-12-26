@@ -340,10 +340,13 @@ func (s *Supervisor) serveChannel(ctx context.Context) (stop func()) {
 		defer close(done)
 
 		for delay := orDefault(s.channelRetry, channelRetryDelay); ; delay = min(2*delay, maxRetryDelay) {
+			t := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
+				t.Stop()
+
 				return
-			case <-time.After(delay):
+			case <-t.C:
 			}
 
 			// Channel says it serves, as at the first try.

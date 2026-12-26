@@ -1873,7 +1873,9 @@ func (s *Supervisor) MarkRenewalDue(chainDigest string) {
 // MarkRenewalDueFor records a cred-renewal-due event carrying evExpiry (or zero when absent)
 // against the active stored chain's digest and expiry. Delayed events expiring before the active
 // chain are ignored; early events expiring after the active chain are stored pending (without
-// binding to the old digest) so ClearRenewalDue on the replaced chain cannot erase them.
+// binding to the old digest) so ClearRenewalDue on the replaced chain cannot erase them. When
+// evExpiry is zero, an existing pending expiry is preserved unless curExpiry is strictly after
+// it, in which case the untimestamped event supersedes it and binds to chainDigest.
 func (s *Supervisor) MarkRenewalDueFor(chainDigest string, curExpiry, evExpiry time.Time) {
 	if !curExpiry.IsZero() {
 		curExpiry = curExpiry.UTC().Truncate(time.Second)

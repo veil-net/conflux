@@ -543,35 +543,64 @@ func samePath(a, b string) bool {
 	return ra == rb
 }
 
-func splitPathSegments(p string) []string {
+func splitPathSegments(p string, isSep func(byte) bool) []string {
 	return strings.FieldsFunc(p, func(r rune) bool {
-		return r <= 0x7f && os.IsPathSeparator(uint8(r))
+		return r <= 0x7f && isSep(uint8(r))
 	})
 }
 
+// resolvePathAnchor normalizes absolute, Windows drive-root-relative (\...), and
+// Windows drive-relative (D:...) paths against baseVol (and driveCwd for drive-relative
+// paths). It returns anchored=false for plain relative paths.
+func resolvePathAnchor(p, baseVol string, volumeName func(string) string, driveCwd func(string) (string, error), isSep func(byte) bool, sep string) (cur, rest string, anchored bool, err error) {
+	vol := volumeName(p)
+	tail := p[len(vol):]
+
+	switch {
+	case vol != "" && len(tail) > 0 && isSep(tail[0]):
+		return vol + sep, tail, true, nil
+	case vol != "":
+		absVol, err := driveCwd(vol)
+		if err != nil {
+			return "", "", false, err
+		}
+		aVol := volumeName(absVol)
+		aTail := absVol[len(aVol):]
+		if tail != "" && (len(aTail) == 0 || !isSep(aTail[len(aTail)-1])) {
+			aTail += sep
+		}
+		return aVol + sep, aTail + tail, true, nil
+	case len(p) > 0 && isSep(p[0]):
+		return baseVol + sep, p, true, nil
+	default:
+		return "", "", false, nil
+	}
+}
+
 func resolvePath(p string) string {
+	return resolvePathFor(p, filepath.VolumeName, func(vol string) (string, error) {
+		return filepath.Abs(vol + ".")
+	}, os.IsPathSeparator, string(filepath.Separator))
+}
+
+func resolvePathFor(p string, volumeName func(string) string, driveCwd func(string) (string, error), isSep func(byte) bool, sep string) string {
 	raw := p
+	var baseVol string
 	if !filepath.IsAbs(raw) {
 		wd, err := os.Getwd()
 		if err != nil {
 			return filepath.Clean(p)
 		}
-		if vol := filepath.VolumeName(raw); vol != "" {
-			absVol, err := filepath.Abs(vol + ".")
-			if err != nil {
-				return filepath.Clean(p)
-			}
-			raw = absVol + string(filepath.Separator) + raw[len(vol):]
-		} else if len(raw) > 0 && os.IsPathSeparator(raw[0]) {
-			raw = filepath.VolumeName(wd) + raw
-		} else {
-			raw = wd + string(filepath.Separator) + raw
+		baseVol = volumeName(wd)
+		if volumeName(raw) == "" && !(len(raw) > 0 && isSep(raw[0])) {
+			raw = wd + sep + raw
 		}
 	}
 
-	vol := filepath.VolumeName(raw)
-	rest := raw[len(vol):]
-	cur := vol + string(filepath.Separator)
+	cur, rest, anchored, err := resolvePathAnchor(raw, baseVol, volumeName, driveCwd, isSep, sep)
+	if err != nil || !anchored {
+		return filepath.Clean(p)
+	}
 	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
 		cur = resolved
 	}
@@ -579,7 +608,7 @@ func resolvePath(p string) string {
 	// Walk segments before cleaning so lexical ".." cannot erase a symlink prefix
 	// (e.g. dir/a/../fresh.pem where dir/a -> other/nested), while still following
 	// dangling symlinks up to 16 hops.
-	parts := splitPathSegments(rest)
+	parts := splitPathSegments(rest, isSep)
 	missingDepth := 0
 	hops := 0
 
@@ -615,15 +644,20 @@ func resolvePath(p string) string {
 		if fi, err := os.Lstat(next); err == nil && fi.Mode()&os.ModeSymlink != 0 && hops < 16 {
 			if target, rerr := os.Readlink(next); rerr == nil {
 				hops++
-				if filepath.IsAbs(target) {
-					tVol := filepath.VolumeName(target)
-					cur = tVol + string(filepath.Separator)
+				tCur, tRest, anchored, aerr := resolvePathAnchor(target, volumeName(cur), volumeName, driveCwd, isSep, sep)
+				if aerr != nil {
+					missingDepth = 1
+					cur = next
+					continue
+				}
+				if anchored {
+					cur = tCur
 					if resolved, eerr := filepath.EvalSymlinks(cur); eerr == nil {
 						cur = resolved
 					}
-					parts = append(splitPathSegments(target[len(tVol):]), parts...)
+					parts = append(splitPathSegments(tRest, isSep), parts...)
 				} else {
-					parts = append(splitPathSegments(target), parts...)
+					parts = append(splitPathSegments(target, isSep), parts...)
 				}
 				continue
 			}

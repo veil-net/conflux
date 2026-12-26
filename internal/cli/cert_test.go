@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net"
 	"os"
@@ -865,5 +866,101 @@ func TestPassphraseFlagsRequireEncryption(t *testing.T) {
 
 	if _, stderr := certIn(t, dir, ExitError, "ca", "init", filepath.Join(dir, "ca"), "--name", "Test", "--no-encrypt", "--passphrase-env", "CONFLUX_TEST_PW"); !strings.Contains(stderr, "--no-encrypt") {
 		t.Errorf("ca init with --no-encrypt and --passphrase-env said: %s", stderr)
+	}
+}
+
+func TestResolvePathForWindowsTargets(t *testing.T) {
+	dir := t.TempDir()
+	realDir := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		realDir = r
+	}
+	dCwd := filepath.Join(realDir, "d-cwd")
+
+	volName := func(p string) string {
+		if len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' {
+			return p[:2]
+		}
+		return ""
+	}
+	isSep := func(b byte) bool {
+		return b == '/' || b == '\\'
+	}
+	driveCwd := func(vol string) (string, error) {
+		if vol == "D:" {
+			return dCwd, nil
+		}
+		return "", errors.New("unexpected volume " + vol)
+	}
+	sep := string(filepath.Separator)
+
+	// 1. Symlink targeting a Windows drive-root-relative path (\other\fresh.pem).
+	rootLink := filepath.Join(dir, "root-link")
+	if err := os.Symlink(`\other\fresh.pem`, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	wantRoot := filepath.Clean(sep + filepath.Join("other", "fresh.pem"))
+	if got := resolvePathFor(rootLink, volName, driveCwd, isSep, sep); got != wantRoot {
+		t.Errorf("resolvePathFor(root-relative symlink) = %q, want %q", got, wantRoot)
+	}
+
+	// 2. Symlink targeting a Windows drive-relative path (D:fresh.pem).
+	driveLink := filepath.Join(dir, "drive-link")
+	if err := os.Symlink(`D:fresh.pem`, driveLink); err != nil {
+		t.Fatal(err)
+	}
+	wantDrive := filepath.Join(dCwd, "fresh.pem")
+	if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
+		t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
+	}
+
+	// 3. Initial raw drive-relative and drive-root-relative paths.
+	if got := resolvePathFor(`D:fresh.pem`, volName, driveCwd, isSep, sep); got != wantDrive {
+		t.Errorf("resolvePathFor(raw drive-relative) = %q, want %q", got, wantDrive)
+	}
+	if got := resolvePathFor(`\other\fresh.pem`, volName, driveCwd, isSep, sep); got != wantRoot {
+		t.Errorf("resolvePathFor(raw root-relative) = %q, want %q", got, wantRoot)
+	}
+
+	// 4. Windows volume semantics for resolvePathAnchor.
+	winCwd := func(vol string) (string, error) {
+		if vol == "D:" {
+			return `D:\sub`, nil
+		}
+		if vol == "E:" {
+			return `E:\`, nil
+		}
+		return "", errors.New("unexpected volume " + vol)
+	}
+	for _, tc := range []struct {
+		p, baseVol   string
+		wantCur      string
+		wantRest     string
+		wantAnchored bool
+		wantErr      bool
+		cwdFn        func(string) (string, error)
+	}{
+		{p: `\other\fresh.pem`, baseVol: "D:", wantCur: `D:\`, wantRest: `\other\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:fresh.pem`, baseVol: "C:", wantCur: `D:\`, wantRest: `\sub\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:`, baseVol: "C:", wantCur: `D:\`, wantRest: `\sub`, wantAnchored: true, cwdFn: winCwd},
+		{p: `E:fresh.pem`, baseVol: "C:", wantCur: `E:\`, wantRest: `\fresh.pem`, wantAnchored: true, cwdFn: winCwd},
+		{p: `D:\abs\fresh.pem`, baseVol: "C:", wantCur: `D:\`, wantRest: `\abs\fresh.pem`, wantAnchored: true, cwdFn: func(string) (string, error) {
+			return "", errors.New("driveCwd must not be called for absolute path")
+		}},
+		{p: `rel\fresh.pem`, baseVol: "C:", wantAnchored: false, cwdFn: winCwd},
+		{p: `Z:fresh.pem`, baseVol: "C:", wantErr: true, cwdFn: winCwd},
+	} {
+		cur, rest, anchored, err := resolvePathAnchor(tc.p, tc.baseVol, volName, tc.cwdFn, isSep, `\`)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("resolvePathAnchor(%q, %q) err = %v, wantErr %v", tc.p, tc.baseVol, err, tc.wantErr)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if cur != tc.wantCur || rest != tc.wantRest || anchored != tc.wantAnchored {
+			t.Errorf("resolvePathAnchor(%q, %q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.p, tc.baseVol, cur, rest, anchored, tc.wantCur, tc.wantRest, tc.wantAnchored)
+		}
 	}
 }

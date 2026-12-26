@@ -423,7 +423,7 @@ func registerOut(fs *flag.FlagSet, def string) outFlags {
 	return outFlags{
 		out:   fs.String("out", def, "where to write it; - is stdout"),
 		der:   fs.Bool("der", false, "write DER rather than PEM"),
-		force: fs.Bool("force", false, "replace a key already at --out or --pubout, which is otherwise refused"),
+		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused"),
 	}
 }
 
@@ -446,6 +446,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 	pubout := fs.String("pubout", "", "also write the public key here")
 	pass := registerPass(fs, "", "to encrypt with")
 	out := registerOut(fs, "")
+	fs.Lookup("force").Usage = "replace a key already at --out or --pubout, which is otherwise refused"
 
 	if _, code, ok := certParse(fs, args, none); !ok {
 		return code
@@ -1114,7 +1115,7 @@ func runCertConvert(ctx context.Context, args []string) int {
 	pass := registerPass(fs, "", "to open the key")
 	newPass := registerPass(fs, "new-", "to encrypt with")
 	out := outFlags{out: fs.String("out", "", "where to write it; - is stdout"), der: new(bool),
-		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused")}
+		force: fs.Bool("force", false, "replace a key already at --out or --pubout, which is otherwise refused")}
 
 	pos, code, ok := certParse(fs, args, exactly(1))
 	if !ok {

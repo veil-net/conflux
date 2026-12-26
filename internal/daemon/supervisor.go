@@ -94,7 +94,8 @@ type Supervisor struct {
 	// decidePriv overrides s.privilegeFor in tests.
 	decidePriv func(*config.Config) Privilege
 
-	// onEvent, where set in a test, is called after watchEvents processes an event.
+	// onEvent, where set in a test, is called after watchEvents processes an app-renewed
+	// cred-renewal-due event.
 	onEvent func(kind, detail string)
 
 	// channelRetry and retry are the first waits before the channel, and a start that failed

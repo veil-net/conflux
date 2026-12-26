@@ -67,8 +67,9 @@ IETF drafts, and Go does not make them; a mixed chain is the way to have both.
   is read as the same key. `convert` writes it out as PKCS#8.
 - **Writing.** A key in the clear is written mode 0600 (owner-only on Windows), atomically.
   Writing any object over an existing private key (in the clear, encrypted, legacy encrypted PEM,
-  PKCS#12, or unsupported `PRIVATE KEY` block) is refused without `--force`, since a key
-  overwritten is lost; `genkey` also refuses `--pubout` naming the same path as `--out`.
+  PKCS#12, or unsupported `PRIVATE KEY` block) or an unreadable (`permission denied`) file is
+  refused without `--force`, since a key overwritten is lost; `genkey` also refuses `--pubout`
+  naming the same path as `--out`.
   A key in the clear is never printed to a terminal either. `--out -` prints to stdout only when
   stdout is not a terminal.
 

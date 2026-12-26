@@ -1,0 +1,185 @@
+//go:build windows
+
+package ui
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"slices"
+	"testing"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func keyRecord(keyDown uint32, ch uint16) inputRecord {
+	var r inputRecord
+	r.eventType = inputEventKey
+	binary.LittleEndian.PutUint32(r.event[keyEventOffsetKey:keyEventOffsetKey+4], keyDown)
+	binary.LittleEndian.PutUint16(r.event[keyEventOffsetChr:keyEventOffsetChr+2], ch)
+	return r
+}
+
+func TestInputRecordLayout(t *testing.T) {
+	if got := unsafe.Sizeof(inputRecord{}); got != 20 {
+		t.Fatalf("sizeof(inputRecord) = %d, want 20", got)
+	}
+}
+
+func TestReadConsoleSecretReadsClearsAndRestoresMode(t *testing.T) {
+	initialMode := uint32(windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_INPUT)
+	currentMode := initialMode
+	var modes []uint32
+
+	// Queue a non-char focus event, a key-up event, and then a key-down char event.
+	events := []inputRecord{
+		{eventType: 0x0010}, // FOCUS_EVENT
+		keyRecord(0, 'x'),   // key up
+		keyRecord(1, 'a'),   // key down
+	}
+	payload := utf16.Encode([]rune("  ab\b🚀\b c\r\n"))
+	var (
+		capturedU16 []uint16
+		readCalls   int
+		discarded   int
+	)
+
+	ops := consoleOps{
+		getMode: func(_ windows.Handle, m *uint32) error {
+			*m = currentMode
+			return nil
+		},
+		setMode: func(_ windows.Handle, m uint32) error {
+			currentMode = m
+			modes = append(modes, m)
+			return nil
+		},
+		wait: func(windows.Handle, uint32) (uint32, error) {
+			return windows.WAIT_OBJECT_0, nil
+		},
+		peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+			if len(events) == 0 {
+				return 0, nil
+			}
+			buf[0] = events[0]
+			return 1, nil
+		},
+		readInput: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+			buf[0] = events[0]
+			events = events[1:]
+			discarded++
+			return 1, nil
+		},
+		readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			readCalls++
+			if currentMode&windows.ENABLE_LINE_INPUT != 0 {
+				t.Error("ENABLE_LINE_INPUT still set during readConsole")
+			}
+			n := copy(buf, payload)
+			capturedU16 = buf[:n]
+			return uint32(n), nil
+		},
+	}
+
+	got, err := readConsoleSecret(t.Context(), 0, ops)
+	if err != nil {
+		t.Fatalf("readConsoleSecret: %v", err)
+	}
+	if string(got) != "  a c" {
+		t.Errorf("readConsoleSecret = %q, want %q", string(got), "  a c")
+	}
+	if discarded != 2 {
+		t.Errorf("discarded non-char events = %d, want 2", discarded)
+	}
+	if readCalls != 1 {
+		t.Errorf("readConsole calls = %d, want 1", readCalls)
+	}
+	if !slices.Equal(modes, []uint32{windows.ENABLE_PROCESSED_INPUT, initialMode}) {
+		t.Errorf("mode transitions = %v, want [%d %d]", modes, windows.ENABLE_PROCESSED_INPUT, initialMode)
+	}
+	for i, v := range capturedU16 {
+		if v != 0 {
+			t.Fatalf("capturedU16[%d] = %#x, want cleared (0)", i, v)
+		}
+	}
+}
+
+func TestReadConsoleSecretCancelRestoresMode(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	initialMode := uint32(windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_INPUT)
+	currentMode := initialMode
+	waits := 0
+
+	ops := consoleOps{
+		getMode: func(_ windows.Handle, m *uint32) error {
+			*m = currentMode
+			return nil
+		},
+		setMode: func(_ windows.Handle, m uint32) error {
+			currentMode = m
+			return nil
+		},
+		wait: func(windows.Handle, uint32) (uint32, error) {
+			waits++
+			if waits == 2 {
+				cancel()
+			}
+			return uint32(windows.WAIT_TIMEOUT), nil
+		},
+		peek: func(windows.Handle, []inputRecord) (uint32, error) {
+			t.Fatal("peek should not be called on WAIT_TIMEOUT")
+			return 0, nil
+		},
+		readInput: func(windows.Handle, []inputRecord) (uint32, error) {
+			t.Fatal("readInput should not be called on WAIT_TIMEOUT")
+			return 0, nil
+		},
+		readConsole: func(windows.Handle, []uint16) (uint32, error) {
+			t.Fatal("readConsole should not be called on WAIT_TIMEOUT")
+			return 0, nil
+		},
+	}
+
+	got, err := readConsoleSecret(ctx, 0, ops)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("readConsoleSecret = %q, %v; want context.Canceled", got, err)
+	}
+	if currentMode != initialMode {
+		t.Errorf("console mode = %#x, want restored %#x", currentMode, initialMode)
+	}
+}
+
+func TestReadConsoleSecretEOFWithPartialInput(t *testing.T) {
+	initialMode := uint32(windows.ENABLE_PROCESSED_INPUT)
+	payload := []uint16{'o', 'k', 0x04}
+
+	ops := consoleOps{
+		getMode: func(_ windows.Handle, m *uint32) error {
+			*m = initialMode
+			return nil
+		},
+		setMode: func(windows.Handle, uint32) error { return nil },
+		wait: func(windows.Handle, uint32) (uint32, error) {
+			return windows.WAIT_OBJECT_0, nil
+		},
+		peek: func(_ windows.Handle, buf []inputRecord) (uint32, error) {
+			buf[0] = keyRecord(1, 'o')
+			return 1, nil
+		},
+		readInput: func(windows.Handle, []inputRecord) (uint32, error) { return 0, nil },
+		readConsole: func(_ windows.Handle, buf []uint16) (uint32, error) {
+			return uint32(copy(buf, payload)), nil
+		},
+	}
+
+	got, err := readConsoleSecret(t.Context(), 0, ops)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("err = %v, want io.EOF", err)
+	}
+	if string(got) != "ok" {
+		t.Errorf("got = %q, want %q", string(got), "ok")
+	}
+}

@@ -261,6 +261,53 @@ func TestKeysAreKept(t *testing.T) {
 	if afterOther, _ := os.ReadFile(filepath.Join(dir, "other.pem")); !strings.Contains(string(afterOther), "BEGIN PUBLIC KEY") {
 		t.Errorf("convert --pubout --force wrote:\n%s", afterOther)
 	}
+
+	// Dir symlink collision for non-existent file.
+	realSub := filepath.Join(dir, "real-sub")
+	if err := os.Mkdir(realSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subLink := filepath.Join(dir, "sub-link")
+	if err := os.Symlink(realSub, subLink); err == nil {
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", filepath.Join("real-sub", "fresh.pem"), "--pubout", filepath.Join("sub-link", "fresh.pem"))
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with dir-symlink --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(realSub, "fresh.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote real-sub/fresh.pem despite dir-symlink --pubout: %v", err)
+		}
+	}
+
+	// Dangling symlink collision for non-existent target.
+	dangling := filepath.Join(dir, "dangling-link.pem")
+	if err := os.Symlink(filepath.Join(dir, "dangling-target.pem"), dangling); err == nil {
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "dangling-target.pem", "--pubout", "dangling-link.pem")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with dangling-symlink --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "dangling-target.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote dangling-target.pem despite dangling-symlink --pubout: %v", err)
+		}
+	}
+
+	// genkey --out new.pem --pubout other-key.pem: refused without --force leaving no new.pem; succeeds with --force.
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "other-key.pem")
+	beforeOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem"))
+	_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", "new.pem", "--pubout", "other-key.pem")
+	if !strings.Contains(stderr, "--force") {
+		t.Errorf("genkey --pubout over existing key without --force said: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.pem")); !os.IsNotExist(err) {
+		t.Errorf("genkey left new.pem behind after refusing --pubout over existing key: %v", err)
+	}
+	if afterOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem")); string(afterOtherKey) != string(beforeOtherKey) {
+		t.Error("genkey overwrote other-key.pem without --force")
+	}
+
+	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "new.pem", "--pubout", "other-key.pem", "--force")
+	if afterOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem")); !strings.Contains(string(afterOtherKey), "BEGIN PUBLIC KEY") {
+		t.Errorf("genkey --pubout --force wrote:\n%s", afterOtherKey)
+	}
 }
 
 // TestRefusesUnapprovedEncryptionBeforePassphrasePrompt: an unapproved encrypted key or

@@ -290,7 +290,7 @@ func Write(path string, objs []Object, der, force bool) error {
 		perm = 0o600
 	}
 
-	if !force && !isKey && holdsKey(path) {
+	if !force && !isKey && HoldsKey(path) {
 		return fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", path)
 	}
 
@@ -302,10 +302,10 @@ func Write(path string, objs []Object, der, force bool) error {
 	return err
 }
 
-// holdsKey reports whether path already exists as a regular file (following symlinks) holding a
+// HoldsKey reports whether path already exists as a regular file (following symlinks) holding a
 // private key (in the clear, encrypted, legacy encrypted PEM, PKCS#12, or an unsupported
 // PRIVATE KEY PEM block), or cannot be read due to permission error.
-func holdsKey(path string) bool {
+func HoldsKey(path string) bool {
 	st, err := os.Stat(path)
 	if err != nil {
 		return errors.Is(err, os.ErrPermission)

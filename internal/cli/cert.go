@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -422,7 +423,7 @@ func registerOut(fs *flag.FlagSet, def string) outFlags {
 	return outFlags{
 		out:   fs.String("out", def, "where to write it; - is stdout"),
 		der:   fs.Bool("der", false, "write DER rather than PEM"),
-		force: fs.Bool("force", false, "replace a key already at --out, which is otherwise refused"),
+		force: fs.Bool("force", false, "replace a key already at --out or --pubout, which is otherwise refused"),
 	}
 }
 
@@ -456,6 +457,10 @@ func runCertGenkey(ctx context.Context, args []string) int {
 
 	if *pubout != "" && *out.out != "-" && *pubout != "-" && samePath(*out.out, *pubout) {
 		return fail(errors.New("--pubout must differ from --out, so the public key does not overwrite the private key"))
+	}
+
+	if *pubout != "" && *pubout != "-" && !*out.force && pki.HoldsKey(*pubout) {
+		return fail(fmt.Errorf("%s is already there, and a key overwritten is lost; --force replaces it", *pubout))
 	}
 
 	if pass.given() && !*encrypt {
@@ -507,7 +512,7 @@ func runCertGenkey(ctx context.Context, args []string) int {
 			return fail(err)
 		}
 
-		if err := pki.Write(*pubout, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, *out.der, false); err != nil {
+		if err := pki.Write(*pubout, []pki.Object{{Kind: pki.KindPublicKey, DER: spki}}, *out.der, *out.force); err != nil {
 			return fail(err)
 		}
 
@@ -520,19 +525,72 @@ func runCertGenkey(ctx context.Context, args []string) int {
 }
 
 // samePath reports whether a and b name the same file, whether they already exist (via
-// sameFile, following symlinks) or not (via filepath.Abs and filepath.Clean).
+// sameFile, following symlinks) or not (resolving existing parent symlinks, dangling symlink
+// targets, and OS case-folding on Windows and macOS).
 func samePath(a, b string) bool {
 	if sameFile(a, b) {
 		return true
 	}
 
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
+	ra, rb := resolvePath(a), resolvePath(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(ra, rb)
 	}
 
-	return filepath.Clean(absA) == filepath.Clean(absB)
+	return ra == rb
+}
+
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	abs = filepath.Clean(abs)
+
+	// Follow dangling symlinks iteratively (bounded to guard against cycles).
+	for range 16 {
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			return resolved
+		}
+
+		target, err := os.Readlink(abs)
+		if err != nil {
+			break
+		}
+
+		parent := filepath.Dir(abs)
+		if resolvedParent, err := filepath.EvalSymlinks(parent); err == nil {
+			parent = resolvedParent
+		}
+
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(parent, target)
+		}
+
+		abs = filepath.Clean(target)
+	}
+
+	// Walk up to the nearest existing ancestor so symlinked directories resolve even when
+	// the target file (or nested subdirectories) do not exist yet.
+	var tail []string
+	cur := abs
+	for {
+		dir := filepath.Dir(cur)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			parts := make([]string, 0, 2+len(tail))
+			parts = append(parts, resolved, filepath.Base(cur))
+			parts = append(parts, tail...)
+
+			return filepath.Join(parts...)
+		}
+
+		if dir == cur {
+			return abs
+		}
+
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = dir
+	}
 }
 
 func algNames() string {

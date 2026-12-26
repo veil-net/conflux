@@ -65,10 +65,12 @@ IETF drafts, and Go does not make them; a mixed chain is the way to have both.
   (OpenSSL's `priv-only`) cannot be read: nothing can recover a seed.
 - **Older forms.** An EC or RSA key in its pre-PKCS#8 form (`EC PRIVATE KEY`, `RSA PRIVATE KEY`)
   is read as the same key. `convert` writes it out as PKCS#8.
-- **Writing.** A key in the clear is written mode 0600 (owner-only on Windows), atomically. It is
-  never written over a file already there without `--force`, since a key overwritten is lost.
-  It is never printed to a terminal either. `--out -` prints to stdout only when stdout is not a
-  terminal.
+- **Writing.** A key in the clear is written mode 0600 (owner-only on Windows), atomically.
+  Writing any object over an existing private key (in the clear, encrypted, legacy encrypted PEM,
+  PKCS#12, or unsupported `PRIVATE KEY` block) is refused without `--force`, since a key
+  overwritten is lost; `genkey` also refuses `--pubout` naming the same path as `--out`.
+  A key in the clear is never printed to a terminal either. `--out -` prints to stdout only when
+  stdout is not a terminal.
 
 ### Encrypted keys
 

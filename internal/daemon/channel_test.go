@@ -1251,4 +1251,22 @@ func TestAppRenewedCredRenewalDueRaces(t *testing.T) {
 			t.Fatalf("pending expiry for incoming chain B was clobbered by untimestamped event for A")
 		}
 	})
+
+	t.Run("untimestamped event for superseding chain C replaces stale pending expiry B", func(t *testing.T) {
+		is := newIssuer(t)
+		d := dirs(t)
+		tA := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tB := time.Now().Add(20 * 24 * time.Hour).UTC().Truncate(time.Second)
+		tC := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
+
+		s := &Supervisor{Dirs: d}
+		s.MarkRenewalDueFor("digest-a", tA, tB)
+
+		digestC := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-c"), tC)
+		s.MarkRenewalDueFor(digestC, tC, time.Time{})
+
+		if !s.RenewalDue(digestC) {
+			t.Fatalf("RenewalDue(%s) = false after untimestamped event for superseding chain C (exp %s) with stale pending B (exp %s), want true", digestC, tC.Format(time.RFC3339), tB.Format(time.RFC3339))
+		}
+	})
 }

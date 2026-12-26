@@ -1874,9 +1874,14 @@ func (s *Supervisor) MarkRenewalDue(chainDigest string) {
 // chain are ignored; early events expiring after the active chain are stored pending (without
 // binding to the old digest) so ClearRenewalDue on the replaced chain cannot erase them.
 func (s *Supervisor) MarkRenewalDueFor(chainDigest string, curExpiry, evExpiry time.Time) {
+	if !curExpiry.IsZero() {
+		curExpiry = curExpiry.UTC().Truncate(time.Second)
+	}
+
 	if evExpiry.IsZero() {
 		s.mu.Lock()
-		if s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() {
+		if s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() &&
+			(curExpiry.IsZero() || !curExpiry.After(s.renewalDueExpiry)) {
 			s.mu.Unlock()
 
 			return
@@ -1890,9 +1895,6 @@ func (s *Supervisor) MarkRenewalDueFor(chainDigest string, curExpiry, evExpiry t
 	}
 
 	evExpiry = evExpiry.UTC().Truncate(time.Second)
-	if !curExpiry.IsZero() {
-		curExpiry = curExpiry.UTC().Truncate(time.Second)
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

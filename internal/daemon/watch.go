@@ -395,6 +395,10 @@ func (s *Supervisor) restartObserver(ctx context.Context, cfg *config.Config, wa
 	}
 
 	if k.failed(err) {
+		if !cfg.Anchor() {
+			s.refused(fmt.Errorf("the observer cannot start: %w", err))
+		}
+
 		s.report().Warn("the observer cannot start: %v\n"+
 			"  conflux stops starting the observer until the service is started again", err)
 

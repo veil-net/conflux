@@ -528,6 +528,10 @@ func TestTheWatcherGivesUpOnAnObserverTheHostRefuses(t *testing.T) {
 		t.Error("observe-only ready marker was not cleared when observer failed and was given up on")
 	}
 
+	if _, why, ok := Refused(s.Dirs); !ok || !strings.Contains(why, "the observer cannot start:") {
+		t.Errorf("Refused() = (why=%q, ok=%v), want ok=true containing %q", why, ok, "the observer cannot start:")
+	}
+
 	if n := strings.Count(strings.Join(ran(t, log), "\n"), "observe"); n != rebuildRefusals {
 		t.Errorf("started %d times before giving up, want %d", n, rebuildRefusals)
 	}

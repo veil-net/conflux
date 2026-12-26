@@ -525,11 +525,13 @@ func runCertGenkey(ctx context.Context, args []string) int {
 }
 
 // samePath reports whether a and b name the same file, whether they already exist (via
-// sameFile, following symlinks) or not (resolving existing parent symlinks, dangling symlink
+// os.SameFile, following symlinks) or not (resolving existing parent symlinks, dangling symlink
 // targets, and OS case-folding on Windows and macOS).
 func samePath(a, b string) bool {
-	if sameFile(a, b) {
-		return true
+	if fiA, errA := os.Stat(a); errA == nil {
+		if fiB, errB := os.Stat(b); errB == nil {
+			return os.SameFile(fiA, fiB)
+		}
 	}
 
 	ra, rb := resolvePath(a), resolvePath(b)
@@ -540,57 +542,98 @@ func samePath(a, b string) bool {
 	return ra == rb
 }
 
+func splitPathSegments(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r <= 0x7f && os.IsPathSeparator(uint8(r))
+	})
+}
+
 func resolvePath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return filepath.Clean(p)
-	}
-	abs = filepath.Clean(abs)
-
-	// Follow dangling symlinks iteratively (bounded to guard against cycles).
-	for range 16 {
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-			return resolved
-		}
-
-		target, err := os.Readlink(abs)
+	raw := p
+	if !filepath.IsAbs(raw) {
+		wd, err := os.Getwd()
 		if err != nil {
-			break
+			return filepath.Clean(p)
 		}
-
-		parent := filepath.Dir(abs)
-		if resolvedParent, err := filepath.EvalSymlinks(parent); err == nil {
-			parent = resolvedParent
+		if vol := filepath.VolumeName(raw); vol != "" {
+			absVol, err := filepath.Abs(vol + ".")
+			if err != nil {
+				return filepath.Clean(p)
+			}
+			raw = absVol + string(filepath.Separator) + raw[len(vol):]
+		} else if len(raw) > 0 && os.IsPathSeparator(raw[0]) {
+			raw = filepath.VolumeName(wd) + raw
+		} else {
+			raw = wd + string(filepath.Separator) + raw
 		}
-
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(parent, target)
-		}
-
-		abs = filepath.Clean(target)
 	}
 
-	// Walk up to the nearest existing ancestor so symlinked directories resolve even when
-	// the target file (or nested subdirectories) do not exist yet.
-	var tail []string
-	cur := abs
-	for {
-		dir := filepath.Dir(cur)
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			parts := make([]string, 0, 2+len(tail))
-			parts = append(parts, resolved, filepath.Base(cur))
-			parts = append(parts, tail...)
-
-			return filepath.Join(parts...)
-		}
-
-		if dir == cur {
-			return abs
-		}
-
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		cur = dir
+	vol := filepath.VolumeName(raw)
+	rest := raw[len(vol):]
+	cur := vol + string(filepath.Separator)
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
 	}
+
+	// Walk segments before cleaning so lexical ".." cannot erase a symlink prefix
+	// (e.g. dir/a/../fresh.pem where dir/a -> other/nested), while still following
+	// dangling symlinks up to 16 hops.
+	parts := splitPathSegments(rest)
+	missingDepth := 0
+	hops := 0
+
+	for len(parts) > 0 {
+		seg := parts[0]
+		parts = parts[1:]
+
+		if seg == "" || seg == "." {
+			continue
+		}
+
+		if seg == ".." {
+			if missingDepth > 0 {
+				missingDepth--
+			}
+
+			cur = filepath.Dir(cur)
+			continue
+		}
+
+		next := filepath.Join(cur, seg)
+		if missingDepth > 0 {
+			missingDepth++
+			cur = next
+			continue
+		}
+
+		if resolved, err := filepath.EvalSymlinks(next); err == nil {
+			cur = resolved
+			continue
+		}
+
+		if fi, err := os.Lstat(next); err == nil && fi.Mode()&os.ModeSymlink != 0 && hops < 16 {
+			if target, rerr := os.Readlink(next); rerr == nil {
+				hops++
+				if filepath.IsAbs(target) {
+					tVol := filepath.VolumeName(target)
+					cur = tVol + string(filepath.Separator)
+					if resolved, eerr := filepath.EvalSymlinks(cur); eerr == nil {
+						cur = resolved
+					}
+					parts = append(splitPathSegments(target[len(tVol):]), parts...)
+				} else {
+					parts = append(splitPathSegments(target), parts...)
+				}
+				continue
+			}
+		}
+
+		// Missing entry, unreadable entry, or symlink hop limit exceeded.
+		missingDepth = 1
+		cur = next
+	}
+
+	return filepath.Clean(cur)
 }
 
 func algNames() string {

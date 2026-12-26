@@ -290,6 +290,41 @@ func TestKeysAreKept(t *testing.T) {
 		}
 	}
 
+	// Symlink followed by .. resolves the symlink before collapsing ..
+	otherNested := filepath.Join(dir, "other", "nested")
+	if err := os.MkdirAll(otherNested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(dir, "dir")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dirLink := filepath.Join(subDir, "a")
+	if err := os.Symlink(otherNested, dirLink); err == nil {
+		outRel := filepath.FromSlash("dir/a/../fresh.pem")
+		pubRel := filepath.FromSlash("other/fresh.pem")
+		_, stderr = certIn(t, dir, ExitError, "genkey", "--alg", "ed25519", "--out", outRel, "--pubout", pubRel, "--force")
+		if !strings.Contains(stderr, "--pubout") {
+			t.Errorf("genkey with symlink/.. --out and --pubout said: %s", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "other", "fresh.pem")); !os.IsNotExist(err) {
+			t.Errorf("genkey wrote other/fresh.pem despite symlink/.. collision: %v", err)
+		}
+	}
+
+	// Distinct existing files are never reported as the same path.
+	f1 := filepath.Join(dir, "distinct-a.pem")
+	f2 := filepath.Join(dir, "distinct-b.pem")
+	if err := os.WriteFile(f1, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f2, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if samePath(f1, f2) {
+		t.Errorf("samePath reported distinct existing files %s and %s as the same", f1, f2)
+	}
+
 	// genkey --out new.pem --pubout other-key.pem: refused without --force leaving no new.pem; succeeds with --force.
 	certIn(t, dir, ExitOK, "genkey", "--alg", "ed25519", "--out", "other-key.pem")
 	beforeOtherKey, _ := os.ReadFile(filepath.Join(dir, "other-key.pem"))

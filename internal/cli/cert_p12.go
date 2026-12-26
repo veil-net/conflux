@@ -91,18 +91,7 @@ func runP12Export(ctx context.Context, args []string) int {
 	}
 
 	// The key's certificate first, the rest in the order given; check before prompting for a passphrase.
-	matched := false
-	for i, c := range certs {
-		if pki.SamePublicKey(c.PublicKey, key.Public()) {
-			copy(certs[1:i+1], certs[:i])
-			certs[0] = c
-			matched = true
-
-			break
-		}
-	}
-
-	if !matched {
+	if !pki.LeafFirst(certs, key.Public()) {
 		return fail(errors.New("none of the certificates matches the private key"))
 	}
 

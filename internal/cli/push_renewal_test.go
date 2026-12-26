@@ -1389,23 +1389,15 @@ func (s *dueSupervisor) ClearRenewalDue(expected string) {
 	s.mu.Unlock()
 }
 
-// heldChainDigest returns the chain digest of the credential currently stored on d,
-// preferring state.json's ChainTaken when present.
-func heldChainDigest(d paths.Dirs) string {
-	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
-		return st.ChainTaken
-	}
-
-	if held, _ := heldCredential(d); held != nil {
-		return held.ChainDigest()
-	}
-
-	return ""
-}
-
 func TestControlStatusReportsAndPushClearsRenewalDue(t *testing.T) {
 	h, d, asked := appRenewedMachine(t)
-	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: heldChainDigest(d)}
+	var chain string
+	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
+		chain = st.ChainTaken
+	} else if held, _ := heldCredential(d); held != nil {
+		chain = held.ChainDigest()
+	}
+	sup := &dueSupervisor{swapping: swapping{t: t, d: d, asked: asked}, due: true, chain: chain}
 	h.sup = sup
 	renewingHot(t)
 

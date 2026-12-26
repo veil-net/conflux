@@ -104,6 +104,50 @@ func TestWriteKeepsKeys(t *testing.T) {
 		t.Errorf("a public key over an encrypted private key without --force: %v", err)
 	}
 
+	legacyPath := filepath.Join(dir, "legacy.pem")
+	legacy := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Headers: map[string]string{
+		"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-256-CBC,00000000000000000000000000000000",
+	}, Bytes: []byte("junk")})
+	if err := os.WriteFile(legacyPath, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(legacyPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over a legacy encrypted PEM key without --force: %v", err)
+	}
+
+	p12Path := filepath.Join(dir, "bundle.p12")
+	root, rk := ca(t, ECDSAP256, "CN=p12-root", 30)
+	p12, err := EncodePKCS12(rk, []*x509.Certificate{root}, []byte("bundle passphrase"), "bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p12Path, p12, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(p12Path, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over a PKCS#12 bundle without --force: %v", err)
+	}
+
+	opensshPath := filepath.Join(dir, "openssh.pem")
+	openssh := pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: []byte("opaque")})
+	if err := os.WriteFile(opensshPath, openssh, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(opensshPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("a public key over an OPENSSH PRIVATE KEY without --force: %v", err)
+	}
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		permPath := filepath.Join(dir, "unreadable.pem")
+		if err := os.WriteFile(permPath, key[0].PEM(), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(permPath, 0o600) })
+		if err := Write(permPath, pub, false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+			t.Errorf("a public key over a 0000-mode file without --force: %v", err)
+		}
+	}
+
 	if err := Write(path, pub, false, true); err != nil {
 		t.Errorf("a forced public key write over a private key: %v", err)
 	}
@@ -115,8 +159,12 @@ func TestWriteKeepsKeys(t *testing.T) {
 		}
 	}
 
-	if entries, _ := os.ReadDir(dir); len(entries) != 3 {
-		t.Errorf("the writes left %d files, want the 3 named", len(entries))
+	wantFiles := 6
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		wantFiles = 7
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != wantFiles {
+		t.Errorf("the writes left %d files, want the %d named", len(entries), wantFiles)
 	}
 
 	was := StdoutIsTerminal

@@ -303,16 +303,26 @@ func Write(path string, objs []Object, der, force bool) error {
 }
 
 // holdsKey reports whether path already exists as a regular file (following symlinks) holding a
-// private key (in the clear or encrypted).
+// private key (in the clear, encrypted, legacy encrypted PEM, PKCS#12, or an unsupported
+// PRIVATE KEY PEM block), or cannot be read due to permission error.
 func holdsKey(path string) bool {
 	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil {
+		return errors.Is(err, os.ErrPermission)
+	}
+	if !st.Mode().IsRegular() {
 		return false
 	}
 
-	objs, err := ReadFile(path)
+	raw, err := ReadRaw(path, "certificate, request, list or key")
 	if err != nil {
-		return false
+		return errors.Is(err, os.ErrPermission)
+	}
+	defer clear(raw)
+
+	objs, err := Parse(raw)
+	if err != nil {
+		return looksLikeKey(raw)
 	}
 
 	found := false
@@ -327,6 +337,36 @@ func holdsKey(path string) bool {
 	}
 
 	return found
+}
+
+// looksLikeKey conservatively flags unparseable files that appear to hold key material:
+// PKCS#12 bundles, legacy encrypted PEM (DEK-Info:), or any BEGIN ... PRIVATE KEY PEM block.
+func looksLikeKey(raw []byte) bool {
+	if IsPKCS12(raw) || bytes.Contains(raw, []byte("DEK-Info:")) {
+		return true
+	}
+
+	for rest := raw; ; {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+
+		if _, legacy := block.Headers["DEK-Info"]; legacy || strings.Contains(block.Type, "PRIVATE KEY") {
+			return true
+		}
+
+		rest = next
+	}
+
+	for line := range bytes.Lines(raw) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasPrefix(line, []byte("-----BEGIN ")) && bytes.HasSuffix(line, []byte("PRIVATE KEY-----")) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ErrExists is a name WriteFile was asked to keep that is already taken.

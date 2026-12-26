@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -987,13 +988,18 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 	}
 
 	// 2. Symlink targeting a Windows drive-relative path (D:fresh.pem).
-	driveLink := filepath.Join(dir, "drive-link")
+	// On Windows, CreateSymbolicLinkW expands drive-relative symlink targets against the
+	// process's D: cwd at creation time, so os.Readlink returns an already-absolute path
+	// rather than "D:fresh.pem". Sections 3 and 4 below still test driveCwd on Windows.
 	wantDrive := filepath.Join(dCwd, "fresh.pem")
-	if err := os.Symlink(`D:fresh.pem`, driveLink); err != nil {
-		t.Fatal(err)
-	}
-	if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
-		t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
+	if runtime.GOOS != "windows" {
+		driveLink := filepath.Join(dir, "drive-link")
+		if err := os.Symlink(`D:fresh.pem`, driveLink); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
+			t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
+		}
 	}
 
 	// 3. Initial raw drive-relative and drive-root-relative paths.

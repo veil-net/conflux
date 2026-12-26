@@ -183,7 +183,7 @@ func (c *Ctl) runWithEnv(ctx context.Context, stdin []byte, extraEnv []string, a
 	cmd.Stderr = &errBuf
 
 	if err := cmd.Run(); err != nil {
-		return out.String(), &Error{Args: args, Stderr: errBuf.String(), Err: err}
+		return "", &Error{Args: args, Stderr: errBuf.String(), Err: err}
 	}
 
 	return out.String(), nil

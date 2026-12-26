@@ -853,7 +853,6 @@ done
 echo "A reaches B again after ${SECONDS}s"
 
 say "A exercises all 5 host-defense bindings (canary blackhole/banner, tarpit, mirage, redirect to B) and event watch"
-B_ID=$(anchor_id cfx-b)
 # host-defense -kind redirect dials the target's overlay IPv6 address (B6), not its IPv4 alias.
 start_bg cfx-b /tmp/hd-echo.pid python3 /usr/local/bin/e2e-probe.py tcp-echo "$B6" 18080 HONEYPOT-OK:
 sleep 1
@@ -863,7 +862,7 @@ docker exec cfx-a conflux host-defense -add -id ci-cbh -kind canary -listen 127.
 docker exec cfx-a conflux host-defense -add -id ci-cban -kind canary -listen 127.0.0.1:19902 -action banner -banner 'CANARY-BANNER' >/dev/null
 docker exec cfx-a conflux host-defense -add -id ci-tarpit -kind tarpit -listen 127.0.0.1:19903 -banner 'TARPIT-SLOW' -trickle-interval 200ms -trickle-bytes 2 -tiny-window >/dev/null
 docker exec cfx-a conflux host-defense -add -id ci-mirage -kind mirage -listen 127.0.0.1:19904 -banners 'MIRAGE-ALPHA|MIRAGE-BETA' -rotate-interval 1s >/dev/null
-docker exec cfx-a conflux host-defense -add -id ci-redir -kind redirect -listen 127.0.0.1:19905 -target "$B_ID" -target-port 18080 >/dev/null
+docker exec cfx-a conflux host-defense -add -id ci-redir -kind redirect -listen 127.0.0.1:19905 -target "$B6" -target-port 18080 >/dev/null
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-blackhole 127.0.0.1 19901
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test canary-banner 127.0.0.1 19902 CANARY-BANNER
 docker exec cfx-a python3 /usr/local/bin/e2e-probe.py hd-test tarpit 127.0.0.1 19903 TARPIT-SLOW 300

@@ -110,7 +110,7 @@ func TestACredentialRefusalIsToldFromOtherFailures(t *testing.T) {
 		"another AnchorID": "anchorctl: cred: anchor: the realm credential was refused: " +
 			"realm: credential names a different anchor",
 		"another place in the tree": "anchorctl: anchor: the replacement credential names a different realm path; " +
-			"re-delegating an anchor is a restart, not a renewal\n  issue the credential for the realm its holder is already in",
+			"re-delegating an anchor is a restart, not a renewal\n  issue credential for the current realm (anchor or observer), or restart in the new realm",
 		"other taints": "anchorctl: anchor: the realm credential does not grant this anchor's taints; " +
 			"moving an anchor's compartments is a restart, not a renewal",
 		"no protect capability":  "anchorctl: anchor: this anchor's realm credential does not grant protect",

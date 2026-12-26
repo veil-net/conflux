@@ -255,7 +255,7 @@ func TestParseRenewedReadsTheChainsOwnExpiry(t *testing.T) {
   renew by     2027-01-05T00:00:00Z  (in 523h0m0s)
   works until  2027-01-12T00:00:00Z
   cut depth 0  joined to full tree
-  sent to every peer connected now; a connection that has not taken it by the old expiry is cut then
+  pushed to connected peers; connections drop at old expiry if unrenewed
 `
 
 	if got, want := ParseRenewed(out), time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
@@ -282,7 +282,7 @@ func TestParseEventLine(t *testing.T) {
 		{"10:40:44  cred-renewal-due      this anchor's own credential expires at 2026-10-04T10:40:39Z and is due for renewal", EventKindCredRenewalDue, true},
 		{"10:40:45  canary-hit           abcd123456 rule-1", "canary-hit", true},
 		{"10:40:46  peer-connected       abcd123456", "peer-connected", true},
-		{"10:40:47  ... 4 events were dropped; this watcher is behind", "", false},
+		{"10:40:47  ... 4 events dropped (watcher behind)", "", false},
 		{"", "", false},
 		{"   ", "", false},
 		{"not-a-time  cred-renewal-due  foo", "", false},

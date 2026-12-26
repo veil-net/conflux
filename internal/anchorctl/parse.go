@@ -215,7 +215,7 @@ func ParseMetric(stdout, name string) (float64, bool) {
 const EventKindCredRenewalDue = "cred-renewal-due"
 
 // ParseEventLine reads one line from `anchorctl events`:
-// `<HH:MM:SS>  <kind> <shortID> <detail>`. Dropped-event notices (`... N events were dropped`)
+// `<HH:MM:SS>  <kind> <shortID> <detail>`. Dropped-event notices (`... N events dropped (watcher behind)`)
 // and malformed/blank lines return ok=false.
 func ParseEventLine(line string) (kind string, ok bool) {
 	trimmed := strings.TrimSpace(line)

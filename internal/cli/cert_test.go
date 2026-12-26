@@ -902,14 +902,6 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 	isSep := func(b byte) bool {
 		return b == '/' || b == '\\'
 	}
-	cutPath := func(s string) (before, after string, found bool) {
-		for i := range len(s) {
-			if isSep(s[i]) {
-				return s[:i], s[i+1:], true
-			}
-		}
-		return s, "", false
-	}
 	hasPrefixFold := func(s, prefix string) bool {
 		if len(s) < len(prefix) {
 			return false
@@ -937,6 +929,21 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 		}
 		return len(s)
 	}
+	validVol := func(p string, n int) string {
+		for rest := p[:n]; rest != ""; {
+			i := strings.IndexAny(rest, `\/`)
+			part := rest
+			if i >= 0 {
+				part, rest = rest[:i], rest[i+1:]
+			} else {
+				rest = ""
+			}
+			if part == ".." {
+				return ""
+			}
+		}
+		return p[:n]
+	}
 	volName := func(p string) string {
 		switch {
 		case len(p) >= 2 && p[1] == ':':
@@ -948,15 +955,15 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 				return p
 			}
 			if hasPrefixFold(p[4:], "UNC") {
-				return p[:uncLen(p, len(`\\.\UNC\`))]
+				return validVol(p, uncLen(p, len(`\\.\UNC\`)))
 			}
-			_, rest, ok := cutPath(p[4:])
-			if !ok {
-				return p
+			i := strings.IndexAny(p[4:], `\/`)
+			if i < 0 {
+				return validVol(p, len(p))
 			}
-			return p[:len(p)-len(rest)-1]
+			return validVol(p, 4+i)
 		case len(p) >= 2 && isSep(p[1]):
-			return p[:uncLen(p, 2)]
+			return validVol(p, uncLen(p, 2))
 		default:
 			return ""
 		}
@@ -971,20 +978,22 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 
 	// 1. Symlink targeting a Windows drive-root-relative path (\other\fresh.pem).
 	rootLink := filepath.Join(dir, "root-link")
-	if err := os.Symlink(`\other\fresh.pem`, rootLink); err == nil {
-		wantRoot := filepath.Clean(volName(realDir) + sep + filepath.Join("other", "fresh.pem"))
-		if got := resolvePathFor(rootLink, volName, driveCwd, isSep, sep); got != wantRoot {
-			t.Errorf("resolvePathFor(root-relative symlink) = %q, want %q", got, wantRoot)
-		}
+	if err := os.Symlink(`\other\fresh.pem`, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	wantRoot := filepath.Clean(volName(realDir) + sep + filepath.Join("other", "fresh.pem"))
+	if got := resolvePathFor(rootLink, volName, driveCwd, isSep, sep); got != wantRoot {
+		t.Errorf("resolvePathFor(root-relative symlink) = %q, want %q", got, wantRoot)
 	}
 
 	// 2. Symlink targeting a Windows drive-relative path (D:fresh.pem).
 	driveLink := filepath.Join(dir, "drive-link")
 	wantDrive := filepath.Join(dCwd, "fresh.pem")
-	if err := os.Symlink(`D:fresh.pem`, driveLink); err == nil {
-		if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
-			t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
-		}
+	if err := os.Symlink(`D:fresh.pem`, driveLink); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolvePathFor(driveLink, volName, driveCwd, isSep, sep); got != wantDrive {
+		t.Errorf("resolvePathFor(drive-relative symlink) = %q, want %q", got, wantDrive)
 	}
 
 	// 3. Initial raw drive-relative and drive-root-relative paths.
@@ -1013,6 +1022,16 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 	noDriveCwd := func(string) (string, error) {
 		return "", errors.New("driveCwd must not be called for non-drive volume")
 	}
+	for _, p := range []string{
+		`\\server\..\foo`,
+		`\\?\..\foo`,
+		`\??\..\foo`,
+		`\\.\UNC\server\..\foo`,
+	} {
+		if got := volName(p); got != "" {
+			t.Errorf("volName(%q) = %q, want empty", p, got)
+		}
+	}
 	for _, tc := range []struct {
 		p, baseVol   string
 		wantCur      string
@@ -1028,11 +1047,21 @@ func TestResolvePathForWindowsTargets(t *testing.T) {
 		{p: `D:\abs\fresh.pem`, baseVol: "C:", wantCur: `D:\`, wantRest: `\abs\fresh.pem`, wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\server\share`, baseVol: "C:", wantCur: `\\server\share\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\server\share\dir`, baseVol: "C:", wantCur: `\\server\share\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\server\`, baseVol: "C:", wantCur: `\\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\C:`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\C:\dir`, baseVol: "C:", wantCur: `\\?\C:\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\?\UNC\server\share`, baseVol: "C:", wantCur: `\\?\UNC\server\share\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\UNC\server\`, baseVol: "C:", wantCur: `\\?\UNC\server\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\\.\NUL`, baseVol: "C:", wantCur: `\\.\NUL\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\.`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\.\`, baseVol: "C:", wantCur: `\\.\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?`, baseVol: "C:", wantCur: `\\?\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\\?\`, baseVol: "C:", wantCur: `\\?\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??`, baseVol: "C:", wantCur: `\??\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??\`, baseVol: "C:", wantCur: `\??\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `\??\C:`, baseVol: "C:", wantCur: `\??\C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `\??\C:\dir`, baseVol: "C:", wantCur: `\??\C:\`, wantRest: `\dir`, wantAnchored: true, cwdFn: noDriveCwd},
+		{p: `//?/C:`, baseVol: "C:", wantCur: `//?/C:\`, wantRest: "", wantAnchored: true, cwdFn: noDriveCwd},
 		{p: `rel\fresh.pem`, baseVol: "C:", wantAnchored: false, cwdFn: winCwd},
 		{p: `Z:fresh.pem`, baseVol: "C:", wantErr: true, cwdFn: winCwd},
 	} {

@@ -167,7 +167,11 @@ Runs a dedicated decentralized PQC RAID data node (`anchor/data/1`) attached to 
 (userspace by default, or with a TUN interface via `--tun`). Named `datanode` so
 `conflux data ...` stays a transparent pass-through for bucket and object commands.
 A DataNode may also be co-located on `up`, `proxy`, or `seed` with `--data` (and `--data-*` /
-`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD.
+`--s3-*` flags). Works on all supported platforms, including FreeBSD and OpenBSD. Local
+single-node storage, local scrub, and host-bound S3 (`127.0.0.1:…` or a host/TUN IP) work on
+any valid credential, while multi-node overlay cluster participation, `overlay:<port>` S3
+listeners, and DataNode OTLP export require a credential granting `datanode` (public alpha
+credentials grant `protect` only).
 
 ```console
 $ sudo conflux datanode --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf

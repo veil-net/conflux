@@ -350,11 +350,13 @@ While E runs with TLS stream fallback (`:8443`) and a co-located DataNode (`--da
 - **Local DataNode CRUD and SigV4 S3:** `conflux data` creates bucket `ci-crud`, puts/lists/gets/deletes
   `k1`, and `e2e-probe.py s3-test` checks unsigned `403`, then signed AWS SigV4 `PUT` bucket,
   `PUT` object, `GET` exact match, `list-type=2`, `DELETE` (`204`), and post-delete `404`.
-- **Cross-node erasure coding and overlay IPv6 S3:** A co-locates a DataNode with
-  `--s3-listen [<A6>]:19001` (TUN mode binds the overlay IPv6 address directly); E puts a 96 KiB
-  object (`> 64 KiB` inline threshold) into `ci-raid` until `mode=erasure(1+1` / `stored=2`, A
-  reconstructs it and matches SHA-256, and B performs an IPv6 SigV4 `s3-get` (`403` unsigned,
-  `200` signed) against A's `[<A6>]:19001` listener.
+- **Local erasure coding, gated cross-node replication, and IPv6 S3:** A co-locates a local
+  DataNode with `--s3-listen [<A6>]:19001` (TUN mode binds the overlay IPv6 address directly);
+  E puts a 96 KiB object (`> 64 KiB` inline threshold) into `ci-raid` (`mode=erasure(1+1,
+  stored=2)`), reads it back locally with matching SHA-256, and A reports `not found` because
+  public alpha credentials lack `CapDataNode`. A creates `ci-a-s3/s3-peer.txt` locally and B
+  performs an IPv6 SigV4 `s3-get` (`403` unsigned, `200` signed) against A's `[<A6>]:19001`
+  listener.
 - **Stream-fallback failover (TLS and HTTPS):** `cfx-fb` boots on an `--internal` Docker network
   (`cfx-it-fb`) with zero UDP path, reaching E's `:8443` listener solely through a `socat` TCP
   relay (`cfx-fb-gw`). `cfx-fb` must ping A (`10.128.0.1`) over `tls://` and then over `https://.../fb`.

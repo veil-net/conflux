@@ -549,9 +549,9 @@ func splitPathSegments(p string, isSep func(byte) bool) []string {
 	})
 }
 
-// resolvePathAnchor normalizes absolute, Windows drive-root-relative (\...), and
-// Windows drive-relative (D:...) paths against baseVol (and driveCwd for drive-relative
-// paths). It returns anchored=false for plain relative paths.
+// resolvePathAnchor normalizes absolute, Windows UNC/device/NT, Windows drive-root-relative
+// (\...), and Windows drive-relative (D:...) paths against baseVol (and driveCwd for
+// drive-letter-relative paths). It returns anchored=false for plain relative paths.
 func resolvePathAnchor(p, baseVol string, volumeName func(string) string, driveCwd func(string) (string, error), isSep func(byte) bool, sep string) (cur, rest string, anchored bool, err error) {
 	vol := volumeName(p)
 	tail := p[len(vol):]
@@ -559,7 +559,11 @@ func resolvePathAnchor(p, baseVol string, volumeName func(string) string, driveC
 	switch {
 	case vol != "" && len(tail) > 0 && isSep(tail[0]):
 		return vol + sep, tail, true, nil
-	case vol != "":
+	case len(vol) >= 2 && isSep(vol[0]) && isSep(vol[1]):
+		return vol + sep, tail, true, nil
+	case tail == "" && len(vol) >= 3 && isSep(vol[0]) && vol[1] == '?' && vol[2] == '?' && (len(vol) == 3 || isSep(vol[3])):
+		return vol + sep, tail, true, nil
+	case len(vol) == 2 && vol[1] == ':':
 		absVol, err := driveCwd(vol)
 		if err != nil {
 			return "", "", false, err

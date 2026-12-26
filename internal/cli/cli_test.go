@@ -518,8 +518,8 @@ func TestStatusSaysWhereTheDaemonExports(t *testing.T) {
 		},
 		{
 			"as configured", configured,
-			"exporting to  a.example:4317\n  signals     flows\n  set by      the config file\n",
-			[]string{"set by the config file"}, []string{"exports to", "not exporting"},
+			"exporting to  a.example:4317\n  signals     flows\n  set by      config file\n",
+			[]string{"set by config file"}, []string{"exports to", "not exporting"},
 		},
 		{"none, as configured", none, "not exporting\n", nil, []string{"not exporting"}},
 	} {

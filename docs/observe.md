@@ -147,7 +147,7 @@ observer, which stays on: `--no-observe` turns it off.
 | `--loopback` | `--observe-loopback` | observe the loopback interfaces too; Windows' capture never sees them |
 | `--hide-names` | `--observe-hide-names` | leave every name a flow was reached by — a server name, a DNS answer's — out of the records and the inventory, the server's address in its place |
 | | `--no-observe` | stop observing |
-| `--export HOST:PORT` | `--export HOST:PORT` | send telemetry, and each record as it is made, to that collector (requires `discovery`; see [Where the records go](#where-the-records-go)) |
+| `--export HOST:PORT` | `--export HOST:PORT` | send telemetry, and each record as it is made, to that collector (observer telemetry requires `discovery`; see [Where the records go](#where-the-records-go)) |
 | `--export-insecure` | `--export-insecure` | reach it without TLS |
 | `--yes` | | stop the anchor this machine runs without asking |
 

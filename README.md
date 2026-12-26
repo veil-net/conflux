@@ -183,7 +183,7 @@ $ sudo conflux host-defense -remove ssh-tarpit
 
 ### In-overlay active defense (`conflux active-defense` & `conflux canary`)
 
-Publishes TTL-bounded (≤ 7d) active-defense policies (`tarpit`, `mirage`, `freeze-egress`, `redirect`) against a suspect peer across the overlay, and L3/L4 deception canaries via `conflux canary`. These require a realm credential with the `defense` capability (in addition to `policy` where applicable, such as on a self-hosted guardian deployment):
+Publishes TTL-bounded (≤ 7d) active-defense policies (`tarpit`, `mirage`, `freeze-egress`, `redirect`) against a suspect peer across the overlay, and L3/L4 deception canaries via `conflux canary`. These require a realm credential with the `defense` capability (DNS canary rules under `conflux dns` additionally require `policy`):
 
 ```console
 # Tarpit a suspect peer hitting port 22 for 1 hour

@@ -54,8 +54,8 @@ names them:
 | `policy-rules [-target ID] [-rule S] [-default-deny] [-outbound-only] [-delete]` | lists, publishes, or deletes L3/L4 policy rules | `policy` (write) |
 | `rate-limits [-target ID] [-pps N] [-flows N] [-syns N] [-ttl D] [-delete]` | lists, publishes, or deletes per-identity L3 rate limits | `policy` (write) |
 | `residency [-target ID] [...]` | lists, publishes, or deletes path-residency policies | `policy` (write) |
-| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `policy` (write) |
-| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `policy` (write) |
+| `canary [-target ID] [...]` | lists, publishes, or deletes L3/L4 canary decoys | `defense` (write) |
+| `active-defense [-kind K] [...]` | lists, publishes, or deletes TTL-bounded active defenses (`tarpit`, `mirage`, `freeze-egress`, `redirect`) | `defense` (write) |
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
 | `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) |

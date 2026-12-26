@@ -268,3 +268,134 @@ func setOwnerWithRestorePrivilege(t *testing.T, path string, sid *windows.SID) {
 		t.Fatalf("set owner on %s: %v", path, err)
 	}
 }
+
+func TestCheckDataDirAncestorsWindows(t *testing.T) {
+	base := t.TempDir()
+
+	// Clean ancestor chain control: Admin-owned protected child under an Admin-owned
+	// protected parent (with an optional Users FILE_APPEND_DATA create-subfolder ACE
+	// matching %ProgramData% semantics).
+	cleanParent := filepath.Join(base, "clean-parent")
+	if err := (paths.Dirs{Root: cleanParent}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll(cleanParent): %v", err)
+	}
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanParentSD, err := paths.SecurityInfo(cleanParent, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanParentDACL, _, err := cleanParentSD.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authUsers, err := windows.CreateWellKnownSid(windows.WinAuthenticatedUserSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendACL, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
+		{
+			AccessPermissions: windows.FILE_APPEND_DATA,
+			AccessMode:        windows.GRANT_ACCESS,
+			Inheritance:       windows.NO_INHERITANCE,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+				TrusteeValue: windows.TrusteeValueFromSID(users),
+			},
+		},
+		{
+			AccessPermissions: windows.GENERIC_ALL,
+			AccessMode:        windows.GRANT_ACCESS,
+			Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT | windows.INHERIT_ONLY_ACE,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+				TrusteeValue: windows.TrusteeValueFromSID(authUsers),
+			},
+		},
+	}, cleanParentDACL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protDACL := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	if err := paths.SetSecurityInfo(cleanParent, protDACL, nil, appendACL); err != nil {
+		t.Fatal(err)
+	}
+	cleanChild := filepath.Join(cleanParent, "child")
+	if err := (paths.Dirs{Root: cleanChild}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll(cleanChild): %v", err)
+	}
+	if err := CheckDataDir(cleanChild, 0); err != nil {
+		t.Errorf("CheckDataDir(cleanChild) with FILE_APPEND_DATA parent = %v, want nil", err)
+	}
+
+	// Untrusted-owner parent holding an Admin-owned protected child is rejected.
+	badOwnerParent := filepath.Join(base, "bad-owner-parent")
+	if err := (paths.Dirs{Root: badOwnerParent}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll(badOwnerParent): %v", err)
+	}
+	badOwnerChild := filepath.Join(badOwnerParent, "child")
+	if err := (paths.Dirs{Root: badOwnerChild}).EnsureAll(); err != nil {
+		t.Fatalf("EnsureAll(badOwnerChild): %v", err)
+	}
+	lsSID, err := windows.CreateWellKnownSid(windows.WinLocalServiceSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setOwnerWithRestorePrivilege(t, badOwnerParent, lsSID)
+	t.Cleanup(func() {
+		if admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid); err == nil {
+			setOwnerWithRestorePrivilege(t, badOwnerParent, admins)
+		}
+	})
+	if err := CheckDataDir(badOwnerChild, 0); err == nil {
+		t.Error("CheckDataDir accepted child under LOCAL SERVICE-owned parent, want error")
+	}
+
+	// Admin-owned parent granting Users DELETE or WRITE_DAC is rejected.
+	for name, perm := range map[string]windows.ACCESS_MASK{
+		"DELETE":    windows.DELETE,
+		"WRITE_DAC": windows.WRITE_DAC,
+	} {
+		t.Run("parent-"+name, func(t *testing.T) {
+			parent := filepath.Join(base, "bad-dacl-"+name)
+			if err := (paths.Dirs{Root: parent}).EnsureAll(); err != nil {
+				t.Fatalf("EnsureAll(parent): %v", err)
+			}
+			child := filepath.Join(parent, "child")
+			if err := (paths.Dirs{Root: child}).EnsureAll(); err != nil {
+				t.Fatalf("EnsureAll(child): %v", err)
+			}
+			sd, err := paths.SecurityInfo(parent, windows.DACL_SECURITY_INFORMATION)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dacl, _, err := sd.DACL()
+			if err != nil {
+				t.Fatal(err)
+			}
+			acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+				AccessPermissions: perm,
+				AccessMode:        windows.GRANT_ACCESS,
+				Inheritance:       windows.NO_INHERITANCE,
+				Trustee: windows.TRUSTEE{
+					TrusteeForm:  windows.TRUSTEE_IS_SID,
+					TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+					TrusteeValue: windows.TrusteeValueFromSID(users),
+				},
+			}}, dacl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := paths.SetSecurityInfo(parent, protDACL, nil, acl); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckDataDir(child, 0); err == nil {
+				t.Errorf("CheckDataDir accepted child under parent granting Users %s, want error", name)
+			}
+		})
+	}
+}

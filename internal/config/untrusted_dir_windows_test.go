@@ -332,7 +332,8 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		t.Errorf("CheckDataDir(cleanChild) with (CI)(WD,AD,WEA,WA) parent = %v, want nil", err)
 	}
 
-	// Read-only check against the host's real ProgramData directory (e.g. C:\ProgramData).
+	// Read-only check against a default Windows runner's real %ProgramData% directory
+	// (e.g. C:\ProgramData), checking both owner and DACL as CheckDataDirWithSID does.
 	if pd := os.Getenv("ProgramData"); pd != "" {
 		pdSD, err := paths.SecurityInfo(pd, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
@@ -341,6 +342,10 @@ func TestCheckDataDirAncestorsWindows(t *testing.T) {
 		tiSID := trustedInstallerSID()
 		isTrustedAncestor := func(sid *windows.SID) bool {
 			return paths.IsAdmin(sid) || paths.IsCurrentUser(sid) || (tiSID != nil && sid.Equals(tiSID))
+		}
+		owner, _, err := pdSD.Owner()
+		if err != nil || owner == nil || !isTrustedAncestor(owner) {
+			t.Errorf("ProgramData %q owner %v (err %v) rejected by isTrustedAncestor", pd, owner, err)
 		}
 		if err := checkAncestorDACL(pd, pdSD, isTrustedAncestor); err != nil {
 			t.Errorf("checkAncestorDACL(%q) = %v, want nil", pd, err)

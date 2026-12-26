@@ -18,11 +18,12 @@ import (
 
 // ancestorUntrustedMask matches the delete/ACL/full-control rights that would let an
 // untrusted SID rename, delete, re-ACL, or take ownership of an ancestor directory or its
-// protected child. Drop-box create and attribute-write rights (FILE_WRITE_DATA,
-// FILE_APPEND_DATA, FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES — which GENERIC_WRITE maps to on
-// disk and C:\ProgramData grants BUILTIN\Users via (CI)(WD,AD,WEA,WA)) and read/traverse
-// rights stay allowed so standard OS ancestors (e.g. C:\, C:\ProgramData) remain valid,
-// matching Unix CheckDataDir's sticky-dir ancestor policy.
+// protected child, matching Unix CheckDataDir's sticky-dir protection. Drop-box create
+// and attribute-write rights (FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA,
+// FILE_WRITE_ATTRIBUTES — which GENERIC_WRITE maps to on disk and C:\ProgramData grants
+// BUILTIN\Users via (CI)(WD,AD,WEA,WA)) stay permitted on the non-empty ancestor itself
+// (which NTFS refuses to convert into a reparse point), along with read/traverse rights,
+// so standard OS ancestors (e.g. C:\, C:\ProgramData) remain valid.
 const ancestorUntrustedMask = windows.GENERIC_ALL |
 	paths.FileDeleteChild | windows.DELETE |
 	windows.WRITE_DAC | windows.WRITE_OWNER
@@ -178,7 +179,7 @@ func checkAncestorDACL(path string, sd *windows.SECURITY_DESCRIPTOR, isTrusted f
 
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 			if !isTrusted(sid) {
-				return fmt.Errorf("%q DACL grants write/delete/ACL access to untrusted SID %s", path, sid)
+				return fmt.Errorf("%q DACL grants delete/ACL/full-control access to untrusted SID %s", path, sid)
 			}
 		case 0x05, 0x09, 0x0B: // ACCESS_ALLOWED_OBJECT, ACCESS_ALLOWED_CALLBACK, ACCESS_ALLOWED_CALLBACK_OBJECT
 			return fmt.Errorf("%q DACL contains unsupported allow ACE type 0x%02x", path, ace.Header.AceType)

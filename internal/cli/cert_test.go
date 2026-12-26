@@ -313,17 +313,27 @@ func TestKeysAreKept(t *testing.T) {
 		}
 	}
 
-	// Distinct existing files are never reported as the same path.
-	f1 := filepath.Join(dir, "distinct-a.pem")
-	f2 := filepath.Join(dir, "distinct-b.pem")
+	// Distinct existing files (even differing only in case on case-sensitive filesystems)
+	// are never reported as the same path.
+	f1 := filepath.Join(dir, "distinct.pem")
+	f2 := filepath.Join(dir, "DISTINCT.PEM")
 	if err := os.WriteFile(f1, []byte("a"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f2, []byte("b"), 0o600); err != nil {
+	if f, err := os.OpenFile(f2, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+		_, werr := f.Write([]byte("b"))
+		cerr := f.Close()
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		if cerr != nil {
+			t.Fatal(cerr)
+		}
+		if samePath(f1, f2) {
+			t.Errorf("samePath reported distinct existing files %s and %s as the same", f1, f2)
+		}
+	} else if !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
-	}
-	if samePath(f1, f2) {
-		t.Errorf("samePath reported distinct existing files %s and %s as the same", f1, f2)
 	}
 
 	// genkey --out new.pem --pubout other-key.pem: refused without --force leaving no new.pem; succeeds with --force.

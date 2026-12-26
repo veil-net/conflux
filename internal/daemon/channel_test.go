@@ -1265,6 +1265,10 @@ func TestAppRenewedCredRenewalDueRaces(t *testing.T) {
 		digestC := saveAppCred(t, d, is.srv.URL+"/ghosts/alpha/renew", []byte("chain-c"), tC)
 		s.MarkRenewalDueFor(digestC, tC, time.Time{})
 
+		if s.RenewalDue("other-digest") {
+			t.Fatalf("RenewalDue(other-digest) = true after untimestamped event bound to %s, want false", digestC)
+		}
+		s.ClearRenewalDue("digest-b")
 		if !s.RenewalDue(digestC) {
 			t.Fatalf("RenewalDue(%s) = false after untimestamped event for superseding chain C (exp %s) with stale pending B (exp %s), want true", digestC, tC.Format(time.RFC3339), tB.Format(time.RFC3339))
 		}

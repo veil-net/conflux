@@ -91,7 +91,7 @@ type Supervisor struct {
 	// extract is how the pair is had: libexec.Intact, but in a test.
 	extract func(paths.Dirs) (*libexec.Tools, error)
 
-	// decidePriv overrides s.privilege in tests.
+	// decidePriv overrides s.privilegeFor in tests.
 	decidePriv func(*config.Config) Privilege
 
 	// channelRetry and retry are the first waits before the channel, and a start that failed
@@ -1164,7 +1164,7 @@ func (s *Supervisor) spawn(ctx context.Context) (*config.Config, *child, error) 
 	if s.decidePriv != nil {
 		p = s.decidePriv(cfg)
 	} else {
-		p = s.privilege(ctx, cfg)
+		p = s.privilegeFor(ctx, cfg, manifestPort(s))
 	}
 	defer s.releaseDrop()
 

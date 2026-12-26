@@ -298,6 +298,40 @@ func TestParseEventLine(t *testing.T) {
 	}
 }
 
+func TestParseEventAndCredRenewalDueExpiry(t *testing.T) {
+	kind, detail, ok := ParseEvent("10:40:44  cred-renewal-due      this anchor's own credential expires at 2026-10-04T10:40:39Z and is due for renewal")
+	if !ok || kind != EventKindCredRenewalDue {
+		t.Fatalf("ParseEvent = (%q, %q, %v), want kind %q and ok=true", kind, detail, ok, EventKindCredRenewalDue)
+	}
+
+	wantDetail := "this anchor's own credential expires at 2026-10-04T10:40:39Z and is due for renewal"
+	if detail != wantDetail {
+		t.Fatalf("ParseEvent detail = %q, want %q", detail, wantDetail)
+	}
+
+	wantExp := time.Date(2026, 10, 4, 10, 40, 39, 0, time.UTC)
+	gotExp, gotOK := ParseCredRenewalDueExpiry(detail)
+	if !gotOK || !gotExp.Equal(wantExp) {
+		t.Errorf("ParseCredRenewalDueExpiry(%q) = (%s, %v), want (%s, true)", detail, gotExp, gotOK, wantExp)
+	}
+
+	// Trailing timestamp with no suffix text, and offset normalization to UTC.
+	if exp, ok := ParseCredRenewalDueExpiry("expires at 2026-10-04T12:40:39+02:00"); !ok || !exp.Equal(wantExp) {
+		t.Errorf("ParseCredRenewalDueExpiry offset = (%s, %v), want (%s, true)", exp, ok, wantExp)
+	}
+
+	for _, bad := range []string{"", "expires soon", "expires at not-a-time and is due"} {
+		if exp, ok := ParseCredRenewalDueExpiry(bad); ok || !exp.IsZero() {
+			t.Errorf("ParseCredRenewalDueExpiry(%q) = (%s, %v), want (zero, false)", bad, exp, ok)
+		}
+	}
+
+	// Event line with kind only has empty detail.
+	if k, d, ok := ParseEvent("10:40:46  peer-connected"); !ok || k != "peer-connected" || d != "" {
+		t.Errorf("ParseEvent kind-only = (%q, %q, %v), want (\"peer-connected\", \"\", true)", k, d, ok)
+	}
+}
+
 func TestParseDataStatus(t *testing.T) {
 	const running = `running:         true
 anchor_attached: true

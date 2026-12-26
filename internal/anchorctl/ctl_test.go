@@ -171,8 +171,10 @@ func TestWatchEvents(t *testing.T) {
 		t.Setenv("CONFLUX_TEST_FAKE_EVENTS", "emit-and-exit")
 
 		var got []string
-		if err := c.WatchEvents(t.Context(), func(kind string) {
+		var details []string
+		if err := c.WatchEvents(t.Context(), func(kind, detail string) {
 			got = append(got, kind)
+			details = append(details, detail)
 		}); err != nil {
 			t.Fatalf("WatchEvents: %v", err)
 		}
@@ -180,6 +182,10 @@ func TestWatchEvents(t *testing.T) {
 		want := []string{"peer-connected", EventKindCredRenewalDue}
 		if !slices.Equal(got, want) {
 			t.Errorf("events = %v, want %v", got, want)
+		}
+
+		if details[1] == "" {
+			t.Errorf("cred-renewal-due detail was empty, want event detail")
 		}
 	})
 
@@ -190,7 +196,7 @@ func TestWatchEvents(t *testing.T) {
 		defer cancel()
 
 		var got []string
-		err := c.WatchEvents(ctx, func(kind string) {
+		err := c.WatchEvents(ctx, func(kind, _ string) {
 			got = append(got, kind)
 			if kind == EventKindCredRenewalDue {
 				cancel()

@@ -432,9 +432,9 @@ func (c *Ctl) RenewRunning(ctx context.Context, chain []byte) (Renewed, error) {
 }
 
 // WatchEvents streams `anchorctl events` until ctx is canceled or the process exits, invoking
-// onEvent for each parsed event kind. A clean EOF or context cancellation returns nil or
-// ctx.Err() after waiting for the child process to exit.
-func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error {
+// onEvent for each parsed event kind and detail. A clean EOF or context cancellation returns nil
+// or ctx.Err() after waiting for the child process to exit.
+func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind, detail string)) error {
 	args := EventsArgs()
 	cmd := exec.CommandContext(ctx, c.Bin, args...)
 	cmd.Env = c.Env()
@@ -455,8 +455,8 @@ func (c *Ctl) WatchEvents(ctx context.Context, onEvent func(kind string)) error 
 	scanner.Buffer(make([]byte, 64<<10), 256<<10)
 
 	for scanner.Scan() {
-		if kind, ok := ParseEventLine(scanner.Text()); ok && onEvent != nil {
-			onEvent(kind)
+		if kind, detail, ok := ParseEvent(scanner.Text()); ok && onEvent != nil {
+			onEvent(kind, detail)
 		}
 	}
 

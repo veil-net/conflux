@@ -115,9 +115,14 @@ type Supervisor struct {
 	replacing     sync.Mutex
 
 	// renewalDue records that anchor emitted cred-renewal-due for an app-renewed credential,
-	// tied to renewalDueChain (the chain digest it fired on) so a replaced chain clears it.
-	renewalDue      bool
-	renewalDueChain string
+	// tied to renewalDueChain (the chain digest it fired on) and renewalDueExpiry (the RFC3339
+	// expiry from the event detail, whole-second precision) so a delayed event for an older
+	// chain is ignored and an early event for a hot-installed chain survives ClearRenewalDue on
+	// the replaced chain until state.json/manifest.b64 catch up. Two distinct chains expiring
+	// within the same second cannot be distinguished by the event detail alone.
+	renewalDue       bool
+	renewalDueChain  string
+	renewalDueExpiry time.Time
 
 	tools *libexec.Tools
 	ctl   *anchorctl.Ctl
@@ -641,7 +646,7 @@ func (s *Supervisor) ReplaceIdentity(ctx context.Context, write func() error) (s
 	defer s.mu.Unlock()
 
 	s.held, s.heldOff = false, false
-	s.renewalDue, s.renewalDueChain = false, ""
+	s.renewalDue, s.renewalDueChain, s.renewalDueExpiry = false, "", time.Time{}
 
 	if since, err = s.startHeld(); err != nil {
 		// The down is left; the wake starts nothing on it, as a start held off on it would.
@@ -938,23 +943,28 @@ func (s *Supervisor) cycle(ctx context.Context) error {
 
 	if cfg.Anchor() {
 		if cfg.AppRenewed() {
-			if digest := currentChainDigest(s.Dirs); digest != "" {
+			if digest, expiry := currentChain(s.Dirs); digest != "" {
 				s.mu.Lock()
-				if s.renewalDue && s.renewalDueChain != "" && s.renewalDueChain != digest {
-					s.renewalDue, s.renewalDueChain = false, ""
+				switch {
+				case s.renewalDue && s.renewalDueChain != "" && s.renewalDueChain != digest:
+					s.renewalDue, s.renewalDueChain, s.renewalDueExpiry = false, "", time.Time{}
+				case s.renewalDue && s.renewalDueChain == "" && !s.renewalDueExpiry.IsZero() && !expiry.IsZero() && s.renewalDueExpiry.Before(expiry):
+					s.renewalDue, s.renewalDueChain, s.renewalDueExpiry = false, "", time.Time{}
 				}
 				s.mu.Unlock()
 			}
 		}
 
 		wg.Go(func() {
-			s.watchEvents(loops, func(kind string) {
+			s.watchEvents(loops, func(kind, detail string) {
 				if kind != anchorctl.EventKindCredRenewalDue {
 					return
 				}
 
 				if cfg.AppRenewed() {
-					s.MarkRenewalDue(currentChainDigest(s.Dirs))
+					evExpiry, _ := anchorctl.ParseCredRenewalDueExpiry(detail)
+					digest, curExpiry := currentChain(s.Dirs)
+					s.MarkRenewalDueFor(digest, curExpiry, evExpiry)
 
 					return
 				}
@@ -1646,7 +1656,7 @@ func (s *Supervisor) renewLoop(ctx context.Context, wake <-chan struct{}) {
 
 // watchEvents streams `anchorctl events` while ctx is active, reconnecting with exponential
 // backoff (1s..30s) if the stream ends unexpectedly.
-func (s *Supervisor) watchEvents(ctx context.Context, onEvent func(kind string)) {
+func (s *Supervisor) watchEvents(ctx context.Context, onEvent func(kind, detail string)) {
 	backoff := rebuildBackoffMin
 
 	for ctx.Err() == nil {
@@ -1841,48 +1851,138 @@ func (r *ring) String() string {
 }
 
 // MarkRenewalDue records that anchor emitted cred-renewal-due for an app-renewed credential
-// holding chainDigest.
+// holding chainDigest, with no parsed expiry timestamp.
 func (s *Supervisor) MarkRenewalDue(chainDigest string) {
 	s.mu.Lock()
 	s.renewalDue = true
 	s.renewalDueChain = chainDigest
+	s.renewalDueExpiry = time.Time{}
 	s.mu.Unlock()
 }
 
-// RenewalDue reports whether cred-renewal-due was emitted for chainDigest (or for an unknown
-// chain when either digest is empty).
-func (s *Supervisor) RenewalDue(chainDigest string) bool {
+// MarkRenewalDueFor records a cred-renewal-due event carrying evExpiry (or zero when absent)
+// against the active stored chain's digest and expiry. Delayed events expiring before the active
+// chain are ignored; early events expiring after the active chain are stored pending (without
+// binding to the old digest) so ClearRenewalDue on the replaced chain cannot erase them.
+func (s *Supervisor) MarkRenewalDueFor(chainDigest string, curExpiry, evExpiry time.Time) {
+	if evExpiry.IsZero() {
+		s.MarkRenewalDue(chainDigest)
+
+		return
+	}
+
+	evExpiry = evExpiry.UTC().Truncate(time.Second)
+	if !curExpiry.IsZero() {
+		curExpiry = curExpiry.UTC().Truncate(time.Second)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.renewalDue {
+	if s.renewalDue && !s.renewalDueExpiry.IsZero() && evExpiry.Before(s.renewalDueExpiry) {
+		return
+	}
+
+	switch {
+	case !curExpiry.IsZero() && evExpiry.Before(curExpiry):
+		return
+	case !curExpiry.IsZero() && evExpiry.After(curExpiry):
+		s.renewalDue = true
+		s.renewalDueChain = ""
+		s.renewalDueExpiry = evExpiry
+	case curExpiry.IsZero() && chainDigest == "":
+		s.renewalDue = true
+		s.renewalDueChain = ""
+		s.renewalDueExpiry = evExpiry
+	default:
+		s.renewalDue = true
+		s.renewalDueChain = chainDigest
+		s.renewalDueExpiry = evExpiry
+	}
+}
+
+// RenewalDue reports whether cred-renewal-due was emitted for chainDigest (or for an unknown
+// chain when either digest is empty and no pending expiry is recorded).
+func (s *Supervisor) RenewalDue(chainDigest string) bool {
+	s.mu.Lock()
+	due, chain, exp := s.renewalDue, s.renewalDueChain, s.renewalDueExpiry
+	s.mu.Unlock()
+
+	if !due {
 		return false
 	}
 
-	return s.renewalDueChain == "" || chainDigest == "" || s.renewalDueChain == chainDigest
+	if chain != "" {
+		return chainDigest == "" || chain == chainDigest
+	}
+
+	if exp.IsZero() {
+		return true
+	}
+
+	// Pending for an incoming chain whose expiry is exp: read currentChain without holding s.mu.
+	curDigest, curExpiry := currentChain(s.Dirs)
+	if curExpiry.IsZero() || !curExpiry.Equal(exp) {
+		return false
+	}
+
+	if chainDigest != "" && curDigest != "" && curDigest != chainDigest {
+		return false
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.renewalDue || s.renewalDueChain != "" || !s.renewalDueExpiry.Equal(exp) {
+		return false
+	}
+
+	if curDigest != "" {
+		s.renewalDueChain = curDigest
+	}
+
+	return true
 }
 
 // ClearRenewalDue clears any pending app-renewed cred-renewal-due flag when expectedChain
-// is empty, no chain was recorded, or it matches the recorded chain digest.
+// is empty, matches the recorded chain digest, or the flag is untagged (no chain or expiry).
+// A pending flag bound to an incoming expiry survives ClearRenewalDue for the replaced chain.
 func (s *Supervisor) ClearRenewalDue(expectedChain string) {
 	s.mu.Lock()
-	if expectedChain == "" || s.renewalDueChain == "" || s.renewalDueChain == expectedChain {
+	if expectedChain == "" || s.renewalDueChain == expectedChain || (s.renewalDueChain == "" && s.renewalDueExpiry.IsZero()) {
 		s.renewalDue = false
 		s.renewalDueChain = ""
+		s.renewalDueExpiry = time.Time{}
 	}
 	s.mu.Unlock()
 }
 
-// currentChainDigest returns the SHA-256 digest of the chain anchor last took (state.json),
-// falling back to the stored manifest's chain digest.
-func currentChainDigest(d paths.Dirs) string {
+// currentChain returns the SHA-256 digest and expiry (UTC, truncated to whole seconds to match
+// anchor's RFC3339 cred-renewal-due detail) of the chain anchor last took (state.json), falling
+// back to the stored manifest when state.json has no ChainTaken.
+func currentChain(d paths.Dirs) (digest string, expiry time.Time) {
 	if st, err := config.LoadState(d); err == nil && st.ChainTaken != "" {
-		return st.ChainTaken
+		expiry = st.NotAfter
+		if expiry.IsZero() {
+			if m := storedManifest(d); m != nil && m.ChainDigest() == st.ChainTaken {
+				expiry = m.NotAfter()
+			}
+		}
+
+		if !expiry.IsZero() {
+			expiry = expiry.UTC().Truncate(time.Second)
+		}
+
+		return st.ChainTaken, expiry
 	}
 
 	if m := storedManifest(d); m != nil {
-		return m.ChainDigest()
+		if !m.NotAfter().IsZero() {
+			expiry = m.NotAfter().UTC().Truncate(time.Second)
+		}
+
+		return m.ChainDigest(), expiry
 	}
 
-	return ""
+	return "", time.Time{}
 }

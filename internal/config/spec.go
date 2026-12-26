@@ -1041,9 +1041,11 @@ var (
 // ValidateFallbackAdvertise checks a stream-fallback advertisement list, matching
 // anchor's Config.validateFallback and fallback.ValidateGossipURL: either a single
 // "none" entry to opt out of gossiping fallback endpoints, or up to 4 unique
-// globally routable tls://host:port / https://host[:port][/path] URLs (<= 256 bytes
-// canonical). Commas are refused because anchorctl's -fallback-advertise is
-// comma-separated.
+// tls://host:port / https://host[:port][/path] URLs (<= 256 bytes canonical) whose
+// hosts pass isSpecialGossipHost/isReservedGossipAddr (refusing local, invalid,
+// non-unicast, and reserved/special hosts while still allowing private unicast
+// addresses such as RFC 1918, CGNAT, and ULA). Commas are refused because anchorctl's
+// -fallback-advertise is comma-separated.
 func ValidateFallbackAdvertise(entries []string) error {
 	if len(entries) == 0 {
 		return nil

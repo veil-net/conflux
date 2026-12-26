@@ -6,7 +6,8 @@
 //     enrol, and put back in conflux's form by every start.
 //   - state.json    what conflux derived. Written by the supervisor.
 //   - manifest.b64  the identity. Written once, at enrolment, and never replaced
-//     except to splice in a renewed chain.
+//     except to splice in a renewed chain, via `conflux enrol` import, or via the
+//     control channel's install-credential.
 //
 // Splitting Config from State is not tidiness. The renewer rewrites NotAfter at
 // every renewal from the supervisor, and a CLI rewrites Subnets from a terminal; one file
@@ -53,14 +54,14 @@ const (
 	// no proxy, no subnet, no exit and no IPv4. What it is for is the realm -- a bootstrap
 	// entry other machines name in their peers, and a relay -- so it binds a port that
 	// outlives a restart, unless it rides an uplink, which binds none. The settings it
-	// does not use stay as they were for the next up or proxy, as observe keeps them.
+	// does not use stay as they were for the next up, proxy or datanode, as observe keeps them.
 	ModeSeed Mode = "seed"
 
 	// ModeObserve runs the daemon's observer and no anchor, and what it does is inventory
 	// the cryptography of its own traffic. The observer runs under this machine's
 	// credential, as an identity its realm admits -- enrolled and renewed as an anchor's
-	// is -- and the anchor's settings stay as they were, unused, for the next up, proxy or
-	// seed to come back to with the same identity.
+	// is -- and the anchor's settings stay as they were, unused, for the next up, proxy,
+	// seed or datanode to come back to with the same identity.
 	ModeObserve Mode = "observe"
 
 	// ModeDataNode runs a dedicated decentralized PQC RAID data node (anchor/data/1)

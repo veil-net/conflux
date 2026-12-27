@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -112,6 +113,30 @@ func channelSwaps(t *testing.T) (controlHandler, paths.Dirs, *[]string) {
 
 func b64(doc string) string { return base64.StdEncoding.EncodeToString([]byte(doc)) }
 
+func editManifestDoc(t *testing.T, doc string, set map[string]any, drop ...string) string {
+	t.Helper()
+
+	var m map[string]any
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		t.Fatal(err)
+	}
+
+	for k, v := range set {
+		m[k] = v
+	}
+
+	for _, k := range drop {
+		delete(m, k)
+	}
+
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return b64(string(b))
+}
+
 // TestInstallCredentialSwapsTheIdentity: install-credential replaces the identity the machine
 // runs in one step -- an alpha credential, then a ghost realm's, then the alpha one again, as an
 // app switching between them does -- each written with a configuration of its own in TUN mode,
@@ -173,37 +198,19 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 	h, d, asked := channelSwaps(t)
 
 	edit := func(doc string, set map[string]any, drop ...string) string {
-		var m map[string]any
-		if err := json.Unmarshal([]byte(doc), &m); err != nil {
-			t.Fatal(err)
-		}
-
-		for k, v := range set {
-			m[k] = v
-		}
-
-		for _, k := range drop {
-			delete(m, k)
-		}
-
-		b, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		return b64(string(b))
+		return editManifestDoc(t, doc, set, drop...)
 	}
 
 	// The field a refusal of what the manifest sets beyond the identity names.
 	names := map[string]string{
-		"an export block": "export", "a stream-fallback listener": "fallbackListen",
-		"a stream-fallback domain": "fallbackDomain", "a stream-fallback path": "fallbackPath",
+		"a stream-fallback listener": "fallbackListen",
+		"a stream-fallback domain":   "fallbackDomain", "a stream-fallback path": "fallbackPath",
 		"a malformed fallbackListen": "fallbackListen", "a malformed fallbackDomain": "fallbackDomain",
 		"a malformed fallbackPath": "fallbackPath",
 		"a privileged listenPort":  "listenPort", "the last privileged listenPort": "listenPort",
 		"a negative listenPort": "listenPort", "an out-of-range listenPort": "listenPort",
 		"a string listenPort": "listenPort", "a fractional listenPort": "listenPort",
-		"an IPv4 prefix of the issuer's": "the manifest's ipv4", "a bad issuer IPv4": "the manifest's ipv4",
+		"a bad issuer IPv4":       "the manifest's ipv4",
 		"an IPv6 of the issuer's": "the manifest's ipv4", "a loopback of the issuer's": "the manifest's ipv4",
 		"outboundOnly lockdown": "outboundOnly", "outboundOnly by another case": "OutboundOnly",
 	}
@@ -226,11 +233,8 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"a scheme conflux cannot renew by", edit(alphaDoc, map[string]any{"renewalAuth": "firebase-id-token"}), control.ReasonTree},
 		{"an auth and nowhere to renew", edit(alphaDoc, nil, "renewalUrl"), control.ReasonTree},
 		{"a plain http renewal", edit(alphaDoc, map[string]any{"renewalUrl": "http://api.example/renew"}), control.ReasonTree},
-		// What the app's member would set of the machine beyond the identity, which only root's
-		// enrol installs: telemetry sent elsewhere, a listener, a privileged port.
-		{"an export block", edit(alphaDoc, map[string]any{"export": map[string]any{
-			"enabled": true, "endpoint": "collector.example:4317", "insecure": true, "logs": true,
-		}}), control.ReasonManifest},
+		// What the app's member would set of the machine beyond the identity and inline export,
+		// which only root's enrol installs: a listener, outboundOnly lockdown, a privileged port.
 		{"outboundOnly lockdown", edit(alphaDoc, map[string]any{"outboundOnly": true}), control.ReasonManifest},
 		{"a stream-fallback listener", edit(alphaDoc, map[string]any{"fallbackListen": ":443"}), control.ReasonManifest},
 		{"a stream-fallback domain", edit(alphaDoc, map[string]any{"fallbackDomain": "evil.example"}), control.ReasonManifest},
@@ -253,8 +257,6 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		{"a listenPort by another case", edit(alphaDoc, map[string]any{"LISTENPORT": 53}), control.ReasonManifest},
 		{"a listenPort folded", edit(alphaDoc, map[string]any{"liſtenPort": 53}), control.ReasonManifest},
 		{"a second identity by another case", edit(alphaDoc, map[string]any{"Identity": "c0ffee"}), control.ReasonManifest},
-		// An IPv4 is an address alone: its length is the range routed into the tunnel.
-		{"an IPv4 prefix of the issuer's", edit(alphaDoc, map[string]any{"ipv4": "10.20.0.7/24"}), control.ReasonManifest},
 	} {
 		a := h.InstallCredential(t.Context(), control.Request{Op: control.OpInstallCredential, Manifest: c.manifest})
 		if a.OK || a.Reason != c.reason || a.Detail == "" || a.Status != nil {
@@ -264,26 +266,13 @@ func TestInstallCredentialRefusesWithTypedReasons(t *testing.T) {
 		if field, ok := names[c.name]; ok && !strings.Contains(a.Detail, field) {
 			t.Errorf("%s: the detail does not name %s: %s", c.name, field, a.Detail)
 		}
-
-		// An IPv4 refused is never answered with a range for its example.
-		if strings.Contains(a.Detail, "10.128.0.7/24") {
-			t.Errorf("%s: the detail offers a range: %s", c.name, a.Detail)
-		}
 	}
 
-	for _, bad := range []string{"not an address", "::1", "127.0.0.1"} {
+	for _, bad := range []string{"not an address", "::1", "127.0.0.1", "10.0.0.9/0"} {
 		if a := h.InstallCredential(t.Context(), control.Request{
 			Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: bad,
-		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || strings.Contains(a.Detail, "10.128.0.7/24") {
-			t.Errorf("a bad IPv4 of the request's, %s, answered %+v, want failed, naming it, offering no range", bad, a)
-		}
-	}
-
-	for _, prefix := range []string{"10.0.0.9/16", "1.2.3.4/1", "10.0.0.9/31"} {
-		if a := h.InstallCredential(t.Context(), control.Request{
-			Op: control.OpInstallCredential, Manifest: b64(alphaDoc), IPv4: prefix,
 		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") {
-			t.Errorf("an IPv4 prefix of the request's, %s, answered %+v, want failed, naming it", prefix, a)
+			t.Errorf("a bad IPv4 of the request's, %s, answered %+v, want failed, naming it", bad, a)
 		}
 	}
 
@@ -795,5 +784,282 @@ func TestInstallCredentialClearsRenewalDue(t *testing.T) {
 	}
 	if sup.RenewalDue("old-digest") || sup.RenewalDue("") {
 		t.Error("InstallCredential left renewalDue set")
+	}
+}
+
+func TestInstallCredentialAcceptsSafeExportAndCIDR(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+
+	// Guardian-style export block with headers, resourceAttributes, and CIDR IPv4.
+	guardianExport := map[string]any{
+		"enabled":            true,
+		"endpoint":           "guardian.example:443",
+		"insecure":           false,
+		"metrics":            true,
+		"flows":              true,
+		"serviceName":        "guardian-node",
+		"headers":            map[string]any{"authorization": "Bearer tok-test"},
+		"resourceAttributes": map[string]any{"guardian_role": "client"},
+	}
+	a := h.InstallCredential(t.Context(), control.Request{
+		Op:       control.OpInstallCredential,
+		Manifest: editManifestDoc(t, guardianDoc, map[string]any{"ipv4": "10.8.0.3/16", "export": guardianExport}),
+	})
+	if !a.OK || a.Status == nil {
+		t.Fatalf("guardian manifest with export and /16 refused: %+v", a)
+	}
+	cfg, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IPv4 == nil || *cfg.IPv4 != "10.8.0.3/16" {
+		t.Errorf("cfg.IPv4 = %v, want 10.8.0.3/16", cfg.IPv4)
+	}
+	if cfg.Export == nil || !cfg.Export.Enabled || cfg.Export.Endpoint != "guardian.example:443" ||
+		!cfg.Export.Metrics || !cfg.Export.Flows || cfg.Export.ServiceName != "guardian-node" ||
+		cfg.Export.Headers["authorization"] != "Bearer tok-test" ||
+		cfg.Export.ResourceAttributes["guardian_role"] != "client" {
+		t.Errorf("cfg.Export did not preserve guardian export block: %+v", cfg.Export)
+	}
+
+	// Inline PEM TLS material is allowed, and request-supplied CIDR prefix is accepted.
+	pemBytes := []byte("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n")
+	inlinePEM := base64.StdEncoding.EncodeToString(pemBytes)
+	inlineExport := map[string]any{
+		"enabled":    true,
+		"endpoint":   "collector.example:4317",
+		"metrics":    true,
+		"caCert":     map[string]any{"inline": inlinePEM},
+		"clientCert": map[string]any{"inline": inlinePEM},
+		"clientKey":  map[string]any{"inline": inlinePEM},
+	}
+	a = h.InstallCredential(t.Context(), control.Request{
+		Op:       control.OpInstallCredential,
+		Manifest: editManifestDoc(t, alphaDoc, map[string]any{"export": inlineExport}),
+		IPv4:     "10.128.0.2/24",
+	})
+	if !a.OK || a.Status == nil {
+		t.Fatalf("inline export and request /24 refused: %+v", a)
+	}
+	cfg, err = config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IPv4 == nil || *cfg.IPv4 != "10.128.0.2/24" {
+		t.Errorf("cfg.IPv4 = %v, want 10.128.0.2/24", cfg.IPv4)
+	}
+	if cfg.Export == nil ||
+		cfg.Export.CACert == nil || !bytes.Equal(cfg.Export.CACert.Inline, pemBytes) || cfg.Export.CACert.Path != "" ||
+		cfg.Export.ClientCert == nil || !bytes.Equal(cfg.Export.ClientCert.Inline, pemBytes) || cfg.Export.ClientCert.Path != "" ||
+		cfg.Export.ClientKey == nil || !bytes.Equal(cfg.Export.ClientKey.Inline, pemBytes) || cfg.Export.ClientKey.Path != "" {
+		t.Errorf("cfg.Export did not preserve inline PEM bytes cleanly: %+v", cfg.Export)
+	}
+
+	// Plaintext OTLP (insecure: true) matches `conflux enrol` parity when no local file path is set.
+	insecureExport := map[string]any{
+		"enabled":  true,
+		"endpoint": "collector.example:4317",
+		"insecure": true,
+		"metrics":  true,
+	}
+	a = h.InstallCredential(t.Context(), control.Request{
+		Op:       control.OpInstallCredential,
+		Manifest: editManifestDoc(t, alphaDoc, map[string]any{"export": insecureExport}),
+	})
+	if !a.OK || a.Status == nil {
+		t.Fatalf("insecure export without local paths refused: %+v", a)
+	}
+	cfg, err = config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Export == nil || !cfg.Export.Enabled || !cfg.Export.Insecure ||
+		cfg.Export.Endpoint != "collector.example:4317" || !cfg.Export.Metrics {
+		t.Errorf("cfg.Export did not persist insecure export block: %+v", cfg.Export)
+	}
+
+	// Non-overlapping private/CGNAT and adjacent boundary CIDRs are allowed.
+	for _, validIPv4 := range []string{"100.64.0.5/10", "169.253.0.1/15", "223.0.0.1/7", "10.0.0.1/32"} {
+		a = h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: b64(alphaDoc),
+			IPv4:     validIPv4,
+		})
+		if !a.OK {
+			t.Errorf("valid overlay IPv4 %s refused: %+v", validIPv4, a)
+		}
+	}
+
+	// Swapping back to a manifest without export clears cfg.Export.
+	a = h.InstallCredential(t.Context(), control.Request{
+		Op:       control.OpInstallCredential,
+		Manifest: b64(alphaDoc),
+	})
+	if !a.OK {
+		t.Fatalf("swap to manifest without export failed: %+v", a)
+	}
+	cfg, err = config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Export != nil {
+		t.Errorf("cfg.Export was not cleared after swap: %+v", cfg.Export)
+	}
+	if len(*asked) != 8 {
+		t.Errorf("expected 8 replace calls, got %q", *asked)
+	}
+}
+
+func TestInstallCredentialRefusesExportFilePathsAndInvalidExport(t *testing.T) {
+	h, d, asked := channelSwaps(t)
+	inlinePEM := base64.StdEncoding.EncodeToString([]byte("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n"))
+
+	cases := []struct {
+		name   string
+		export any
+		want   string
+	}{
+		{
+			name:   "caCert path when enabled",
+			export: map[string]any{"enabled": true, "endpoint": "collector.example:4317", "metrics": true, "caCert": map[string]any{"path": "/etc/ssl/private/ca.pem"}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "clientCert path when enabled",
+			export: map[string]any{"enabled": true, "endpoint": "collector.example:4317", "metrics": true, "clientCert": map[string]any{"path": "/etc/ssl/client.pem"}},
+			want:   "export.clientCert.path",
+		},
+		{
+			name:   "clientKey path when enabled",
+			export: map[string]any{"enabled": true, "endpoint": "collector.example:4317", "metrics": true, "clientKey": map[string]any{"path": "/etc/ssl/private/key.pem"}},
+			want:   "export.clientKey.path",
+		},
+		{
+			name:   "caCert path wins over mTLS pairing error",
+			export: map[string]any{"enabled": true, "endpoint": "collector.example:4317", "metrics": true, "caCert": map[string]any{"path": "/etc/shadow"}, "clientCert": map[string]any{"inline": inlinePEM}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "caCert path even when disabled",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"path": "/etc/shadow"}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "whitespace-only caCert path rejected",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"path": "   "}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "whitespace-only clientKey path rejected",
+			export: map[string]any{"enabled": false, "clientKey": map[string]any{"path": "   "}},
+			want:   "export.clientKey.path",
+		},
+		{
+			name:   "snake_case ca_cert path rejected",
+			export: map[string]any{"enabled": false, "ca_cert": map[string]any{"path": "/etc/shadow"}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "snake_case client_cert path rejected",
+			export: map[string]any{"enabled": false, "client_cert": map[string]any{"path": "/etc/shadow"}},
+			want:   "export.clientCert.path",
+		},
+		{
+			name:   "snake_case client_key path rejected",
+			export: map[string]any{"enabled": false, "client_key": map[string]any{"path": "/etc/shadow"}},
+			want:   "export.clientKey.path",
+		},
+		{
+			name:   "wrong-case Path rejected",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"Path": "/etc/shadow"}},
+			want:   "not a field anchord knows",
+		},
+		{
+			name:   "uppercase PATH rejected",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"PATH": "/etc/shadow"}},
+			want:   "not a field anchord knows",
+		},
+		{
+			name:   "inline and path combined rejected",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"inline": inlinePEM, "path": "/etc/shadow"}},
+			want:   "both inline and path",
+		},
+		{
+			name:   "null inline with path rejected",
+			export: map[string]any{"enabled": false, "caCert": map[string]any{"inline": nil, "path": "/etc/shadow"}},
+			want:   "export.caCert.path",
+		},
+		{
+			name:   "non-object export rejected",
+			export: "bad",
+			want:   "want an object",
+		},
+		{
+			name:   "enabled without endpoint",
+			export: map[string]any{"enabled": true, "metrics": true},
+			want:   "endpoint",
+		},
+		{
+			name:   "enabled without signal",
+			export: map[string]any{"enabled": true, "endpoint": "collector.example:4317"},
+			want:   "signal",
+		},
+	}
+
+	for _, c := range cases {
+		a := h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: editManifestDoc(t, alphaDoc, map[string]any{"export": c.export}),
+		})
+		if a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "export") || !strings.Contains(a.Detail, c.want) {
+			t.Errorf("%s: answered %+v, want %s mentioning export and %s", c.name, a, control.ReasonManifest, c.want)
+		}
+	}
+
+	// Duplicate camelCase + snake_case field in raw JSON rejected for duplication itself.
+	dupDoc := strings.Replace(alphaDoc, `"useExit": false,`, `"useExit": false, "export": {"enabled": false, "caCert": {"path": "/etc/shadow"}, "ca_cert": {}},`, 1)
+	if a := h.InstallCredential(t.Context(), control.Request{
+		Op:       control.OpInstallCredential,
+		Manifest: b64(dupDoc),
+	}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "export") || !strings.Contains(a.Detail, "given twice") {
+		t.Errorf("duplicate caCert/ca_cert answered %+v, want %s mentioning export and given twice", a, control.ReasonManifest)
+	}
+
+	// /0 and reserved-overlapping IPv4 prefixes are refused on the non-root control channel.
+	for _, c := range []struct {
+		ipv4 string
+		want string
+	}{
+		{"10.0.0.1/0", "whole IPv4 internet"},
+		{"10.0.0.1/1", "overlaps reserved range 0.0.0.0/8"},
+		{"0.1.2.3/32", "overlaps reserved range 0.0.0.0/8"},
+		{"126.0.0.1/7", "overlaps reserved range 127.0.0.0/8"},
+		{"169.252.0.1/14", "overlaps reserved range 169.254.0.0/16"},
+		{"192.0.0.1/2", "overlaps reserved range 224.0.0.0/4"},
+		{"240.0.0.1/4", "overlaps reserved range 240.0.0.0/4"},
+		{"255.255.255.254/32", "overlaps reserved range 240.0.0.0/4"},
+	} {
+		if a := h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: editManifestDoc(t, alphaDoc, map[string]any{"ipv4": c.ipv4}),
+		}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "ipv4") || !strings.Contains(a.Detail, c.want) {
+			t.Errorf("manifest ipv4 %s answered %+v, want %s mentioning ipv4 and %q", c.ipv4, a, control.ReasonManifest, c.want)
+		}
+		if a := h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: b64(alphaDoc),
+			IPv4:     c.ipv4,
+		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || !strings.Contains(a.Detail, c.want) {
+			t.Errorf("request ipv4 %s answered %+v, want %s mentioning ipv4 and %q", c.ipv4, a, control.ReasonFailed, c.want)
+		}
+	}
+
+	if len(*asked) != 0 {
+		t.Errorf("refused manifests asked supervisor %q", *asked)
+	}
+	for _, f := range []string{d.ConfigFile(), d.ManifestFile(), d.StateFile()} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("refused manifest left %s: %v", f, err)
+		}
 	}
 }

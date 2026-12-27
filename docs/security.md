@@ -124,11 +124,14 @@ caller checked by the kernel's credentials for it, taking a short fixed list of 
 One of them, `install-credential`, replaces the identity the machine runs with one a member
 hands it: a member can put the machine in any realm whose credential they hold, as a TUN
 anchor, never over a machine an administrator configured. Of what `enrol` would install from
-the same manifest, it installs the identity, its taints, an IPv4 address, the peers its anchor
+the same manifest, it installs the identity, its taints, an overlay IPv4 address or CIDR prefix
+not overlapping reserved ranges (`0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/4`,
+`240.0.0.0/4`), a valid `export` block without local TLS file paths (`caCert.path`,
+`clientCert.path`, `clientKey.path`, refused even when `enabled` is `false`), the peers its anchor
 dials (`bootstrap`, `fallbackPeers`, `fallbackAfter`), a port of 1024 or above where it names
 one, and whether the anchor relays for others and announces itself on the LAN (`relay`,
-`lanDiscovery`): no export block (telemetry, and files root would read for it), no
-stream-fallback listener, no `outboundOnly`, no `listenPort` below 1024, and no IPv4 range, whose length anchor would route into the tunnel for every user. A
+`lanDiscovery`): no stream-fallback listener, no `outboundOnly`, no `listenPort` below 1024, and
+no `/0` or reserved-overlapping IPv4 prefix. A
 field spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would
 read past conflux's checks, is refused, for `enrol` too, and at every start: a credential stored
 with one before this check starts no anchor, its key named, until `conflux reset` removes it, after which `enrol`, or `up`

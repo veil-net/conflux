@@ -24,9 +24,10 @@ import (
 // The manifest is checked as `conflux enrol --manifest` checks one, all before anything is
 // stopped or written: one that is refused answers its typed reason, and the machine is as it
 // was. Then the supervisor stops the anchor running, the configuration and the credential are
-// written under the root's lock, as enrol writes them -- TUN mode, the credential's taints and
-// the request's two settings, the state forgetting the identity before -- and the new anchor is
-// started, a down withdrawn. The answer is the status once it is up, or why it is not.
+// written under the root's lock, as enrol writes them -- TUN mode, the credential's taints,
+// any valid export block without local TLS file paths, and the request's settings, the state
+// forgetting the identity before -- and the new anchor is started, a down withdrawn. The answer
+// is the status once it is up, or why it is not.
 //
 // Only over a configuration install-credential wrote, or none: one an administrator installed
 // -- the machine is a conflux node already -- is refused-admin-owned, asked before the anchor is
@@ -108,17 +109,17 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	}
 
 	// The request's IPv4 is the app's, and the manifest's the issuer's: a bad one of the app's is
-	// no refusal of the manifest. Either is an address alone, never a range: an IPv4's length is
-	// the range anchor routes into the tunnel, every user's traffic to it included, and a
-	// member's realm is no place for a range they choose.
+	// no refusal of the manifest. Valid overlay IPv4 addresses and CIDR prefixes not overlapping
+	// reserved ranges are accepted, matching `conflux enrol` while blocking broad non-/0 hijack
+	// ranges on the non-root control channel.
 	address := req.IPv4
 	if address == "" {
 		if address = m.IPv4(); address != "" {
-			if err := anAddressAlone(address); err != nil {
+			if err := parseAppOverlayIPv4(address); err != nil {
 				return refuse(control.ReasonManifest, fmt.Errorf("the manifest's ipv4, %w", err))
 			}
 		}
-	} else if err := anAddressAlone(address); err != nil {
+	} else if err := parseAppOverlayIPv4(address); err != nil {
 		return nil, new(control.Failed("ipv4: " + err.Error()))
 	}
 
@@ -134,6 +135,10 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 		cfg.IPv4 = &address
 	}
 
+	if err := seedAppExport(cfg, m); err != nil {
+		return refuse(control.ReasonManifest, err)
+	}
+
 	// What is left of the stream fallback once its listener is refused: the peers to fall back
 	// to and when, which open nothing here.
 	if err := seedFallback(cfg, m); err != nil {
@@ -147,19 +152,16 @@ func planInstall(req control.Request, now time.Time) (*installPlan, *control.Ans
 	return &installPlan{env: env, cfg: cfg}, nil
 }
 
-// beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, which
-// enrol installs from root's hand but install-credential, a member's, does not: telemetry sent to
-// a collector of the issuer's (export, the files its TLS names read by root), a stream-fallback
-// listener on any TCP port and the name it answers for, and a UDP port only root may bind (enrol.Decode
-// already rejects malformed types for those fields). What it leaves the member's, as the owner chose --
-// the peers dialled (bootstrap, fallbackPeers, fallbackAfter), a port of 1024 or above, and relay
-// and LAN discovery, which anchorctl reads from the manifest -- opens no privilege.
+// beyondTheIdentity refuses what a manifest would set of the machine beyond the identity, an
+// overlay IPv4 address or safe CIDR prefix, and a valid export block without local TLS file
+// paths, which enrol installs from root's hand but install-credential, a member's, does not: a
+// stream-fallback listener on any TCP port and the name it answers for, outboundOnly policy
+// lockdown, and a UDP port only root may bind (enrol.Decode already rejects malformed types for
+// those fields). What it leaves the member's -- the peers dialled (bootstrap, fallbackPeers,
+// fallbackAfter), a port of 1024 or above, relay and LAN discovery, overlay IPv4 CIDRs not
+// overlapping reserved ranges, and export blocks without local TLS file paths (checked by
+// seedAppExport) -- opens no privilege.
 func beyondTheIdentity(m *enrol.Manifest) error {
-	if _, ok := m.Raw("export"); ok {
-		return errors.New("the manifest carries an export block, which only conflux enrol installs: " +
-			"a credential an app installs sends no telemetry")
-	}
-
 	if _, ok := m.Raw("outboundOnly"); ok {
 		return errors.New("the manifest sets outboundOnly, a policy only conflux enrol installs")
 	}
@@ -188,25 +190,65 @@ func beyondTheIdentity(m *enrol.Manifest) error {
 	return nil
 }
 
-// anAddressAlone refuses an IPv4 that is not an overlay address written alone, or as a /32. One
-// that is no prefix and no IPv4 address -- nothing parsable, or an IPv6 address -- is told an
-// address for its example, not the range ParseOverlayIPv4 offers beside it, which would be
-// refused next.
-func anAddressAlone(s string) error {
-	if _, err := netip.ParsePrefix(s); err != nil {
-		if a, err := netip.ParseAddr(s); err != nil || !a.Is4() {
-			return fmt.Errorf("%q is not an IPv4 address, for example 10.128.0.7", s)
-		}
-	}
+var reservedAppIPv4 = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"), // includes 255.255.255.255/32
+}
 
+// parseAppOverlayIPv4 enforces ParseOverlayIPv4 and additionally refuses masked prefixes that
+// overlap reserved IPv4 ranges on the non-root control channel (e.g. 10.0.0.1/1 or 126.0.0.1/7).
+func parseAppOverlayIPv4(s string) error {
 	p, err := config.ParseOverlayIPv4(s)
 	if err != nil {
 		return err
 	}
 
-	if p.Bits() != 32 {
-		return fmt.Errorf("%s is a range, /%d: an IPv4 here is an address alone, for example %s", s, p.Bits(), p.Addr())
+	masked := p.Masked()
+	for _, r := range reservedAppIPv4 {
+		if masked.Overlaps(r) {
+			return fmt.Errorf("%s overlaps reserved range %s", s, r)
+		}
 	}
+
+	return nil
+}
+
+// seedAppExport validates and copies an app-installed manifest's export block into cfg. It
+// rejects local TLS file paths regardless of enabled (since daemon/export.go:inlined reads
+// secret paths whenever export is present) and before export.Validate so path refusals take
+// precedence on double-faults.
+func seedAppExport(cfg *config.Config, m *enrol.Manifest) error {
+	raw := m.Export()
+	if len(raw) == 0 {
+		return nil
+	}
+
+	var export config.Export
+	if err := json.Unmarshal(raw, &export); err != nil {
+		return fmt.Errorf("the manifest's export block is not one conflux understands: %w", err)
+	}
+
+	for _, f := range []struct {
+		name string
+		sec  *config.Secret
+	}{
+		{"export.caCert.path", export.CACert},
+		{"export.clientCert.path", export.ClientCert},
+		{"export.clientKey.path", export.ClientKey},
+	} {
+		if f.sec != nil && f.sec.Path != "" {
+			return fmt.Errorf("the manifest's %s names a local file path, which only conflux enrol installs; use inline PEM material", f.name)
+		}
+	}
+
+	if err := export.Validate(); err != nil {
+		return fmt.Errorf("the manifest's export block: %w", err)
+	}
+
+	cfg.Export = &export
 
 	return nil
 }

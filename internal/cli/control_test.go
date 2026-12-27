@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
@@ -333,5 +334,106 @@ func TestUpdateMovesAServingSupervisorOntoTheNewConflux(t *testing.T) {
 
 	if control.Path() != "" && !down {
 		t.Error("the update's restart withdrew the down")
+	}
+}
+
+// TestControlHandlerPeers: peers answers OK with no peers when no anchor is running (without
+// calling anchorctl), maps running peers to control.Peer entries when ready, and returns failed
+// on unexpected errors.
+func TestControlHandlerPeers(t *testing.T) {
+	d := pathstest.Root(t)
+	h := controlHandler{d: d}
+
+	orig := listRunningPeers
+	t.Cleanup(func() { listRunningPeers = orig })
+
+	called := false
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		called = true
+
+		return []anchorctl.Peer{{
+			ID:           "anchordata1",
+			OverlayIPv6:  "fd80::2",
+			OverlayIPv4:  "10.8.0.2",
+			Connected:    true,
+			OffersRelay:  true,
+			Carrier:      "udp",
+			Reachability: "direct",
+			RTT:          "19ms",
+		}}, nil
+	}
+
+	if a := h.Peers(t.Context()); !a.OK || len(a.Peers) != 0 || called {
+		t.Fatalf("stopped Peers() = %+v (called=%v), want empty OK without calling anchorctl", a, called)
+	}
+
+	if err := daemon.MarkReady(d, "anchorabc"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := h.Peers(t.Context())
+	wantPeer := control.Peer{
+		ID:           "anchordata1",
+		OverlayIPv6:  "fd80::2",
+		OverlayIPv4:  "10.8.0.2",
+		Connected:    true,
+		OffersRelay:  true,
+		Carrier:      "udp",
+		Reachability: "direct",
+		RTT:          "19ms",
+	}
+	if !a.OK || !called || !slices.Equal(a.Peers, []control.Peer{wantPeer}) {
+		t.Fatalf("ready Peers() = %+v (called=%v), want [%+v]", a, called, wantPeer)
+	}
+
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantJSON := `{"ok":true,"peers":[{"id":"anchordata1","overlayIpv6":"fd80::2","overlayIpv4":"10.8.0.2","connected":true,"offersRelay":true,"carrier":"udp","reachability":"direct","rtt":"19ms"}]}`
+	if string(raw) != wantJSON {
+		t.Fatalf("Peers JSON = %s, want %s", raw, wantJSON)
+	}
+
+	// Ready with empty peer list omits `peers`
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return nil, nil
+	}
+
+	empty := h.Peers(t.Context())
+	if !empty.OK || len(empty.Peers) != 0 {
+		t.Fatalf("empty ready Peers() = %+v, want empty OK", empty)
+	}
+
+	rawEmpty, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(rawEmpty) != `{"ok":true}` {
+		t.Fatalf("empty Peers JSON = %s, want {\"ok\":true}", rawEmpty)
+	}
+
+	// Disconnected known peer keeps connected:false and omits empty optional fields
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return []anchorctl.Peer{{ID: "anchorknown1"}}, nil
+	}
+
+	rawKnown, err := json.Marshal(h.Peers(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(rawKnown) != `{"ok":true,"peers":[{"id":"anchorknown1","connected":false}]}` {
+		t.Fatalf("known peer JSON = %s", rawKnown)
+	}
+
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return nil, errors.New("socket boom")
+	}
+
+	if a := h.Peers(t.Context()); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "socket boom") {
+		t.Fatalf("error Peers() = %+v, want failed with detail", a)
 	}
 }

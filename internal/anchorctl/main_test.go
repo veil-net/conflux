@@ -79,5 +79,20 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "peers" {
+		switch os.Getenv("CONFLUX_TEST_FAKE_PEERS") {
+		case "ok":
+			fmt.Println("ANCHOR       RELAY  STATE      CARRIER  OVERLAY     IPV4         REACH     RTT")
+			fmt.Println("anchordata1  yes    connected  udp      fd80::2     10.8.0.2     nat-cone  14ms")
+			os.Exit(0)
+		case "not-running":
+			fmt.Fprintln(os.Stderr, "anchorctl: no anchor is running")
+			os.Exit(1)
+		case "fail":
+			fmt.Fprintln(os.Stderr, "anchorctl: connection error")
+			os.Exit(1)
+		}
+	}
+
 	pathstest.Main(m)
 }

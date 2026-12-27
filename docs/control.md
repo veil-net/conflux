@@ -102,10 +102,10 @@ nothing that operation does not take. The answer is one JSON object, after which
 supervisor closes the connection. What follows the request's object is not read.
 
 The supervisor holds at most sixteen connections at once and acts on four requests at a time —
-a `start`, a `down`, a status with its report — the rest waiting their turn; a plain `status`
+a `start`, a `down`, a `peers`, a status with its report — the rest waiting their turn; a plain `status`
 waits behind none of them. Each request is read within ten seconds; once the supervisor is
 stopping, a request still being read is answered `refused-malformed` and one waiting its turn
-`failed`, each within a second.
+`failed`, each within a second. Answers read by `control.Ask` are bounded to 8 MiB (`MaxAnswer`).
 
 The request is read strictly. An operation the channel does not serve, or a field the
 operation does not take, however it is spelled, is refused as `refused-unknown`; anything
@@ -121,6 +121,7 @@ on.
 | `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
 | `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 | `push-renewal` | `renewal` | installs a renewal of the credential the app renews on the running anchor, with no session dropped, and writes it for the next start; answers with `status`, or why not ([below](#push-renewal)) |
+| `peers` | | lists peers eligible for data exchange (`anchorctl peers -wide -ids`, `CanExchangeData` only, including disconnected `known` peers), as non-secret `peers` entries (`id` and `connected` always present; `overlayIpv6`, `overlayIpv4`, `offersRelay`, `carrier`, `reachability` [`public`, `nat-cone`, `nat-symmetric`, `unknown`, `unreported`], and `rtt` omitted when empty/`false`); `peers` is omitted when none or no anchor is running |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer

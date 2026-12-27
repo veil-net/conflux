@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// MaxAnswer is the most of an answer Ask reads: the status fields, and a report of a few
-// kilobytes.
-const MaxAnswer = 1 << 20
+// MaxAnswer is the most of an answer Ask reads: the status fields, a report, or a large realm's
+// peers list (over 30,000 full peer entries).
+const MaxAnswer = 8 << 20
 
 // askTimeout bounds a request whose context sets no deadline: a start waits for the anchor for
 // up to ninety seconds, and a report for half a minute more. conflux's own CLI sets its own.

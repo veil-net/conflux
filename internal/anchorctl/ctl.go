@@ -238,6 +238,21 @@ func (c *Ctl) Status(ctx context.Context) (Status, error) {
 	return ParseStatus(out), nil
 }
 
+// Peers lists peers eligible for data exchange (`anchorctl peers -wide -ids`).
+// Returns nil, nil when no anchor is running.
+func (c *Ctl) Peers(ctx context.Context) ([]Peer, error) {
+	out, err := c.run(ctx, nil, PeersArgs()...)
+	if err != nil {
+		if said(err, notRunning) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	return ParsePeers(out), nil
+}
+
 // Stop closes the anchor. The daemon stays up, and nothing running is not an error.
 //
 // Worth doing even when the process is about to be killed anyway: a closed anchor

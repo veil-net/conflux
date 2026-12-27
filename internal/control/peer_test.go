@@ -67,6 +67,12 @@ func (s served) InstallCredential(context.Context, Request) Answer {
 	return Answer{OK: true}
 }
 
+func (s served) Peers(context.Context) Answer {
+	s.asked <- OpPeers
+
+	return Answer{OK: true}
+}
+
 // TestANonMemberIsRefusedByItsCredentials: who is at the other end is read from the kernel's
 // credentials for the connection -- its uid, its group and its supplementary groups -- never from
 // anything it says: root is always served, a member of the control group by its primary or a
@@ -155,6 +161,7 @@ func (panicking) Down(context.Context) Answer                       { panic("dow
 func (panicking) InstallCredential(context.Context, Request) Answer { panic("install-credential") }
 func (panicking) Exit(context.Context, bool) Answer                 { panic("exit") }
 func (panicking) PushRenewal(context.Context, Request) Answer       { panic("push-renewal") }
+func (panicking) Peers(context.Context) Answer                      { panic("peers") }
 
 // TestAHandlerThatPanicsAnswersFailed: a request whose handling panics is answered failed, and
 // the supervisor -- and the anchor under it -- goes on: the next request is answered too.
@@ -197,6 +204,7 @@ func (slow) Down(context.Context) Answer                       { return Answer{O
 func (slow) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
 func (slow) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
 func (slow) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
+func (slow) Peers(context.Context) Answer                      { return Answer{OK: true} }
 
 // TestTheChannelActsOnAFewRequestsAtOnce: however many requests a member sends at once, the
 // supervisor acts on four at a time -- each a conflux status run as root, or a start that waits
@@ -238,6 +246,48 @@ func TestTheChannelActsOnAFewRequestsAtOnce(t *testing.T) {
 
 	if most := h.most.Load(); most != maxBusy {
 		t.Errorf("at most %d starts were acted on at once, want %d", most, maxBusy)
+	}
+}
+
+type manyPeers struct{ peers []Peer }
+
+func (manyPeers) Status(context.Context, bool) Answer               { return Answer{OK: true} }
+func (manyPeers) Start(context.Context, bool) Answer                { return Answer{OK: true} }
+func (manyPeers) Down(context.Context) Answer                       { return Answer{OK: true} }
+func (manyPeers) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
+func (manyPeers) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
+func (manyPeers) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
+func (m manyPeers) Peers(context.Context) Answer                    { return Answer{OK: true, Peers: m.peers} }
+
+// TestLargePeersAnswerFitsMaxAnswer verifies that Ask reads a 5,000-peer response (> 1 MiB JSON)
+// without truncating mid-stream.
+func TestLargePeersAnswerFitsMaxAnswer(t *testing.T) {
+	list := make([]Peer, 5000)
+	for i := range list {
+		list[i] = Peer{
+			ID:           "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq",
+			OverlayIPv6:  "fdb5:6fb7:2472:a322:909e:562a:2be3:2f07",
+			OverlayIPv4:  "10.128.99.2",
+			Connected:    true,
+			OffersRelay:  true,
+			Carrier:      "fallback-h2",
+			Reachability: "nat-symmetric",
+			RTT:          "123ms",
+		}
+	}
+
+	path := openSocket(t, manyPeers{peers: list}, groupOf(t, os.Getegid()))
+	was := ServingUID
+	ServingUID = uint32(os.Geteuid())
+	t.Cleanup(func() { ServingUID = was })
+
+	a, err := Ask(t.Context(), path, Request{Op: OpPeers})
+	if err != nil {
+		t.Fatalf("Ask(peers, 5000) failed: %v", err)
+	}
+
+	if !a.OK || len(a.Peers) != len(list) {
+		t.Fatalf("Ask(peers, 5000) = ok:%v len:%d, want ok:true len:%d", a.OK, len(a.Peers), len(list))
 	}
 }
 

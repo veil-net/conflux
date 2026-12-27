@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/veil-net/conflux/internal/account"
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
@@ -348,4 +349,54 @@ func (h controlHandler) Down(ctx context.Context) control.Answer {
 	}
 
 	return control.Answer{OK: true, Status: machineStatusWith(h.d, h.sup)}
+}
+
+// peersTimeout bounds `anchorctl peers -wide -ids` for the control channel's peers operation.
+const peersTimeout = 15 * time.Second
+
+// listRunningPeers queries peers eligible for data exchange from the running daemon; a variable so
+// tests stand in for anchorctl.
+var listRunningPeers = func(ctx context.Context, d paths.Dirs) ([]anchorctl.Peer, error) {
+	ctx, cancel := context.WithTimeout(ctx, peersTimeout)
+	defer cancel()
+
+	ctl, err := runCtl(d)
+	if err != nil {
+		return nil, err
+	}
+
+	return ctl.Peers(ctx)
+}
+
+// Peers lists peers eligible for data exchange without exposing daemon tokens or non-data
+// nodes. When no anchor is running it answers OK with no peers.
+func (h controlHandler) Peers(ctx context.Context) control.Answer {
+	if !daemon.IsReady(h.d) {
+		return control.Answer{OK: true}
+	}
+
+	list, err := listRunningPeers(ctx, h.d)
+	if err != nil {
+		return control.Failed(err.Error())
+	}
+
+	if len(list) == 0 {
+		return control.Answer{OK: true}
+	}
+
+	peers := make([]control.Peer, len(list))
+	for i, p := range list {
+		peers[i] = control.Peer{
+			ID:           p.ID,
+			OverlayIPv6:  p.OverlayIPv6,
+			OverlayIPv4:  p.OverlayIPv4,
+			Connected:    p.Connected,
+			OffersRelay:  p.OffersRelay,
+			Carrier:      p.Carrier,
+			Reachability: p.Reachability,
+			RTT:          p.RTT,
+		}
+	}
+
+	return control.Answer{OK: true, Peers: peers}
 }

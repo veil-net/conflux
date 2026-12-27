@@ -35,6 +35,9 @@ const (
 	// OpPushRenewal installs a renewal of the credential the app renews (install-credential's
 	// appRenewed), which the app had from the credential's issuer, on the running anchor.
 	OpPushRenewal = "push-renewal"
+
+	// OpPeers lists peers eligible for data exchange (anchor's CanExchangeData filter).
+	OpPeers = "peers"
 )
 
 // operations are the operations the channel serves, each with the fields it takes, op aside: the
@@ -49,6 +52,7 @@ var operations = []struct {
 	{OpInstallCredential, []string{"manifest", "useExit", "ipv4", "appRenewed"}},
 	{OpExit, []string{"on"}},
 	{OpPushRenewal, []string{"renewal"}},
+	{OpPeers, nil},
 }
 
 // required are the fields an operation is refused without, as refused-malformed.

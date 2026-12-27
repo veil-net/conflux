@@ -43,6 +43,7 @@ func (answers) Down(context.Context) Answer                       { return Answe
 func (answers) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
 func (answers) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
 func (answers) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
+func (answers) Peers(context.Context) Answer                      { return Answer{OK: true} }
 
 // TestAClientStillSendingHoldsUpNoStop: the supervisor stopping ends the read of a client that has
 // not finished its request, so a member holding a connection open delays no stop, restart or
@@ -96,6 +97,8 @@ func (r recorded) PushRenewal(_ context.Context, req Request) Answer {
 
 	return Answer{OK: true, Detail: OpPushRenewal}
 }
+
+func (recorded) Peers(context.Context) Answer { return Answer{OK: true, Detail: OpPeers} }
 
 // TestEachOperationReachesItsHandler: every operation the channel serves is handed to the
 // handler's method for it, push-renewal with its renewal.

@@ -105,6 +105,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		{"renew", anchorctl.RenewArgs()},
 		{"stop", anchorctl.StopArgs()},
 		{"status", anchorctl.StatusArgs()},
+		{"peers", anchorctl.PeersArgs()},
 		{"metrics", anchorctl.MetricsArgs()},
 		{"events", anchorctl.EventsArgs()},
 		{"observe", anchorctl.ObserveStartArgs(config.Observer{Loopback: true, HideNames: true})},

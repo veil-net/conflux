@@ -42,6 +42,22 @@ type Handler interface {
 
 	// PushRenewal is push-renewal: req's Renewal.
 	PushRenewal(ctx context.Context, req Request) Answer
+
+	// Peers lists peers eligible for data exchange.
+	Peers(ctx context.Context) Answer
+}
+
+// Peer is one peer eligible for data exchange, as the peers operation answers it:
+// non-secret fields matching anchor's CanExchangeData filter.
+type Peer struct {
+	ID           string `json:"id"`
+	OverlayIPv6  string `json:"overlayIpv6,omitempty"`
+	OverlayIPv4  string `json:"overlayIpv4,omitempty"`
+	Connected    bool   `json:"connected"`
+	OffersRelay  bool   `json:"offersRelay,omitempty"`
+	Carrier      string `json:"carrier,omitempty"`
+	Reachability string `json:"reachability,omitempty"`
+	RTT          string `json:"rtt,omitempty"`
 }
 
 // Answer is what the channel answers: OK, or the Reason it did not do what it was asked, and
@@ -55,6 +71,10 @@ type Answer struct {
 	Detail string `json:"detail,omitempty"`
 
 	Status *Status `json:"status,omitempty"`
+
+	// Peers is what the peers operation answers: data-exchange peers, or omitted when
+	// none or no anchor is running.
+	Peers []Peer `json:"peers,omitempty"`
 
 	// Report is what root's `conflux status` prints, and ReportExit what it exits with, where the
 	// request asked for it.
@@ -282,6 +302,8 @@ func act(ctx context.Context, h Handler, req Request) (a Answer) {
 		return h.Exit(ctx, req.On)
 	case OpPushRenewal:
 		return h.PushRenewal(ctx, req)
+	case OpPeers:
+		return h.Peers(ctx)
 	}
 
 	return refused(ReasonUnknown)

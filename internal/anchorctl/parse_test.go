@@ -369,3 +369,57 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 		t.Errorf("empty region parse = %+v, want listen=127.0.0.1:9000 region=\"\" key=AKIA", emptyReg)
 	}
 }
+
+// TestParsePeers pins ParsePeers against anchor/cmd/anchorctl/node.go's printPeerTable shape
+// (including real contract.ReachabilityName values, multi-word "REALM PATH" header, CRLF,
+// truncated rows, hyphenated carrier, and "-"/"?" placeholders).
+func TestParsePeers(t *testing.T) {
+	full := strings.Join([]string{
+		"ANCHOR                                                      REALM PATH                                                  RELAY  STATE      CONN      CARRIER      OVERLAY                                  IPV4          HARDWARE           REACH       RTT",
+		"anchordata1                                                 realmroot/realmsub                                          yes    connected  out*,in   fallback-h2  fdb5:6fb7:2472:a322::2                   10.128.99.2   aa:bb:cc:dd:ee:01  nat-cone    31ms",
+		"anchorknown2                                                ?                                                           no     known      -         -            fdb5:6fb7:2472:a322::3                   -             aa:bb:cc:dd:ee:02  unreported  -",
+		"   ",
+		"-                                                           ?                                                           no     known      -         -            fd80::9                                  -             -                  unreported  -",
+		"anchorshort3                                                ?                                                           yes    connected",
+	}, "\r\n") + "\r\n"
+
+	got := ParsePeers(full)
+	want := []Peer{
+		{
+			ID:           "anchordata1",
+			OverlayIPv6:  "fdb5:6fb7:2472:a322::2",
+			OverlayIPv4:  "10.128.99.2",
+			Connected:    true,
+			OffersRelay:  true,
+			Carrier:      "fallback-h2",
+			Reachability: "nat-cone",
+			RTT:          "31ms",
+		},
+		{
+			ID:           "anchorknown2",
+			OverlayIPv6:  "fdb5:6fb7:2472:a322::3",
+			Reachability: "unreported",
+		},
+		{
+			ID:          "anchorshort3",
+			Connected:   true,
+			OffersRelay: true,
+		},
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("ParsePeers(full) =\n%+v\nwant\n%+v", got, want)
+	}
+
+	for _, empty := range []string{"", "   \n  ", "no peers\n", "\n  NO PEERS\r\n", "OTHER  COL\nfoo  bar\n"} {
+		if peers := ParsePeers(empty); len(peers) != 0 {
+			t.Errorf("ParsePeers(%q) = %+v, want empty", empty, peers)
+		}
+	}
+
+	compact := "ANCHOR      RELAY  STATE      RTT\nanchorcmp1  No     Connected  12ms\n"
+	wantCompact := []Peer{{ID: "anchorcmp1", Connected: true, RTT: "12ms"}}
+	if got := ParsePeers(compact); !slices.Equal(got, wantCompact) {
+		t.Errorf("ParsePeers(compact) = %+v, want %+v", got, wantCompact)
+	}
+}

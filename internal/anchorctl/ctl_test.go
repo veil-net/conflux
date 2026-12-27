@@ -332,3 +332,28 @@ func TestDataWrappers(t *testing.T) {
 		}
 	})
 }
+
+func TestCtlPeers(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Ctl{Bin: bin, Socket: "/tmp/unused.sock", Token: "tok"}
+
+	t.Setenv("CONFLUX_TEST_FAKE_PEERS", "ok")
+	peers, err := c.Peers(t.Context())
+	if err != nil || len(peers) != 1 || peers[0].ID != "anchordata1" || !peers[0].Connected || !peers[0].OffersRelay || peers[0].OverlayIPv4 != "10.8.0.2" || peers[0].Reachability != "nat-cone" || peers[0].RTT != "14ms" {
+		t.Fatalf("Peers(ok) = %+v, %v", peers, err)
+	}
+
+	t.Setenv("CONFLUX_TEST_FAKE_PEERS", "not-running")
+	peers, err = c.Peers(t.Context())
+	if err != nil || len(peers) != 0 {
+		t.Fatalf("Peers(not-running) = %+v, %v; want nil, nil", peers, err)
+	}
+
+	t.Setenv("CONFLUX_TEST_FAKE_PEERS", "fail")
+	if _, err := c.Peers(t.Context()); err == nil {
+		t.Fatal("Peers(fail) succeeded, want error")
+	}
+}

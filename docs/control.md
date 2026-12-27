@@ -137,15 +137,17 @@ reason, the machine left as it was:
   JSON, a realm manifest, another format version, no identity, genesis or chain, a field
   spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would read and conflux would not), one
   that has expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and,
-  unlike `enrol`, one that sets the machine beyond its identity and inline telemetry export: a
+  unlike `enrol`, one that sets the machine beyond its identity and valid telemetry export without
+  local TLS file paths: a
   stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), `outboundOnly`, a
   `listenPort` below 1024, or an `export` block whose `caCert`, `clientCert`, or `clientKey` names
   a local file `path` (even when `enabled` is `false`, since the root supervisor reads secret paths
   from disk whenever `export` is present). Those are root's to install, with `conflux enrol`. An
   invalid `export` block is also refused as `refused-manifest`. The detail names the field. What
   a manifest still decides is the peers the anchor dials (`bootstrap`, `fallbackPeers`,
-  `fallbackAfter`), a `listenPort` of 1024 or above, an overlay `ipv4` address or non-`/0` CIDR
-  prefix, whether the anchor relays for others (`relay`) and announces itself on the LAN
+  `fallbackAfter`), a `listenPort` of 1024 or above, an overlay `ipv4` address or CIDR prefix not
+  overlapping reserved ranges (`0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/4`,
+  `240.0.0.0/4`), whether the anchor relays for others (`relay`) and announces itself on the LAN
   (`lanDiscovery`), and a valid `export` block without local TLS file paths (seeded into
   `conflux.json`);
 - `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
@@ -173,8 +175,8 @@ the configuration before is kept; the state forgetting the identity before; and 
 in place of the one there, which is not kept. What the old anchor kept in its directories goes
 with it, unless the identity installed is the one there, in the same realm and tree, sent again. One identity never runs while another is on disk. A down is withdrawn, and the new
 anchor started; the answer is `status` once it is up, or `failed` with why it is not. An
-`ipv4` of the request's that is not a valid overlay IPv4 address or non-`/0` CIDR prefix is
-`failed`, before anything is stopped.
+`ipv4` of the request's that is not a valid overlay IPv4 address or CIDR prefix free of reserved
+range overlap is `failed`, before anything is stopped.
 
 Only a configuration `install-credential` wrote is changed. It is marked so in
 `conflux.json`, `"installedBy": "app"`, which nothing else writes. The machine is then the

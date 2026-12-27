@@ -372,15 +372,68 @@ func TestControlHandlerPeers(t *testing.T) {
 	}
 
 	a := h.Peers(t.Context())
-	if !a.OK || !called || len(a.Peers) != 1 || a.Peers[0].ID != "anchordata1" || a.Peers[0].OverlayIPv4 != "10.8.0.2" || !a.Peers[0].Connected {
-		t.Fatalf("ready Peers() = %+v (called=%v), want mapped peer", a, called)
+	wantPeer := control.Peer{
+		ID:           "anchordata1",
+		OverlayIPv6:  "fd80::2",
+		OverlayIPv4:  "10.8.0.2",
+		Connected:    true,
+		OffersRelay:  true,
+		Carrier:      "udp",
+		Reachability: "direct",
+		RTT:          "19ms",
+	}
+	if !a.OK || !called || !slices.Equal(a.Peers, []control.Peer{wantPeer}) {
+		t.Fatalf("ready Peers() = %+v (called=%v), want [%+v]", a, called, wantPeer)
+	}
+
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantJSON := `{"ok":true,"peers":[{"id":"anchordata1","overlayIpv6":"fd80::2","overlayIpv4":"10.8.0.2","connected":true,"offersRelay":true,"carrier":"udp","reachability":"direct","rtt":"19ms"}]}`
+	if string(raw) != wantJSON {
+		t.Fatalf("Peers JSON = %s, want %s", raw, wantJSON)
+	}
+
+	// Ready with empty peer list omits `peers`
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return nil, nil
+	}
+
+	empty := h.Peers(t.Context())
+	if !empty.OK || len(empty.Peers) != 0 {
+		t.Fatalf("empty ready Peers() = %+v, want empty OK", empty)
+	}
+
+	rawEmpty, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(rawEmpty) != `{"ok":true}` {
+		t.Fatalf("empty Peers JSON = %s, want {\"ok\":true}", rawEmpty)
+	}
+
+	// Disconnected known peer keeps connected:false and omits empty optional fields
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return []anchorctl.Peer{{ID: "anchorknown1"}}, nil
+	}
+
+	rawKnown, err := json.Marshal(h.Peers(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(rawKnown) != `{"ok":true,"peers":[{"id":"anchorknown1","connected":false}]}` {
+		t.Fatalf("known peer JSON = %s", rawKnown)
 	}
 
 	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
 		return nil, errors.New("socket boom")
 	}
 
-	if a := h.Peers(t.Context()); a.OK || a.Reason != control.ReasonFailed {
-		t.Fatalf("error Peers() = %+v, want failed", a)
+	if a := h.Peers(t.Context()); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "socket boom") {
+		t.Fatalf("error Peers() = %+v, want failed with detail", a)
 	}
 }

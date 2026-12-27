@@ -238,7 +238,7 @@ func (c *Ctl) Status(ctx context.Context) (Status, error) {
 	return ParseStatus(out), nil
 }
 
-// Peers lists reachable peers eligible for data exchange (`anchorctl peers -wide -ids`).
+// Peers lists peers eligible for data exchange (`anchorctl peers -wide -ids`).
 // Returns nil, nil when no anchor is running.
 func (c *Ctl) Peers(ctx context.Context) ([]Peer, error) {
 	out, err := c.run(ctx, nil, PeersArgs()...)

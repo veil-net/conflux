@@ -370,13 +370,18 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 	}
 }
 
+// TestParsePeers pins ParsePeers against anchor/cmd/anchorctl/node.go's printPeerTable shape
+// (including real contract.ReachabilityName values, multi-word "REALM PATH" header, CRLF,
+// truncated rows, hyphenated carrier, and "-"/"?" placeholders).
 func TestParsePeers(t *testing.T) {
 	full := strings.Join([]string{
-		"ANCHOR                                                      REALM PATH                                                  RELAY  STATE      CONN   CARRIER  OVERLAY                                  IPV4          HARDWARE           REACH     RTT",
-		"anchordata1                                                 realmroot/realmsub                                          yes    connected  out    udp      fdb5:6fb7:2472:a322::2                   10.128.99.2   aa:bb:cc:dd:ee:01  direct    31ms",
-		"anchorknown2                                                ?                                                           no     known      -      -        fdb5:6fb7:2472:a322::3                   -             aa:bb:cc:dd:ee:02  -         -",
+		"ANCHOR                                                      REALM PATH                                                  RELAY  STATE      CONN      CARRIER      OVERLAY                                  IPV4          HARDWARE           REACH       RTT",
+		"anchordata1                                                 realmroot/realmsub                                          yes    connected  out*,in   fallback-h2  fdb5:6fb7:2472:a322::2                   10.128.99.2   aa:bb:cc:dd:ee:01  nat-cone    31ms",
+		"anchorknown2                                                ?                                                           no     known      -         -            fdb5:6fb7:2472:a322::3                   -             aa:bb:cc:dd:ee:02  unreported  -",
 		"   ",
-	}, "\n") + "\n"
+		"-                                                           ?                                                           no     known      -         -            fd80::9                                  -             -                  unreported  -",
+		"anchorshort3                                                ?                                                           yes    connected",
+	}, "\r\n") + "\r\n"
 
 	got := ParsePeers(full)
 	want := []Peer{
@@ -386,13 +391,19 @@ func TestParsePeers(t *testing.T) {
 			OverlayIPv4:  "10.128.99.2",
 			Connected:    true,
 			OffersRelay:  true,
-			Carrier:      "udp",
-			Reachability: "direct",
+			Carrier:      "fallback-h2",
+			Reachability: "nat-cone",
 			RTT:          "31ms",
 		},
 		{
-			ID:          "anchorknown2",
-			OverlayIPv6: "fdb5:6fb7:2472:a322::3",
+			ID:           "anchorknown2",
+			OverlayIPv6:  "fdb5:6fb7:2472:a322::3",
+			Reachability: "unreported",
+		},
+		{
+			ID:          "anchorshort3",
+			Connected:   true,
+			OffersRelay: true,
 		},
 	}
 
@@ -400,7 +411,7 @@ func TestParsePeers(t *testing.T) {
 		t.Fatalf("ParsePeers(full) =\n%+v\nwant\n%+v", got, want)
 	}
 
-	for _, empty := range []string{"", "   \n  ", "no peers\n", "NO PEERS\r\n", "OTHER  COL\nfoo  bar\n"} {
+	for _, empty := range []string{"", "   \n  ", "no peers\n", "\n  NO PEERS\r\n", "OTHER  COL\nfoo  bar\n"} {
 		if peers := ParsePeers(empty); len(peers) != 0 {
 			t.Errorf("ParsePeers(%q) = %+v, want empty", empty, peers)
 		}

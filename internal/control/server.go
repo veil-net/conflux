@@ -43,11 +43,11 @@ type Handler interface {
 	// PushRenewal is push-renewal: req's Renewal.
 	PushRenewal(ctx context.Context, req Request) Answer
 
-	// Peers lists reachable peers eligible for data exchange.
+	// Peers lists peers eligible for data exchange.
 	Peers(ctx context.Context) Answer
 }
 
-// Peer is one reachable peer eligible for data exchange, as the peers operation answers it:
+// Peer is one peer eligible for data exchange, as the peers operation answers it:
 // non-secret fields matching anchor's CanExchangeData filter.
 type Peer struct {
 	ID           string `json:"id"`
@@ -72,7 +72,7 @@ type Answer struct {
 
 	Status *Status `json:"status,omitempty"`
 
-	// Peers is what the peers operation answers: reachable data-exchange peers, or omitted when
+	// Peers is what the peers operation answers: data-exchange peers, or omitted when
 	// none or no anchor is running.
 	Peers []Peer `json:"peers,omitempty"`
 

@@ -152,7 +152,7 @@ func ParseRenewed(stdout string) time.Time {
 	return time.Time{}
 }
 
-// Peer is one row of `anchorctl peers -wide -ids`: a reachable peer eligible for data exchange.
+// Peer is one row of `anchorctl peers -wide -ids`: a peer eligible for data exchange.
 type Peer struct {
 	ID           string
 	OverlayIPv6  string
@@ -169,9 +169,11 @@ type Peer struct {
 // headers such as "REALM PATH" stay intact. Empty cells ("-" or "?"), empty output, and
 // "no peers" yield nil.
 func ParsePeers(stdout string) []Peer {
-	var header []string
-
-	var out []Peer
+	var (
+		sawHeader bool
+		cells     []string
+		out       []Peer
+	)
 
 	var (
 		idIdx    = -1
@@ -190,13 +192,14 @@ func ParsePeers(stdout string) []Peer {
 			continue
 		}
 
-		if header == nil {
+		if !sawHeader {
 			if strings.EqualFold(trimmed, "no peers") {
 				return nil
 			}
 
-			header = splitTabwriterRow(line)
-			for i, h := range header {
+			sawHeader = true
+			cells = splitTabwriterRow(cells[:0], line)
+			for i, h := range cells {
 				switch {
 				case strings.EqualFold(h, "ANCHOR"):
 					idIdx = i
@@ -224,31 +227,30 @@ func ParsePeers(stdout string) []Peer {
 			continue
 		}
 
-		row := splitTabwriterRow(line)
-		id := optCell(row, idIdx)
+		cells = splitTabwriterRow(cells[:0], line)
+		id := optCell(cells, idIdx)
 		if id == "" {
 			continue
 		}
 
 		out = append(out, Peer{
 			ID:           id,
-			OverlayIPv6:  optCell(row, overIdx),
-			OverlayIPv4:  optCell(row, ipv4Idx),
-			Connected:    strings.EqualFold(optCell(row, stateIdx), "connected"),
-			OffersRelay:  strings.EqualFold(optCell(row, relayIdx), "yes"),
-			Carrier:      optCell(row, carrIdx),
-			Reachability: optCell(row, reachIdx),
-			RTT:          optCell(row, rttIdx),
+			OverlayIPv6:  optCell(cells, overIdx),
+			OverlayIPv4:  optCell(cells, ipv4Idx),
+			Connected:    strings.EqualFold(optCell(cells, stateIdx), "connected"),
+			OffersRelay:  strings.EqualFold(optCell(cells, relayIdx), "yes"),
+			Carrier:      optCell(cells, carrIdx),
+			Reachability: optCell(cells, reachIdx),
+			RTT:          optCell(cells, rttIdx),
 		})
 	}
 
 	return out
 }
 
-func splitTabwriterRow(line string) []string {
+func splitTabwriterRow(dst []string, line string) []string {
 	line = strings.TrimRight(line, "\r\n")
-
-	var cells []string
+	cells := dst
 
 	i := 0
 	for i < len(line) && line[i] == ' ' {
@@ -295,7 +297,7 @@ func optCell(row []string, idx int) string {
 		return ""
 	}
 
-	v := strings.TrimSpace(row[idx])
+	v := row[idx]
 	if v == "-" || v == "?" {
 		return ""
 	}

@@ -249,6 +249,48 @@ func TestTheChannelActsOnAFewRequestsAtOnce(t *testing.T) {
 	}
 }
 
+type manyPeers struct{ peers []Peer }
+
+func (manyPeers) Status(context.Context, bool) Answer               { return Answer{OK: true} }
+func (manyPeers) Start(context.Context, bool) Answer                { return Answer{OK: true} }
+func (manyPeers) Down(context.Context) Answer                       { return Answer{OK: true} }
+func (manyPeers) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
+func (manyPeers) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
+func (manyPeers) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
+func (m manyPeers) Peers(context.Context) Answer                    { return Answer{OK: true, Peers: m.peers} }
+
+// TestLargePeersAnswerFitsMaxAnswer verifies that Ask reads a 5,000-peer response (> 1 MiB JSON)
+// without truncating mid-stream.
+func TestLargePeersAnswerFitsMaxAnswer(t *testing.T) {
+	list := make([]Peer, 5000)
+	for i := range list {
+		list[i] = Peer{
+			ID:           "anchoraaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypq",
+			OverlayIPv6:  "fdb5:6fb7:2472:a322:909e:562a:2be3:2f07",
+			OverlayIPv4:  "10.128.99.2",
+			Connected:    true,
+			OffersRelay:  true,
+			Carrier:      "fallback-h2",
+			Reachability: "nat-symmetric",
+			RTT:          "123ms",
+		}
+	}
+
+	path := openSocket(t, manyPeers{peers: list}, groupOf(t, os.Getegid()))
+	was := ServingUID
+	ServingUID = uint32(os.Geteuid())
+	t.Cleanup(func() { ServingUID = was })
+
+	a, err := Ask(t.Context(), path, Request{Op: OpPeers})
+	if err != nil {
+		t.Fatalf("Ask(peers, 5000) failed: %v", err)
+	}
+
+	if !a.OK || len(a.Peers) != len(list) {
+		t.Fatalf("Ask(peers, 5000) = ok:%v len:%d, want ok:true len:%d", a.OK, len(a.Peers), len(list))
+	}
+}
+
 // tryAsk is ask for another goroutine than the test's: what it answered, or what went wrong.
 func tryAsk(path, req string) string {
 	c, err := net.Dial("unix", path)

@@ -354,7 +354,7 @@ func (h controlHandler) Down(ctx context.Context) control.Answer {
 // peersTimeout bounds `anchorctl peers -wide -ids` for the control channel's peers operation.
 const peersTimeout = 15 * time.Second
 
-// listRunningPeers queries reachable data-exchange peers from the running daemon; a variable so
+// listRunningPeers queries peers eligible for data exchange from the running daemon; a variable so
 // tests stand in for anchorctl.
 var listRunningPeers = func(ctx context.Context, d paths.Dirs) ([]anchorctl.Peer, error) {
 	ctx, cancel := context.WithTimeout(ctx, peersTimeout)
@@ -368,7 +368,7 @@ var listRunningPeers = func(ctx context.Context, d paths.Dirs) ([]anchorctl.Peer
 	return ctl.Peers(ctx)
 }
 
-// Peers lists reachable peers eligible for data exchange without exposing daemon tokens or non-data
+// Peers lists peers eligible for data exchange without exposing daemon tokens or non-data
 // nodes. When no anchor is running it answers OK with no peers.
 func (h controlHandler) Peers(ctx context.Context) control.Answer {
 	if !daemon.IsReady(h.d) {

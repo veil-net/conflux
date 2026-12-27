@@ -36,7 +36,7 @@ const (
 	// appRenewed), which the app had from the credential's issuer, on the running anchor.
 	OpPushRenewal = "push-renewal"
 
-	// OpPeers lists reachable peers eligible for data exchange (anchor's CanExchangeData filter).
+	// OpPeers lists peers eligible for data exchange (anchor's CanExchangeData filter).
 	OpPeers = "peers"
 )
 

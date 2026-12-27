@@ -137,19 +137,19 @@ reason, the machine left as it was:
   JSON, a realm manifest, another format version, no identity, genesis or chain, a field
   spelled otherwise than anchor spells it, in case or by Unicode folding, which anchor would read and conflux would not), one
   that has expired, or one whose own `ipv4` or stream-fallback fields conflux refuses; and,
-  unlike `enrol`, one that sets the machine beyond its identity and valid telemetry export without
-  local TLS file paths: a
+  unlike `enrol`, one that sets the machine beyond its identity, an overlay `ipv4` free of reserved
+  range overlap, and valid telemetry export without local TLS file paths: a
   stream-fallback listener (`fallbackListen`, `fallbackDomain`, `fallbackPath`), `outboundOnly`, a
-  `listenPort` below 1024, or an `export` block whose `caCert`, `clientCert`, or `clientKey` names
-  a local file `path` (even when `enabled` is `false`, since the root supervisor reads secret paths
-  from disk whenever `export` is present). Those are root's to install, with `conflux enrol`. An
-  invalid `export` block is also refused as `refused-manifest`. The detail names the field. What
-  a manifest still decides is the peers the anchor dials (`bootstrap`, `fallbackPeers`,
-  `fallbackAfter`), a `listenPort` of 1024 or above, an overlay `ipv4` address or CIDR prefix not
-  overlapping reserved ranges (`0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/4`,
-  `240.0.0.0/4`), whether the anchor relays for others (`relay`) and announces itself on the LAN
-  (`lanDiscovery`), and a valid `export` block without local TLS file paths (seeded into
-  `conflux.json`);
+  `listenPort` below 1024, an `ipv4` CIDR prefix overlapping a reserved range (`0.0.0.0/8`,
+  `127.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/4`, `240.0.0.0/4`), or an `export` block whose
+  `caCert`, `clientCert`, or `clientKey` names a local file `path` (even when `enabled` is `false`,
+  since the root supervisor reads secret paths from disk whenever `export` is present). Those are
+  root's to install, with `conflux enrol`. An invalid `export` block is also refused as
+  `refused-manifest`. The detail names the field. What a manifest still decides is the peers the
+  anchor dials (`bootstrap`, `fallbackPeers`, `fallbackAfter`), a `listenPort` of 1024 or above,
+  an overlay `ipv4` address or CIDR prefix not overlapping those reserved ranges, whether the
+  anchor relays for others (`relay`) and announces itself on the LAN (`lanDiscovery`), and a valid
+  `export` block without local TLS file paths (seeded into `conflux.json`);
 - `refused-taints`: taints conflux will not put the machine in, an alpha credential granting
   none, the realm's shared compartment, among them;
 - `refused-tree`: one that renews somewhere, or by a scheme, conflux cannot renew it: a

@@ -869,6 +869,26 @@ func TestInstallCredentialAcceptsSafeExportAndCIDR(t *testing.T) {
 	if !a.OK || a.Status == nil {
 		t.Fatalf("insecure export without local paths refused: %+v", a)
 	}
+	cfg, err = config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Export == nil || !cfg.Export.Enabled || !cfg.Export.Insecure ||
+		cfg.Export.Endpoint != "collector.example:4317" || !cfg.Export.Metrics {
+		t.Errorf("cfg.Export did not persist insecure export block: %+v", cfg.Export)
+	}
+
+	// Non-overlapping private/CGNAT and adjacent boundary CIDRs are allowed.
+	for _, validIPv4 := range []string{"100.64.0.5/10", "169.253.0.1/15", "223.0.0.1/7", "10.0.0.1/32"} {
+		a = h.InstallCredential(t.Context(), control.Request{
+			Op:       control.OpInstallCredential,
+			Manifest: b64(alphaDoc),
+			IPv4:     validIPv4,
+		})
+		if !a.OK {
+			t.Errorf("valid overlay IPv4 %s refused: %+v", validIPv4, a)
+		}
+	}
 
 	// Swapping back to a manifest without export clears cfg.Export.
 	a = h.InstallCredential(t.Context(), control.Request{
@@ -885,8 +905,8 @@ func TestInstallCredentialAcceptsSafeExportAndCIDR(t *testing.T) {
 	if cfg.Export != nil {
 		t.Errorf("cfg.Export was not cleared after swap: %+v", cfg.Export)
 	}
-	if len(*asked) != 4 {
-		t.Errorf("expected 4 replace calls, got %q", *asked)
+	if len(*asked) != 8 {
+		t.Errorf("expected 8 replace calls, got %q", *asked)
 	}
 }
 
@@ -952,17 +972,17 @@ func TestInstallCredentialRefusesExportFilePathsAndInvalidExport(t *testing.T) {
 		{
 			name:   "wrong-case Path rejected",
 			export: map[string]any{"enabled": false, "caCert": map[string]any{"Path": "/etc/shadow"}},
-			want:   "export",
+			want:   "not a field anchord knows",
 		},
 		{
 			name:   "uppercase PATH rejected",
 			export: map[string]any{"enabled": false, "caCert": map[string]any{"PATH": "/etc/shadow"}},
-			want:   "export",
+			want:   "not a field anchord knows",
 		},
 		{
 			name:   "inline and path combined rejected",
 			export: map[string]any{"enabled": false, "caCert": map[string]any{"inline": inlinePEM, "path": "/etc/shadow"}},
-			want:   "export",
+			want:   "both inline and path",
 		},
 		{
 			name:   "null inline with path rejected",
@@ -972,7 +992,7 @@ func TestInstallCredentialRefusesExportFilePathsAndInvalidExport(t *testing.T) {
 		{
 			name:   "non-object export rejected",
 			export: "bad",
-			want:   "export",
+			want:   "want an object",
 		},
 		{
 			name:   "enabled without endpoint",
@@ -996,29 +1016,41 @@ func TestInstallCredentialRefusesExportFilePathsAndInvalidExport(t *testing.T) {
 		}
 	}
 
-	// Duplicate camelCase + snake_case field in raw JSON rejected.
+	// Duplicate camelCase + snake_case field in raw JSON rejected for duplication itself.
 	dupDoc := strings.Replace(alphaDoc, `"useExit": false,`, `"useExit": false, "export": {"enabled": false, "caCert": {"path": "/etc/shadow"}, "ca_cert": {}},`, 1)
 	if a := h.InstallCredential(t.Context(), control.Request{
 		Op:       control.OpInstallCredential,
 		Manifest: b64(dupDoc),
-	}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "export") {
-		t.Errorf("duplicate caCert/ca_cert answered %+v, want %s mentioning export", a, control.ReasonManifest)
+	}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "export") || !strings.Contains(a.Detail, "given twice") {
+		t.Errorf("duplicate caCert/ca_cert answered %+v, want %s mentioning export and given twice", a, control.ReasonManifest)
 	}
 
 	// /0 and reserved-overlapping IPv4 prefixes are refused on the non-root control channel.
-	for _, bad := range []string{"10.0.0.1/0", "10.0.0.1/1", "128.0.0.1/1", "126.0.0.1/7", "0.0.0.1/8", "240.0.0.1/4"} {
+	for _, c := range []struct {
+		ipv4 string
+		want string
+	}{
+		{"10.0.0.1/0", "whole IPv4 internet"},
+		{"10.0.0.1/1", "overlaps reserved range 0.0.0.0/8"},
+		{"0.1.2.3/32", "overlaps reserved range 0.0.0.0/8"},
+		{"126.0.0.1/7", "overlaps reserved range 127.0.0.0/8"},
+		{"169.252.0.1/14", "overlaps reserved range 169.254.0.0/16"},
+		{"192.0.0.1/2", "overlaps reserved range 224.0.0.0/4"},
+		{"240.0.0.1/4", "overlaps reserved range 240.0.0.0/4"},
+		{"255.255.255.254/32", "overlaps reserved range 240.0.0.0/4"},
+	} {
 		if a := h.InstallCredential(t.Context(), control.Request{
 			Op:       control.OpInstallCredential,
-			Manifest: editManifestDoc(t, alphaDoc, map[string]any{"ipv4": bad}),
-		}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "ipv4") {
-			t.Errorf("manifest ipv4 %s answered %+v, want %s mentioning ipv4", bad, a, control.ReasonManifest)
+			Manifest: editManifestDoc(t, alphaDoc, map[string]any{"ipv4": c.ipv4}),
+		}); a.OK || a.Reason != control.ReasonManifest || !strings.Contains(a.Detail, "ipv4") || !strings.Contains(a.Detail, c.want) {
+			t.Errorf("manifest ipv4 %s answered %+v, want %s mentioning ipv4 and %q", c.ipv4, a, control.ReasonManifest, c.want)
 		}
 		if a := h.InstallCredential(t.Context(), control.Request{
 			Op:       control.OpInstallCredential,
 			Manifest: b64(alphaDoc),
-			IPv4:     bad,
-		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") {
-			t.Errorf("request ipv4 %s answered %+v, want %s mentioning ipv4", bad, a, control.ReasonFailed)
+			IPv4:     c.ipv4,
+		}); a.OK || a.Reason != control.ReasonFailed || !strings.Contains(a.Detail, "ipv4") || !strings.Contains(a.Detail, c.want) {
+			t.Errorf("request ipv4 %s answered %+v, want %s mentioning ipv4 and %q", c.ipv4, a, control.ReasonFailed, c.want)
 		}
 	}
 

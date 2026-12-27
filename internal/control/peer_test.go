@@ -67,6 +67,12 @@ func (s served) InstallCredential(context.Context, Request) Answer {
 	return Answer{OK: true}
 }
 
+func (s served) Peers(context.Context) Answer {
+	s.asked <- OpPeers
+
+	return Answer{OK: true}
+}
+
 // TestANonMemberIsRefusedByItsCredentials: who is at the other end is read from the kernel's
 // credentials for the connection -- its uid, its group and its supplementary groups -- never from
 // anything it says: root is always served, a member of the control group by its primary or a
@@ -155,6 +161,7 @@ func (panicking) Down(context.Context) Answer                       { panic("dow
 func (panicking) InstallCredential(context.Context, Request) Answer { panic("install-credential") }
 func (panicking) Exit(context.Context, bool) Answer                 { panic("exit") }
 func (panicking) PushRenewal(context.Context, Request) Answer       { panic("push-renewal") }
+func (panicking) Peers(context.Context) Answer                      { panic("peers") }
 
 // TestAHandlerThatPanicsAnswersFailed: a request whose handling panics is answered failed, and
 // the supervisor -- and the anchor under it -- goes on: the next request is answered too.
@@ -197,6 +204,7 @@ func (slow) Down(context.Context) Answer                       { return Answer{O
 func (slow) InstallCredential(context.Context, Request) Answer { return Answer{OK: true} }
 func (slow) Exit(context.Context, bool) Answer                 { return Answer{OK: true} }
 func (slow) PushRenewal(context.Context, Request) Answer       { return Answer{OK: true} }
+func (slow) Peers(context.Context) Answer                      { return Answer{OK: true} }
 
 // TestTheChannelActsOnAFewRequestsAtOnce: however many requests a member sends at once, the
 // supervisor acts on four at a time -- each a conflux status run as root, or a start that waits

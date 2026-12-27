@@ -143,6 +143,12 @@ func (c counted) InstallCredential(context.Context, Request) Answer {
 	return Answer{OK: true}
 }
 
+func (c counted) Peers(context.Context) Answer {
+	c.asked.Add(1)
+
+	return Answer{OK: true}
+}
+
 // TestAMemberAsksOnlyTheServicesPipe: a request reaches the supervisor over the pipe and is
 // answered -- the test, an Administrator, served as one -- where the process serving the pipe is
 // the conflux service's, as the SCM says; served by any other process, a member's own instance of

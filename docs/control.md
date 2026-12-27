@@ -121,6 +121,7 @@ on.
 | `exit` | `on` | sets whether the machine sends its internet traffic over the overlay (`--use-exit`), in the app's configuration, everything else kept, and starts the anchor again on it; answers once it is up, with `status`. A machine kept down stays down, the setting kept for its next start. `not-configured` with nothing configured, `refused-admin-owned` on an administrator's configuration |
 | `install-credential` | `manifest`, `useExit`, `ipv4`, `appRenewed` | replaces the identity the machine runs with the one in `manifest`, and starts it; answers once it is up, with `status`, or why it is not ([below](#install-credential)) |
 | `push-renewal` | `renewal` | installs a renewal of the credential the app renews on the running anchor, with no session dropped, and writes it for the next start; answers with `status`, or why not ([below](#push-renewal)) |
+| `peers` | | lists reachable peers eligible for data exchange (`anchorctl peers -wide -ids`, `CanExchangeData` only), as non-secret `peers` entries (`id`, `overlayIpv6`, `overlayIpv4`, `connected`, `offersRelay`, `carrier`, `reachability`, `rtt`); omitted when none or no anchor is running |
 
 `report`, `true` or `false`, asks for the report root's `conflux status` prints beside the
 fields: it is what a member's `conflux status` prints, and an app has no use for it. The answer

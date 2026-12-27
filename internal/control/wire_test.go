@@ -49,6 +49,8 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"push-renewal","renewal":["chain"]}`, ReasonMalformed},
 		{`{"op":"push-renewal","renewal":{},"manifest":"bQ=="}`, ReasonUnknown},
 		{`{"op":"status","renewal":{}}`, ReasonUnknown},
+		{`{"op":"peers","report":true}`, ReasonUnknown},
+		{`{"op":"peers","x":1}`, ReasonUnknown},
 		{`["status"]`, ReasonMalformed},
 		{`"status"`, ReasonMalformed},
 		{`{"op":"status"`, ReasonMalformed},
@@ -88,6 +90,7 @@ func TestAnUnknownOperationOrFieldIsRefused(t *testing.T) {
 		{`{"op":"install-credential"}`, Request{Op: OpInstallCredential}},
 		{`{"op":"exit","on":true}`, Request{Op: OpExit, On: true}},
 		{`{"op":"exit","on":false}`, Request{Op: OpExit}},
+		{`{"op":"peers"}`, Request{Op: OpPeers}},
 	} {
 		if req, reason := Decode(strings.NewReader(c.in)); reason != "" || req != c.want {
 			t.Errorf("%q: %+v, %q; want %+v", c.in, req, reason, c.want)
@@ -152,17 +155,17 @@ func FuzzControlRequest(f *testing.F) {
 	})
 }
 
-// TestOnlySixOperationsAreServed: the channel serves status, start, down, install-credential,
-// exit and push-renewal, and nothing else:
+// TestOnlySevenOperationsAreServed: the channel serves status, start, down, install-credential,
+// exit, push-renewal and peers, and nothing else:
 // every other conflux verb, and every anchorctl command conflux passes through, the realm's
 // control commands among them, is refused as unknown, so nothing of either reaches the
 // supervisor from a member.
-func TestOnlySixOperationsAreServed(t *testing.T) {
-	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit, OpPushRenewal}) {
+func TestOnlySevenOperationsAreServed(t *testing.T) {
+	if got := Ops(); !slices.Equal(got, []string{OpStatus, OpStart, OpDown, OpInstallCredential, OpExit, OpPushRenewal, OpPeers}) {
 		t.Fatalf("the channel serves %q", got)
 	}
 
-	// What Decode serves is what Ops says: each is decoded, so a seventh served would be asked
+	// What Decode serves is what Ops says: each is decoded, so an eighth served would be asked
 	// after here.
 	for _, op := range Ops() {
 		in := `{"op":"` + op + `"}`
@@ -183,7 +186,7 @@ func TestOnlySixOperationsAreServed(t *testing.T) {
 		"up", "proxy", "seed", "observe", "enrol", "renew", "install", "reset", "uninstall", "update",
 		"cert", "serve", "inventory", "version", "help", "renewal",
 		// anchorctl's, which conflux passes through
-		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "peers", "stop",
+		"block", "unblock", "blocks", "taints", "subnets", "telemetry", "export", "stop",
 		"restart", "anchorctl",
 	} {
 		if _, reason := Decode(strings.NewReader(`{"op":"` + op + `"}`)); reason != ReasonUnknown {
@@ -248,6 +251,7 @@ func TestARequestIsWrittenWithItsOperationsFieldsAlone(t *testing.T) {
 		{Op: OpInstallCredential, Manifest: "bQ==", On: true}:              `{"manifest":"bQ==","op":"install-credential"}`,
 		{Op: OpPushRenewal, Renewal: `{"chain":"Yw=="}`, Manifest: "bQ=="}: `{"op":"push-renewal","renewal":{"chain":"Yw=="}}`,
 		{Op: OpStatus, Renewal: `{"chain":"Yw=="}`}:                        `{"op":"status"}`,
+		{Op: OpPeers, Report: true}:                                        `{"op":"peers"}`,
 	} {
 		got, err := json.Marshal(req)
 		if err != nil {

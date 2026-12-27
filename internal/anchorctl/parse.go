@@ -152,6 +152,157 @@ func ParseRenewed(stdout string) time.Time {
 	return time.Time{}
 }
 
+// Peer is one row of `anchorctl peers -wide -ids`: a reachable peer eligible for data exchange.
+type Peer struct {
+	ID           string
+	OverlayIPv6  string
+	OverlayIPv4  string
+	Connected    bool
+	OffersRelay  bool
+	Carrier      string
+	Reachability string
+	RTT          string
+}
+
+// ParsePeers reads the table `anchorctl peers -wide -ids` prints. `anchorctl` filters to
+// CanExchangeData peers and pads columns with at least two spaces, so single spaces inside
+// headers such as "REALM PATH" stay intact. Empty cells ("-" or "?"), empty output, and
+// "no peers" yield nil.
+func ParsePeers(stdout string) []Peer {
+	var header []string
+
+	var out []Peer
+
+	var (
+		idIdx    = -1
+		relayIdx = -1
+		stateIdx = -1
+		carrIdx  = -1
+		overIdx  = -1
+		ipv4Idx  = -1
+		reachIdx = -1
+		rttIdx   = -1
+	)
+
+	for line := range strings.Lines(stdout) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		if header == nil {
+			if strings.EqualFold(trimmed, "no peers") {
+				return nil
+			}
+
+			header = splitTabwriterRow(line)
+			for i, h := range header {
+				switch {
+				case strings.EqualFold(h, "ANCHOR"):
+					idIdx = i
+				case strings.EqualFold(h, "RELAY"):
+					relayIdx = i
+				case strings.EqualFold(h, "STATE"):
+					stateIdx = i
+				case strings.EqualFold(h, "CARRIER"):
+					carrIdx = i
+				case strings.EqualFold(h, "OVERLAY"):
+					overIdx = i
+				case strings.EqualFold(h, "IPV4"):
+					ipv4Idx = i
+				case strings.EqualFold(h, "REACH"):
+					reachIdx = i
+				case strings.EqualFold(h, "RTT"):
+					rttIdx = i
+				}
+			}
+
+			if idIdx < 0 {
+				return nil
+			}
+
+			continue
+		}
+
+		row := splitTabwriterRow(line)
+		id := optCell(row, idIdx)
+		if id == "" {
+			continue
+		}
+
+		out = append(out, Peer{
+			ID:           id,
+			OverlayIPv6:  optCell(row, overIdx),
+			OverlayIPv4:  optCell(row, ipv4Idx),
+			Connected:    strings.EqualFold(optCell(row, stateIdx), "connected"),
+			OffersRelay:  strings.EqualFold(optCell(row, relayIdx), "yes"),
+			Carrier:      optCell(row, carrIdx),
+			Reachability: optCell(row, reachIdx),
+			RTT:          optCell(row, rttIdx),
+		})
+	}
+
+	return out
+}
+
+func splitTabwriterRow(line string) []string {
+	line = strings.TrimRight(line, "\r\n")
+
+	var cells []string
+
+	i := 0
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+
+	start := i
+	for i < len(line) {
+		if line[i] == ' ' {
+			j := i
+			for j < len(line) && line[j] == ' ' {
+				j++
+			}
+
+			if j-i >= 2 {
+				if cell := strings.TrimSpace(line[start:i]); cell != "" {
+					cells = append(cells, cell)
+				}
+
+				start, i = j, j
+
+				continue
+			}
+
+			i = j
+
+			continue
+		}
+
+		i++
+	}
+
+	if start < len(line) {
+		if cell := strings.TrimSpace(line[start:]); cell != "" {
+			cells = append(cells, cell)
+		}
+	}
+
+	return cells
+}
+
+func optCell(row []string, idx int) string {
+	if idx < 0 || idx >= len(row) {
+		return ""
+	}
+
+	v := strings.TrimSpace(row[idx])
+	if v == "-" || v == "?" {
+		return ""
+	}
+
+	return v
+}
+
 // ParseObserving reads the AnchorID `anchorctl observe` names the observer as, in full on
 // its `as` row, or "" where it names none.
 func ParseObserving(stdout string) string {

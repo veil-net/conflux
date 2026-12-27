@@ -402,6 +402,9 @@ func StatusArgs() []string { return []string{"status"} }
 // the link either.
 func MetricsArgs() []string { return []string{"metrics"} }
 
+// PeersArgs asks for reachable data-exchange peers with every column and full IDs.
+func PeersArgs() []string { return []string{"peers", "-wide", "-ids"} }
+
 // EventsArgs streams node events until the context is canceled or the daemon closes the stream.
 func EventsArgs() []string { return []string{"events"} }
 

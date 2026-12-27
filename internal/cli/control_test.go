@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/control"
 	"github.com/veil-net/conflux/internal/daemon"
@@ -333,5 +334,53 @@ func TestUpdateMovesAServingSupervisorOntoTheNewConflux(t *testing.T) {
 
 	if control.Path() != "" && !down {
 		t.Error("the update's restart withdrew the down")
+	}
+}
+
+// TestControlHandlerPeers: peers answers OK with no peers when no anchor is running (without
+// calling anchorctl), maps running peers to control.Peer entries when ready, and returns failed
+// on unexpected errors.
+func TestControlHandlerPeers(t *testing.T) {
+	d := pathstest.Root(t)
+	h := controlHandler{d: d}
+
+	orig := listRunningPeers
+	t.Cleanup(func() { listRunningPeers = orig })
+
+	called := false
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		called = true
+
+		return []anchorctl.Peer{{
+			ID:           "anchordata1",
+			OverlayIPv6:  "fd80::2",
+			OverlayIPv4:  "10.8.0.2",
+			Connected:    true,
+			OffersRelay:  true,
+			Carrier:      "udp",
+			Reachability: "direct",
+			RTT:          "19ms",
+		}}, nil
+	}
+
+	if a := h.Peers(t.Context()); !a.OK || len(a.Peers) != 0 || called {
+		t.Fatalf("stopped Peers() = %+v (called=%v), want empty OK without calling anchorctl", a, called)
+	}
+
+	if err := daemon.MarkReady(d, "anchorabc"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := h.Peers(t.Context())
+	if !a.OK || !called || len(a.Peers) != 1 || a.Peers[0].ID != "anchordata1" || a.Peers[0].OverlayIPv4 != "10.8.0.2" || !a.Peers[0].Connected {
+		t.Fatalf("ready Peers() = %+v (called=%v), want mapped peer", a, called)
+	}
+
+	listRunningPeers = func(context.Context, paths.Dirs) ([]anchorctl.Peer, error) {
+		return nil, errors.New("socket boom")
+	}
+
+	if a := h.Peers(t.Context()); a.OK || a.Reason != control.ReasonFailed {
+		t.Fatalf("error Peers() = %+v, want failed", a)
 	}
 }

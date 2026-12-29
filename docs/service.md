@@ -301,7 +301,6 @@ socket path is too long for the kernel, which exits 70 before anything is served
 `/root`, and `/run/user` read-only inside the service. Non-ephemeral `--s3-credentials-file`
 and `conflux s3 export`/`rotate --out` paths must resolve outside `<root>`, `/tmp`, `/var/tmp`,
 `/home`, `/root`, and `/run/user` on Linux.
-paths are refused inside `<root>` and, on Linux, inside those directories.
 
 `up`, `proxy`, `seed`, `datanode`, `observe` and `start` clear a failed unit before they restart it. systemd refuses
 every start of a unit started more than five times in ten seconds until the ten seconds

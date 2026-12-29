@@ -402,23 +402,6 @@ rotated live with `conflux s3 rotate [--out FILE]`, or written on start with
 `--s3-credentials-file FILE`. Static `s3AccessKeyId`/`s3SecretAccessKey` in `conflux.json` are
 passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv.
 
-## `conflux s3`
-
-```
-conflux s3 export [--out] FILE
-conflux s3 rotate [--out FILE]
-```
-
-Exports or rotates the managed DataNode S3 gateway's SigV4 credentials without printing the
-secret access key to stdout or stderr.
-
-- `conflux s3 export [--out] FILE` reads `<dataDir>/meta/s3.creds` safely (rejecting symlinks,
-  hardlinks, and traversal via `os.OpenRoot`) — refusing to export stale credentials that disagree
-  with static keys or a live daemon — and writes a `0600` AWS INI file atomically.
-- `conflux s3 rotate [--out FILE]` validates `--out` before calling `anchorctl data -rotate-s3-keys`,
-  rotates the live listener's SigV4 keys without restarting, clears any static
-  `s3AccessKeyId`/`s3SecretAccessKey` in `conflux.json` (on non-ephemeral nodes) so restarts keep
-  the rotated credentials, and writes the new `0600` AWS INI file when `--out` is passed.
 `--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
 (omit `--data-dir` to use conflux's managed data directory). For non-ephemeral service runs,
 `--s3-credentials-file` must also be outside `<root>`, and on Linux outside `/tmp`, `/var/tmp`
@@ -430,6 +413,24 @@ if a hand-edited `conflux.json` names one) any custom `--data-dir` located insid
 local shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even
 when `manifest.b64` is absent. External custom `--data-dir` paths outside `<root>` are left
 untouched.
+
+## `conflux s3`
+
+```
+conflux s3 export [--out] FILE
+conflux s3 rotate [--out FILE]
+```
+
+Exports or rotates the managed DataNode S3 gateway's SigV4 credentials without printing the
+secret access key to stdout or stderr.
+
+- `conflux s3 export [--out] FILE` reads `<dataDir>/meta/s3.creds` safely (rejecting symlinks,
+  hardlinks, and traversal) — refusing to export stale credentials that disagree with static keys
+  or a live daemon — and writes a `0600` AWS INI file atomically.
+- `conflux s3 rotate [--out FILE]` validates `--out` before calling `anchorctl data -rotate-s3-keys`,
+  rotates the live listener's SigV4 keys without restarting, clears any static
+  `s3AccessKeyId`/`s3SecretAccessKey` in `conflux.json` (on non-ephemeral nodes) so restarts keep
+  the rotated credentials, and writes the new `0600` AWS INI file when `--out` is passed.
 
 ## `conflux observe`
 

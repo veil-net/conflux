@@ -269,7 +269,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	if m.DataNode() && !cfg.DataEnabled() {
 		ui.Field("dataNode", "commissioned as a PQC RAID data node; conflux runs one only when told to")
 		dataHint = " --data"
-		if outboundHint == "" && !(m.Gateway() && !cfg.Gateway) {
+		if outboundHint == "" && !cfg.OutboundOnly && !m.Gateway() && !cfg.Gateway {
 			dataHint = " --data --s3-listen overlay:9000"
 		}
 	}

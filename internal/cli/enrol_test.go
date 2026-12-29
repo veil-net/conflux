@@ -947,4 +947,43 @@ func TestEnrolDataNodeHintCombinations(t *testing.T) {
 			t.Errorf("expected datanode/seed hint with --s3-listen overlay:9000, got:\n%s", got)
 		}
 	})
+
+	for _, tc := range []struct {
+		name  string
+		cfg   config.Config
+		extra string
+	}{
+		{
+			name:  "saved-gateway-manifest-dataNode-exit-gateway",
+			cfg:   config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
+			extra: `"dataNode": true, "exit": true, "gateway": true`,
+		},
+		{
+			name:  "saved-gateway-manifest-dataNode-exit",
+			cfg:   config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
+			extra: `"dataNode": true, "exit": true`,
+		},
+		{
+			name:  "saved-outboundOnly-manifest-dataNode-exit",
+			cfg:   config.Config{Mode: config.ModeTUN, OutboundOnly: true},
+			extra: `"dataNode": true, "exit": true`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], `+tc.extra, 1)
+			d, path := site(t, doc)
+			if err := config.Save(d, &tc.cfg); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := captureUI(t)
+
+			if err := importCredential(d, path, "", ""); err != nil {
+				t.Fatalf("importCredential: %v", err)
+			}
+
+			if got := out.String(); strings.Contains(got, "--s3-listen overlay:9000") {
+				t.Errorf("%s: enrol hint must not suggest --s3-listen overlay:9000:\n%s", tc.name, got)
+			}
+		})
+	}
 }

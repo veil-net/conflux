@@ -13,18 +13,50 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func ntOpenError(path string, err error) error {
-	var status windows.NTStatus
-	if errors.As(err, &status) {
-		err = status.Errno()
+const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+func ntOpenChild(parent windows.Handle, name, display, kind string, options uint32) (windows.Handle, error) {
+	ustr, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return 0, fmt.Errorf("%s is not a %s conflux reads: %w", display, kind, err)
 	}
 
-	return &os.PathError{Op: "open", Path: path, Err: err}
+	oa := &windows.OBJECT_ATTRIBUTES{
+		Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: parent,
+		ObjectName:    ustr,
+		Attributes:    windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+	}
+
+	var child windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	ntErr := windows.NtCreateFile(
+		&child,
+		windows.FILE_GENERIC_READ,
+		oa,
+		&iosb,
+		nil,
+		0,
+		shareAll,
+		windows.FILE_OPEN,
+		options,
+		0,
+		0,
+	)
+	runtime.KeepAlive(ustr)
+	if ntErr != nil {
+		var status windows.NTStatus
+		if errors.As(ntErr, &status) {
+			ntErr = status.Errno()
+		}
+
+		return 0, &os.PathError{Op: "open", Path: display, Err: ntErr}
+	}
+
+	return child, nil
 }
 
 func readUntrustedIn(dir string, segs []string, max int64) ([]byte, error) {
-	const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
-
 	dirPtr, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not a directory conflux reads: %w", dir, err)
@@ -53,36 +85,10 @@ func readUntrustedIn(dir string, segs []string, max int64) ([]byte, error) {
 	for _, seg := range segs[:len(segs)-1] {
 		curPath = filepath.Join(curPath, seg)
 
-		ustr, err := windows.NewNTUnicodeString(seg)
+		nextH, err := ntOpenChild(curH, seg, curPath, "directory",
+			windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT)
 		if err != nil {
-			return nil, fmt.Errorf("%s is not a directory conflux reads: %w", curPath, err)
-		}
-
-		oa := &windows.OBJECT_ATTRIBUTES{
-			Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
-			RootDirectory: curH,
-			ObjectName:    ustr,
-			Attributes:    windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
-		}
-
-		var nextH windows.Handle
-		var iosb windows.IO_STATUS_BLOCK
-		ntErr := windows.NtCreateFile(
-			&nextH,
-			windows.FILE_GENERIC_READ,
-			oa,
-			&iosb,
-			nil,
-			0,
-			shareAll,
-			windows.FILE_OPEN,
-			windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
-			0,
-			0,
-		)
-		runtime.KeepAlive(ustr)
-		if ntErr != nil {
-			return nil, ntOpenError(curPath, ntErr)
+			return nil, err
 		}
 
 		var segInfo windows.ByHandleFileInformation
@@ -103,36 +109,10 @@ func readUntrustedIn(dir string, segs []string, max int64) ([]byte, error) {
 	leaf := segs[len(segs)-1]
 	fullPath := filepath.Join(curPath, leaf)
 
-	ustr, err := windows.NewNTUnicodeString(leaf)
+	leafH, err := ntOpenChild(curH, leaf, fullPath, "file",
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a file conflux reads: %w", fullPath, err)
-	}
-
-	oa := &windows.OBJECT_ATTRIBUTES{
-		Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
-		RootDirectory: curH,
-		ObjectName:    ustr,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
-	}
-
-	var leafH windows.Handle
-	var iosb windows.IO_STATUS_BLOCK
-	ntErr := windows.NtCreateFile(
-		&leafH,
-		windows.FILE_GENERIC_READ,
-		oa,
-		&iosb,
-		nil,
-		0,
-		shareAll,
-		windows.FILE_OPEN,
-		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
-		0,
-		0,
-	)
-	runtime.KeepAlive(ustr)
-	if ntErr != nil {
-		return nil, ntOpenError(fullPath, ntErr)
+		return nil, err
 	}
 
 	_ = windows.CloseHandle(curH)

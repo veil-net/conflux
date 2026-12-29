@@ -349,6 +349,27 @@ func TestRestrictHandle(t *testing.T) {
 		t.Errorf("OnlyAdmins(%s) = false, want true", subDir)
 	}
 
+	sd, err := SecurityInfo(subDir, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatalf("SecurityInfo(%s): %v", subDir, err)
+	}
+
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil || dacl.AceCount == 0 {
+		t.Fatalf("%s DACL = %v (err=%v), want non-empty DACL", subDir, dacl, err)
+	}
+
+	const wantInherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			t.Fatalf("GetAce(%d): %v", i, err)
+		}
+		if ace.Header.AceFlags&wantInherit != wantInherit {
+			t.Errorf("ACE %d AceFlags = 0x%x, want OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE (0x%x)", i, ace.Header.AceFlags, wantInherit)
+		}
+	}
+
 	var errno syscall.Errno
 	if err := RestrictHandle(windows.InvalidHandle, false); err == nil {
 		t.Error("RestrictHandle(InvalidHandle) succeeded, want error")

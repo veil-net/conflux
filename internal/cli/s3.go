@@ -51,8 +51,7 @@ func runS3(ctx context.Context, args []string) int {
 
 func s3Target(sub string, args []string) (d paths.Dirs, ephemeral bool, code int) {
 	d = activeDirs()
-	eph, live := liveEphemeral()
-	ephemeral = live && d.Root == eph.Root
+	ephemeral = d.Root == paths.EphemeralRoot()
 
 	if !ephemeral {
 		if err := needsRoot("managing S3 gateway credentials", "s3", append([]string{sub}, args...)); err != nil {

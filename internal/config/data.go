@@ -239,7 +239,9 @@ func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoin
 	b.WriteString("# VeilNet Anchor S3 gateway credentials (auto-generated or configured).\n")
 	for _, ep := range endpoints {
 		if ep != "" {
-			fmt.Fprintf(&b, "# endpoint_url = %s\n", s3EndpointSanitizer.Replace(ep))
+			b.WriteString("# endpoint_url = ")
+			_, _ = s3EndpointSanitizer.WriteString(&b, ep)
+			b.WriteByte('\n')
 		}
 	}
 

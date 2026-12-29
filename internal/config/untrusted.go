@@ -29,15 +29,6 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 // parent directory segment or the leaf file, refusing empty/./.. segments, ':' or raw '\'
 // on non-Windows, hardlinks, non-regular files, and files larger than max bytes.
 func ReadUntrustedIn(dir, rel string, max int64) ([]byte, error) {
-	segs, err := splitPathInRoot(rel)
-	if err != nil {
-		return nil, err
-	}
-
-	return readUntrustedIn(dir, segs, max)
-}
-
-func splitPathInRoot(rel string) ([]string, error) {
 	if rel == "" {
 		return nil, errors.New("relative path must not be empty")
 	}
@@ -64,7 +55,7 @@ func splitPathInRoot(rel string) ([]string, error) {
 		}
 	}
 
-	return segs, nil
+	return readUntrustedIn(dir, segs, max)
 }
 
 func readOpenedUntrusted(f *os.File, display string, max int64) ([]byte, error) {

@@ -244,15 +244,16 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		root = t.TempDir()
 	}
 
+	const label = "--out"
 	for name, p := range map[string]string{
 		"equal root":  root,
 		"inside root": filepath.Join(root, "s3.ini"),
 		"nested root": filepath.Join(root, "sub", "s3.ini"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := CheckServiceS3CredentialsFile(root, p, "data.s3CredentialsFile")
-			if err == nil || !strings.Contains(err.Error(), "must be outside") {
-				t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want 'must be outside'", root, p, err)
+			err := CheckServiceS3CredentialsFile(root, p, label)
+			if err == nil || !strings.Contains(err.Error(), "must be outside") || !strings.Contains(err.Error(), label) {
+				t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want %q and 'must be outside'", root, p, label, err, label)
 			}
 			if err != nil && strings.Contains(err.Error(), "--data-dir") {
 				t.Errorf("CheckServiceS3CredentialsFile error leaked --data-dir wording: %v", err)
@@ -264,8 +265,8 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		safe = filepath.Join(t.TempDir(), "s3.ini")
 	}
-	if err := CheckServiceS3CredentialsFile(root, safe, "data.s3CredentialsFile"); err != nil {
-		t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want nil", root, safe, err)
+	if err := CheckServiceS3CredentialsFile(root, safe, label); err != nil {
+		t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want nil", root, safe, label, err)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -280,9 +281,9 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 			"run-user": {path: "/run/user/1000/s3.ini", want: "ProtectHome=read-only"},
 		} {
 			t.Run("linux-"+name, func(t *testing.T) {
-				err := CheckServiceS3CredentialsFile(root, tc.path, "data.s3CredentialsFile")
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want substring %q", root, tc.path, err, tc.want)
+				err := CheckServiceS3CredentialsFile(root, tc.path, label)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), label) {
+					t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want %q and %q", root, tc.path, label, err, label, tc.want)
 				}
 			})
 		}
@@ -298,8 +299,8 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		if err := os.Symlink("/var/lib/conflux-test", link); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini"), "data.s3CredentialsFile"); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
-			t.Errorf("symlink under /tmp: err = %v, want PrivateTmp=yes", err)
+		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini"), label); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") || !strings.Contains(err.Error(), label) {
+			t.Errorf("symlink under /tmp: err = %v, want %q and PrivateTmp=yes", err, label)
 		}
 	}
 }

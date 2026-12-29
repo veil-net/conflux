@@ -31,12 +31,6 @@ func TestDataNodeValidation(t *testing.T) {
 	if err := overlay.Validate(); err != nil {
 		t.Fatalf("overlay s3Listen failed: %v", err)
 	}
-	if got := S3ListenPort(overlay.S3Listen); got != 0 {
-		t.Errorf("S3ListenPort(overlay:9000) = %d, want 0", got)
-	}
-	if got := S3ListenPort("127.0.0.1:9000"); got != 9000 {
-		t.Errorf("S3ListenPort(127.0.0.1:9000) = %d, want 9000", got)
-	}
 
 	for name, mut := range map[string]func(*DataNode){
 		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },

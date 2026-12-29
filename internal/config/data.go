@@ -197,7 +197,7 @@ func (d *DataNode) Validate() error {
 }
 
 // ValidateS3CredentialsFilePath checks that p is an absolute path naming a file
-// (no NUL bytes, trailing slash/dot/space, or "."/".." basename), reporting label in errors.
+// (no NUL bytes or trailing slash, backslash, dot, or space), reporting label in errors.
 func ValidateS3CredentialsFilePath(label, p string) error {
 	if strings.ContainsRune(p, 0) {
 		return fmt.Errorf("%s must not contain NUL bytes", label)
@@ -209,10 +209,6 @@ func ValidateS3CredentialsFilePath(label, p string) error {
 
 	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
 		return fmt.Errorf("%s %q must name a file, not a directory or trailing dot", label, p)
-	}
-
-	if base := filepath.Base(p); base == "." || base == ".." {
-		return fmt.Errorf("%s %q must name a file", label, p)
 	}
 
 	return nil
@@ -361,17 +357,6 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 	}
 
 	return 0, netip.AddrPortFrom(addr, ap.Port()), nil
-}
-
-// S3ListenPort returns the host TCP port for a host-bound s3Listen address, or 0 for empty,
-// invalid, or overlay:<port> addresses.
-func S3ListenPort(raw string) int {
-	_, ap, err := ValidateS3Listen(raw)
-	if err != nil || !ap.IsValid() {
-		return 0
-	}
-
-	return int(ap.Port())
 }
 
 // ValidateS3Region validates an optional SigV4 region name (empty defaults to veilnet).

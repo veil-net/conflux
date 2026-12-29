@@ -331,6 +331,43 @@ func TestDataWrappers(t *testing.T) {
 			t.Fatalf("DataStart with secret: %v", err)
 		}
 	})
+
+	t.Run("rotate-s3-keys-ok", func(t *testing.T) {
+		t.Setenv("ANCHOR_S3_SECRET_KEY", "ambient-secret-must-be-stripped")
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "ok")
+		got, err := c.RotateS3Keys(t.Context())
+		if err != nil {
+			t.Fatalf("RotateS3Keys(ok): %v", err)
+		}
+		if got.AccessKeyID != "VNROT01" || got.SecretAccessKey != "rotated-secret-value-99999" || got.Region != "ap-southeast-2" || !slices.Equal(got.Endpoints, []string{"http://127.0.0.1:9000"}) {
+			t.Fatalf("RotateS3Keys(ok) = %+v", got)
+		}
+	})
+
+	t.Run("rotate-s3-keys-fail-redacts-stderr", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "fail-secret")
+		_, err := c.RotateS3Keys(t.Context())
+		if err == nil {
+			t.Fatal("RotateS3Keys(fail-secret) succeeded, want error")
+		}
+		if strings.Contains(err.Error(), "rotated-stderr-secret-88888") {
+			t.Errorf("secret leaked in RotateS3Keys error: %s", err.Error())
+		}
+		if !strings.Contains(err.Error(), "<redacted>") {
+			t.Errorf("expected <redacted> in RotateS3Keys error: %s", err.Error())
+		}
+	})
+
+	t.Run("rotate-s3-keys-incomplete-no-leak", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "incomplete")
+		_, err := c.RotateS3Keys(t.Context())
+		if err == nil {
+			t.Fatal("RotateS3Keys(incomplete) succeeded, want error")
+		}
+		if strings.Contains(err.Error(), "incomplete-secret-77777") {
+			t.Errorf("secret leaked in RotateS3Keys incomplete error: %s", err.Error())
+		}
+	})
 }
 
 func TestCtlPeers(t *testing.T) {

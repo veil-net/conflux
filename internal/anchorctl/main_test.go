@@ -66,6 +66,31 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "data" && len(os.Args) > 2 && os.Args[2] == "-rotate-s3-keys" {
+		switch os.Getenv("CONFLUX_TEST_FAKE_ROTATE") {
+		case "ok":
+			if len(os.Args) != 3 {
+				fmt.Fprintf(os.Stderr, "unexpected argv: %v\n", os.Args[1:])
+				os.Exit(2)
+			}
+			if v, ok := os.LookupEnv("ANCHOR_S3_SECRET_KEY"); ok {
+				fmt.Fprintf(os.Stderr, "ambient ANCHOR_S3_SECRET_KEY not stripped: %q\n", v)
+				os.Exit(3)
+			}
+			fmt.Println("AWS_ACCESS_KEY_ID=VNROT01")
+			fmt.Println("AWS_SECRET_ACCESS_KEY=rotated-secret-value-99999")
+			fmt.Println("AWS_DEFAULT_REGION=ap-southeast-2")
+			fmt.Println("endpoint_url=http://127.0.0.1:9000")
+			os.Exit(0)
+		case "fail-secret":
+			fmt.Fprintln(os.Stderr, "rotate failed: AWS_SECRET_ACCESS_KEY=rotated-stderr-secret-88888")
+			os.Exit(1)
+		case "incomplete":
+			fmt.Println("AWS_SECRET_ACCESS_KEY=incomplete-secret-77777")
+			os.Exit(0)
+		}
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "data" && os.Getenv("CONFLUX_TEST_FAKE_DATA") == "1" {
 		if len(os.Args) > 2 && os.Args[2] == "-stop" {
 			fmt.Fprintln(os.Stderr, "data node is not running")

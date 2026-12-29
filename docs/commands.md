@@ -168,7 +168,7 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
            [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
            [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-           [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+           [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -286,7 +286,7 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
               [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
               [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-              [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+              [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -326,7 +326,7 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--cred-renewal-lead D | --no-cred-renewal-lead]
              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
              [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-             [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+             [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
@@ -369,7 +369,7 @@ conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port
                  [--cred-renewal-lead D | --no-cred-renewal-lead]
                  [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
                  [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-                 [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
+                 [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
                  [--s3-credentials-file FILE]
                  [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
                  [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
@@ -387,6 +387,7 @@ key rotation.
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
 | `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
+| `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
 | `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |

@@ -117,6 +117,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 			Zone:              "zone-a",
 			DataShards:        2,
 			ParityShards:      1,
+			MaxBytes:          10 << 30,
 			ScrubInterval:     "1h",
 			S3Listen:          "127.0.0.1:9000",
 			S3Region:          "veilnet",

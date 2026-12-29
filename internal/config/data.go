@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"net/netip"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,7 @@ type DataNode struct {
 	Zone              string `json:"zone,omitempty"`
 	DataShards        uint32 `json:"dataShards,omitempty"`
 	ParityShards      uint32 `json:"parityShards,omitempty"`
+	MaxBytes          uint64 `json:"maxBytes,omitempty"`
 	ScrubInterval     string `json:"scrubInterval,omitempty"`
 	S3Listen          string `json:"s3Listen,omitempty"`
 	S3Region          string `json:"s3Region,omitempty"`
@@ -44,6 +46,7 @@ var dataNodeNames = map[string]string{
 	"zone":              "zone",
 	"dataShards":        "dataShards",
 	"parityShards":      "parityShards",
+	"maxBytes":          "maxBytes",
 	"scrubInterval":     "scrubInterval",
 	"s3Listen":          "s3Listen",
 	"s3Region":          "s3Region",
@@ -59,8 +62,8 @@ func (d DataNode) String() string {
 		secret = "<redacted>"
 	}
 
-	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
-		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.ScrubInterval,
+	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
+		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.ScrubInterval,
 		d.S3Listen, d.S3Region, d.S3AccessKeyID, secret, d.S3CredentialsFile)
 }
 
@@ -92,6 +95,8 @@ func (d *DataNode) UnmarshalJSON(b []byte) error {
 			err = json.Unmarshal(raw, &d.DataShards)
 		case "parityShards":
 			err = json.Unmarshal(raw, &d.ParityShards)
+		case "maxBytes":
+			err = json.Unmarshal(raw, &d.MaxBytes)
 		case "scrubInterval":
 			err = json.Unmarshal(raw, &d.ScrubInterval)
 		case "s3Listen":
@@ -321,4 +326,109 @@ func ValidateS3Credentials(accessKey, secretKey string) error {
 	}
 
 	return nil
+}
+
+// ParseByteSize parses a non-negative integer byte count with an optional decimal SI
+// (B, KB, MB, GB, TB, PB) or binary IEC (KiB, MiB, GiB, TiB, PiB) suffix, case-insensitive,
+// allowing optional whitespace between digits and unit. Matches anchor/internal/dataspec.ParseByteSize.
+func ParseByteSize(raw string) (uint64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, errors.New("byte size must not be empty")
+	}
+
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+
+	if end == 0 {
+		return 0, fmt.Errorf("invalid byte size %q: expected non-negative integer", raw)
+	}
+
+	val, err := strconv.ParseUint(s[:end], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid byte size %q: %w", raw, err)
+	}
+
+	unit := strings.ToLower(strings.TrimSpace(s[end:]))
+
+	var mult uint64
+
+	switch unit {
+	case "", "b":
+		mult = 1
+	case "kb":
+		mult = 1_000
+	case "mb":
+		mult = 1_000_000
+	case "gb":
+		mult = 1_000_000_000
+	case "tb":
+		mult = 1_000_000_000_000
+	case "pb":
+		mult = 1_000_000_000_000_000
+	case "kib":
+		mult = 1 << 10
+	case "mib":
+		mult = 1 << 20
+	case "gib":
+		mult = 1 << 30
+	case "tib":
+		mult = 1 << 40
+	case "pib":
+		mult = 1 << 50
+	default:
+		return 0, fmt.Errorf("invalid byte size %q: unknown unit %q (want B, KB, MB, GB, TB, PB, KiB, MiB, GiB, TiB, or PiB)", raw, strings.TrimSpace(s[end:]))
+	}
+
+	hi, lo := bits.Mul64(val, mult)
+	if hi != 0 {
+		return 0, fmt.Errorf("byte size %q overflows uint64", raw)
+	}
+
+	return lo, nil
+}
+
+// FormatByteSize formats a byte count using IEC binary units (B, KiB, MiB, GiB, TiB, PiB)
+// with no decimal for exact multiples and one decimal place otherwise.
+func FormatByteSize(b uint64) string {
+	const unit = uint64(1024)
+	if b < unit {
+		return strconv.FormatUint(b, 10) + " B"
+	}
+
+	names := [...]string{"KiB", "MiB", "GiB", "TiB", "PiB"}
+	sizes := [...]uint64{1 << 10, 1 << 20, 1 << 30, 1 << 40, 1 << 50}
+
+	idx := 0
+	for i := 1; i < len(sizes); i++ {
+		if b >= sizes[i] {
+			idx = i
+		}
+	}
+
+	div := sizes[idx]
+	whole := b / div
+	rem := b % div
+	if rem == 0 {
+		return strconv.FormatUint(whole, 10) + " " + names[idx]
+	}
+
+	// div <= 1<<50 so rem*10 + div/2 cannot overflow uint64.
+	tenths := (rem*10 + div/2) / div
+	if tenths == 10 {
+		whole++
+		tenths = 0
+	}
+
+	if whole >= unit && idx+1 < len(names) {
+		return "1 " + names[idx+1]
+	}
+
+	if tenths == 0 {
+		return strconv.FormatUint(whole, 10) + " " + names[idx]
+	}
+
+	return strconv.FormatUint(whole, 10) + "." + strconv.FormatUint(tenths, 10) + " " + names[idx]
 }

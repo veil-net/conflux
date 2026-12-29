@@ -338,7 +338,11 @@ anchor_attached: true
 dir:             /var/lib/conflux/data
 zone:            zone-a
 pqc_suite:       ML-KEM-1024+AES-256-GCM
-s3_listen:       127.0.0.1:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_listen:       overlay:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_endpoint:     http://[fd80::1]:9000
+s3_endpoint:     http://10.128.0.7:9000
+max_bytes:       10737418240  stored_bytes: 2147483648  available_bytes: 8589934592
+disk_free_bytes: 53687091200  disk_total_bytes: 107374182400
 buckets:         2  objects: 10  shards: 40  active_streams: 3
 ops:             55  refused: 2  repairs: 1  bitrot: 4  canaries: 5
 s3_credentials:  auto-generated via crypto/rand (shown once)
@@ -349,8 +353,17 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 	if !st.Running || !st.AnchorAttached || st.Dir != "/var/lib/conflux/data" || st.Zone != "zone-a" || st.PQCSuite != "ML-KEM-1024+AES-256-GCM" {
 		t.Fatalf("unexpected basic fields: %+v", st)
 	}
-	if st.S3Listen != "127.0.0.1:9000" || st.S3Region != "veilnet" || st.S3AccessKeyID != "AKIAEXAMPLE" {
+	if st.S3Listen != "overlay:9000" || st.S3Region != "veilnet" || st.S3AccessKeyID != "AKIAEXAMPLE" {
 		t.Fatalf("unexpected s3 fields: %+v", st)
+	}
+	if wantEP := []string{"http://[fd80::1]:9000", "http://10.128.0.7:9000"}; !slices.Equal(st.S3Endpoints, wantEP) {
+		t.Fatalf("S3Endpoints = %v, want %v", st.S3Endpoints, wantEP)
+	}
+	if st.MaxBytes != 10<<30 || st.StoredBytes != 2<<30 || st.AvailableBytes != 8<<30 {
+		t.Fatalf("unexpected quota fields: max=%d stored=%d avail=%d", st.MaxBytes, st.StoredBytes, st.AvailableBytes)
+	}
+	if st.DiskFreeBytes != 50<<30 || st.DiskTotalBytes != 100<<30 {
+		t.Fatalf("unexpected disk fields: free=%d total=%d", st.DiskFreeBytes, st.DiskTotalBytes)
 	}
 	if st.Buckets != 2 || st.Objects != 10 || st.Shards != 40 || st.ActiveStreams != 3 {
 		t.Fatalf("unexpected storage counts: %+v", st)

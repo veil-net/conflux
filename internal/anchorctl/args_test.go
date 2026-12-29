@@ -400,3 +400,16 @@ func TestServedSubnetsAreOneArgument(t *testing.T) {
 		t.Errorf("the list is an argument of its own after the flag, which anchorctl reads as none: %q", args)
 	}
 }
+
+func TestDataStartArgsMaxSize(t *testing.T) {
+	without := DataStartArgs("/tmp/data", &config.DataNode{Enabled: true})
+	if slices.Contains(without, "-max-size") {
+		t.Errorf("MaxBytes=0 emitted -max-size: %v", without)
+	}
+
+	with := DataStartArgs("/tmp/data", &config.DataNode{Enabled: true, MaxBytes: 10 << 30})
+	i := slices.Index(with, "-max-size")
+	if i < 0 || i+1 >= len(with) || with[i+1] != "10737418240" {
+		t.Errorf("MaxBytes=10GiB args = %v, want -max-size 10737418240", with)
+	}
+}

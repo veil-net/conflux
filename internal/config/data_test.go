@@ -88,9 +88,12 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 	}
 
 	const secret = "very-secret-s3-value-123456"
-	raw := fmt.Sprintf(`{"enabled":true,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
+	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		t.Fatalf("unmarshal valid: %v", err)
+	}
+	if d.MaxBytes != 10<<30 {
+		t.Errorf("MaxBytes = %d, want %d", d.MaxBytes, uint64(10<<30))
 	}
 
 	for _, formatted := range []string{d.String(), d.GoString(), fmt.Sprintf("%v", d), fmt.Sprintf("%+v", &d), fmt.Sprintf("%#v", d)} {
@@ -99,6 +102,9 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		}
 		if !strings.Contains(formatted, "<redacted>") {
 			t.Errorf("expected <redacted> in formatted output: %s", formatted)
+		}
+		if !strings.Contains(formatted, "maxBytes:10737418240") {
+			t.Errorf("expected maxBytes in formatted output: %s", formatted)
 		}
 	}
 }
@@ -232,6 +238,79 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		}
 		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini")); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
 			t.Errorf("symlink under /tmp: err = %v, want PrivateTmp=yes", err)
+		}
+	}
+}
+
+func TestParseByteSize(t *testing.T) {
+	for raw, want := range map[string]uint64{
+		"0":         0,
+		"0B":        0,
+		"0GiB":      0,
+		"42":        42,
+		"100 b":     100,
+		"1KB":       1_000,
+		"2 mb":      2_000_000,
+		"3GB":       3_000_000_000,
+		"4TB":       4_000_000_000_000,
+		"5PB":       5_000_000_000_000_000,
+		"1KiB":      1 << 10,
+		"2 mib":     2 << 20,
+		"10GiB":     10 << 30,
+		"1TiB":      1 << 40,
+		"1PiB":      1 << 50,
+		"  500MB  ": 500_000_000,
+	} {
+		got, err := ParseByteSize(raw)
+		if err != nil {
+			t.Errorf("ParseByteSize(%q) unexpected error: %v", raw, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ParseByteSize(%q) = %d, want %d", raw, got, want)
+		}
+	}
+
+	for _, bad := range []string{
+		"", "   ", "-1GiB", "1.5GiB", "GiB", "10XB", "16384PiB", "18446744073709551616",
+	} {
+		if got, err := ParseByteSize(bad); err == nil {
+			t.Errorf("ParseByteSize(%q) = %d, want error", bad, got)
+		}
+	}
+}
+
+func TestFormatByteSize(t *testing.T) {
+	const (
+		KiB = uint64(1) << 10
+		MiB = uint64(1) << 20
+		GiB = uint64(1) << 30
+		TiB = uint64(1) << 40
+		PiB = uint64(1) << 50
+	)
+
+	for _, tc := range []struct {
+		in   uint64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1023, "1023 B"},
+		{KiB, "1 KiB"},
+		{1536, "1.5 KiB"},
+		{1024*KiB - 1, "1 MiB"}, // 1023.999... rolls cleanly to next unit
+		{MiB, "1 MiB"},
+		{5*GiB + 512*MiB, "5.5 GiB"},
+		{10 * GiB, "10 GiB"},
+		{1024*GiB - 1, "1 TiB"},
+		{TiB, "1 TiB"},
+		{1024*TiB - 1, "1 PiB"},
+		{PiB, "1 PiB"},
+		{1024 * PiB, "1024 PiB"},
+		{^uint64(0), "16384 PiB"}, // no uint64 overflow at max
+	} {
+		if got := FormatByteSize(tc.in); got != tc.want {
+			t.Errorf("FormatByteSize(%d) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

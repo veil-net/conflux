@@ -441,6 +441,12 @@ type DataStatus struct {
 	S3Listen       string
 	S3Region       string
 	S3AccessKeyID  string
+	S3Endpoints    []string
+	MaxBytes       uint64
+	StoredBytes    uint64
+	AvailableBytes uint64
+	DiskFreeBytes  uint64
+	DiskTotalBytes uint64
 	Buckets        uint64
 	Objects        uint64
 	Shards         uint64
@@ -479,6 +485,25 @@ func ParseDataStatus(stdout string) DataStatus {
 			} else {
 				st.S3Listen = strings.TrimSpace(v)
 			}
+		} else if v, ok := cutRow(line, "s3_endpoint:"); ok {
+			if ep := strings.TrimSpace(v); ep != "" {
+				st.S3Endpoints = append(st.S3Endpoints, ep)
+			}
+		} else if v, ok := cutRow(line, "max_bytes:"); ok {
+			parseRowCounts(v, &st.MaxBytes, func(key string, n uint64) {
+				switch key {
+				case "stored_bytes:":
+					st.StoredBytes = n
+				case "available_bytes:":
+					st.AvailableBytes = n
+				}
+			})
+		} else if v, ok := cutRow(line, "disk_free_bytes:"); ok {
+			parseRowCounts(v, &st.DiskFreeBytes, func(key string, n uint64) {
+				if key == "disk_total_bytes:" {
+					st.DiskTotalBytes = n
+				}
+			})
 		} else if v, ok := cutRow(line, "buckets:"); ok {
 			parseRowCounts(v, &st.Buckets, func(key string, n uint64) {
 				switch key {

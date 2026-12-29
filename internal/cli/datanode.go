@@ -17,6 +17,7 @@ type dataFlags struct {
 	zone          string
 	dataShards    uint
 	parityShards  uint
+	maxSize       string
 	scrubInterval string
 	s3Listen      string
 	s3Region      string
@@ -32,6 +33,8 @@ func registerData(fs *flag.FlagSet) *dataFlags {
 	fs.StringVar(&d.zone, "data-zone", "", "failure-domain zone label for erasure-coded shard placement")
 	fs.UintVar(&d.dataShards, "data-shards", 0, "Reed-Solomon data shard count k (0 = auto; pair with --data-parity-shards)")
 	fs.UintVar(&d.parityShards, "data-parity-shards", 0, "Reed-Solomon parity shard count m (0 = auto; pair with --data-shards)")
+	fs.StringVar(&d.maxSize, "data-max-size", "", "storage quota for stored shards, e.g. 10GiB or 500MB (0 for unlimited)")
+	fs.Bool("no-data-max-size", false, "clear the DataNode storage quota (unlimited)")
 	fs.StringVar(&d.scrubInterval, "data-scrub-interval", "", "periodic local shard scrub interval (Go duration, e.g. 1h)")
 	fs.StringVar(&d.s3Listen, "s3-listen", "", "S3 HTTP gateway listen address: overlay:<port> or <ip>:<port>")
 	fs.Bool("no-s3", false, "disable the S3 HTTP gateway")
@@ -52,7 +55,7 @@ func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
 
 func chooseData(cfg *config.Config, root string, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
 	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
-		typed["data-parity-shards"] || typed["data-scrub-interval"] ||
+		typed["data-parity-shards"] || typed["data-max-size"] || typed["data-scrub-interval"] ||
 		typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]
 
 	if ephemeral && typed["data-dir"] {
@@ -60,7 +63,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 	}
 
 	if !dedicated {
-		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"]) {
+		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"] || typed["no-data-max-size"]) {
 			return errors.New("--no-data contradicts --data and --data-*/--s3-* flags")
 		}
 
@@ -70,9 +73,13 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 			return nil
 		}
 
-		if !typed["data"] && !subSet && !(typed["no-s3"] && cfg.Data != nil) {
+		if !typed["data"] && !subSet && !((typed["no-s3"] || typed["no-data-max-size"]) && cfg.Data != nil) {
 			return nil
 		}
+	}
+
+	if typed["data-max-size"] && typed["no-data-max-size"] {
+		return errors.New("--data-max-size and --no-data-max-size contradict each other")
 	}
 
 	if typed["no-s3"] && (typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]) {
@@ -107,6 +114,18 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 
 	if typed["data-parity-shards"] {
 		dn.ParityShards = uint32(df.parityShards)
+	}
+
+	switch {
+	case typed["no-data-max-size"]:
+		dn.MaxBytes = 0
+	case typed["data-max-size"]:
+		n, err := config.ParseByteSize(df.maxSize)
+		if err != nil {
+			return fmt.Errorf("--data-max-size: %w", err)
+		}
+
+		dn.MaxBytes = n
 	}
 
 	if typed["data-scrub-interval"] {

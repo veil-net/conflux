@@ -40,12 +40,41 @@ func TestChooseDataFlags(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		credsFile = filepath.Join(t.TempDir(), "s3.ini")
 	}
-	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
+	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--data-max-size", "10GiB", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
 	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
 	}
-	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.MaxBytes != 10<<30 || cfg.Data.S3Listen != "127.0.0.1:9000" {
 		t.Fatalf("unexpected DataNode config: %+v", cfg.Data)
+	}
+
+	// --no-data-max-size clears MaxBytes without turning off S3 or DataNode.
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size: %v", err)
+	}
+	if cfg.Data.MaxBytes != 0 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxBytes cleared and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-size alone must NOT enable DataNode when cfg.Data is nil.
+	emptyMax := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(emptyMax, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size on nil Data: %v", err)
+	}
+	if emptyMax.Data != nil {
+		t.Fatalf("--no-data-max-size alone enabled DataNode: %+v", emptyMax.Data)
+	}
+
+	// --no-data-max-size alone must NOT flip a disabled cfg.Data to Enabled=true.
+	disabledMax := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, MaxBytes: 1 << 30}}
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(disabledMax, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size on disabled Data: %v", err)
+	}
+	if disabledMax.Data.Enabled || disabledMax.Data.MaxBytes != 0 {
+		t.Fatalf("--no-data-max-size on disabled Data: got %+v, want Enabled=false MaxBytes=0", disabledMax.Data)
 	}
 
 	// --no-s3 clears all S3 fields.
@@ -133,6 +162,9 @@ func TestChooseDataFlags(t *testing.T) {
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"no-data with no-data-max-size": {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
+		"data-max-size and no-max-size": {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
+		"bad data-max-size":             {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
 		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
 		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
 		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},

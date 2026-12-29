@@ -175,6 +175,13 @@ func runS3Export(ctx context.Context, args []string) int {
 
 	rest := fs.Args()
 	out := strings.TrimSpace(*outFlag)
+	if typedFlags(fs)["out"] && out == "" {
+		ui.Errf("conflux s3 export: --out requires a non-empty absolute path\n")
+		usageMistake(fs)
+
+		return ExitUsage
+	}
+
 	var pos string
 	if len(rest) == 1 {
 		pos = strings.TrimSpace(rest[0])
@@ -247,13 +254,17 @@ func runS3Export(ctx context.Context, args []string) int {
 }
 
 func isStaleSocketErr(err error) bool {
-	if errors.Is(err, fs.ErrNotExist) {
-		return true
+	var e *anchorctl.Error
+	if !errors.As(err, &e) || e.Stderr == "" {
+		return false
 	}
 
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(e.Stderr)
 
-	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such file")
+	return strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "no such file") ||
+		strings.Contains(msg, "actively refused") ||
+		strings.Contains(msg, "cannot find the file specified")
 }
 
 func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
@@ -277,27 +288,34 @@ func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, 
 		}
 	}
 
+	staticAK, staticSK := "", ""
+	if cfg != nil && cfg.Data != nil {
+		staticAK = cfg.Data.S3AccessKeyID
+		staticSK = cfg.Data.S3SecretAccessKey
+	}
+
+	// Anchor serves static keys ahead of meta/s3.creds (s3/gateway.go:246-267), so when
+	// the running listener reports the static access key ID, skip reading meta/s3.creds.
+	liveStaticMatch := live != nil && live.Running && live.S3AccessKeyID != "" &&
+		staticAK != "" && staticSK != "" && staticAK == live.S3AccessKeyID
+
 	var (
 		fileAK, fileSK, fileReg string
 		haveFile                bool
 	)
 
-	raw, err := config.ReadUntrustedIn(dataDir, filepath.Join("meta", "s3.creds"), s3CredsMaxBytes)
-	if err == nil {
-		ak, sk, reg, perr := config.ParseS3CredentialsINI(raw)
-		if perr != nil {
-			return fail(perr)
+	if !liveStaticMatch {
+		raw, err := config.ReadUntrustedIn(dataDir, filepath.Join("meta", "s3.creds"), s3CredsMaxBytes)
+		if err == nil {
+			ak, sk, reg, perr := config.ParseS3CredentialsINI(raw)
+			if perr != nil {
+				return fail(perr)
+			}
+
+			fileAK, fileSK, fileReg, haveFile = ak, sk, reg, true
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fail(fmt.Errorf("reading %s: %w", filepath.Join(dataDir, "meta", "s3.creds"), err))
 		}
-
-		fileAK, fileSK, fileReg, haveFile = ak, sk, reg, true
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fail(fmt.Errorf("reading %s: %w", filepath.Join(dataDir, "meta", "s3.creds"), err))
-	}
-
-	staticAK, staticSK := "", ""
-	if cfg != nil && cfg.Data != nil {
-		staticAK = cfg.Data.S3AccessKeyID
-		staticSK = cfg.Data.S3SecretAccessKey
 	}
 
 	var ak, sk, reg string
@@ -305,7 +323,7 @@ func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, 
 	switch {
 	case live != nil && live.Running && live.S3AccessKeyID != "":
 		switch {
-		case staticAK != "" && staticSK != "" && staticAK == live.S3AccessKeyID:
+		case liveStaticMatch:
 			ak, sk = staticAK, staticSK
 		case haveFile && fileAK == live.S3AccessKeyID:
 			ak, sk, reg = fileAK, fileSK, fileReg
@@ -434,11 +452,11 @@ func runS3Rotate(ctx context.Context, args []string) int {
 	if out != "" {
 		ini, err := config.FormatS3CredentialsINI(creds.AccessKeyID, creds.SecretAccessKey, region, creds.Endpoints...)
 		if err != nil {
-			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
+			return failPostRotateWrite(creds.AccessKeyID, out, ephemeral, cleared, err)
 		}
 
 		if err := config.WriteFileAtomicIn(outRoot, outBase, ini, 0o600); err != nil {
-			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
+			return failPostRotateWrite(creds.AccessKeyID, out, ephemeral, cleared, err)
 		}
 	}
 
@@ -459,14 +477,18 @@ func runS3Rotate(ctx context.Context, args []string) int {
 	return ExitOK
 }
 
-func failPostRotateWrite(accessKeyID, out string, cleared bool, err error) int {
-	state := "static keys in conflux.json were left unchanged"
-	if cleared {
-		state = "static keys in conflux.json were cleared"
+func failPostRotateWrite(accessKeyID, out string, ephemeral, cleared bool, err error) int {
+	state := ""
+	if !ephemeral {
+		if cleared {
+			state = " (static keys in conflux.json were cleared)"
+		} else {
+			state = " (static keys in conflux.json were left unchanged)"
+		}
 	}
 
-	ui.Errf("rotation succeeded for access key %s (%s), but writing %s failed: %v\n"+
-		"  recover with: conflux s3 export --out %s\n", accessKeyID, state, out, err, out)
+	ui.Errf("rotation succeeded for access key %s%s, but writing %s failed: %v\n"+
+		"  recover with: %s\n", accessKeyID, state, out, err, typed("conflux", "s3", "export", "--out", out))
 
 	return ExitError
 }

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +21,7 @@ import (
 func setupLiveEphemeral(t *testing.T) paths.Dirs {
 	t.Helper()
 
-	t.Cleanup(paths.UseRoot(t.TempDir()))
+	pathstest.Root(t)
 	eph := paths.Ephemeral()
 	if err := eph.EnsureAll(); err != nil {
 		t.Fatal(err)
@@ -113,7 +115,7 @@ func TestS3ExportWrites0600INIAndNeverLeaksSecret(t *testing.T) {
 
 	// Run the full runS3Export happy path on all platforms (including Linux) via a live ephemeral root.
 	eph := setupLiveEphemeral(t)
-	asRoot(t, false)
+	asRoot(t, runtime.GOOS == "windows")
 	ephMeta := filepath.Join(eph.DataDir(), "meta")
 	if err := os.MkdirAll(ephMeta, 0o700); err != nil {
 		t.Fatal(err)
@@ -285,6 +287,13 @@ func TestS3OutEdgeCases(t *testing.T) {
 		t.Errorf("s3 export whitespace positional exited %d, want %d:\n%s", code, ExitUsage, errOut)
 	}
 
+	posFile := filepath.Join(t.TempDir(), "pos.ini")
+	for _, emptyOut := range []string{"", "   "} {
+		if _, errOut, code := capture(t, "s3", "export", "--out", emptyOut, posFile); code != ExitUsage || !strings.Contains(errOut, "--out") {
+			t.Errorf("s3 export --out %q %s: code=%d stderr=%s", emptyOut, posFile, code, errOut)
+		}
+	}
+
 	for _, bad := range []string{"", "   "} {
 		if _, errOut, code := capture(t, "s3", "rotate", "--out", bad); code != ExitUsage {
 			t.Errorf("s3 rotate --out %q exited %d, want %d:\n%s", bad, code, ExitUsage, errOut)
@@ -408,8 +417,8 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out, errOut := captureUI(t)
 	outFile := filepath.Join(t.TempDir(), "disabled.ini")
 	liveDisabled := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: ""}
-	if code := exportVia(d, nil, outFile, false, liveDisabled); code == ExitOK {
-		t.Errorf("exportS3To with running S3-disabled DataNode succeeded:\nstdout=%s\nstderr=%s", out.String(), errOut.String())
+	if code := exportVia(d, nil, outFile, false, liveDisabled); code == ExitOK || !strings.Contains(errOut.String(), "S3 disabled") {
+		t.Errorf("exportS3To with running S3-disabled DataNode: code=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 
 	// 2. Live static key with same access key ID but differing secret beats stale meta/s3.creds.
@@ -441,8 +450,8 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	stoppedFile := filepath.Join(t.TempDir(), "stopped.ini")
-	if code := exportVia(d, cfgStatic, stoppedFile, false, nil); code == ExitOK {
-		t.Errorf("exportS3To(stopped differing static secret) succeeded, want refusal")
+	if code := exportVia(d, cfgStatic, stoppedFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
+		t.Errorf("exportS3To(stopped differing static secret): code=%d stderr=%s", code, errOut.String())
 	}
 
 	// 4. Ephemeral with Privilege{Account: false} and no live Dir reads d.DataDir() (not d.RootDataDir()).
@@ -471,8 +480,8 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	errOut.Reset()
 	liveMismatch := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNMISMATCH"}
 	mismatchFile := filepath.Join(t.TempDir(), "mismatch.ini")
-	if code := exportVia(d, cfgStatic, mismatchFile, false, liveMismatch); code == ExitOK {
-		t.Errorf("exportS3To(live mismatch) succeeded, want refusal")
+	if code := exportVia(d, cfgStatic, mismatchFile, false, liveMismatch); code == ExitOK || !strings.Contains(errOut.String(), "does not match") {
+		t.Errorf("exportS3To(live mismatch): code=%d stderr=%s", code, errOut.String())
 	}
 
 	// 6. Live match via file, S3Endpoints, and S3Region override.
@@ -533,8 +542,8 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		},
 	}
 	diffAKFile := filepath.Join(t.TempDir(), "diffak.ini")
-	if code := exportVia(d, cfgDiffAK, diffAKFile, false, nil); code == ExitOK {
-		t.Errorf("exportS3To(stopped differing static access key) succeeded, want refusal")
+	if code := exportVia(d, cfgDiffAK, diffAKFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
+		t.Errorf("exportS3To(stopped differing static access key): code=%d stderr=%s", code, errOut.String())
 	}
 
 	// 9. Symlink and hardlink meta/s3.creds must be refused through exportS3To.
@@ -558,9 +567,141 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 			out.Reset()
 			errOut.Reset()
 			lf := filepath.Join(t.TempDir(), name+".ini")
-			if code := exportVia(dLink, nil, lf, false, nil); code == ExitOK {
-				t.Errorf("exportS3To accepted %s meta/s3.creds", name)
+			if code := exportVia(dLink, nil, lf, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "reading ") {
+				t.Errorf("exportS3To(%s meta/s3.creds): code=%d stderr=%s", name, code, errOut.String())
 			}
+		}
+	}
+
+	// 10. Live static key match must skip reading meta/s3.creds even when it is corrupt or a symlink.
+	dSkip := pathstest.Root(t)
+	skipMeta := filepath.Join(dSkip.RootDataDir(), "meta")
+	if err := os.MkdirAll(skipMeta, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skipMeta, "s3.creds"), []byte("not-valid-ini{{{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveSkip := &anchorctl.DataStatus{Running: true, Dir: dSkip.RootDataDir(), S3AccessKeyID: "VNSAME01", S3Listen: "127.0.0.1:9000"}
+	out.Reset()
+	errOut.Reset()
+	skipFile := filepath.Join(t.TempDir(), "skip-corrupt.ini")
+	if code := exportVia(dSkip, cfgStatic, skipFile, false, liveSkip); code != ExitOK {
+		t.Errorf("exportS3To(live static with corrupt meta/s3.creds): code=%d stderr=%s", code, errOut.String())
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Remove(filepath.Join(skipMeta, "s3.creds"))
+		if err := os.Symlink("/nonexistent/secret", filepath.Join(skipMeta, "s3.creds")); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		errOut.Reset()
+		skipSymFile := filepath.Join(t.TempDir(), "skip-sym.ini")
+		if code := exportVia(dSkip, cfgStatic, skipSymFile, false, liveSkip); code != ExitOK {
+			t.Errorf("exportS3To(live static with symlinked meta/s3.creds): code=%d stderr=%s", code, errOut.String())
+		}
+	}
+}
+
+func TestIsStaleSocketErr(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"bare ErrNotExist", fs.ErrNotExist, false},
+		{"anchorctl exec ENOENT", &anchorctl.Error{Args: []string{"data", "status"}, Err: &os.PathError{Op: "fork/exec", Path: "/missing/anchorctl", Err: fs.ErrNotExist}}, false},
+		{"anchorctl Err with no stderr", &anchorctl.Error{Args: []string{"data", "status"}, Err: errors.New("connection refused")}, false},
+		{"unix connection refused stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "dial unix /run/conflux/anchor.sock: connect: connection refused"}, true},
+		{"unix no such file stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "dial unix /run/conflux/anchor.sock: connect: no such file or directory"}, true},
+		{"windows actively refused stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "No connection could be made because the target machine actively refused it."}, true},
+		{"windows pipe missing stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "open \\\\.\\pipe\\anchord: The system cannot find the file specified."}, true},
+		{"other stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "permission denied"}, false},
+	}
+	for _, tc := range cases {
+		if got := isStaleSocketErr(tc.err); got != tc.want {
+			t.Errorf("%s: isStaleSocketErr(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestFailPostRotateWriteAndServiceFileDisplay(t *testing.T) {
+	const specialOut = "/var/lib/my dir/s3's.ini"
+	wantCmd := typed("conflux", "s3", "export", "--out", specialOut)
+
+	// Ephemeral mode omits conflux.json static-keys clause and shell-quotes the recovery command.
+	_, errOut := captureUI(t)
+	if code := failPostRotateWrite("VNROT01", specialOut, true, false, errors.New("disk full")); code != ExitError {
+		t.Fatalf("failPostRotateWrite(ephemeral) exited %d, want %d", code, ExitError)
+	}
+	got := errOut.String()
+	if strings.Contains(got, "conflux.json") {
+		t.Errorf("ephemeral failPostRotateWrite mentioned conflux.json:\n%s", got)
+	}
+	if !strings.Contains(got, "recover with: "+wantCmd) {
+		t.Errorf("failPostRotateWrite recovery command not shell-quoted (want %q):\n%s", wantCmd, got)
+	}
+
+	// Non-ephemeral cleared vs unchanged wording.
+	errOut.Reset()
+	failPostRotateWrite("VNROT02", specialOut, false, true, errors.New("boom"))
+	if !strings.Contains(errOut.String(), "static keys in conflux.json were cleared") || !strings.Contains(errOut.String(), wantCmd) {
+		t.Errorf("failPostRotateWrite(cleared) unexpected:\n%s", errOut.String())
+	}
+
+	errOut.Reset()
+	failPostRotateWrite("VNROT03", specialOut, false, false, errors.New("boom"))
+	if !strings.Contains(errOut.String(), "static keys in conflux.json were left unchanged") || !strings.Contains(errOut.String(), wantCmd) {
+		t.Errorf("failPostRotateWrite(unchanged) unexpected:\n%s", errOut.String())
+	}
+
+	// Installed node displays "service file" when S3CredentialsFile differs from --out (or --out is omitted),
+	// and suppresses it when --out equals S3CredentialsFile (tested on platforms allowing temp dir --out).
+	d := pathstest.Root(t)
+	asRoot(t, true)
+	svcPath := filepath.Join(t.TempDir(), "svc-s3.ini")
+	if err := config.Save(d, &config.Config{
+		Mode:   config.ModeDataNode,
+		Taints: []string{"t"},
+		Data:   &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:9000", S3CredentialsFile: svcPath},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(d.Socket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.Socket(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.TokenFile(), []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wasRotate := rotateS3Keys
+	rotateS3Keys = func(context.Context, paths.Dirs) (anchorctl.RotatedS3Credentials, error) {
+		return anchorctl.RotatedS3Credentials{
+			AccessKeyID:     "VNSVC01",
+			SecretAccessKey: "svc-secret-never-shown-01",
+			Region:          "veilnet",
+		}, nil
+	}
+	t.Cleanup(func() { rotateS3Keys = wasRotate })
+
+	stdout, stderr, code := capture(t, "s3", "rotate")
+	if code != ExitOK {
+		t.Fatalf("s3 rotate (service file display): code=%d stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "service file") || !strings.Contains(stdout, svcPath) {
+		t.Errorf("s3 rotate missing service file field for %s:\n%s", svcPath, stdout)
+	}
+
+	if runtime.GOOS != "linux" {
+		stdout, stderr, code = capture(t, "s3", "rotate", "--out", svcPath)
+		if code != ExitOK {
+			t.Fatalf("s3 rotate --out svcPath: code=%d stderr=%s", code, stderr)
+		}
+		if strings.Contains(stdout, "service file") {
+			t.Errorf("s3 rotate should suppress duplicate service file when --out matches:\n%s", stdout)
 		}
 	}
 }
@@ -593,7 +734,7 @@ func TestS3RotateSuccessAndReadOnlyAndAppInstalled(t *testing.T) {
 
 	// Read-only --out parent directory must fail BEFORE calling RotateS3Keys.
 	eph := setupLiveEphemeral(t)
-	asRoot(t, false)
+	asRoot(t, runtime.GOOS == "windows")
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		roDir := filepath.Join(t.TempDir(), "ro")
 		if err := os.MkdirAll(roDir, 0o500); err != nil {
@@ -609,7 +750,7 @@ func TestS3RotateSuccessAndReadOnlyAndAppInstalled(t *testing.T) {
 		}
 		t.Cleanup(func() { rotateS3Keys = wasRotate })
 
-		if _, errOut, code := capture(t, "s3", "rotate", "--out", filepath.Join(roDir, "s3.ini")); code == ExitOK || called {
+		if _, errOut, code := capture(t, "s3", "rotate", "--out", filepath.Join(roDir, "s3.ini")); code == ExitOK || called || !strings.Contains(errOut, "not writable") {
 			t.Errorf("s3 rotate with read-only parent: code=%d called=%v\n%s", code, called, errOut)
 		}
 	}

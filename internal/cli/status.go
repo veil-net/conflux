@@ -261,7 +261,8 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 	}
 
-	// What it serves: a seed or datanode keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	// What it serves: a seed keeps IPv4, subnets and exits unused; a datanode preserves IPv4
+	// (so overlay:<port> S3 can bind dual-stack) and keeps subnets and exits for up and proxy.
 	served := cfg.Served()
 
 	reportExit(served)

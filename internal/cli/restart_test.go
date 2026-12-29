@@ -255,9 +255,10 @@ func TestARefusalForWantOfAnIPv4SaysToGiveOne(t *testing.T) {
 	for name, tc := range map[string]struct {
 		why, again, want string
 	}{
-		"up, no IPv6, no IPv4":        {why: noIPv6, again: againUp, want: "give this machine an IPv4:  conflux up --ipv4 ADDRESS"},
-		"ephemeral, no IPv6, no IPv4": {why: noIPv6, again: againEphemeral, want: "give the run an IPv4:  run it again with --ipv4 ADDRESS"},
-		"another refusal":             {why: other, again: againUp},
+		"up, no IPv6, no IPv4":           {why: noIPv6, again: againUp, want: "give this machine an IPv4:  conflux up --ipv4 ADDRESS"},
+		"datanode tun, no IPv6, no IPv4": {why: noIPv6, again: againFor(&config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true}}), want: "give this machine an IPv4:  conflux datanode --tun --ipv4 ADDRESS"},
+		"ephemeral, no IPv6, no IPv4":    {why: noIPv6, again: againEphemeral, want: "give the run an IPv4:  run it again with --ipv4 ADDRESS"},
+		"another refusal":                {why: other, again: againUp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := refusal(tc.why, tc.again).Error()

@@ -182,13 +182,14 @@ $ sudo conflux datanode --s3-listen 127.0.0.1:9000 --s3-credentials-file /var/li
 Key flags:
 
 - `--tun` / `--no-tun` — attach a TUN interface instead of running in userspace.
+- `--ipv4 ADDRESS` / `--no-ipv4` — set or clear the overlay IPv4 address without prompting (omitted preserves the saved value; enables dual-stack `overlay:<port>` S3 binding).
 - `--yes` — skip interactive confirmation when switching off a configured `up` or `proxy` node.
 - `--data-dir DIR` — external storage directory (outside `<root>`; refused with `--ephemeral`).
 - `--data-zone ZONE` — failure-domain label for multi-node placement.
 - `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
 - `--data-max-size SIZE` / `--no-data-max-size` — optional storage quota for stored shards (e.g. `10GiB` or `500MB`; `0` or `--no-data-max-size` for unlimited).
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.
-- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` is refused).
+- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
 - `--s3-region R` — SigV4 signing region (default `veilnet`).
 - `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`).
 
@@ -270,8 +271,8 @@ it clears the proxy specs and serves none of what it keeps. `up` or `proxy` afte
 the kept IPv4, subnets, exits and gateway mode again.
 
 Switching to `conflux datanode` keeps the identity and enables the DataNode (userspace by default,
-or TUN with `--tun`). It clears the proxy specs and keeps the IPv4, subnets, exits and gateway mode
-unused for the next `up` or `proxy`. Pass `--yes` off a terminal to confirm switching off a
+or TUN with `--tun`). It preserves `ipv4` (so dual-stack `overlay:<port>` S3 works), clears the proxy specs,
+and keeps subnets, exits and gateway mode unused for the next `up` or `proxy`. Pass `--yes` off a terminal to confirm switching off a
 configured `up` or `proxy` node.
 
 Switching an anchor to `conflux observe` stops it, and the machine leaves its realm, so it is

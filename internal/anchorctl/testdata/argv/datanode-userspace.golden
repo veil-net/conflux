@@ -1,0 +1,14 @@
+start
+-manifest
+-
+-dir
+/var/lib/.conflux/anchor
+-tun=false
+-serve-exit=false
+-gateway=false
+-use-exit=false
+-outbound-only=false
+-fallback-listen=
+-fallback-domain=
+-fallback-path=
+-fallback-after=0s

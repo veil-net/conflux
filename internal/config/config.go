@@ -443,16 +443,21 @@ func (c *Config) Exports() bool {
 }
 
 // Served is c as its anchor serves it: c itself, except for a seed or dedicated data node,
-// which serve nothing of the machine's (a copy with no IPv4, subnet, proxy, exit, gateway,
-// outbound-only, crypto-gate or DNS stub -- what conflux.json keeps of them is for the next
-// up or proxy). Their medium -- peers, port, uplink, fallback, tuning -- is kept as for any anchor.
+// which serve none of the machine's subnets, proxies, exits, gateway, outbound-only,
+// crypto-gate or DNS stub (kept in conflux.json for the next up or proxy). A seed also clears
+// IPv4; a dedicated data node preserves IPv4 so overlay:<port> S3 listeners bind dual-stack.
+// Their medium -- peers, port, uplink, fallback, tuning -- is kept as for any anchor.
 func (c *Config) Served() *Config {
 	if c.Mode != ModeSeed && c.Mode != ModeDataNode {
 		return c
 	}
 
 	s := *c
-	s.IPv4, s.Subnets, s.Proxies, s.ServeExit, s.UseExit, s.Gateway = nil, nil, nil, false, false, false
+	if c.Mode == ModeSeed {
+		s.IPv4 = nil
+	}
+
+	s.Subnets, s.Proxies, s.ServeExit, s.UseExit, s.Gateway = nil, nil, false, false, false
 	s.OutboundOnly, s.CryptoGate, s.DNSListen = false, nil, ""
 
 	return &s
@@ -564,7 +569,7 @@ func (c *Config) Validate() error {
 			return errors.New("--gateway cannot be used with --use-exit")
 		}
 
-		if c.OverlayIPv4() != "" {
+		if c.Anchor() && c.Served().Gateway && c.OverlayIPv4() != "" {
 			return errors.New(
 				"--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address; " +
 					"pass --no-ipv4")
@@ -605,6 +610,14 @@ func (c *Config) Validate() error {
 
 	if err := c.Data.Validate(); err != nil {
 		return err
+	}
+
+	if c.Anchor() && c.Served().Gateway && c.DataEnabled() && c.Data != nil && c.Data.S3Listen != "" {
+		if overlayPort, _, err := ValidateS3Listen(c.Data.S3Listen); err == nil && overlayPort > 0 {
+			return errors.New(
+				"--gateway cannot be used with --s3-listen overlay:<port>: gateway mode refuses overlay traffic addressed to this anchor; " +
+					"bind a host/loopback IP or pass --no-gateway")
+		}
 	}
 
 	if ip := c.OverlayIPv4(); ip != "" {

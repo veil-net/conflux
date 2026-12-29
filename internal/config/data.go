@@ -223,7 +223,8 @@ func CheckServiceS3CredentialsFile(root, path string) error {
 
 // ValidateS3Listen validates an S3 HTTP gateway listen address, matching
 // anchor/internal/dataspec.ValidateS3Listen:
-//   - "overlay:<1..65535>" binds on the attached Anchor's userspace overlay IPv6 address;
+//   - "overlay:<1..65535>" binds on the attached Anchor's overlay IPv6 address and
+//     configured overlay IPv4 (if any), dual-stack across both userspace and TUN modes;
 //   - "<ip>:<1..65535>" explicit unicast or loopback IP (never wildcard or multicast).
 func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, err error) {
 	raw = strings.TrimSpace(raw)

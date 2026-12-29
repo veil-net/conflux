@@ -168,7 +168,7 @@ func finishAnchor(
 			return fail(err)
 		}
 	} else {
-		preIPv4 = ipv4 != "" || noIPv4 || cfg.Gateway || (!atTerminal() && cfg.IPv4 == nil)
+		preIPv4 = ipv4 != "" || noIPv4 || (cfg.Anchor() && cfg.Served().Gateway) || (!atTerminal() && cfg.IPv4 == nil)
 		if preIPv4 {
 			if err := chooseIPv4(cfg, ipv4, noIPv4); err != nil {
 				return fail(err)
@@ -425,7 +425,7 @@ func chooseIPv4(cfg *config.Config, flagValue string, none bool) error {
 	case none && flagValue != "":
 		return errors.New("--ipv4 and --no-ipv4 contradict each other")
 
-	case cfg.Gateway:
+	case cfg.Anchor() && cfg.Served().Gateway:
 		if flagValue != "" {
 			return errors.New("--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address")
 		}

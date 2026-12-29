@@ -359,7 +359,7 @@ See [modes.md](modes.md#seed--conflux-seed).
 ## `conflux datanode`
 
 ```
-conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port]
+conflux datanode [--tun | --no-tun] [--ipv4 ADDRESS | --no-ipv4] [--yes] [--taint T]... [--port N | --no-port]
                  [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers]
                  [--api URL] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
                  [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
@@ -383,13 +383,14 @@ key rotation.
 | Flag | Description |
 |---|---|
 | `--tun`, `--no-tun` | Attach a TUN interface instead of running in userspace (default: userspace). |
+| `--ipv4 ADDRESS`, `--no-ipv4` | Overlay IPv4 address or CIDR prefix (used for dual-stack `overlay:<port>` S3 binding), or clear it. Never prompts; omitting preserves the saved address. |
 | `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
 | `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
 | `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
-| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |
 | `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
 

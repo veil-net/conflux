@@ -395,14 +395,32 @@ func DNSListenPort(cfg *config.Config) int {
 	return config.DNSListenPort(served.DNSListen)
 }
 
-// S3ListenPort is the host TCP port the DataNode S3 gateway binds, or 0 when disabled,
-// unset, or bound to overlay:<port>.
+// S3ListenPort is the host TCP port the DataNode S3 gateway binds, or 0 when disabled or
+// unset. For overlay:<port>, returns the port only in TUN mode (where the host kernel owns
+// the overlay address); in userspace mode it returns 0 because Anchor's netstack binds it.
 func S3ListenPort(cfg *config.Config) int {
 	if !cfg.DataEnabled() || cfg.Data == nil {
 		return 0
 	}
 
-	return config.S3ListenPort(cfg.Data.S3Listen)
+	overlayPort, ap, err := config.ValidateS3Listen(cfg.Data.S3Listen)
+	if err != nil {
+		return 0
+	}
+
+	if overlayPort > 0 {
+		if cfg.NeedsTUN() {
+			return int(overlayPort)
+		}
+
+		return 0
+	}
+
+	if ap.IsValid() {
+		return int(ap.Port())
+	}
+
+	return 0
 }
 
 // String is the privilege as `conflux status` prints it.

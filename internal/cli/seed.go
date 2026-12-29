@@ -148,8 +148,8 @@ func runSeed(ctx context.Context, args []string) int {
 // servedBy is each flag of what a seed does not serve, with the verbs that serve it.
 var servedBy = map[string]string{
 	"interface":                  "conflux up's",
-	"ipv4":                       upAndProxy,
-	"no-ipv4":                    upAndProxy,
+	"ipv4":                       "conflux up's, conflux proxy's and conflux datanode's",
+	"no-ipv4":                    "conflux up's, conflux proxy's and conflux datanode's",
 	"subnet":                     upAndProxy,
 	"no-subnet":                  upAndProxy,
 	"serve-exit":                 upAndProxy,

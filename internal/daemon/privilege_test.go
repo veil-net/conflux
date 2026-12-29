@@ -327,6 +327,9 @@ func TestS3ListenPortAndDataNodePrivilege(t *testing.T) {
 	}{
 		{"datanode host :80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:80"}}, 80},
 		{"datanode overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "overlay:80"}}, 0},
+		{"datanode tun overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true, S3Listen: "overlay:80"}}, 80},
+		{"up tun overlay:443", &config.Config{Mode: config.ModeTUN, Data: &config.DataNode{Enabled: true, S3Listen: "overlay:443"}}, 443},
+		{"proxy userspace overlay:80", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, S3Listen: "overlay:80"}}, 0},
 		{"co-located proxy disabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:80"}}, 0},
 		{"co-located proxy enabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:443"}}, 443},
 	} {

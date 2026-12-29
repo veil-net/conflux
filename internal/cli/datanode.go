@@ -195,6 +195,8 @@ func runDataNode(ctx context.Context, args []string) int {
 
 	fs.Bool("tun", false, "create a host TUN interface for this data node (requires root)")
 	fs.Bool("no-tun", false, "run the data node in userspace without a TUN interface")
+	ipv4 := fs.String("ipv4", "", ipv4Usage)
+	noIPv4 := fs.Bool("no-ipv4", false, noIPv4Usage)
 	yes := fs.Bool("yes", false, "do not ask before switching off a running overlay node")
 
 	m := registerMedium(fs, portUsage, noPortUsage)
@@ -217,6 +219,10 @@ func runDataNode(ctx context.Context, args []string) int {
 	typed := typedFlags(fs)
 	if typed["tun"] && typed["no-tun"] {
 		return fail(errors.New("--tun and --no-tun contradict each other"))
+	}
+
+	if *ipv4 != "" && *noIPv4 {
+		return fail(errors.New("--ipv4 and --no-ipv4 contradict each other"))
 	}
 
 	wantTUN := typed["tun"]
@@ -284,6 +290,25 @@ func runDataNode(ctx context.Context, args []string) int {
 
 	cfg.Mode = config.ModeDataNode
 	cfg.Proxies = nil
+
+	if run != nil {
+		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
+			return fail(err)
+		}
+	} else {
+		switch {
+		case *noIPv4:
+			empty := ""
+			cfg.IPv4 = &empty
+		case *ipv4 != "":
+			if _, err := config.ParseOverlayIPv4(*ipv4); err != nil {
+				return fail(err)
+			}
+
+			val := *ipv4
+			cfg.IPv4 = &val
+		}
+	}
 
 	if err := choosePeers(cfg, m.peers, *m.noPeers); err != nil {
 		return fail(err)

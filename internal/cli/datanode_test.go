@@ -514,6 +514,63 @@ func TestRunDataNode(t *testing.T) {
 		}
 	})
 
+	t.Run("ipv4 and no-ipv4 contradict", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, true)
+		_, errOut, code := capture(t, "datanode", "--ipv4", "10.128.0.7/24", "--no-ipv4")
+		if code == ExitOK || !strings.Contains(errOut, "--ipv4 and --no-ipv4 contradict") {
+			t.Errorf("datanode --ipv4 --no-ipv4 exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ipv4 saved, preserved without prompt, cleared with no-ipv4, allowed with dormant gateway", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		// Dormant gateway from an earlier up --gateway.
+		if err := config.Save(d, &config.Config{
+			Mode:      config.ModeTUN,
+			Taints:    []string{"edge"},
+			Gateway:   true,
+			ServeExit: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Set --ipv4 on switch to datanode.
+		capture(t, "datanode", "--yes", "--ipv4", "10.128.0.7/24", "--s3-listen", "overlay:9000")
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.OverlayIPv4() != "10.128.0.7/24" {
+			t.Fatalf("after --ipv4: IPv4 = %q, want 10.128.0.7/24", cfg.OverlayIPv4())
+		}
+
+		// Re-run without --ipv4 preserves it without prompting.
+		capture(t, "datanode", "--yes", "--data-zone", "z2")
+		cfg, err = config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.OverlayIPv4() != "10.128.0.7/24" {
+			t.Fatalf("after re-run without --ipv4: IPv4 = %q, want preserved 10.128.0.7/24", cfg.OverlayIPv4())
+		}
+
+		// --no-ipv4 clears it to empty string (explicitly declined).
+		capture(t, "datanode", "--yes", "--no-ipv4")
+		cfg, err = config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.IPv4 == nil || *cfg.IPv4 != "" {
+			t.Fatalf("after --no-ipv4: IPv4 = %v, want pointer to \"\"", cfg.IPv4)
+		}
+	})
+
 	t.Run("ephemeral gating", func(t *testing.T) {
 		pathstest.Root(t)
 		asRoot(t, false)

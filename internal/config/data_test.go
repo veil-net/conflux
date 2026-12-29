@@ -135,8 +135,42 @@ func TestModeDataNodeConfigBehavior(t *testing.T) {
 	}
 
 	served := cfg.Served()
-	if served.OverlayIPv4() != "" || len(served.Subnets) != 0 || served.ServeExit || served.OutboundOnly || served.CryptoGate != nil || served.DNSListen != "" {
-		t.Errorf("ModeDataNode.Served() leaked served fields: %+v", served)
+	if served.OverlayIPv4() != ip || len(served.Subnets) != 0 || served.ServeExit || served.OutboundOnly || served.CryptoGate != nil || served.DNSListen != "" {
+		t.Errorf("ModeDataNode.Served() = %+v (ipv4=%q), want ipv4 preserved and other served fields cleared", served, served.OverlayIPv4())
+	}
+
+	// Dormant Gateway kept from an earlier `up --gateway` must NOT block `datanode --ipv4`.
+	dormantGW := &Config{
+		Mode:      ModeDataNode,
+		Gateway:   true,
+		ServeExit: true,
+		IPv4:      &ip,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := dormantGW.Validate(); err != nil {
+		t.Errorf("dormant Gateway on ModeDataNode with IPv4 and overlay S3 failed Validate(): %v", err)
+	}
+
+	// Active Gateway + overlay:<port> S3 listener MUST be refused.
+	activeGW := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := activeGW.Validate(); err == nil || !strings.Contains(err.Error(), "overlay:") {
+		t.Errorf("active Gateway + overlay:9000 Validate() = %v, want error naming overlay:", err)
+	}
+
+	// Active Gateway + host-bound S3 listener is allowed.
+	activeGWHost := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "127.0.0.1:9000"},
+	}
+	if err := activeGWHost.Validate(); err != nil {
+		t.Errorf("active Gateway + host S3 failed Validate(): %v", err)
 	}
 
 	cfg.Data = &DataNode{TUN: true}

@@ -142,6 +142,18 @@ var scenarios = map[string]StartMode{
 		Uplink: "/dev/ttyUSB0:115200",
 		Dir:    "/var/lib/.conflux/anchor",
 	},
+	"datanode-userspace": {
+		Dir: "/var/lib/.conflux/anchor",
+	},
+	"datanode-ipv4": {
+		IPv4: "10.128.0.7/24",
+		Dir:  "/var/lib/.conflux/anchor",
+	},
+	"datanode-tun-ipv4": {
+		TUN:  true,
+		IPv4: "10.128.0.7/24",
+		Dir:  "/var/lib/.conflux/anchor",
+	},
 	"up-gateway": {
 		TUN:            true,
 		ServeExit:      true,
@@ -228,6 +240,36 @@ func TestASeedStartsWithNothingServed(t *testing.T) {
 
 	if c.Mode != config.ModeSeed || !c.UseExit || len(c.Subnets) != 1 || c.OverlayIPv4() != ip {
 		t.Errorf("reading a seed's start changed what conflux.json keeps: %+v", c)
+	}
+}
+
+func TestADataNodePreservesIPv4AndServesNothingElse(t *testing.T) {
+	ip := "10.128.0.7/24"
+	no := false
+	c := &config.Config{
+		Mode:         config.ModeDataNode,
+		IPv4:         &ip,
+		Subnets:      []string{"192.168.1.0/24"},
+		ServeExit:    true,
+		Gateway:      true,
+		OutboundOnly: true,
+		CryptoGate:   &config.CryptoGate{Mode: "audit"},
+		DNSListen:    "127.0.0.1:5353",
+		Port:         4700,
+		LANDiscovery: &no,
+		Data:         &config.DataNode{Enabled: true},
+	}
+
+	got := ModeFromConfig(c, "/var/lib/.conflux/anchor")
+	want := StartMode{
+		Dir:          "/var/lib/.conflux/anchor",
+		IPv4:         ip,
+		Port:         4700,
+		LANDiscovery: &no,
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a datanode starts as\n  %+v\nwant\n  %+v", got, want)
 	}
 }
 

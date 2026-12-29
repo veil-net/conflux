@@ -180,7 +180,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	// Only when there is one. With none, the machine has not been asked, and the
 	// `up` or `proxy` that follows asks. Gateway mode carries no overlay IPv4 of its own.
 	if address != "" {
-		if cfg.Gateway {
+		if cfg.Anchor() && cfg.Served().Gateway {
 			if ipv4Flag != "" {
 				return errors.New("this machine is configured for --gateway, which cannot be used with --ipv4")
 			}

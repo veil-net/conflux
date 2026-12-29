@@ -214,6 +214,8 @@ func ValidateS3CredentialsFilePath(label, p string) error {
 	return nil
 }
 
+var s3EndpointSanitizer = strings.NewReplacer("\r", "", "\n", "")
+
 // FormatS3CredentialsINI formats an AWS-compatible INI credentials file matching
 // anchor/cmd/anchord/internal/datanode/s3/creds.go.
 func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoints ...string) ([]byte, error) {
@@ -235,10 +237,9 @@ func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoin
 
 	var b strings.Builder
 	b.WriteString("# VeilNet Anchor S3 gateway credentials (auto-generated or configured).\n")
-	sanitizer := strings.NewReplacer("\r", "", "\n", "")
 	for _, ep := range endpoints {
 		if ep != "" {
-			fmt.Fprintf(&b, "# endpoint_url = %s\n", sanitizer.Replace(ep))
+			fmt.Fprintf(&b, "# endpoint_url = %s\n", s3EndpointSanitizer.Replace(ep))
 		}
 	}
 

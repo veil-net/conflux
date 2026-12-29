@@ -401,3 +401,15 @@ region = eu-west-1
 		t.Error("expected bad region error")
 	}
 }
+
+func TestFormatS3CredentialsINIAllocs(t *testing.T) {
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, err := FormatS3CredentialsINI("VN123456", "supersecretkey123456", "veilnet", "http://127.0.0.1:9000"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Hoisting s3EndpointSanitizer drops allocs from 13 to 9 (16 to 12 under -race).
+	if allocs > 12 {
+		t.Errorf("FormatS3CredentialsINI allocs/run = %.1f, want <= 12", allocs)
+	}
+}

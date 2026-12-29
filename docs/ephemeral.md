@@ -141,7 +141,7 @@ pass-through ever writes into a run's root; on Linux they run their own `anchorc
 memory, as the run does. Pass-through — `conflux peers`,
 `conflux blocks`, every anchorctl command — reaches the ephemeral anchor when it is the
 only one running, once it is up.
-With an installed anchor running too, it reaches that one unless `CONFLUX_EPHEMERAL=1` is
+With an installed anchor running too, pass-through and `conflux s3 export`/`rotate` reach that one unless `CONFLUX_EPHEMERAL=1` is
 set, so a command never switches anchors because one was started beside it. `conflux renew`
 says the run renews itself.
 

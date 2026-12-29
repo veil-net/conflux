@@ -361,26 +361,45 @@ func TestRestrictHandle(t *testing.T) {
 	}
 
 	const wantInherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
-	var sawSystemInherit, sawAdminsInherit bool
+	const wantInheritOnly = wantInherit | windows.INHERIT_ONLY_ACE
+	var sawSystemSelf, sawAdminsSelf, sawSystemInherit, sawAdminsInherit bool
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			t.Fatalf("GetAce(%d): %v", i, err)
 		}
 		flags := ace.Header.AceFlags
-		if flags&wantInherit == wantInherit {
-			if ace.Header.AceType == windows.ACCESS_ALLOWED_ACE_TYPE {
-				sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-				if sid.Equals(SystemSID()) {
-					sawSystemInherit = true
-				}
-				if sid.Equals(AdministratorsSID()) {
-					sawAdminsInherit = true
-				}
-			}
-		} else if flags != 0 {
-			t.Errorf("ACE %d AceFlags = 0x%x, want 0x0 or OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE (0x%x)", i, flags, wantInherit)
+		var isSelf, isInherit bool
+		switch flags {
+		case 0:
+			isSelf = true
+		case wantInherit:
+			isSelf = true
+			isInherit = true
+		case wantInheritOnly:
+			isInherit = true
+		default:
+			t.Errorf("ACE %d AceFlags = 0x%x, want 0x0, 0x%x, or 0x%x", i, flags, wantInherit, wantInheritOnly)
+			continue
 		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			continue
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if sid.Equals(SystemSID()) {
+			sawSystemSelf = sawSystemSelf || isSelf
+			sawSystemInherit = sawSystemInherit || isInherit
+		}
+		if sid.Equals(AdministratorsSID()) {
+			sawAdminsSelf = sawAdminsSelf || isSelf
+			sawAdminsInherit = sawAdminsInherit || isInherit
+		}
+	}
+	if !sawSystemSelf {
+		t.Errorf("%s DACL missing self SYSTEM ACE", subDir)
+	}
+	if !sawAdminsSelf {
+		t.Errorf("%s DACL missing self Administrators ACE", subDir)
 	}
 	if !sawSystemInherit {
 		t.Errorf("%s DACL missing inheritable SYSTEM ACE", subDir)

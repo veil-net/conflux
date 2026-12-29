@@ -76,3 +76,63 @@ func TestReadUntrusted(t *testing.T) {
 		}
 	}
 }
+
+func TestReadUntrustedIn(t *testing.T) {
+	base := t.TempDir()
+	meta := filepath.Join(base, "meta")
+	if err := os.MkdirAll(meta, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	content := "[default]\naws_access_key_id = VNTEST\n"
+	if err := os.WriteFile(filepath.Join(meta, "s3.creds"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := ReadUntrustedIn(base, filepath.Join("meta", "s3.creds"), 64<<10)
+	if err != nil || string(b) != content {
+		t.Fatalf("ReadUntrustedIn valid = %q, %v", b, err)
+	}
+
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "s3.creds"), 8); err == nil {
+		t.Error("ReadUntrustedIn exceeded max size but succeeded")
+	}
+
+	// Reject bad segments.
+	for _, rel := range []string{"", ".", "..", "../etc/passwd", "meta/../meta/s3.creds", "meta/./s3.creds", `meta\s3.creds`, "meta:s3.creds", "/etc/passwd"} {
+		if _, err := ReadUntrustedIn(base, rel, 64<<10); err == nil {
+			t.Errorf("ReadUntrustedIn(%q) succeeded, want error", rel)
+		}
+	}
+
+	// Symlink parent directory must be refused.
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "s3.creds"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symParent := filepath.Join(base, "symmeta")
+	if err := os.Symlink(outside, symParent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("symmeta", "s3.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed symlink parent directory")
+	}
+
+	// Symlink leaf file must be refused.
+	symLeaf := filepath.Join(meta, "sym.creds")
+	if err := os.Symlink(filepath.Join(outside, "s3.creds"), symLeaf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "sym.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed symlink leaf file")
+	}
+
+	// Hardlink leaf file must be refused.
+	hardLeaf := filepath.Join(meta, "hard.creds")
+	if err := os.Link(filepath.Join(outside, "s3.creds"), hardLeaf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "hard.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn read hardlinked leaf file")
+	}
+}

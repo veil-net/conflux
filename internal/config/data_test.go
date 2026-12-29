@@ -348,3 +348,62 @@ func TestFormatByteSize(t *testing.T) {
 		}
 	}
 }
+
+func TestS3CredentialsINI(t *testing.T) {
+	if err := ValidateS3CredentialsFilePath("relative.ini"); err == nil {
+		t.Error("expected relative path error")
+	}
+
+	ini, err := FormatS3CredentialsINI("VN123456", "supersecretkey123456", "", "http://[fd80::1]:9000\r\ninjected", "http://10.128.0.7:9000")
+	if err != nil {
+		t.Fatalf("FormatS3CredentialsINI: %v", err)
+	}
+
+	s := string(ini)
+	if !strings.Contains(s, "# endpoint_url = http://[fd80::1]:9000injected\n") {
+		t.Errorf("CRLF not stripped from endpoint comment:\n%s", s)
+	}
+	if !strings.Contains(s, "# endpoint_url = http://10.128.0.7:9000\n") {
+		t.Errorf("missing second endpoint comment:\n%s", s)
+	}
+	if !strings.Contains(s, "region = veilnet\n") {
+		t.Errorf("missing default region:\n%s", s)
+	}
+
+	ak, sk, reg, err := ParseS3CredentialsINI(ini)
+	if err != nil {
+		t.Fatalf("ParseS3CredentialsINI: %v", err)
+	}
+	if ak != "VN123456" || sk != "supersecretkey123456" || reg != "veilnet" {
+		t.Errorf("parsed (%q, %q, %q), want (VN123456, supersecretkey123456, veilnet)", ak, sk, reg)
+	}
+
+	// Comments with ';' and '#' and non-default sections are ignored.
+	withOther := `; comment
+# comment
+[other]
+aws_access_key_id = WRONGKEY
+aws_secret_access_key = wrongsecretvalue123456
+region = us-east-1
+[default]
+aws_access_key_id = RIGHTKEY
+aws_secret_access_key = rightsecretvalue123456
+region = eu-west-1
+`
+	ak, sk, reg, err = ParseS3CredentialsINI([]byte(withOther))
+	if err != nil || ak != "RIGHTKEY" || sk != "rightsecretvalue123456" || reg != "eu-west-1" {
+		t.Errorf("multi-section parse = (%q, %q, %q, %v)", ak, sk, reg, err)
+	}
+
+	// Missing/empty creds or bad region fail without leaking secrets.
+	const badSecret = "secret-must-not-leak-in-err"
+	if _, err := FormatS3CredentialsINI("", badSecret, "veilnet"); err == nil || strings.Contains(err.Error(), badSecret) {
+		t.Errorf("FormatS3CredentialsINI empty ak err = %v", err)
+	}
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[other]\naws_access_key_id=VN1234\naws_secret_access_key=" + badSecret + "\n")); err == nil || strings.Contains(err.Error(), badSecret) {
+		t.Errorf("ParseS3CredentialsINI missing [default] err = %v", err)
+	}
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\naws_access_key_id=VN1234\naws_secret_access_key=validsecret123456\nregion=BAD_REGION\n")); err == nil {
+		t.Error("expected bad region error")
+	}
+}

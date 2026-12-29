@@ -177,7 +177,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 func sayS3WithoutCredentials(cfg *config.Config) {
 	if cfg.DataEnabled() && cfg.Data.S3Listen != "" && cfg.Data.S3CredentialsFile == "" && cfg.Data.S3AccessKeyID == "" {
 		ui.Errf("note: --s3-listen is set without --s3-credentials-file or static keys in conflux.json;\n" +
-			"  auto-generated S3 credentials are not logged by the daemon. Pass --s3-credentials-file FILE to retrieve them.")
+			"  auto-generated S3 credentials persist across restarts and can be exported with 'conflux s3 export FILE'.")
 	}
 }
 

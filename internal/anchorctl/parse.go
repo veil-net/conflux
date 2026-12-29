@@ -1,6 +1,8 @@
 package anchorctl
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -532,6 +534,55 @@ func ParseDataStatus(stdout string) DataStatus {
 	}
 
 	return st
+}
+
+// RotatedS3Credentials holds the credentials returned by `anchorctl data -rotate-s3-keys`.
+// String and GoString redact SecretAccessKey.
+type RotatedS3Credentials struct {
+	AccessKeyID     string
+	SecretAccessKey string
+	Region          string
+	Endpoints       []string
+}
+
+func (r RotatedS3Credentials) String() string {
+	secret := ""
+	if r.SecretAccessKey != "" {
+		secret = "<redacted>"
+	}
+
+	return fmt.Sprintf("RotatedS3Credentials{accessKeyId:%q secretAccessKey:%q region:%q endpoints:%v}",
+		r.AccessKeyID, secret, r.Region, r.Endpoints)
+}
+
+func (r RotatedS3Credentials) GoString() string { return r.String() }
+
+// ParseRotatedS3Credentials parses the output of `anchorctl data -rotate-s3-keys`.
+// Returned errors never include raw secret lines or values.
+func ParseRotatedS3Credentials(stdout string) (RotatedS3Credentials, error) {
+	var r RotatedS3Credentials
+
+	for line := range strings.Lines(stdout) {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "AWS_ACCESS_KEY_ID="):
+			r.AccessKeyID = strings.TrimSpace(strings.TrimPrefix(trimmed, "AWS_ACCESS_KEY_ID="))
+		case strings.HasPrefix(trimmed, "AWS_SECRET_ACCESS_KEY="):
+			r.SecretAccessKey = strings.TrimSpace(strings.TrimPrefix(trimmed, "AWS_SECRET_ACCESS_KEY="))
+		case strings.HasPrefix(trimmed, "AWS_DEFAULT_REGION="):
+			r.Region = strings.TrimSpace(strings.TrimPrefix(trimmed, "AWS_DEFAULT_REGION="))
+		case strings.HasPrefix(trimmed, "endpoint_url="):
+			if ep := strings.TrimSpace(strings.TrimPrefix(trimmed, "endpoint_url=")); ep != "" {
+				r.Endpoints = append(r.Endpoints, ep)
+			}
+		}
+	}
+
+	if r.AccessKeyID == "" || r.SecretAccessKey == "" {
+		return RotatedS3Credentials{}, errors.New("anchorctl data -rotate-s3-keys returned incomplete S3 credentials")
+	}
+
+	return r, nil
 }
 
 // parseRowCounts parses a status row of the form "<num>  <key> <num> ..." without

@@ -528,9 +528,32 @@ crud_got=$(docker exec cfx-e conflux data -get -bucket ci-crud -key k1)
 [ "$crud_got" = "hello-crud" ] \
   || { echo "conflux data -get returned '$crud_got', want 'hello-crud'" >&2; exit 1; }
 docker exec cfx-e conflux data -delete -bucket ci-crud -key k1 >/dev/null
+docker exec cfx-e conflux data -delete-bucket ci-crud >/dev/null
 docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-test \
   http://127.0.0.1:19000 /var/lib/cfx-data-ext/s3.ini ci-s3 obj.txt "s3-sigv4-payload"
-echo "  local DataNode CRUD and SigV4 S3 test passed on E"
+# Verify persisted creds across restart without --s3-credentials-file, conflux s3 export,
+# and live conflux s3 rotate (old key 403, new key 200).
+docker exec cfx-e conflux data -create-bucket ci-rot >/dev/null
+docker exec cfx-e conflux data -put -bucket ci-rot -key r.txt -data "rot-ok" >/dev/null
+docker exec cfx-e conflux s3 export /var/lib/cfx-data-ext/exported-before.ini >/dev/null
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-get \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-before.ini ci-rot r.txt "rot-ok"
+rot_out=$(docker exec cfx-e conflux s3 rotate --out /var/lib/cfx-data-ext/exported-after.ini)
+old_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/exported-before.ini)
+new_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/exported-after.ini)
+[ -n "$new_secret" ] && [ "$new_secret" != "$old_secret" ] \
+  || { echo "conflux s3 rotate did not produce a new secret" >&2; exit 1; }
+if grep -qF "$new_secret" <<<"$rot_out"; then
+  echo "conflux s3 rotate leaked the new secret on stdout" >&2
+  exit 1
+fi
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-denied \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-before.ini ci-rot r.txt
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-get \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-after.ini ci-rot r.txt "rot-ok"
+unset old_secret new_secret
+docker exec cfx-e rm -f /var/lib/cfx-data-ext/exported-before.ini /var/lib/cfx-data-ext/exported-after.ini
+echo "  local DataNode CRUD, s3 export/rotate, and SigV4 S3 test passed on E"
 
 say "A co-locates a local DataNode with IPv6 S3; E encodes a 96 KiB object locally (alpha lacks CapDataNode); B fetches from A over IPv6 S3"
 A6=$(overlay_ip cfx-a)

@@ -148,14 +148,26 @@ func redactArgs(args []string) []string {
 }
 
 func redactSecretLines(s string) string {
-	if !strings.Contains(s, "AWS_SECRET_ACCESS_KEY=") {
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "aws_secret_access_key") {
 		return s
 	}
 
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
-		if idx := strings.Index(line, "AWS_SECRET_ACCESS_KEY="); idx >= 0 {
-			lines[i] = line[:idx] + "AWS_SECRET_ACCESS_KEY=<redacted>"
+		ll := strings.ToLower(line)
+		if idx := strings.Index(ll, "aws_secret_access_key"); idx >= 0 {
+			rest := line[idx+len("aws_secret_access_key"):]
+			eq := strings.IndexByte(rest, '=')
+			if eq >= 0 && strings.TrimSpace(rest[:eq]) == "" {
+				valPrefix := ""
+				afterEq := rest[eq+1:]
+				if len(afterEq) > 0 && (afterEq[0] == ' ' || afterEq[0] == '\t') {
+					valPrefix = afterEq[:len(afterEq)-len(strings.TrimLeft(afterEq, " \t"))]
+				}
+
+				lines[i] = line[:idx+len("aws_secret_access_key")+eq+1] + valPrefix + "<redacted>"
+			}
 		}
 	}
 
@@ -305,6 +317,17 @@ func (c *Ctl) DataStatus(ctx context.Context) (DataStatus, error) {
 	}
 
 	return ParseDataStatus(out), nil
+}
+
+// RotateS3Keys rotates the running DataNode S3 gateway SigV4 credentials live without
+// restarting the listener. The returned RotatedS3Credentials redacts the secret on format.
+func (c *Ctl) RotateS3Keys(ctx context.Context) (RotatedS3Credentials, error) {
+	out, err := c.run(ctx, nil, DataRotateS3KeysArgs()...)
+	if err != nil {
+		return RotatedS3Credentials{}, err
+	}
+
+	return ParseRotatedS3Credentials(out)
 }
 
 const dataNotRunningHint = "data node is not running"

@@ -176,7 +176,7 @@ What changes that, and why:
   Where those limits are under 3670016 the account is given `CAP_NET_ADMIN` for it; raise
   them (`sysctl -w net.core.rmem_max=7340032 net.core.wmem_max=7340032`) and it is not.
 - **A port below 1024** — conflux.json's UDP `port`, the credential's `listenPort`, a TCP
-  `fallbackListen` port such as `:443`, `dnsListen`, or a host `s3Listen` port — adds `CAP_NET_BIND_SERVICE` on Linux (unless
+  `fallbackListen` port such as `:443`, `dnsListen`, a host `s3Listen` port, or an `overlay:<port>` S3 port in TUN mode — adds `CAP_NET_BIND_SERVICE` on Linux (unless
   `ip_unprivileged_port_start` already allows it), and keeps `anchord` root on OpenBSD and
   on FreeBSD below `reservedhigh`.
 - **An uplink's device** is opened through its group (`dialout`, `uucp`), which the account

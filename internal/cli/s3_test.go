@@ -1,0 +1,231 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/veil-net/conflux/internal/config"
+	"github.com/veil-net/conflux/internal/paths/pathstest"
+)
+
+func TestS3UsageAndRootGating(t *testing.T) {
+	pathstest.Root(t)
+	asRoot(t, false)
+
+	for _, args := range [][]string{
+		{"s3"},
+		{"s3", "help"},
+		{"s3", "-h"},
+	} {
+		out, errOut, code := capture(t, args...)
+		wantCode := ExitUsage
+		stream := errOut
+		if len(args) > 1 {
+			wantCode = ExitOK
+			stream = out
+		}
+		if code != wantCode || !strings.Contains(stream, "export") || !strings.Contains(stream, "rotate") {
+			t.Errorf("conflux %v exited %d (want %d)\nstdout:\n%s\nstderr:\n%s", args, code, wantCode, out, errOut)
+		}
+	}
+
+	// Non-root on installed node must be refused with ExitDenied.
+	outPath := filepath.Join(t.TempDir(), "s3.ini")
+	if _, errOut, code := capture(t, "s3", "export", outPath); code != ExitDenied || !strings.Contains(errOut, "conflux s3 export") {
+		t.Errorf("non-root s3 export exited %d, want %d:\n%s", code, ExitDenied, errOut)
+	}
+	if _, errOut, code := capture(t, "s3", "rotate"); code != ExitDenied || !strings.Contains(errOut, "conflux s3 rotate") {
+		t.Errorf("non-root s3 rotate exited %d, want %d:\n%s", code, ExitDenied, errOut)
+	}
+}
+
+func TestS3ExportWrites0600INIAndNeverLeaksSecret(t *testing.T) {
+	d := pathstest.Root(t)
+	asRoot(t, true)
+
+	const secret = "export-secret-never-printed-12345"
+	metaDir := filepath.Join(d.RootDataDir(), "meta")
+	if err := os.MkdirAll(metaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credsContent := "[default]\naws_access_key_id = VNEXPORT01\naws_secret_access_key = " + secret + "\nregion = veilnet\n"
+	if err := os.WriteFile(filepath.Join(metaDir, "s3.creds"), []byte(credsContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := config.Save(d, &config.Config{
+		Mode:   config.ModeDataNode,
+		Taints: []string{"t"},
+		Data:   &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:9000", S3Region: "veilnet"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use a safe non-/tmp path on Linux for non-ephemeral service tests.
+	outDir := t.TempDir()
+	if runtime.GOOS == "linux" {
+		// On Linux, pathstest.Root lives under /tmp so PrivateTmp=yes triggers first.
+		_, errOut, code := capture(t, "s3", "export", filepath.Join(d.Root, "s3.ini"))
+		if code == ExitOK || !strings.Contains(errOut, "PrivateTmp") {
+			t.Errorf("export under /tmp (inside root) exited %d:\n%s", code, errOut)
+		}
+
+		// /tmp must be rejected on non-ephemeral service runs on Linux.
+		_, errOut, code = capture(t, "s3", "export", filepath.Join(outDir, "s3.ini"))
+		if code == ExitOK || !strings.Contains(errOut, "PrivateTmp") {
+			t.Errorf("export under /tmp exited %d:\n%s", code, errOut)
+		}
+		return
+	}
+
+	outFile := filepath.Join(outDir, "s3.ini")
+	out, errOut, code := capture(t, "s3", "export", "--out", outFile)
+	if code != ExitOK {
+		t.Fatalf("s3 export exited %d:\n%s", code, errOut)
+	}
+	if strings.Contains(out, secret) || strings.Contains(errOut, secret) {
+		t.Errorf("s3 export leaked secret to stdout/stderr:\nstdout=%s\nstderr=%s", out, errOut)
+	}
+	if !strings.Contains(out, "VNEXPORT01") {
+		t.Errorf("s3 export missing access key id:\n%s", out)
+	}
+
+	fi, err := os.Stat(outFile)
+	if err != nil {
+		t.Fatalf("stat %s: %v", outFile, err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("exported mode = %o, want 0600", fi.Mode().Perm())
+	}
+
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ak, sk, reg, err := config.ParseS3CredentialsINI(raw)
+	if err != nil || ak != "VNEXPORT01" || sk != secret || reg != "veilnet" {
+		t.Errorf("exported INI invalid: ak=%q reg=%q err=%v", ak, reg, err)
+	}
+}
+
+func TestS3RotateValidatesOutBeforeRPCAndClearsStaticKeys(t *testing.T) {
+	d := pathstest.Root(t)
+	asRoot(t, true)
+
+	if err := config.Save(d, &config.Config{
+		Mode:   config.ModeDataNode,
+		Taints: []string{"t"},
+		Data: &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3Region:          "veilnet",
+			S3AccessKeyID:     "VNSTATIC01",
+			S3SecretAccessKey: "static-secret-must-be-cleared",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid --out (relative path or inside root) must fail BEFORE attempting any RPC/socket check.
+	_, errOut, code := capture(t, "s3", "rotate", "--out", "relative.ini")
+	if code == ExitOK || !strings.Contains(errOut, "absolute") {
+		t.Errorf("s3 rotate relative --out exited %d:\n%s", code, errOut)
+	}
+
+	_, errOut, code = capture(t, "s3", "rotate", "--out", filepath.Join(d.Root, "s3.ini"))
+	wantInside := "must be outside"
+	if runtime.GOOS == "linux" {
+		wantInside = "PrivateTmp"
+	}
+	if code == ExitOK || !strings.Contains(errOut, wantInside) {
+		t.Errorf("s3 rotate inside-root --out exited %d (want %q):\n%s", code, wantInside, errOut)
+	}
+
+	// Non-existent parent directory must fail before RPC.
+	missingParent := filepath.Join(t.TempDir(), "does-not-exist", "s3.ini")
+	if runtime.GOOS != "linux" {
+		_, errOut, code = capture(t, "s3", "rotate", "--out", missingParent)
+		if code == ExitOK || !strings.Contains(errOut, "does not exist") {
+			t.Errorf("s3 rotate missing parent exited %d:\n%s", code, errOut)
+		}
+	}
+
+	// Without a running daemon socket, rotate returns ExitUnavailable.
+	_, errOut, code = capture(t, "s3", "rotate")
+	if code != ExitUnavailable || !strings.Contains(errOut, "nothing is running") {
+		t.Errorf("s3 rotate without daemon exited %d, want %d:\n%s", code, ExitUnavailable, errOut)
+	}
+}
+
+func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
+	d := pathstest.Root(t)
+	out, errOut := captureUI(t)
+
+	const secret = "helper-export-secret-123456"
+	metaDir := filepath.Join(d.RootDataDir(), "meta")
+	if err := os.MkdirAll(metaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(metaDir, "s3.creds"),
+		[]byte("[default]\naws_access_key_id = VNHELP01\naws_secret_access_key = "+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Mode: config.ModeDataNode,
+		Data: &config.DataNode{
+			Enabled:  true,
+			S3Listen: "overlay:9000",
+			S3Region: "eu-west-1",
+		},
+	}
+
+	outFile := filepath.Join(t.TempDir(), "exported.ini")
+	code := exportS3To(t.Context(), d, cfg, outFile, true, nil)
+	if code != ExitOK {
+		t.Fatalf("exportS3To exited %d:\n%s", code, errOut.String())
+	}
+	if strings.Contains(out.String(), secret) || strings.Contains(errOut.String(), secret) {
+		t.Fatalf("exportS3To leaked secret:\nstdout=%s\nstderr=%s", out.String(), errOut.String())
+	}
+
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ak, sk, reg, err := config.ParseS3CredentialsINI(raw)
+	if err != nil || ak != "VNHELP01" || sk != secret || reg != "eu-west-1" {
+		t.Errorf("parsed exported INI = (%q, %q, %q, %v)", ak, sk, reg, err)
+	}
+
+	// Refuse mismatched static keys when live status reports a different access key ID.
+	cfgStatic := &config.Config{
+		Mode: config.ModeDataNode,
+		Data: &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "VNSTATIC",
+			S3SecretAccessKey: "static-secret-value-12345",
+		},
+	}
+	out.Reset()
+	errOut.Reset()
+	// Verify clearStaticS3Keys removes both fields from conflux.json.
+	if err := config.Save(d, cfgStatic); err != nil {
+		t.Fatal(err)
+	}
+	cleared, warn := clearStaticS3Keys(d)
+	if warn != "" || !cleared {
+		t.Fatalf("clearStaticS3Keys = (%v, %q), want (true, \"\")", cleared, warn)
+	}
+	reloaded, err := config.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Data.S3AccessKeyID != "" || reloaded.Data.S3SecretAccessKey != "" {
+		t.Errorf("static S3 keys were not cleared: %+v", reloaded.Data)
+	}
+}

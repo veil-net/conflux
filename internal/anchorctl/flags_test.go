@@ -127,6 +127,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		})},
 		{"data-stop", anchorctl.DataStopArgs()},
 		{"data-status", anchorctl.DataStatusArgs()},
+		{"data-rotate-s3-keys", anchorctl.DataRotateS3KeysArgs()},
 	} {
 		t.Run(sub.name, func(t *testing.T) {
 			have, ok := cache[sub.argv[0]]

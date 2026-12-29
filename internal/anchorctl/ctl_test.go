@@ -357,3 +357,21 @@ func TestCtlPeers(t *testing.T) {
 		t.Fatal("Peers(fail) succeeded, want error")
 	}
 }
+
+func TestRedactSecretLines(t *testing.T) {
+	const secret = "ultra-secret-value-xyz"
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"  AWS_SECRET_ACCESS_KEY=" + secret, "  AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"aws_secret_access_key = " + secret, "aws_secret_access_key = <redacted>"},
+		{"aws_secret_access_key=" + secret, "aws_secret_access_key=<redacted>"},
+		{"AWS_ACCESS_KEY_ID=VN1234", "AWS_ACCESS_KEY_ID=VN1234"},
+	} {
+		got := redactSecretLines(tc.in)
+		if strings.Contains(got, secret) || got != tc.want {
+			t.Errorf("redactSecretLines(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

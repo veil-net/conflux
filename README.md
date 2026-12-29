@@ -300,6 +300,7 @@ Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privil
 | `conflux proxy SPEC... [flags]` | Enrol if needed, start in userspace reverse-proxy mode, and register the boot service |
 | `conflux seed [flags]` | Enrol if needed, start as a bootstrap/relay seed, and register the boot service |
 | `conflux datanode [flags]` | Enrol if needed, start as a dedicated PQC RAID data node, and register the boot service |
+| `conflux s3 <export\|rotate>` | Export or live-rotate DataNode S3 gateway SigV4 credentials without printing secrets |
 | `conflux observe [flags]` | Run the cryptographic observer without an overlay node |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | Install a pre-issued credential manifest |
 | `conflux down` | Stop the running node and keep it stopped across restarts until `conflux start` |

@@ -191,7 +191,7 @@ Key flags:
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.
 - `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
 - `--s3-region R` — SigV4 signing region (default `veilnet`).
-- `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`).
+- `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated and persisted in `<dataDir>/meta/s3.creds` unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`; use `conflux s3 export FILE` to export or `conflux s3 rotate [--out FILE]` to rotate live without printing the secret).
 
 For non-ephemeral service runs, `--s3-credentials-file` must resolve outside `<root>`, and on Linux
 outside `/tmp`, `/var/tmp` (`PrivateTmp=yes`), `/home`, `/root`, and `/run/user`

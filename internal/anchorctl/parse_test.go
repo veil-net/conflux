@@ -436,3 +436,35 @@ func TestParsePeers(t *testing.T) {
 		t.Errorf("ParsePeers(compact) = %+v, want %+v", got, wantCompact)
 	}
 }
+
+func TestParseRotatedS3Credentials(t *testing.T) {
+	const secret = "rotated-secret-must-never-leak-123"
+	out := `s3_credentials:  rotated via crypto/rand (shown once)
+  AWS_ACCESS_KEY_ID=VNROTATED123
+  AWS_SECRET_ACCESS_KEY=` + secret + `
+  AWS_DEFAULT_REGION=veilnet
+  endpoint_url=http://[fd80::1]:9000
+  endpoint_url=http://10.128.0.7:9000
+`
+	creds, err := ParseRotatedS3Credentials(out)
+	if err != nil {
+		t.Fatalf("ParseRotatedS3Credentials: %v", err)
+	}
+	if creds.AccessKeyID != "VNROTATED123" || creds.SecretAccessKey != secret || creds.Region != "veilnet" {
+		t.Fatalf("unexpected creds fields: ak=%q reg=%q", creds.AccessKeyID, creds.Region)
+	}
+	if wantEP := []string{"http://[fd80::1]:9000", "http://10.128.0.7:9000"}; !slices.Equal(creds.Endpoints, wantEP) {
+		t.Fatalf("Endpoints = %v, want %v", creds.Endpoints, wantEP)
+	}
+
+	if strings.Contains(creds.String(), secret) || strings.Contains(creds.GoString(), secret) {
+		t.Errorf("RotatedS3Credentials leaked secret in String/GoString: %q / %q", creds.String(), creds.GoString())
+	}
+
+	if _, err := ParseRotatedS3Credentials("AWS_ACCESS_KEY_ID=VN1234\n"); err == nil {
+		t.Error("expected error when secret key missing")
+	}
+	if _, err := ParseRotatedS3Credentials("AWS_SECRET_ACCESS_KEY=" + secret + "\n"); err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("expected error without leaking secret, got: %v", err)
+	}
+}

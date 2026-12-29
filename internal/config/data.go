@@ -155,21 +155,8 @@ func (d *DataNode) Validate() error {
 	}
 
 	if d.S3CredentialsFile != "" {
-		if strings.ContainsRune(d.S3CredentialsFile, 0) {
-			return errors.New("data.s3CredentialsFile must not contain NUL bytes")
-		}
-
-		p := d.S3CredentialsFile
-		if !filepath.IsAbs(p) {
-			return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", d.S3CredentialsFile)
-		}
-
-		if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
-			return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", d.S3CredentialsFile)
-		}
-
-		if base := filepath.Base(p); base == "." || base == ".." {
-			return fmt.Errorf("data.s3CredentialsFile %q must name a file", d.S3CredentialsFile)
+		if err := ValidateS3CredentialsFilePath(d.S3CredentialsFile); err != nil {
+			return err
 		}
 	}
 
@@ -207,6 +194,120 @@ func (d *DataNode) Validate() error {
 	}
 
 	return nil
+}
+
+// ValidateS3CredentialsFilePath checks that p is an absolute path naming a file
+// (no NUL bytes, trailing slash/dot/space, or "."/".." basename).
+func ValidateS3CredentialsFilePath(p string) error {
+	if strings.ContainsRune(p, 0) {
+		return errors.New("data.s3CredentialsFile must not contain NUL bytes")
+	}
+
+	if !filepath.IsAbs(p) {
+		return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", p)
+	}
+
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+		return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", p)
+	}
+
+	if base := filepath.Base(p); base == "." || base == ".." {
+		return fmt.Errorf("data.s3CredentialsFile %q must name a file", p)
+	}
+
+	return nil
+}
+
+// FormatS3CredentialsINI formats an AWS-compatible INI credentials file matching
+// anchor/cmd/anchord/internal/datanode/s3/creds.go.
+func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoints ...string) ([]byte, error) {
+	if accessKeyID == "" || secretAccessKey == "" {
+		return nil, errors.New("s3 credentials must be non-empty")
+	}
+
+	if err := ValidateS3Credentials(accessKeyID, secretAccessKey); err != nil {
+		return nil, err
+	}
+
+	if region == "" {
+		region = "veilnet"
+	}
+
+	if err := ValidateS3Region(region); err != nil {
+		return nil, err
+	}
+
+	var b strings.Builder
+	b.WriteString("# VeilNet Anchor S3 gateway credentials (auto-generated or configured).\n")
+	sanitizer := strings.NewReplacer("\r", "", "\n", "")
+	for _, ep := range endpoints {
+		if ep != "" {
+			fmt.Fprintf(&b, "# endpoint_url = %s\n", sanitizer.Replace(ep))
+		}
+	}
+
+	b.WriteString("[default]\n")
+	fmt.Fprintf(&b, "aws_access_key_id = %s\n", accessKeyID)
+	fmt.Fprintf(&b, "aws_secret_access_key = %s\n", secretAccessKey)
+	fmt.Fprintf(&b, "region = %s\n", region)
+
+	return []byte(b.String()), nil
+}
+
+// ParseS3CredentialsINI parses credentials from the [default] section of an S3 credentials
+// INI file (matching Anchor's LoadS3Credentials). Comments starting with '#' or ';' and
+// other sections are ignored. Returned errors never include secret values.
+func ParseS3CredentialsINI(raw []byte) (accessKeyID, secretAccessKey, region string, err error) {
+	inDefault := false
+
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			sec := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			inDefault = strings.EqualFold(sec, "default")
+
+			continue
+		}
+
+		if !inDefault {
+			continue
+		}
+
+		k, v, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			return "", "", "", errors.New("malformed line in S3 credentials [default] section")
+		}
+
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+
+		switch k {
+		case "aws_access_key_id", "access_key_id":
+			accessKeyID = v
+		case "aws_secret_access_key", "secret_access_key":
+			secretAccessKey = v
+		case "region":
+			region = v
+		}
+	}
+
+	if accessKeyID == "" || secretAccessKey == "" {
+		return "", "", "", errors.New("incomplete S3 credentials in [default] section")
+	}
+
+	if err := ValidateS3Credentials(accessKeyID, secretAccessKey); err != nil {
+		return "", "", "", errors.New("invalid S3 credentials in [default] section")
+	}
+
+	if err := ValidateS3Region(region); err != nil {
+		return "", "", "", err
+	}
+
+	return accessKeyID, secretAccessKey, region, nil
 }
 
 // CheckServiceS3CredentialsFile checks whether path is safe for a persistent boot-service

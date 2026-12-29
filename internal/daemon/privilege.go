@@ -485,6 +485,29 @@ func ActiveAnchorDir(d paths.Dirs) string {
 	return d.RootAnchorDir()
 }
 
+// ActiveDataDir returns the active DataNode storage directory: custom cfg.Data.Dir if set,
+// else d.DataDir() or d.RootDataDir() according to RecordedPrivilege (falling back to
+// d.DataDir() when it exists, else d.RootDataDir()).
+func ActiveDataDir(d paths.Dirs, cfg *config.Config) string {
+	if cfg != nil && cfg.Data != nil && cfg.Data.Dir != "" {
+		return cfg.Data.Dir
+	}
+
+	if p, ok := RecordedPrivilege(d); ok {
+		if p.Account {
+			return d.DataDir()
+		}
+
+		return d.RootDataDir()
+	}
+
+	if _, err := os.Lstat(d.DataDir()); err == nil {
+		return d.DataDir()
+	}
+
+	return d.RootDataDir()
+}
+
 // sameGrant reports whether two decisions start the same anchord: the same identity, the
 // same capabilities and groups, the same directory.
 func sameGrant(a, b Privilege) bool {

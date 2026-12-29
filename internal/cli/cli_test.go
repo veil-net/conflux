@@ -914,6 +914,7 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 		"policy-rules", "rate-limits", "residency", "canary",
 		"active-defense", "host-defense", "crypto-gate", "dns",
 		"data", "data-acl", "data-freeze",
+		"forward",
 		"quarantine", "unquarantine", "quarantines",
 		"jit", "revoke-jit", "jits",
 	} {

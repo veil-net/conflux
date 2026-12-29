@@ -13,7 +13,7 @@ anchorctl's, reached by typing them: `peers`, `nodes`, `route`, `routes`, `conne
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
 `rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
 `residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,
-`data`, `data-acl`, `data-freeze`, `quarantine`, `unquarantine`, `quarantines`,
+`data`, `data-acl`, `data-freeze`, `forward`, `quarantine`, `unquarantine`, `quarantines`,
 `jit`, `revoke-jit`, `jits`, `taints`, `subnets`, `send`, `subscribe`, `keygen`,
 `issue`, `delegate`, `renew-link`, `install-link`, `id`, `inspect`, `config`,
 `mint-realm`, `mint-anchor`. The two `mint-*` verbs exist only in the lockdown build,
@@ -59,9 +59,10 @@ names them:
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
 | `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
-| `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
+| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`), and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
+| `forward [-add LISTEN=TARGET \| -rm LISTEN]` | manages local-to-overlay TCP port forwards on loopback | none (local) |
 
 Orders that act on **another** member of the same realm need their capability in this
 machine's credential. Capabilities are the issuer's to grant, as taints are: an alpha

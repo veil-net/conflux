@@ -219,7 +219,7 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	if err := config.Save(d, cfgStatic); err != nil {
 		t.Fatal(err)
 	}
-	cleared, warn := clearStaticS3Keys(d)
+	_, cleared, warn := clearStaticS3Keys(d)
 	if warn != "" || !cleared {
 		t.Fatalf("clearStaticS3Keys = (%v, %q), want (true, \"\")", cleared, warn)
 	}

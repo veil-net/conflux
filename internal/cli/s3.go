@@ -368,13 +368,8 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		}
 	}
 
-	if _, err := os.Stat(d.Socket()); errors.Is(err, fs.ErrNotExist) {
-		ui.Errf("nothing is running here.\n\n"+
-			"  conflux start                       Start from an existing configuration\n"+
-			configureHint+"\n\n"+
-			"  (the control socket would be %s)", d.Socket())
-
-		return ExitUnavailable
+	if _, code := connectionDetails(d, append([]string{"s3", "rotate"}, args...)); code != ExitOK {
+		return code
 	}
 
 	ctl, err := runCtl(d)
@@ -397,12 +392,8 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		cleared     bool
 	)
 	if !ephemeral {
-		if cfg, err := config.Load(d); err == nil && cfg.Data != nil {
-			serviceFile = cfg.Data.S3CredentialsFile
-		}
-
 		var warn string
-		cleared, warn = clearStaticS3Keys(d)
+		serviceFile, cleared, warn = clearStaticS3Keys(d)
 		if warn != "" {
 			ui.Errf("warning: %s", warn)
 		} else if cleared {
@@ -450,34 +441,39 @@ func failPostRotateWrite(accessKeyID, out string, cleared bool, err error) int {
 	return ExitError
 }
 
-// clearStaticS3Keys removes any static S3AccessKeyID/S3SecretAccessKey from conflux.json
-// under the root lock so subsequent restarts load the persisted rotated credentials instead.
-func clearStaticS3Keys(d paths.Dirs) (cleared bool, warning string) {
+// clearStaticS3Keys loads conflux.json once under the root lock, returns any configured
+// service credentials file path, and removes any static S3AccessKeyID/S3SecretAccessKey so
+// subsequent restarts load the persisted rotated credentials instead.
+func clearStaticS3Keys(d paths.Dirs) (serviceFile string, cleared bool, warning string) {
 	unlock, err := flock.Acquire(d.LockFile())
 	if err != nil {
-		return false, fmt.Sprintf("could not lock %s to clear static S3 keys: %v", d.ConfigFile(), err)
+		return "", false, fmt.Sprintf("could not lock %s to clear static S3 keys: %v", d.ConfigFile(), err)
 	}
 	defer unlock()
 
 	cfg, err := config.Load(d)
 	if err != nil {
-		return false, fmt.Sprintf("could not reload %s to clear static S3 keys: %v", d.ConfigFile(), err)
+		return "", false, fmt.Sprintf("could not reload %s to clear static S3 keys: %v", d.ConfigFile(), err)
+	}
+
+	if cfg.Data != nil {
+		serviceFile = cfg.Data.S3CredentialsFile
 	}
 
 	if cfg.AppInstalled() || cfg.Data == nil {
-		return false, ""
+		return serviceFile, false, ""
 	}
 
 	if cfg.Data.S3AccessKeyID == "" && cfg.Data.S3SecretAccessKey == "" {
-		return false, ""
+		return serviceFile, false, ""
 	}
 
 	cfg.Data.S3AccessKeyID = ""
 	cfg.Data.S3SecretAccessKey = ""
 
 	if err := config.Save(d, cfg); err != nil {
-		return false, fmt.Sprintf("could not save %s after clearing static S3 keys: %v — remove s3AccessKeyId/s3SecretAccessKey manually before restarting", d.ConfigFile(), err)
+		return serviceFile, false, fmt.Sprintf("could not save %s after clearing static S3 keys: %v — remove s3AccessKeyId/s3SecretAccessKey manually before restarting", d.ConfigFile(), err)
 	}
 
-	return true, ""
+	return serviceFile, true, ""
 }

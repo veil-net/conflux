@@ -147,27 +147,68 @@ func redactArgs(args []string) []string {
 	return out
 }
 
+const secretKeyName = "aws_secret_access_key"
+
+// indexFoldASCII returns the byte offset of the first ASCII case-insensitive match of
+// lowercase needle in s, or -1 if absent. Operating on raw bytes avoids UTF-8 length changes
+// from strings.ToLower and allocates nothing.
+func indexFoldASCII(s, needle string) int {
+	n := len(needle)
+	if n == 0 {
+		return 0
+	}
+
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := range n {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != needle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+
+	return -1
+}
+
 func redactSecretLines(s string) string {
-	lower := strings.ToLower(s)
-	if !strings.Contains(lower, "aws_secret_access_key") {
+	if indexFoldASCII(s, secretKeyName) < 0 {
 		return s
 	}
 
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
-		ll := strings.ToLower(line)
-		if idx := strings.Index(ll, "aws_secret_access_key"); idx >= 0 {
-			rest := line[idx+len("aws_secret_access_key"):]
+		offset := 0
+		for offset < len(line) {
+			rel := indexFoldASCII(line[offset:], secretKeyName)
+			if rel < 0 {
+				break
+			}
+
+			idx := offset + rel
+			afterKey := idx + len(secretKeyName)
+			rest := line[afterKey:]
 			eq := strings.IndexByte(rest, '=')
 			if eq >= 0 && strings.TrimSpace(rest[:eq]) == "" {
-				valPrefix := ""
 				afterEq := rest[eq+1:]
+				valPrefix := ""
 				if len(afterEq) > 0 && (afterEq[0] == ' ' || afterEq[0] == '\t') {
 					valPrefix = afterEq[:len(afterEq)-len(strings.TrimLeft(afterEq, " \t"))]
 				}
 
-				lines[i] = line[:idx+len("aws_secret_access_key")+eq+1] + valPrefix + "<redacted>"
+				lines[i] = line[:afterKey+eq+1] + valPrefix + "<redacted>"
+				break
 			}
+
+			offset = afterKey
 		}
 	}
 

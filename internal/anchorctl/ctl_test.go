@@ -368,6 +368,16 @@ func TestRedactSecretLines(t *testing.T) {
 		{"aws_secret_access_key = " + secret, "aws_secret_access_key = <redacted>"},
 		{"aws_secret_access_key=" + secret, "aws_secret_access_key=<redacted>"},
 		{"AWS_ACCESS_KEY_ID=VN1234", "AWS_ACCESS_KEY_ID=VN1234"},
+		{"İ AWS_SECRET_ACCESS_KEY=" + secret, "İ AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"İAWS_SECRET_ACCESS_KEY=" + secret, "İAWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"Ⱥ AWS_SECRET_ACCESS_KEY=" + secret, "Ⱥ AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"K AWS_SECRET_ACCESS_KEY=" + secret, "K AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"\xff AWS_SECRET_ACCESS_KEY=" + secret, "\xff AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("Ⱥ", 22) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("Ⱥ", 22) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("İ", 30) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("İ", 30) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("\xff", 11) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("\xff", 11) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"AWS_SECRET_ACCESS_KEY: AWS_SECRET_ACCESS_KEY=" + secret, "AWS_SECRET_ACCESS_KEY: AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"note aws_secret_access_key; aws_secret_access_key = " + secret, "note aws_secret_access_key; aws_secret_access_key = <redacted>"},
 	} {
 		got := redactSecretLines(tc.in)
 		if strings.Contains(got, secret) || got != tc.want {

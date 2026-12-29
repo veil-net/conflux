@@ -44,6 +44,7 @@ const nodeCommands = `Node & Realm Commands:
   data            Manage the decentralized PQC RAID data node and objects
   data-acl        List, publish, or delete data-node bucket ACL rules
   data-freeze     List, publish, or delete data-node WORM/decoy-bucket freezes
+  forward         Manage local-to-overlay TCP port forwards
   quarantine      Soft-quarantine a peer (control plane stays up)
   unquarantine    Lift a soft quarantine on a peer
   quarantines     List active soft quarantines

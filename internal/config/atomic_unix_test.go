@@ -201,3 +201,47 @@ func TestEnsureOwnedModeRejectsNonRegular(t *testing.T) {
 		t.Errorf("EnsureOwnedMode on directory = %v, %v; want false, nil", ok, err)
 	}
 }
+
+func TestWriteFileAtomicInAndProbeParentSwap(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	movedDir := filepath.Join(base, "moved")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := os.Rename(realDir, movedDir); err != nil {
+		t.Fatal(err)
+	}
+	swapTarget := filepath.Join(base, "swap-target")
+	if err := os.MkdirAll(swapTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(swapTarget, realDir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ProbeWritableIn(root); err != nil {
+		t.Fatalf("ProbeWritableIn after parent swap: %v", err)
+	}
+
+	if err := WriteFileAtomicIn(root, "s3.ini", []byte("secret"), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicIn after parent swap: %v", err)
+	}
+
+	movedFile := filepath.Join(movedDir, "s3.ini")
+	b, err := os.ReadFile(movedFile)
+	if err != nil || string(b) != "secret" {
+		t.Fatalf("movedDir/s3.ini = %q, %v; want secret", b, err)
+	}
+
+	if entries, err := os.ReadDir(realDir); err != nil || len(entries) != 0 {
+		t.Errorf("swapped realDir has %v (err %v); want empty", entries, err)
+	}
+}

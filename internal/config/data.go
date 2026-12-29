@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"net/netip"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,7 @@ type DataNode struct {
 	Zone              string `json:"zone,omitempty"`
 	DataShards        uint32 `json:"dataShards,omitempty"`
 	ParityShards      uint32 `json:"parityShards,omitempty"`
+	MaxBytes          uint64 `json:"maxBytes,omitempty"`
 	ScrubInterval     string `json:"scrubInterval,omitempty"`
 	S3Listen          string `json:"s3Listen,omitempty"`
 	S3Region          string `json:"s3Region,omitempty"`
@@ -44,6 +46,7 @@ var dataNodeNames = map[string]string{
 	"zone":              "zone",
 	"dataShards":        "dataShards",
 	"parityShards":      "parityShards",
+	"maxBytes":          "maxBytes",
 	"scrubInterval":     "scrubInterval",
 	"s3Listen":          "s3Listen",
 	"s3Region":          "s3Region",
@@ -59,8 +62,8 @@ func (d DataNode) String() string {
 		secret = "<redacted>"
 	}
 
-	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
-		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.ScrubInterval,
+	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
+		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.ScrubInterval,
 		d.S3Listen, d.S3Region, d.S3AccessKeyID, secret, d.S3CredentialsFile)
 }
 
@@ -92,6 +95,8 @@ func (d *DataNode) UnmarshalJSON(b []byte) error {
 			err = json.Unmarshal(raw, &d.DataShards)
 		case "parityShards":
 			err = json.Unmarshal(raw, &d.ParityShards)
+		case "maxBytes":
+			err = json.Unmarshal(raw, &d.MaxBytes)
 		case "scrubInterval":
 			err = json.Unmarshal(raw, &d.ScrubInterval)
 		case "s3Listen":
@@ -150,21 +155,8 @@ func (d *DataNode) Validate() error {
 	}
 
 	if d.S3CredentialsFile != "" {
-		if strings.ContainsRune(d.S3CredentialsFile, 0) {
-			return errors.New("data.s3CredentialsFile must not contain NUL bytes")
-		}
-
-		p := d.S3CredentialsFile
-		if !filepath.IsAbs(p) {
-			return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", d.S3CredentialsFile)
-		}
-
-		if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
-			return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", d.S3CredentialsFile)
-		}
-
-		if base := filepath.Base(p); base == "." || base == ".." {
-			return fmt.Errorf("data.s3CredentialsFile %q must name a file", d.S3CredentialsFile)
+		if err := ValidateS3CredentialsFilePath("data.s3CredentialsFile", d.S3CredentialsFile); err != nil {
+			return err
 		}
 	}
 
@@ -204,21 +196,137 @@ func (d *DataNode) Validate() error {
 	return nil
 }
 
+// ValidateS3CredentialsFilePath checks that p is an absolute path naming a file
+// (no NUL bytes or trailing slash, backslash, dot, or space), reporting label in errors.
+func ValidateS3CredentialsFilePath(label, p string) error {
+	if strings.ContainsRune(p, 0) {
+		return fmt.Errorf("%s must not contain NUL bytes", label)
+	}
+
+	if !filepath.IsAbs(p) {
+		return fmt.Errorf("%s %q must be an absolute path", label, p)
+	}
+
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+		return fmt.Errorf("%s %q must name a file, not a directory or trailing dot", label, p)
+	}
+
+	return nil
+}
+
+var s3EndpointSanitizer = strings.NewReplacer("\r", "", "\n", "")
+
+// FormatS3CredentialsINI formats an AWS-compatible INI credentials file matching
+// anchor/cmd/anchord/internal/datanode/s3/creds.go.
+func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoints ...string) ([]byte, error) {
+	if accessKeyID == "" || secretAccessKey == "" {
+		return nil, errors.New("s3 credentials must be non-empty")
+	}
+
+	if err := ValidateS3Credentials(accessKeyID, secretAccessKey); err != nil {
+		return nil, err
+	}
+
+	if region == "" {
+		region = "veilnet"
+	}
+
+	if err := ValidateS3Region(region); err != nil {
+		return nil, err
+	}
+
+	var b strings.Builder
+	b.WriteString("# VeilNet Anchor S3 gateway credentials (auto-generated or configured).\n")
+	for _, ep := range endpoints {
+		if ep != "" {
+			b.WriteString("# endpoint_url = ")
+			_, _ = s3EndpointSanitizer.WriteString(&b, ep)
+			b.WriteByte('\n')
+		}
+	}
+
+	b.WriteString("[default]\n")
+	fmt.Fprintf(&b, "aws_access_key_id = %s\n", accessKeyID)
+	fmt.Fprintf(&b, "aws_secret_access_key = %s\n", secretAccessKey)
+	fmt.Fprintf(&b, "region = %s\n", region)
+
+	return []byte(b.String()), nil
+}
+
+// ParseS3CredentialsINI parses aws_access_key_id/access_key_id,
+// aws_secret_access_key/secret_access_key, and region from the [default] section of an
+// AWS-style INI credentials file. Comments starting with '#' or ';' and other sections are
+// ignored (unlike Anchor's LoadS3Credentials, which ignores only '#' comments and reads
+// non-[default] sections). Returned errors never include secret values.
+func ParseS3CredentialsINI(raw []byte) (accessKeyID, secretAccessKey, region string, err error) {
+	inDefault := false
+
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			sec := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			inDefault = strings.EqualFold(sec, "default")
+
+			continue
+		}
+
+		if !inDefault {
+			continue
+		}
+
+		k, v, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			return "", "", "", errors.New("malformed line in S3 credentials [default] section")
+		}
+
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+
+		switch k {
+		case "aws_access_key_id", "access_key_id":
+			accessKeyID = v
+		case "aws_secret_access_key", "secret_access_key":
+			secretAccessKey = v
+		case "region":
+			region = v
+		}
+	}
+
+	if accessKeyID == "" || secretAccessKey == "" {
+		return "", "", "", errors.New("incomplete S3 credentials in [default] section")
+	}
+
+	if err := ValidateS3Credentials(accessKeyID, secretAccessKey); err != nil {
+		return "", "", "", errors.New("invalid S3 credentials in [default] section")
+	}
+
+	if err := ValidateS3Region(region); err != nil {
+		return "", "", "", err
+	}
+
+	return accessKeyID, secretAccessKey, region, nil
+}
+
 // CheckServiceS3CredentialsFile checks whether path is safe for a persistent boot-service
-// DataNode's --s3-credentials-file: it must resolve cleanly outside conflux's managed root,
-// and on Linux outside directories isolated or made read-only by systemd's unit hardening
-// (PrivateTmp=yes and ProtectHome=read-only).
-func CheckServiceS3CredentialsFile(root, path string) error {
-	if err := checkSystemdS3CredsPath(path); err != nil {
+// DataNode's --s3-credentials-file (or an exported credentials file named by label): it must
+// resolve cleanly outside conflux's managed root, and on Linux outside directories isolated or
+// made read-only by systemd's unit hardening (PrivateTmp=yes and ProtectHome=read-only).
+func CheckServiceS3CredentialsFile(root, path, label string) error {
+	if err := checkSystemdS3CredsPath(path, label); err != nil {
 		return err
 	}
 
-	return paths.CheckOutsideRootNamed(root, path, "data.s3CredentialsFile", "")
+	return paths.CheckOutsideRootNamed(root, path, label, "")
 }
 
 // ValidateS3Listen validates an S3 HTTP gateway listen address, matching
 // anchor/internal/dataspec.ValidateS3Listen:
-//   - "overlay:<1..65535>" binds on the attached Anchor's userspace overlay IPv6 address;
+//   - "overlay:<1..65535>" binds on the attached Anchor's overlay IPv6 address and
+//     configured overlay IPv4 (if any), dual-stack across both userspace and TUN modes;
 //   - "<ip>:<1..65535>" explicit unicast or loopback IP (never wildcard or multicast).
 func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, err error) {
 	raw = strings.TrimSpace(raw)
@@ -254,17 +362,6 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 	}
 
 	return 0, netip.AddrPortFrom(addr, ap.Port()), nil
-}
-
-// S3ListenPort returns the host TCP port for a host-bound s3Listen address, or 0 for empty,
-// invalid, or overlay:<port> addresses.
-func S3ListenPort(raw string) int {
-	_, ap, err := ValidateS3Listen(raw)
-	if err != nil || !ap.IsValid() {
-		return 0
-	}
-
-	return int(ap.Port())
 }
 
 // ValidateS3Region validates an optional SigV4 region name (empty defaults to veilnet).
@@ -321,4 +418,109 @@ func ValidateS3Credentials(accessKey, secretKey string) error {
 	}
 
 	return nil
+}
+
+// ParseByteSize parses a non-negative integer byte count with an optional decimal SI
+// (B, KB, MB, GB, TB, PB) or binary IEC (KiB, MiB, GiB, TiB, PiB) suffix, case-insensitive,
+// allowing optional whitespace between digits and unit. Matches anchor/internal/dataspec.ParseByteSize.
+func ParseByteSize(raw string) (uint64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, errors.New("byte size must not be empty")
+	}
+
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+
+	if end == 0 {
+		return 0, fmt.Errorf("invalid byte size %q: expected non-negative integer", raw)
+	}
+
+	val, err := strconv.ParseUint(s[:end], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid byte size %q: %w", raw, err)
+	}
+
+	unit := strings.ToLower(strings.TrimSpace(s[end:]))
+
+	var mult uint64
+
+	switch unit {
+	case "", "b":
+		mult = 1
+	case "kb":
+		mult = 1_000
+	case "mb":
+		mult = 1_000_000
+	case "gb":
+		mult = 1_000_000_000
+	case "tb":
+		mult = 1_000_000_000_000
+	case "pb":
+		mult = 1_000_000_000_000_000
+	case "kib":
+		mult = 1 << 10
+	case "mib":
+		mult = 1 << 20
+	case "gib":
+		mult = 1 << 30
+	case "tib":
+		mult = 1 << 40
+	case "pib":
+		mult = 1 << 50
+	default:
+		return 0, fmt.Errorf("invalid byte size %q: unknown unit %q (want B, KB, MB, GB, TB, PB, KiB, MiB, GiB, TiB, or PiB)", raw, strings.TrimSpace(s[end:]))
+	}
+
+	hi, lo := bits.Mul64(val, mult)
+	if hi != 0 {
+		return 0, fmt.Errorf("byte size %q overflows uint64", raw)
+	}
+
+	return lo, nil
+}
+
+// FormatByteSize formats a byte count using IEC binary units (B, KiB, MiB, GiB, TiB, PiB)
+// with no decimal for exact multiples and one decimal place otherwise.
+func FormatByteSize(b uint64) string {
+	const unit = uint64(1024)
+	if b < unit {
+		return strconv.FormatUint(b, 10) + " B"
+	}
+
+	names := [...]string{"KiB", "MiB", "GiB", "TiB", "PiB"}
+	sizes := [...]uint64{1 << 10, 1 << 20, 1 << 30, 1 << 40, 1 << 50}
+
+	idx := 0
+	for i := 1; i < len(sizes); i++ {
+		if b >= sizes[i] {
+			idx = i
+		}
+	}
+
+	div := sizes[idx]
+	whole := b / div
+	rem := b % div
+	if rem == 0 {
+		return strconv.FormatUint(whole, 10) + " " + names[idx]
+	}
+
+	// div <= 1<<50 so rem*10 + div/2 cannot overflow uint64.
+	tenths := (rem*10 + div/2) / div
+	if tenths == 10 {
+		whole++
+		tenths = 0
+	}
+
+	if whole >= unit && idx+1 < len(names) {
+		return "1 " + names[idx+1]
+	}
+
+	if tenths == 0 {
+		return strconv.FormatUint(whole, 10) + " " + names[idx]
+	}
+
+	return strconv.FormatUint(whole, 10) + "." + strconv.FormatUint(tenths, 10) + " " + names[idx]
 }

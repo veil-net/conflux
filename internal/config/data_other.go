@@ -2,4 +2,4 @@
 
 package config
 
-func checkSystemdS3CredsPath(string) error { return nil }
+func checkSystemdS3CredsPath(string, string) error { return nil }

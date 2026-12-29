@@ -117,6 +117,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 			Zone:              "zone-a",
 			DataShards:        2,
 			ParityShards:      1,
+			MaxBytes:          10 << 30,
 			ScrubInterval:     "1h",
 			S3Listen:          "127.0.0.1:9000",
 			S3Region:          "veilnet",
@@ -126,6 +127,7 @@ func TestEveryFlagWeUseExists(t *testing.T) {
 		})},
 		{"data-stop", anchorctl.DataStopArgs()},
 		{"data-status", anchorctl.DataStatusArgs()},
+		{"data-rotate-s3-keys", anchorctl.DataRotateS3KeysArgs()},
 	} {
 		t.Run(sub.name, func(t *testing.T) {
 			have, ok := cache[sub.argv[0]]

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -77,6 +78,15 @@ type trustee struct {
 }
 
 func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) error {
+	acl, info, err := buildRestrictedACL(dir, owner, trustees...)
+	if err != nil {
+		return err
+	}
+
+	return SetSecurityInfo(path, info, owner, acl)
+}
+
+func buildRestrictedACL(dir bool, owner *windows.SID, trustees ...trustee) (*windows.ACL, windows.SECURITY_INFORMATION, error) {
 	inherit := uint32(windows.NO_INHERITANCE)
 	if dir {
 		inherit = windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT
@@ -98,7 +108,7 @@ func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) 
 
 	acl, err := windows.ACLFromEntries(entries, nil)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 
 	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
@@ -106,7 +116,57 @@ func restrictTo(path string, dir bool, owner *windows.SID, trustees ...trustee) 
 		info |= windows.OWNER_SECURITY_INFORMATION
 	}
 
-	return SetSecurityInfo(path, info, owner, acl)
+	return acl, info, nil
+}
+
+// RestrictHandle applies Restrict's ownership and protected SYSTEM+Administrators DACL
+// to the exact file object pinned by h, reopening it relative to h via NtCreateFile so
+// the security descriptor update cannot follow a renamed path or swapped parent.
+func RestrictHandle(h windows.Handle, dir bool) error {
+	owner := sidAdmins
+	acl, info, err := buildRestrictedACL(dir, owner,
+		trustee{sidSystem, windows.TRUSTEE_IS_USER},
+		trustee{sidAdmins, windows.TRUSTEE_IS_GROUP},
+	)
+	if err != nil {
+		return err
+	}
+
+	objName := &windows.NTUnicodeString{}
+	oa := &windows.OBJECT_ATTRIBUTES{
+		Length:        uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: h,
+		ObjectName:    objName,
+		Attributes:    windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+	}
+
+	var reopened windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	ntErr := windows.NtCreateFile(
+		&reopened,
+		windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|windows.WRITE_DAC|windows.WRITE_OWNER|windows.SYNCHRONIZE,
+		oa,
+		&iosb,
+		nil,
+		0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.FILE_OPEN,
+		windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
+		0,
+		0,
+	)
+	runtime.KeepAlive(objName)
+	if ntErr != nil {
+		var status windows.NTStatus
+		if errors.As(ntErr, &status) {
+			return status.Errno()
+		}
+
+		return ntErr
+	}
+	defer func() { _ = windows.CloseHandle(reopened) }()
+
+	return windows.SetSecurityInfo(reopened, windows.SE_FILE_OBJECT, info, owner, nil, acl, nil)
 }
 
 // openNoReparse opens path without following reparse points and refuses any NTFS junction

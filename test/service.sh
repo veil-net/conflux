@@ -468,6 +468,11 @@ configure datanode '"data":{"enabled":true,"tun":true}'
 start
 expect "datanode tun" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"
 
+configure datanode '"data":{"enabled":true,"tun":true,"s3Listen":"overlay:444"}'
+start
+expect "datanode tun overlay s3 444" "uid=$uid caps=$(caps "0x1000 | 0x400") nnp=0 groups=" "CAP_NET_BIND_SERVICE for port 444"
+
+configure datanode '"data":{"enabled":true,"tun":true}'
 docker exec "$NAME" sh -c 'mkdir -p /var/lib/.conflux/data/shards/aa && printf shard > /var/lib/.conflux/data/shards/aa/test.shard'
 start
 expect "datanode shard kept" "uid=$uid caps=$(caps 0x1000) nnp=0 groups=" "CAP_NET_ADMIN for its interface"

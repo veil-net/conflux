@@ -331,6 +331,43 @@ func TestDataWrappers(t *testing.T) {
 			t.Fatalf("DataStart with secret: %v", err)
 		}
 	})
+
+	t.Run("rotate-s3-keys-ok", func(t *testing.T) {
+		t.Setenv("ANCHOR_S3_SECRET_KEY", "ambient-secret-must-be-stripped")
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "ok")
+		got, err := c.RotateS3Keys(t.Context())
+		if err != nil {
+			t.Fatalf("RotateS3Keys(ok): %v", err)
+		}
+		if got.AccessKeyID != "VNROT01" || got.SecretAccessKey != "rotated-secret-value-99999" || got.Region != "ap-southeast-2" || !slices.Equal(got.Endpoints, []string{"http://127.0.0.1:9000"}) {
+			t.Fatalf("RotateS3Keys(ok) = %+v", got)
+		}
+	})
+
+	t.Run("rotate-s3-keys-fail-redacts-stderr", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "fail-secret")
+		_, err := c.RotateS3Keys(t.Context())
+		if err == nil {
+			t.Fatal("RotateS3Keys(fail-secret) succeeded, want error")
+		}
+		if strings.Contains(err.Error(), "rotated-stderr-secret-88888") {
+			t.Errorf("secret leaked in RotateS3Keys error: %s", err.Error())
+		}
+		if !strings.Contains(err.Error(), "<redacted>") {
+			t.Errorf("expected <redacted> in RotateS3Keys error: %s", err.Error())
+		}
+	})
+
+	t.Run("rotate-s3-keys-incomplete-no-leak", func(t *testing.T) {
+		t.Setenv("CONFLUX_TEST_FAKE_ROTATE", "incomplete")
+		_, err := c.RotateS3Keys(t.Context())
+		if err == nil {
+			t.Fatal("RotateS3Keys(incomplete) succeeded, want error")
+		}
+		if strings.Contains(err.Error(), "incomplete-secret-77777") {
+			t.Errorf("secret leaked in RotateS3Keys incomplete error: %s", err.Error())
+		}
+	})
 }
 
 func TestCtlPeers(t *testing.T) {
@@ -355,5 +392,33 @@ func TestCtlPeers(t *testing.T) {
 	t.Setenv("CONFLUX_TEST_FAKE_PEERS", "fail")
 	if _, err := c.Peers(t.Context()); err == nil {
 		t.Fatal("Peers(fail) succeeded, want error")
+	}
+}
+
+func TestRedactSecretLines(t *testing.T) {
+	const secret = "ultra-secret-value-xyz"
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"  AWS_SECRET_ACCESS_KEY=" + secret, "  AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"aws_secret_access_key = " + secret, "aws_secret_access_key = <redacted>"},
+		{"aws_secret_access_key=" + secret, "aws_secret_access_key=<redacted>"},
+		{"AWS_ACCESS_KEY_ID=VN1234", "AWS_ACCESS_KEY_ID=VN1234"},
+		{"İ AWS_SECRET_ACCESS_KEY=" + secret, "İ AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"İAWS_SECRET_ACCESS_KEY=" + secret, "İAWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"Ⱥ AWS_SECRET_ACCESS_KEY=" + secret, "Ⱥ AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"K AWS_SECRET_ACCESS_KEY=" + secret, "K AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"\xff AWS_SECRET_ACCESS_KEY=" + secret, "\xff AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("Ⱥ", 22) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("Ⱥ", 22) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("İ", 30) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("İ", 30) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{strings.Repeat("\xff", 11) + "AWS_SECRET_ACCESS_KEY=s", strings.Repeat("\xff", 11) + "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"AWS_SECRET_ACCESS_KEY: AWS_SECRET_ACCESS_KEY=" + secret, "AWS_SECRET_ACCESS_KEY: AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"note aws_secret_access_key; aws_secret_access_key = " + secret, "note aws_secret_access_key; aws_secret_access_key = <redacted>"},
+	} {
+		got := redactSecretLines(tc.in)
+		if strings.Contains(got, secret) || got != tc.want {
+			t.Errorf("redactSecretLines(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

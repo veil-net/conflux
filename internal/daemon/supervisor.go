@@ -1557,7 +1557,7 @@ func (s *Supervisor) isDataRunning() bool {
 // It never logs any S3 secret key.
 func (s *Supervisor) startDataNode(ctx context.Context, cfg *config.Config, p Privilege) error {
 	if !s.ephemeral && cfg.Data != nil && cfg.Data.S3CredentialsFile != "" {
-		if err := config.CheckServiceS3CredentialsFile(s.Dirs.Root, cfg.Data.S3CredentialsFile); err != nil {
+		if err := config.CheckServiceS3CredentialsFile(s.Dirs.Root, cfg.Data.S3CredentialsFile, "data.s3CredentialsFile"); err != nil {
 			return &permanentError{path: cfg.Data.S3CredentialsFile, err: err}
 		}
 	}

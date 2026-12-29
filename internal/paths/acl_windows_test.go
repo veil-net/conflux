@@ -1,10 +1,14 @@
 package paths
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -273,5 +277,141 @@ func TestJunctionsAreRefused(t *testing.T) {
 
 	if err := (Dirs{Root: root}).EnsureAll(); err == nil {
 		t.Error("EnsureAll accepted a widened root containing an NTFS directory junction")
+	}
+}
+
+func TestRestrictHandle(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.OpenFile("orig.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	origPath := filepath.Join(dir, "orig.txt")
+	movedPath := filepath.Join(dir, "moved.txt")
+	if err := os.Rename(origPath, movedPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(origPath, []byte("decoy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RestrictHandle(windows.Handle(f.Fd()), false); err != nil {
+		t.Fatalf("RestrictHandle(file): %v", err)
+	}
+	runtime.KeepAlive(f)
+	runtime.KeepAlive(root)
+
+	if !OnlyAdmins(movedPath) {
+		t.Errorf("OnlyAdmins(%s) = false, want true", movedPath)
+	}
+	if OnlyAdmins(origPath) {
+		t.Errorf("OnlyAdmins(%s) = true, want false", origPath)
+	}
+
+	subDir := filepath.Join(dir, "sub")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	dirPtr, err := windows.UTF16PtrFromString(subDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dirH, err := windows.CreateFile(
+		dirPtr,
+		windows.FILE_GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS,
+		0,
+	)
+	if err != nil {
+		t.Fatalf("CreateFile(%s): %v", subDir, err)
+	}
+
+	err = RestrictHandle(dirH, true)
+	_ = windows.CloseHandle(dirH)
+	if err != nil {
+		t.Fatalf("RestrictHandle(dir): %v", err)
+	}
+
+	if !OnlyAdmins(subDir) {
+		t.Errorf("OnlyAdmins(%s) = false, want true", subDir)
+	}
+
+	sd, err := SecurityInfo(subDir, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatalf("SecurityInfo(%s): %v", subDir, err)
+	}
+
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil || dacl.AceCount == 0 {
+		t.Fatalf("%s DACL = %v (err=%v), want non-empty DACL", subDir, dacl, err)
+	}
+
+	const wantInherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	const wantInheritOnly = wantInherit | windows.INHERIT_ONLY_ACE
+	var sawSystemSelf, sawAdminsSelf, sawSystemInherit, sawAdminsInherit bool
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			t.Fatalf("GetAce(%d): %v", i, err)
+		}
+		flags := ace.Header.AceFlags
+		var isSelf, isInherit bool
+		switch flags {
+		case 0:
+			isSelf = true
+		case wantInherit:
+			isSelf = true
+			isInherit = true
+		case wantInheritOnly:
+			isInherit = true
+		default:
+			t.Errorf("ACE %d AceFlags = 0x%x, want 0x0, 0x%x, or 0x%x", i, flags, wantInherit, wantInheritOnly)
+			continue
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			continue
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if sid.Equals(SystemSID()) {
+			sawSystemSelf = sawSystemSelf || isSelf
+			sawSystemInherit = sawSystemInherit || isInherit
+		}
+		if sid.Equals(AdministratorsSID()) {
+			sawAdminsSelf = sawAdminsSelf || isSelf
+			sawAdminsInherit = sawAdminsInherit || isInherit
+		}
+	}
+	if !sawSystemSelf {
+		t.Errorf("%s DACL missing self SYSTEM ACE", subDir)
+	}
+	if !sawAdminsSelf {
+		t.Errorf("%s DACL missing self Administrators ACE", subDir)
+	}
+	if !sawSystemInherit {
+		t.Errorf("%s DACL missing inheritable SYSTEM ACE", subDir)
+	}
+	if !sawAdminsInherit {
+		t.Errorf("%s DACL missing inheritable Administrators ACE", subDir)
+	}
+
+	var errno syscall.Errno
+	if err := RestrictHandle(windows.InvalidHandle, false); err == nil {
+		t.Error("RestrictHandle(InvalidHandle) succeeded, want error")
+	} else if !errors.As(err, &errno) {
+		t.Errorf("RestrictHandle(InvalidHandle) error = %T (%v), want syscall.Errno", err, err)
 	}
 }

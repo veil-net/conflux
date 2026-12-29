@@ -180,7 +180,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	// Only when there is one. With none, the machine has not been asked, and the
 	// `up` or `proxy` that follows asks. Gateway mode carries no overlay IPv4 of its own.
 	if address != "" {
-		if cfg.Gateway {
+		if cfg.Anchor() && cfg.Served().Gateway {
 			if ipv4Flag != "" {
 				return errors.New("this machine is configured for --gateway, which cannot be used with --ipv4")
 			}
@@ -269,6 +269,9 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	if m.DataNode() && !cfg.DataEnabled() {
 		ui.Field("dataNode", "commissioned as a PQC RAID data node; conflux runs one only when told to")
 		dataHint = " --data"
+		if outboundHint == "" && !cfg.OutboundOnly && !m.Gateway() && !cfg.Gateway {
+			dataHint = " --data --s3-listen overlay:9000"
+		}
 	}
 
 	switch {
@@ -287,15 +290,15 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s%s%s\n", noIPv4Hint, outboundHint, dataHint)
 
 		return nil
-	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "":
+	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "" && !cfg.OutboundOnly && !cfg.Gateway:
 		if m.FixedTerm() && m.ListenPort() > 0 {
-			ui.Printf("\nNext: sudo conflux datanode  (or: sudo conflux seed --data)\n")
+			ui.Printf("\nNext: sudo conflux datanode --s3-listen overlay:9000  (or: sudo conflux seed --data --s3-listen overlay:9000)\n")
 		} else {
-			ui.Printf("\nNext: sudo conflux datanode\n")
+			ui.Printf("\nNext: sudo conflux datanode --s3-listen overlay:9000\n")
 		}
 
 		return nil
-	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0 && outboundHint == "":
+	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0 && outboundHint == "" && !cfg.OutboundOnly && !cfg.Gateway:
 		ui.Printf("\nNext: sudo conflux seed\n")
 
 		return nil

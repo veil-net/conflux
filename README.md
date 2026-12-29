@@ -123,8 +123,8 @@ $ conflux datanode --ephemeral --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf \
 
 Listen addresses and credentials:
 
-- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` (requires `datanode`) in userspace mode (`datanode`, `proxy`, `seed`) to serve peers in the same taint over the encrypted overlay. In TUN mode (`up --data` or `datanode --tun`), bind `[<overlay-ipv6>]:9000` directly. Wildcard binds such as `0.0.0.0` are refused.
-- **Credentials file.** `--s3-credentials-file` writes a `0600` AWS INI file (`[default]` profile, default region `veilnet`) with auto-generated `crypto/rand` keys. Those keys are regenerated on each restart unless static `s3AccessKeyId` and `s3SecretAccessKey` are set in `conflux.json`. On Linux service runs, keep the path outside `/var/lib/.conflux`, `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` (systemd runs the service with `PrivateTmp=yes` and `ProtectHome=read-only`).
+- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` (requires `datanode`) in either userspace or TUN mode to serve peers in the same taint over the encrypted overlay (dual-stack on overlay IPv6 and `--ipv4` when configured; refused with active `--gateway`). Wildcard binds such as `0.0.0.0` are refused.
+- **Credentials file.** `--s3-credentials-file` writes a `0600` AWS INI file (`[default]` profile, default region `veilnet`) with auto-generated `crypto/rand` keys. Auto-generated keys persist across restarts in `<dataDir>/meta/s3.creds` (exportable with `conflux s3 export FILE` and rotatable live with `conflux s3 rotate [--out FILE]`) unless static `s3AccessKeyId` and `s3SecretAccessKey` are set in `conflux.json`. On Linux service runs, keep the path outside `/var/lib/.conflux`, `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` (systemd runs the service with `PrivateTmp=yes` and `ProtectHome=read-only`).
 
 ### Using the S3 gateway with `aws` CLI
 
@@ -300,6 +300,7 @@ Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privil
 | `conflux proxy SPEC... [flags]` | Enrol if needed, start in userspace reverse-proxy mode, and register the boot service |
 | `conflux seed [flags]` | Enrol if needed, start as a bootstrap/relay seed, and register the boot service |
 | `conflux datanode [flags]` | Enrol if needed, start as a dedicated PQC RAID data node, and register the boot service |
+| `conflux s3 <export\|rotate>` | Export or live-rotate DataNode S3 gateway SigV4 credentials without printing secrets |
 | `conflux observe [flags]` | Run the cryptographic observer without an overlay node |
 | `conflux enrol --manifest FILE [--api URL] [--ipv4 ADDRESS]` | Install a pre-issued credential manifest |
 | `conflux down` | Stop the running node and keep it stopped across restarts until `conflux start` |

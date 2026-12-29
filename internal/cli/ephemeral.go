@@ -161,9 +161,9 @@ func (r *ephemeralRun) ipv4(cfg *config.Config, flagValue string, none bool) err
 		cfg.IPv4 = new(string)
 
 		return nil
-	case cfg.Gateway && flagValue != "":
+	case cfg.Anchor() && cfg.Served().Gateway && flagValue != "":
 		return errors.New("--gateway cannot be used with --ipv4: gateway mode does not answer on its own overlay address")
-	case cfg.Gateway:
+	case cfg.Anchor() && cfg.Served().Gateway:
 		cfg.IPv4 = new(string)
 
 		return nil

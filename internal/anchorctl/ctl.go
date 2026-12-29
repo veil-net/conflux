@@ -147,15 +147,68 @@ func redactArgs(args []string) []string {
 	return out
 }
 
+const secretKeyName = "aws_secret_access_key"
+
+// indexFoldASCII returns the byte offset of the first ASCII case-insensitive match of
+// lowercase needle in s, or -1 if absent. Operating on raw bytes avoids UTF-8 length changes
+// from strings.ToLower and allocates nothing.
+func indexFoldASCII(s, needle string) int {
+	n := len(needle)
+	if n == 0 {
+		return 0
+	}
+
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := range n {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != needle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+
+	return -1
+}
+
 func redactSecretLines(s string) string {
-	if !strings.Contains(s, "AWS_SECRET_ACCESS_KEY=") {
+	if indexFoldASCII(s, secretKeyName) < 0 {
 		return s
 	}
 
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
-		if idx := strings.Index(line, "AWS_SECRET_ACCESS_KEY="); idx >= 0 {
-			lines[i] = line[:idx] + "AWS_SECRET_ACCESS_KEY=<redacted>"
+		offset := 0
+		for offset < len(line) {
+			rel := indexFoldASCII(line[offset:], secretKeyName)
+			if rel < 0 {
+				break
+			}
+
+			idx := offset + rel
+			afterKey := idx + len(secretKeyName)
+			rest := line[afterKey:]
+			eq := strings.IndexByte(rest, '=')
+			if eq >= 0 && strings.TrimSpace(rest[:eq]) == "" {
+				afterEq := rest[eq+1:]
+				valPrefix := ""
+				if len(afterEq) > 0 && (afterEq[0] == ' ' || afterEq[0] == '\t') {
+					valPrefix = afterEq[:len(afterEq)-len(strings.TrimLeft(afterEq, " \t"))]
+				}
+
+				lines[i] = line[:afterKey+eq+1] + valPrefix + "<redacted>"
+				break
+			}
+
+			offset = afterKey
 		}
 	}
 
@@ -305,6 +358,17 @@ func (c *Ctl) DataStatus(ctx context.Context) (DataStatus, error) {
 	}
 
 	return ParseDataStatus(out), nil
+}
+
+// RotateS3Keys rotates the running DataNode S3 gateway SigV4 credentials live without
+// restarting the listener. The returned RotatedS3Credentials redacts the secret on format.
+func (c *Ctl) RotateS3Keys(ctx context.Context) (RotatedS3Credentials, error) {
+	out, err := c.run(ctx, nil, DataRotateS3KeysArgs()...)
+	if err != nil {
+		return RotatedS3Credentials{}, err
+	}
+
+	return ParseRotatedS3Credentials(out)
 }
 
 const dataNotRunningHint = "data node is not running"

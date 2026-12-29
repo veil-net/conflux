@@ -204,8 +204,10 @@ func reportEphemeralRun(ctx context.Context) bool {
 
 	ui.Field("running", "from "+d.Root+" — in memory alone; nothing of it outlives the run")
 	reportPrivilege(d, daemon.asked && daemon.statErr == nil)
-	if daemon.asked && daemon.dataErr == nil && anchorctl.ParseDataStatus(daemon.data).Running {
-		reportDataNode(nil, daemon)
+	if daemon.asked && daemon.dataErr == nil {
+		if st := anchorctl.ParseDataStatus(daemon.data); st.Running {
+			reportParsedDataNode(nil, st)
+		}
 	}
 	reportAnchor(daemon)
 	ui.Println()
@@ -261,7 +263,8 @@ func reportConfigWith(d paths.Dirs, cfg *config.Config, st *config.State, held *
 		}
 	}
 
-	// What it serves: a seed or datanode keeps an IPv4, subnets and exits for up and proxy, and serves none.
+	// What it serves: a seed keeps IPv4, subnets and exits unused; a datanode preserves IPv4
+	// (so overlay:<port> S3 can bind dual-stack) and keeps subnets and exits for up and proxy.
 	served := cfg.Served()
 
 	reportExit(served)
@@ -504,7 +507,10 @@ func reportDataNode(cfg *config.Config, a *daemonAnswers) {
 		return
 	}
 
-	st := anchorctl.ParseDataStatus(a.data)
+	reportParsedDataNode(cfg, anchorctl.ParseDataStatus(a.data))
+}
+
+func reportParsedDataNode(cfg *config.Config, st anchorctl.DataStatus) {
 	if !st.Running {
 		ui.Field("datanode", "not running")
 
@@ -530,6 +536,14 @@ func reportDataNode(cfg *config.Config, a *daemonAnswers) {
 		ui.Field("zone", st.Zone)
 	}
 
+	if cfg != nil && cfg.Data != nil {
+		if cfg.Data.DataShards > 0 && cfg.Data.ParityShards > 0 {
+			ui.Field("erasure", strconv.FormatUint(uint64(cfg.Data.DataShards), 10)+"+"+strconv.FormatUint(uint64(cfg.Data.ParityShards), 10))
+		} else {
+			ui.Field("erasure", "auto")
+		}
+	}
+
 	if st.PQCSuite != "" {
 		ui.Field("pqc suite", st.PQCSuite)
 	}
@@ -543,6 +557,20 @@ func reportDataNode(cfg *config.Config, a *daemonAnswers) {
 			s3 += ", access key " + st.S3AccessKeyID
 		}
 		ui.Field("s3", s3)
+
+		for _, ep := range st.S3Endpoints {
+			ui.Field("s3 url", ep)
+		}
+	}
+
+	if st.MaxBytes > 0 {
+		ui.Field("quota", config.FormatByteSize(st.StoredBytes)+" / "+config.FormatByteSize(st.MaxBytes)+" ("+config.FormatByteSize(st.AvailableBytes)+" available)")
+	} else {
+		ui.Field("quota", config.FormatByteSize(st.StoredBytes)+" used (unlimited)")
+	}
+
+	if st.DiskTotalBytes > 0 {
+		ui.Field("disk", config.FormatByteSize(st.DiskFreeBytes)+" free of "+config.FormatByteSize(st.DiskTotalBytes))
 	}
 
 	ui.Field("storage", "buckets "+strconv.FormatUint(st.Buckets, 10)+

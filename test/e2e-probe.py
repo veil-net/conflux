@@ -288,6 +288,18 @@ def cmd_s3_get(args: list[str]) -> None:
         die(f"signed GET {obj_path}: got HTTP {st} body={body!r}, want 200 {want_bytes!r}")
 
 
+def cmd_s3_denied(args: list[str]) -> None:
+    if len(args) != 4:
+        die("usage: s3-denied <endpoint> <creds-ini> <bucket> <key>")
+    endpoint, creds_ini, bucket, key = args
+    creds = read_s3_creds(creds_ini)
+    obj_path = f"/{bucket}/{key}"
+
+    st, body = s3_request(endpoint, "GET", obj_path, creds=creds)
+    if st != 403:
+        die(f"signed GET {obj_path} with old creds: got HTTP {st}, want 403 ({body!r})")
+
+
 def cmd_hd_test(args: list[str]) -> None:
     if len(args) < 3:
         die("usage: hd-test <mode> <host> <port> [args...]")
@@ -613,6 +625,7 @@ def cmd_dns_closed(args: list[str]) -> None:
 COMMANDS = {
     "s3-test": cmd_s3_test,
     "s3-get": cmd_s3_get,
+    "s3-denied": cmd_s3_denied,
     "hd-test": cmd_hd_test,
     "proxy-v2-server": cmd_proxy_v2_server,
     "tcp-echo": cmd_tcp_echo,

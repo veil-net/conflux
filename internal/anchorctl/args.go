@@ -428,6 +428,10 @@ func DataStartArgs(dir string, d *config.DataNode) []string {
 		)
 	}
 
+	if d.MaxBytes > 0 {
+		args = append(args, "-max-size", strconv.FormatUint(d.MaxBytes, 10))
+	}
+
 	if d.ScrubInterval != "" {
 		args = append(args, "-scrub-interval", d.ScrubInterval)
 	}
@@ -456,6 +460,10 @@ func DataStopArgs() []string { return []string{"data", "-stop"} }
 
 // DataStatusArgs queries the managed data node state.
 func DataStatusArgs() []string { return []string{"data"} }
+
+// DataRotateS3KeysArgs rotates S3 gateway SigV4 credentials live without restarting the listener.
+// Zero extra flags are passed because Anchor rejects stray flags on -rotate-s3-keys.
+func DataRotateS3KeysArgs() []string { return []string{"data", "-rotate-s3-keys"} }
 
 func boolText(v bool) string {
 	if v {

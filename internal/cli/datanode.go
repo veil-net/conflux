@@ -17,6 +17,7 @@ type dataFlags struct {
 	zone          string
 	dataShards    uint
 	parityShards  uint
+	maxSize       string
 	scrubInterval string
 	s3Listen      string
 	s3Region      string
@@ -32,6 +33,8 @@ func registerData(fs *flag.FlagSet) *dataFlags {
 	fs.StringVar(&d.zone, "data-zone", "", "failure-domain zone label for erasure-coded shard placement")
 	fs.UintVar(&d.dataShards, "data-shards", 0, "Reed-Solomon data shard count k (0 = auto; pair with --data-parity-shards)")
 	fs.UintVar(&d.parityShards, "data-parity-shards", 0, "Reed-Solomon parity shard count m (0 = auto; pair with --data-shards)")
+	fs.StringVar(&d.maxSize, "data-max-size", "", "storage quota for stored shards, e.g. 10GiB or 500MB (0 for unlimited)")
+	fs.Bool("no-data-max-size", false, "clear the DataNode storage quota (unlimited)")
 	fs.StringVar(&d.scrubInterval, "data-scrub-interval", "", "periodic local shard scrub interval (Go duration, e.g. 1h)")
 	fs.StringVar(&d.s3Listen, "s3-listen", "", "S3 HTTP gateway listen address: overlay:<port> or <ip>:<port>")
 	fs.Bool("no-s3", false, "disable the S3 HTTP gateway")
@@ -52,7 +55,7 @@ func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
 
 func chooseData(cfg *config.Config, root string, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
 	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
-		typed["data-parity-shards"] || typed["data-scrub-interval"] ||
+		typed["data-parity-shards"] || typed["data-max-size"] || typed["data-scrub-interval"] ||
 		typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]
 
 	if ephemeral && typed["data-dir"] {
@@ -60,7 +63,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 	}
 
 	if !dedicated {
-		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"]) {
+		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"] || typed["no-data-max-size"]) {
 			return errors.New("--no-data contradicts --data and --data-*/--s3-* flags")
 		}
 
@@ -70,9 +73,13 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 			return nil
 		}
 
-		if !typed["data"] && !subSet && !(typed["no-s3"] && cfg.Data != nil) {
+		if !typed["data"] && !subSet && !((typed["no-s3"] || typed["no-data-max-size"]) && cfg.Data != nil) {
 			return nil
 		}
+	}
+
+	if typed["data-max-size"] && typed["no-data-max-size"] {
+		return errors.New("--data-max-size and --no-data-max-size contradict each other")
 	}
 
 	if typed["no-s3"] && (typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]) {
@@ -109,6 +116,18 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		dn.ParityShards = uint32(df.parityShards)
 	}
 
+	switch {
+	case typed["no-data-max-size"]:
+		dn.MaxBytes = 0
+	case typed["data-max-size"]:
+		n, err := config.ParseByteSize(df.maxSize)
+		if err != nil {
+			return fmt.Errorf("--data-max-size: %w", err)
+		}
+
+		dn.MaxBytes = n
+	}
+
 	if typed["data-scrub-interval"] {
 		dn.ScrubInterval = strings.TrimSpace(df.scrubInterval)
 	}
@@ -143,7 +162,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 	}
 
 	if !ephemeral && dn.S3CredentialsFile != "" {
-		if err := config.CheckServiceS3CredentialsFile(root, dn.S3CredentialsFile); err != nil {
+		if err := config.CheckServiceS3CredentialsFile(root, dn.S3CredentialsFile, "data.s3CredentialsFile"); err != nil {
 			return err
 		}
 	}
@@ -158,7 +177,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 func sayS3WithoutCredentials(cfg *config.Config) {
 	if cfg.DataEnabled() && cfg.Data.S3Listen != "" && cfg.Data.S3CredentialsFile == "" && cfg.Data.S3AccessKeyID == "" {
 		ui.Errf("note: --s3-listen is set without --s3-credentials-file or static keys in conflux.json;\n" +
-			"  auto-generated S3 credentials are not logged by the daemon. Pass --s3-credentials-file FILE to retrieve them.")
+			"  auto-generated S3 credentials persist across restarts and can be exported with 'conflux s3 export FILE'.")
 	}
 }
 
@@ -176,6 +195,8 @@ func runDataNode(ctx context.Context, args []string) int {
 
 	fs.Bool("tun", false, "create a host TUN interface for this data node (requires root)")
 	fs.Bool("no-tun", false, "run the data node in userspace without a TUN interface")
+	ipv4 := fs.String("ipv4", "", ipv4Usage)
+	noIPv4 := fs.Bool("no-ipv4", false, noIPv4Usage)
 	yes := fs.Bool("yes", false, "do not ask before switching off a running overlay node")
 
 	m := registerMedium(fs, portUsage, noPortUsage)
@@ -198,6 +219,10 @@ func runDataNode(ctx context.Context, args []string) int {
 	typed := typedFlags(fs)
 	if typed["tun"] && typed["no-tun"] {
 		return fail(errors.New("--tun and --no-tun contradict each other"))
+	}
+
+	if *ipv4 != "" && *noIPv4 {
+		return fail(errors.New("--ipv4 and --no-ipv4 contradict each other"))
 	}
 
 	wantTUN := typed["tun"]
@@ -265,6 +290,25 @@ func runDataNode(ctx context.Context, args []string) int {
 
 	cfg.Mode = config.ModeDataNode
 	cfg.Proxies = nil
+
+	if run != nil {
+		if err := run.ipv4(cfg, *ipv4, *noIPv4); err != nil {
+			return fail(err)
+		}
+	} else {
+		switch {
+		case *noIPv4:
+			empty := ""
+			cfg.IPv4 = &empty
+		case *ipv4 != "":
+			if _, err := config.ParseOverlayIPv4(*ipv4); err != nil {
+				return fail(err)
+			}
+
+			val := *ipv4
+			cfg.IPv4 = &val
+		}
+	}
 
 	if err := choosePeers(cfg, m.peers, *m.noPeers); err != nil {
 		return fail(err)

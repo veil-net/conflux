@@ -43,8 +43,8 @@ func TestASeedTakesNothingToServe(t *testing.T) {
 		{[]string{"seed", "--port", "4700", "--gateway"}, "--gateway is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--no-gateway"}, "--no-gateway is conflux up's and conflux proxy's"},
 		{[]string{"seed", "--port", "4700", "--use-exit=true"}, "--use-exit is conflux up's and conflux proxy's"},
-		{[]string{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"}, "--ipv4 is conflux up's and conflux proxy's"},
-		{[]string{"seed", "--port", "4700", "--no-ipv4"}, "--no-ipv4 is conflux up's and conflux proxy's"},
+		{[]string{"seed", "--port", "4700", "--ipv4", "10.128.0.7/24"}, "--ipv4 is conflux up's, conflux proxy's and conflux datanode's"},
+		{[]string{"seed", "--port", "4700", "--no-ipv4"}, "--no-ipv4 is conflux up's, conflux proxy's and conflux datanode's"},
 		{[]string{"seed", "--port", "4700", "--interface", "veil0"}, "--interface is conflux up's"},
 	} {
 		_, errOut, code := capture(t, c.args...)

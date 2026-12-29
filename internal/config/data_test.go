@@ -31,12 +31,6 @@ func TestDataNodeValidation(t *testing.T) {
 	if err := overlay.Validate(); err != nil {
 		t.Fatalf("overlay s3Listen failed: %v", err)
 	}
-	if got := S3ListenPort(overlay.S3Listen); got != 0 {
-		t.Errorf("S3ListenPort(overlay:9000) = %d, want 0", got)
-	}
-	if got := S3ListenPort("127.0.0.1:9000"); got != 9000 {
-		t.Errorf("S3ListenPort(127.0.0.1:9000) = %d, want 9000", got)
-	}
 
 	for name, mut := range map[string]func(*DataNode){
 		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },
@@ -88,9 +82,12 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 	}
 
 	const secret = "very-secret-s3-value-123456"
-	raw := fmt.Sprintf(`{"enabled":true,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
+	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		t.Fatalf("unmarshal valid: %v", err)
+	}
+	if d.MaxBytes != 10<<30 {
+		t.Errorf("MaxBytes = %d, want %d", d.MaxBytes, uint64(10<<30))
 	}
 
 	for _, formatted := range []string{d.String(), d.GoString(), fmt.Sprintf("%v", d), fmt.Sprintf("%+v", &d), fmt.Sprintf("%#v", d)} {
@@ -99,6 +96,9 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		}
 		if !strings.Contains(formatted, "<redacted>") {
 			t.Errorf("expected <redacted> in formatted output: %s", formatted)
+		}
+		if !strings.Contains(formatted, "maxBytes:10737418240") {
+			t.Errorf("expected maxBytes in formatted output: %s", formatted)
 		}
 	}
 }
@@ -129,8 +129,76 @@ func TestModeDataNodeConfigBehavior(t *testing.T) {
 	}
 
 	served := cfg.Served()
-	if served.OverlayIPv4() != "" || len(served.Subnets) != 0 || served.ServeExit || served.OutboundOnly || served.CryptoGate != nil || served.DNSListen != "" {
-		t.Errorf("ModeDataNode.Served() leaked served fields: %+v", served)
+	if served.OverlayIPv4() != ip || len(served.Subnets) != 0 || served.ServeExit || served.OutboundOnly || served.CryptoGate != nil || served.DNSListen != "" {
+		t.Errorf("ModeDataNode.Served() = %+v (ipv4=%q), want ipv4 preserved and other served fields cleared", served, served.OverlayIPv4())
+	}
+
+	// Dormant Gateway kept from an earlier `up --gateway` must NOT block `datanode --ipv4`.
+	dormantGW := &Config{
+		Mode:      ModeDataNode,
+		Gateway:   true,
+		ServeExit: true,
+		IPv4:      &ip,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := dormantGW.Validate(); err != nil {
+		t.Errorf("dormant Gateway on ModeDataNode with IPv4 and overlay S3 failed Validate(): %v", err)
+	}
+
+	// Active Gateway + overlay:<port> S3 listener MUST be refused.
+	activeGW := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := activeGW.Validate(); err == nil || !strings.Contains(err.Error(), "overlay:") {
+		t.Errorf("active Gateway + overlay:9000 Validate() = %v, want error naming overlay:", err)
+	}
+
+	// Active Gateway + host-bound S3 listener is allowed.
+	activeGWHost := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "127.0.0.1:9000"},
+	}
+	if err := activeGWHost.Validate(); err != nil {
+		t.Errorf("active Gateway + host S3 failed Validate(): %v", err)
+	}
+
+	// Active Gateway + disabled DataNode + overlay:9000 is allowed (S3 is not running).
+	activeGWDisabled := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: false, S3Listen: "overlay:9000"},
+	}
+	if err := activeGWDisabled.Validate(); err != nil {
+		t.Errorf("active Gateway + disabled DataNode + overlay:9000 failed Validate(): %v", err)
+	}
+
+	// ModeProxy + active Gateway + overlay:9000 must be refused.
+	proxyActiveGW := &Config{
+		Mode:      ModeProxy,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := proxyActiveGW.Validate(); err == nil || !strings.Contains(err.Error(), "overlay:") {
+		t.Errorf("ModeProxy active Gateway + overlay:9000 Validate() = %v, want error naming overlay:", err)
+	}
+
+	// ModeSeed keeps dormant Gateway and IPv4 unused, so both together remain valid.
+	seedDormantGW := &Config{
+		Mode:      ModeSeed,
+		Port:      4700,
+		Gateway:   true,
+		ServeExit: true,
+		IPv4:      &ip,
+	}
+	if err := seedDormantGW.Validate(); err != nil {
+		t.Errorf("ModeSeed with dormant Gateway and IPv4 failed Validate(): %v", err)
 	}
 
 	cfg.Data = &DataNode{TUN: true}
@@ -176,15 +244,16 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		root = t.TempDir()
 	}
 
+	const label = "--out"
 	for name, p := range map[string]string{
 		"equal root":  root,
 		"inside root": filepath.Join(root, "s3.ini"),
 		"nested root": filepath.Join(root, "sub", "s3.ini"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := CheckServiceS3CredentialsFile(root, p)
-			if err == nil || !strings.Contains(err.Error(), "must be outside") {
-				t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want 'must be outside'", root, p, err)
+			err := CheckServiceS3CredentialsFile(root, p, label)
+			if err == nil || !strings.Contains(err.Error(), "must be outside") || !strings.Contains(err.Error(), label) {
+				t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want %q and 'must be outside'", root, p, label, err, label)
 			}
 			if err != nil && strings.Contains(err.Error(), "--data-dir") {
 				t.Errorf("CheckServiceS3CredentialsFile error leaked --data-dir wording: %v", err)
@@ -196,8 +265,8 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		safe = filepath.Join(t.TempDir(), "s3.ini")
 	}
-	if err := CheckServiceS3CredentialsFile(root, safe); err != nil {
-		t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want nil", root, safe, err)
+	if err := CheckServiceS3CredentialsFile(root, safe, label); err != nil {
+		t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want nil", root, safe, label, err)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -212,9 +281,9 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 			"run-user": {path: "/run/user/1000/s3.ini", want: "ProtectHome=read-only"},
 		} {
 			t.Run("linux-"+name, func(t *testing.T) {
-				err := CheckServiceS3CredentialsFile(root, tc.path)
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want substring %q", root, tc.path, err, tc.want)
+				err := CheckServiceS3CredentialsFile(root, tc.path, label)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), label) {
+					t.Errorf("CheckServiceS3CredentialsFile(%q, %q, %q) = %v, want %q and %q", root, tc.path, label, err, label, tc.want)
 				}
 			})
 		}
@@ -230,8 +299,178 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		if err := os.Symlink("/var/lib/conflux-test", link); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini")); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
-			t.Errorf("symlink under /tmp: err = %v, want PrivateTmp=yes", err)
+		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini"), label); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") || !strings.Contains(err.Error(), label) {
+			t.Errorf("symlink under /tmp: err = %v, want %q and PrivateTmp=yes", err, label)
 		}
+	}
+}
+
+func TestParseByteSize(t *testing.T) {
+	for raw, want := range map[string]uint64{
+		"0":         0,
+		"0B":        0,
+		"0GiB":      0,
+		"42":        42,
+		"100 b":     100,
+		"1KB":       1_000,
+		"2 mb":      2_000_000,
+		"3GB":       3_000_000_000,
+		"4TB":       4_000_000_000_000,
+		"5PB":       5_000_000_000_000_000,
+		"1KiB":      1 << 10,
+		"2 mib":     2 << 20,
+		"10GiB":     10 << 30,
+		"1TiB":      1 << 40,
+		"1PiB":      1 << 50,
+		"  500MB  ": 500_000_000,
+	} {
+		got, err := ParseByteSize(raw)
+		if err != nil {
+			t.Errorf("ParseByteSize(%q) unexpected error: %v", raw, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ParseByteSize(%q) = %d, want %d", raw, got, want)
+		}
+	}
+
+	for _, bad := range []string{
+		"", "   ", "-1GiB", "1.5GiB", "GiB", "10XB", "16384PiB", "18446744073709551616",
+	} {
+		if got, err := ParseByteSize(bad); err == nil {
+			t.Errorf("ParseByteSize(%q) = %d, want error", bad, got)
+		}
+	}
+}
+
+func TestFormatByteSize(t *testing.T) {
+	const (
+		KiB = uint64(1) << 10
+		MiB = uint64(1) << 20
+		GiB = uint64(1) << 30
+		TiB = uint64(1) << 40
+		PiB = uint64(1) << 50
+	)
+
+	for _, tc := range []struct {
+		in   uint64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1023, "1023 B"},
+		{KiB, "1 KiB"},
+		{1536, "1.5 KiB"},
+		{1024*KiB - 1, "1 MiB"}, // 1023.999... rolls cleanly to next unit
+		{MiB, "1 MiB"},
+		{5*GiB + 512*MiB, "5.5 GiB"},
+		{10 * GiB, "10 GiB"},
+		{1024*GiB - 1, "1 TiB"},
+		{TiB, "1 TiB"},
+		{1024*TiB - 1, "1 PiB"},
+		{PiB, "1 PiB"},
+		{1024 * PiB, "1024 PiB"},
+		{^uint64(0), "16384 PiB"}, // no uint64 overflow at max
+	} {
+		if got := FormatByteSize(tc.in); got != tc.want {
+			t.Errorf("FormatByteSize(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestS3CredentialsINI(t *testing.T) {
+	if err := ValidateS3CredentialsFilePath("--out", "relative.ini"); err == nil || !strings.Contains(err.Error(), "--out") {
+		t.Errorf("expected relative path error naming --out, got %v", err)
+	}
+
+	ini, err := FormatS3CredentialsINI("VN123456", "supersecretkey123456", "", "http://[fd80::1]:9000\r\ninjected", "http://10.128.0.7:9000")
+	if err != nil {
+		t.Fatalf("FormatS3CredentialsINI: %v", err)
+	}
+
+	s := string(ini)
+	if !strings.Contains(s, "# endpoint_url = http://[fd80::1]:9000injected\n") {
+		t.Errorf("CRLF not stripped from endpoint comment:\n%s", s)
+	}
+	if !strings.Contains(s, "# endpoint_url = http://10.128.0.7:9000\n") {
+		t.Errorf("missing second endpoint comment:\n%s", s)
+	}
+	if !strings.Contains(s, "region = veilnet\n") {
+		t.Errorf("missing default region:\n%s", s)
+	}
+
+	ak, sk, reg, err := ParseS3CredentialsINI(ini)
+	if err != nil {
+		t.Fatalf("ParseS3CredentialsINI: %v", err)
+	}
+	if ak != "VN123456" || sk != "supersecretkey123456" || reg != "veilnet" {
+		t.Errorf("parsed (%q, %q, %q), want (VN123456, supersecretkey123456, veilnet)", ak, sk, reg)
+	}
+
+	// Comments with ';' and '#' and non-default sections are ignored.
+	withOther := `; comment
+# comment
+[other]
+aws_access_key_id = WRONGKEY
+aws_secret_access_key = wrongsecretvalue123456
+region = us-east-1
+[default]
+aws_access_key_id = RIGHTKEY
+aws_secret_access_key = rightsecretvalue123456
+region = eu-west-1
+`
+	ak, sk, reg, err = ParseS3CredentialsINI([]byte(withOther))
+	if err != nil || ak != "RIGHTKEY" || sk != "rightsecretvalue123456" || reg != "eu-west-1" {
+		t.Errorf("multi-section parse = (%q, %q, %q, %v)", ak, sk, reg, err)
+	}
+
+	// Missing/empty creds or bad region fail without leaking secrets.
+	const badSecret = "secret-must-not-leak-in-err"
+	if _, err := FormatS3CredentialsINI("", badSecret, "veilnet"); err == nil || strings.Contains(err.Error(), badSecret) {
+		t.Errorf("FormatS3CredentialsINI empty ak err = %v", err)
+	}
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[other]\naws_access_key_id=VN1234\naws_secret_access_key=" + badSecret + "\n")); err == nil || strings.Contains(err.Error(), badSecret) {
+		t.Errorf("ParseS3CredentialsINI missing [default] err = %v", err)
+	}
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\naws_access_key_id=VN1234\naws_secret_access_key=validsecret123456\nregion=BAD_REGION\n")); err == nil {
+		t.Error("expected bad region error")
+	}
+
+	// Invalid secret in [default] must fail without leaking the secret value.
+	const badSpaceSecret = "bad secret with spaces"
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\naws_access_key_id=VN1234\naws_secret_access_key=" + badSpaceSecret + "\n")); err == nil || strings.Contains(err.Error(), badSpaceSecret) {
+		t.Errorf("ParseS3CredentialsINI invalid secret err = %v", err)
+	}
+
+	// Malformed line without '=' inside [default] fails.
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\nnot-a-key-value-pair\n")); err == nil {
+		t.Error("expected malformed line error")
+	}
+
+	// Alias keys, case-insensitive [DEFAULT], and CRLF line endings parse cleanly.
+	aliasCRLF := "[DEFAULT]\r\naccess_key_id = VNALIAS1\r\nsecret_access_key = aliassecretvalue12345\r\nregion = ap-southeast-2\r\n"
+	ak, sk, reg, err = ParseS3CredentialsINI([]byte(aliasCRLF))
+	if err != nil || ak != "VNALIAS1" || sk != "aliassecretvalue12345" || reg != "ap-southeast-2" {
+		t.Errorf("alias/CRLF parse = (%q, %q, %q, %v)", ak, sk, reg, err)
+	}
+
+	// FormatS3CredentialsINI rejects invalid secret and invalid region without leaking the secret.
+	if _, err := FormatS3CredentialsINI("VN1234", badSpaceSecret, "veilnet"); err == nil || strings.Contains(err.Error(), badSpaceSecret) {
+		t.Errorf("FormatS3CredentialsINI invalid secret err = %v", err)
+	}
+	if _, err := FormatS3CredentialsINI("VN1234", "validsecret123456", "BAD_REGION"); err == nil {
+		t.Error("FormatS3CredentialsINI invalid region succeeded")
+	}
+}
+
+func TestFormatS3CredentialsINIAllocs(t *testing.T) {
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, err := FormatS3CredentialsINI("VN123456", "supersecretkey123456", "veilnet", "http://127.0.0.1:9000"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Hoisting s3EndpointSanitizer drops allocs from 13 to 9 (16 to 12 under -race).
+	if allocs > 12 {
+		t.Errorf("FormatS3CredentialsINI allocs/run = %.1f, want <= 12", allocs)
 	}
 }

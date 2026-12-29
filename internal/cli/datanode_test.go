@@ -40,12 +40,41 @@ func TestChooseDataFlags(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		credsFile = filepath.Join(t.TempDir(), "s3.ini")
 	}
-	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
+	typed, df := parse(false, "--data-zone", "rack-1", "--data-shards", "4", "--data-parity-shards", "2", "--data-max-size", "10GiB", "--s3-listen", "127.0.0.1:9000", "--s3-region", "veilnet", "--s3-credentials-file", credsFile)
 	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
 		t.Fatalf("chooseData: %v", err)
 	}
-	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+	if !cfg.DataEnabled() || cfg.Data.Zone != "rack-1" || cfg.Data.DataShards != 4 || cfg.Data.ParityShards != 2 || cfg.Data.MaxBytes != 10<<30 || cfg.Data.S3Listen != "127.0.0.1:9000" {
 		t.Fatalf("unexpected DataNode config: %+v", cfg.Data)
+	}
+
+	// --no-data-max-size clears MaxBytes without turning off S3 or DataNode.
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size: %v", err)
+	}
+	if cfg.Data.MaxBytes != 0 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxBytes cleared and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-size alone must NOT enable DataNode when cfg.Data is nil.
+	emptyMax := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(emptyMax, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size on nil Data: %v", err)
+	}
+	if emptyMax.Data != nil {
+		t.Fatalf("--no-data-max-size alone enabled DataNode: %+v", emptyMax.Data)
+	}
+
+	// --no-data-max-size alone must NOT flip a disabled cfg.Data to Enabled=true.
+	disabledMax := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, MaxBytes: 1 << 30}}
+	typed, df = parse(false, "--no-data-max-size")
+	if err := chooseData(disabledMax, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-size on disabled Data: %v", err)
+	}
+	if disabledMax.Data.Enabled || disabledMax.Data.MaxBytes != 0 {
+		t.Fatalf("--no-data-max-size on disabled Data: got %+v, want Enabled=false MaxBytes=0", disabledMax.Data)
 	}
 
 	// --no-s3 clears all S3 fields.
@@ -133,6 +162,9 @@ func TestChooseDataFlags(t *testing.T) {
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"no-data with no-data-max-size": {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
+		"data-max-size and no-max-size": {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
+		"bad data-max-size":             {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
 		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
 		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
 		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},
@@ -348,7 +380,9 @@ func TestReportDataNodeOmitsSecrets(t *testing.T) {
 		Mode: config.ModeDataNode,
 		Data: &config.DataNode{
 			Enabled:           true,
-			S3Listen:          "127.0.0.1:9000",
+			DataShards:        4,
+			ParityShards:      2,
+			S3Listen:          "overlay:9000",
 			S3AccessKeyID:     "AKIAEXAMPLE",
 			S3SecretAccessKey: "must-never-appear-in-status",
 		},
@@ -360,7 +394,11 @@ anchor_attached: true
 dir:             /var/lib/conflux/data
 zone:            zone-a
 pqc_suite:       ML-KEM-1024+AES-256-GCM
-s3_listen:       127.0.0.1:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_listen:       overlay:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_endpoint:     http://[fd80::1]:9000
+s3_endpoint:     http://10.128.0.7:9000
+max_bytes:       10737418240  stored_bytes: 2147483648  available_bytes: 8589934592
+disk_free_bytes: 53687091200  disk_total_bytes: 107374182400
 buckets:         2  objects: 7  shards: 14  active_streams: 1
 ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 `,
@@ -368,11 +406,40 @@ ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 
 	reportDataNode(cfg, a)
 	s := out.String()
-	if !strings.Contains(s, "running (attached)") || !strings.Contains(s, "127.0.0.1:9000") || !strings.Contains(s, "buckets 2, objects 7, shards 14") {
-		t.Errorf("unexpected reportDataNode output:\n%s", s)
+	for _, want := range []string{
+		"running (attached)",
+		"erasure", "4+2",
+		"overlay:9000",
+		"http://[fd80::1]:9000",
+		"http://10.128.0.7:9000",
+		"2 GiB / 10 GiB (8 GiB available)",
+		"50 GiB free of 100 GiB",
+		"buckets 2, objects 7, shards 14",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("reportDataNode missing %q:\n%s", want, s)
+		}
 	}
 	if strings.Contains(s, "must-never-appear-in-status") {
 		t.Errorf("S3 secret leaked in status output:\n%s", s)
+	}
+
+	// Unlimited quota + auto erasure.
+	out.Reset()
+	cfgAuto := &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{Enabled: true}}
+	aUnlim := &daemonAnswers{
+		asked: true,
+		data: `running: true
+anchor_attached: true
+max_bytes: 0  stored_bytes: 512  available_bytes: 0
+buckets: 1  objects: 1  shards: 2  active_streams: 0
+ops: 1  refused: 0  repairs: 0  bitrot: 0  canaries: 0
+`,
+	}
+	reportDataNode(cfgAuto, aUnlim)
+	s = out.String()
+	if !strings.Contains(s, "auto") || !strings.Contains(s, "512 B used (unlimited)") {
+		t.Errorf("unlimited/auto reportDataNode output unexpected:\n%s", s)
 	}
 }
 
@@ -479,6 +546,63 @@ func TestRunDataNode(t *testing.T) {
 		_, errOut, code := capture(t, "datanode", "--tun", "--no-tun")
 		if code == ExitOK || !strings.Contains(errOut, "--tun and --no-tun contradict") {
 			t.Errorf("datanode --tun --no-tun exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ipv4 and no-ipv4 contradict", func(t *testing.T) {
+		pathstest.Root(t)
+		asRoot(t, true)
+		_, errOut, code := capture(t, "datanode", "--ipv4", "10.128.0.7/24", "--no-ipv4")
+		if code == ExitOK || !strings.Contains(errOut, "--ipv4 and --no-ipv4 contradict") {
+			t.Errorf("datanode --ipv4 --no-ipv4 exited %d:\n%s", code, errOut)
+		}
+	})
+
+	t.Run("ipv4 saved, preserved without prompt, cleared with no-ipv4, allowed with dormant gateway", func(t *testing.T) {
+		d := pathstest.Root(t)
+		asRoot(t, true)
+		was := atTerminal
+		atTerminal = func() bool { return false }
+		t.Cleanup(func() { atTerminal = was })
+
+		// Dormant gateway from an earlier up --gateway.
+		if err := config.Save(d, &config.Config{
+			Mode:      config.ModeTUN,
+			Taints:    []string{"edge"},
+			Gateway:   true,
+			ServeExit: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Set --ipv4 on switch to datanode.
+		capture(t, "datanode", "--yes", "--ipv4", "10.128.0.7/24", "--s3-listen", "overlay:9000")
+		cfg, err := config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.OverlayIPv4() != "10.128.0.7/24" {
+			t.Fatalf("after --ipv4: IPv4 = %q, want 10.128.0.7/24", cfg.OverlayIPv4())
+		}
+
+		// Re-run without --ipv4 preserves it without prompting.
+		capture(t, "datanode", "--yes", "--data-zone", "z2")
+		cfg, err = config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.OverlayIPv4() != "10.128.0.7/24" {
+			t.Fatalf("after re-run without --ipv4: IPv4 = %q, want preserved 10.128.0.7/24", cfg.OverlayIPv4())
+		}
+
+		// --no-ipv4 clears it to empty string (explicitly declined).
+		capture(t, "datanode", "--yes", "--no-ipv4")
+		cfg, err = config.Load(d)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if cfg.IPv4 == nil || *cfg.IPv4 != "" {
+			t.Fatalf("after --no-ipv4: IPv4 = %v, want pointer to \"\"", cfg.IPv4)
 		}
 	})
 

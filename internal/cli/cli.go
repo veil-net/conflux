@@ -53,6 +53,7 @@ func init() {
 		"proxy":     {run: runProxy, summary: "Publish local services in userspace without a TUN interface"},
 		"seed":      {run: runSeed, summary: "Run a userspace bootstrap and relay node"},
 		"datanode":  {run: runDataNode, summary: "Run a dedicated PQC RAID data node"},
+		"s3":        {run: runS3, summary: "Export or rotate DataNode S3 gateway credentials"},
 		"observe":   {run: runObserve, summary: "Monitor host traffic cryptography without joining the overlay"},
 		"start":     {run: runStart, summary: "Start the overlay node from the saved configuration"},
 		"down":      {run: runDown, summary: "Stop the overlay node (keep configuration and service)"},

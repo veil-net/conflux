@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -327,6 +329,9 @@ func TestS3ListenPortAndDataNodePrivilege(t *testing.T) {
 	}{
 		{"datanode host :80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:80"}}, 80},
 		{"datanode overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "overlay:80"}}, 0},
+		{"datanode tun overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true, S3Listen: "overlay:80"}}, 80},
+		{"up tun overlay:443", &config.Config{Mode: config.ModeTUN, Data: &config.DataNode{Enabled: true, S3Listen: "overlay:443"}}, 443},
+		{"proxy userspace overlay:80", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, S3Listen: "overlay:80"}}, 0},
 		{"co-located proxy disabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, S3Listen: "127.0.0.1:80"}}, 0},
 		{"co-located proxy enabled", &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:443"}}, 443},
 	} {
@@ -379,5 +384,44 @@ func TestARecordedDirectoryIsOneOfTheTwo(t *testing.T) {
 		if p, ok := RecordedPrivilege(d); !ok || p.Dir != want {
 			t.Errorf("a record naming %s is read as naming %q (%v), want %q", dir, p.Dir, ok, want)
 		}
+	}
+}
+
+func TestActiveDataDir(t *testing.T) {
+	d := dirs(t)
+
+	// Custom Data.Dir always wins.
+	custom := filepath.Join(t.TempDir(), "custom-data")
+	cfg := &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{Enabled: true, Dir: custom}}
+	if got := ActiveDataDir(d, cfg); got != custom {
+		t.Errorf("ActiveDataDir(custom) = %q, want %q", got, custom)
+	}
+
+	// Recorded privilege picks DataDir (account) vs RootDataDir (root).
+	if err := recordPrivilege(d, Privilege{Account: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ActiveDataDir(d, nil); got != d.DataDir() {
+		t.Errorf("ActiveDataDir(account) = %q, want %q", got, d.DataDir())
+	}
+
+	if err := recordPrivilege(d, Privilege{Account: false}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ActiveDataDir(d, nil); got != d.RootDataDir() {
+		t.Errorf("ActiveDataDir(root) = %q, want %q", got, d.RootDataDir())
+	}
+
+	// Without privilege record, falls back to existing DataDir else RootDataDir.
+	_ = os.Remove(d.PrivilegeFile())
+	if got := ActiveDataDir(d, nil); got != d.RootDataDir() {
+		t.Errorf("ActiveDataDir(none) = %q, want %q", got, d.RootDataDir())
+	}
+
+	if err := os.MkdirAll(d.DataDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := ActiveDataDir(d, nil); got != d.DataDir() {
+		t.Errorf("ActiveDataDir(DataDir exists) = %q, want %q", got, d.DataDir())
 	}
 }

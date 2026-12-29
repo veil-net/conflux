@@ -135,7 +135,9 @@ func restartWith(d paths.Dirs, mgr service.Manager) (time.Time, error) {
 	err := mgr.Restart()
 	if err != nil {
 		if why, ok := refusedSince(d, since); ok {
-			return since, refusal(why, againUp)
+			cfg, _ := config.Load(d)
+
+			return since, refusal(why, againFor(cfg))
 		}
 	}
 
@@ -154,9 +156,18 @@ func refusedSince(d paths.Dirs, since time.Time) (string, bool) {
 // told to do: conflux's own command, where anchor's words name anchorctl's flag. An ephemeral
 // run keeps nothing, so it is the run that is given one.
 const (
-	againUp        = "give this machine an IPv4:  conflux up --ipv4 ADDRESS"
-	againEphemeral = "give the run an IPv4:  run it again with --ipv4 ADDRESS"
+	againUp          = "give this machine an IPv4:  conflux up --ipv4 ADDRESS"
+	againDataNodeTUN = "give this machine an IPv4:  conflux datanode --tun --ipv4 ADDRESS"
+	againEphemeral   = "give the run an IPv4:  run it again with --ipv4 ADDRESS"
 )
+
+func againFor(cfg *config.Config) string {
+	if cfg != nil && cfg.Mode == config.ModeDataNode && cfg.NeedsTUN() {
+		return againDataNodeTUN
+	}
+
+	return againUp
+}
 
 // refusal is the error a start fails with where the supervisor gave the anchor up: its own
 // words, anchor's among them, and for a host without IPv6 given no IPv4 (daemon.NeedsIPv4) what
@@ -223,7 +234,7 @@ func waitFor(ctx context.Context, d paths.Dirs, cfg *config.Config,
 			// The supervisor gave the anchor up, for a reason no wait changes. Looked for at
 			// the status call's pace: a second late costs nothing beside ninety.
 			if why, ok := refusedSince(d, since); ok {
-				return anchorctl.Status{}, refusal(why, againUp)
+				return anchorctl.Status{}, refusal(why, againFor(cfg))
 			}
 
 			// A down that came after this start keeps the machine down: no anchor is coming.

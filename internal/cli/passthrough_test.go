@@ -200,12 +200,52 @@ func TestDataPassesThroughUnchanged(t *testing.T) {
 	anchorctlRun = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
 
-	want := []string{"data", "-put", "-bucket", "logs", "-key", "a/b"}
-	if _, errOut, code := capture(t, want...); code != ExitOK {
-		t.Fatalf("conflux data exited %d:\n%s", code, errOut)
+	// Managed pass-through uses Ctl.PassthroughEnv(), while this test sets ANCHOR_SOCKET
+	// and hits anchorctlAside (os.Environ()); both preserve operator env such as
+	// ANCHOR_S3_SECRET_KEY. Ctl.Env() stripping is tested in internal/anchorctl/ctl_test.go.
+	t.Setenv("ANCHOR_S3_SECRET_KEY", "ambient-secret-must-not-leak")
+
+	for _, want := range [][]string{
+		{"data", "-put", "-bucket", "logs", "-key", "a/b"},
+		{"data", "-put", "-bucket", "b", "-key", "k", "-file", "/path/big"},
+		{"data", "-get", "-bucket", "b", "-key", "k", "-out", "/path/out"},
+		{"data", "-delete-bucket", "b"},
+		{"data", "-rotate-s3-keys"},
+		{"forward", "-add", "127.0.0.1:8080=[fd00::1]:80"},
+	} {
+		gotArgs = nil
+
+		out, errOut, code := capture(t, want...)
+		if code != ExitOK {
+			t.Fatalf("conflux %v exited %d:\n%s", want, code, errOut)
+		}
+
+		if out != "" || errOut != "" {
+			t.Errorf("conflux %v buffered or printed unexpected output: stdout=%q stderr=%q", want, out, errOut)
+		}
+
+		if strings.Join(gotArgs, " ") != strings.Join(want, " ") {
+			t.Errorf("forwarded args = %v, want %v", gotArgs, want)
+		}
+
+		if strings.Contains(strings.Join(gotArgs, " "), "ambient-secret-must-not-leak") ||
+			strings.Contains(out, "ambient-secret-must-not-leak") ||
+			strings.Contains(errOut, "ambient-secret-must-not-leak") {
+			t.Errorf("conflux %v leaked ambient secret", want)
+		}
+	}
+}
+
+// TestHelpListsForwardPassThrough ensures `conflux help` lists the `forward` pass-through command.
+func TestHelpListsForwardPassThrough(t *testing.T) {
+	t.Cleanup(paths.UseRoot(t.TempDir()))
+
+	out, _, code := capture(t, "help")
+	if code != ExitOK {
+		t.Fatalf("help exited %d", code)
 	}
 
-	if strings.Join(gotArgs, " ") != strings.Join(want, " ") {
-		t.Errorf("forwarded args = %v, want %v", gotArgs, want)
+	if !strings.Contains(out, "\n  forward ") {
+		t.Errorf("conflux help does not list forward:\n%s", out)
 	}
 }

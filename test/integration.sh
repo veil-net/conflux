@@ -504,7 +504,7 @@ grep -q '127\.0\.0\.1:19000' <<<"$e_status" \
   || { echo "/var/lib/cfx-data-ext/s3.ini is not mode 0600" >&2; exit 1; }
 s3_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/s3.ini)
 [ -n "$s3_secret" ] || { echo "/var/lib/cfx-data-ext/s3.ini holds no aws_secret_access_key" >&2; exit 1; }
-if grep -qF "$s3_secret" <<<"$e_status"; then
+if grep -qF -- "$s3_secret" <<<"$e_status"; then
   echo "E status leaked aws_secret_access_key" >&2
   exit 1
 fi
@@ -528,9 +528,74 @@ crud_got=$(docker exec cfx-e conflux data -get -bucket ci-crud -key k1)
 [ "$crud_got" = "hello-crud" ] \
   || { echo "conflux data -get returned '$crud_got', want 'hello-crud'" >&2; exit 1; }
 docker exec cfx-e conflux data -delete -bucket ci-crud -key k1 >/dev/null
+docker exec cfx-e conflux data -delete-bucket ci-crud >/dev/null
 docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-test \
   http://127.0.0.1:19000 /var/lib/cfx-data-ext/s3.ini ci-s3 obj.txt "s3-sigv4-payload"
-echo "  local DataNode CRUD and SigV4 S3 test passed on E"
+# Verify persisted creds across restart without --s3-credentials-file, conflux s3 export,
+# and live conflux s3 rotate (old key 403, new key 200).
+docker exec cfx-e conflux data -create-bucket ci-rot >/dev/null
+docker exec cfx-e conflux data -put -bucket ci-rot -key r.txt -data "rot-ok" >/dev/null
+export_out=$(docker exec cfx-e conflux s3 export /var/lib/cfx-data-ext/exported-before.ini 2>&1) \
+  || { printf '%s\n' "$export_out" >&2; echo "conflux s3 export failed" >&2; exit 1; }
+[ "$(docker exec cfx-e stat -c '%a' /var/lib/cfx-data-ext/exported-before.ini)" = "600" ] \
+  || { echo "/var/lib/cfx-data-ext/exported-before.ini is not mode 0600" >&2; exit 1; }
+old_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/exported-before.ini)
+[ -n "$old_secret" ] || { echo "/var/lib/cfx-data-ext/exported-before.ini holds no aws_secret_access_key" >&2; exit 1; }
+if grep -qF -- "$old_secret" <<<"$export_out"; then
+  echo "conflux s3 export leaked the secret on stdout/stderr" >&2
+  exit 1
+fi
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-get \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-before.ini ci-rot r.txt "rot-ok"
+rot_out=$(docker exec cfx-e conflux s3 rotate --out /var/lib/cfx-data-ext/exported-after.ini 2>&1) \
+  || { printf '%s\n' "$rot_out" >&2; echo "conflux s3 rotate failed" >&2; exit 1; }
+[ "$(docker exec cfx-e stat -c '%a' /var/lib/cfx-data-ext/exported-after.ini)" = "600" ] \
+  || { echo "/var/lib/cfx-data-ext/exported-after.ini is not mode 0600" >&2; exit 1; }
+new_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/exported-after.ini)
+[ -n "$new_secret" ] && [ "$new_secret" != "$old_secret" ] \
+  || { echo "conflux s3 rotate did not produce a new secret" >&2; exit 1; }
+if grep -qF -- "$new_secret" <<<"$rot_out"; then
+  echo "conflux s3 rotate leaked the new secret on stdout/stderr" >&2
+  exit 1
+fi
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-denied \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-before.ini ci-rot r.txt
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-get \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-after.ini ci-rot r.txt "rot-ok"
+docker exec cfx-e python3 -c '
+import json
+p = "/var/lib/.conflux/conflux.json"
+with open(p) as f:
+    cfg = json.load(f)
+cfg.get("data", {}).pop("s3CredentialsFile", None)
+with open(p, "w") as f:
+    json.dump(cfg, f, indent=2)
+'
+docker exec cfx-e conflux down >/dev/null
+docker exec cfx-e conflux start >/dev/null
+SECONDS=0
+until e_tcp=$(docker exec cfx-e ss -ltnH 2>/dev/null || true) && grep -qE '127\.0\.0\.1:19000[[:space:]]' <<<"$e_tcp"; do
+  [ "$SECONDS" -lt 60 ] || { echo "S3 listener 127.0.0.1:19000 did not come back after restart" >&2; exit 1; }
+  sleep 1
+done
+restart_export_out=$(docker exec cfx-e conflux s3 export /var/lib/cfx-data-ext/exported-restart.ini 2>&1) \
+  || { printf '%s\n' "$restart_export_out" >&2; echo "conflux s3 export after restart failed" >&2; exit 1; }
+[ "$(docker exec cfx-e stat -c '%a' /var/lib/cfx-data-ext/exported-restart.ini)" = "600" ] \
+  || { echo "/var/lib/cfx-data-ext/exported-restart.ini is not mode 0600" >&2; exit 1; }
+restart_secret=$(docker exec cfx-e awk -F= '/^[[:space:]]*aws_secret_access_key[[:space:]]*=/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' /var/lib/cfx-data-ext/exported-restart.ini)
+[ "$restart_secret" = "$new_secret" ] \
+  || { echo "rotated secret did not persist across restart without --s3-credentials-file" >&2; exit 1; }
+if grep -qF -- "$new_secret" <<<"$restart_export_out"; then
+  echo "conflux s3 export after restart leaked the secret on stdout/stderr" >&2
+  exit 1
+fi
+docker exec cfx-e python3 /usr/local/bin/e2e-probe.py s3-get \
+  http://127.0.0.1:19000 /var/lib/cfx-data-ext/exported-restart.ini ci-rot r.txt "rot-ok"
+docker exec cfx-e conflux data -delete -bucket ci-rot -key r.txt >/dev/null
+docker exec cfx-e conflux data -delete-bucket ci-rot >/dev/null
+unset export_out rot_out restart_export_out old_secret new_secret restart_secret
+docker exec cfx-e rm -f /var/lib/cfx-data-ext/exported-before.ini /var/lib/cfx-data-ext/exported-after.ini /var/lib/cfx-data-ext/exported-restart.ini
+echo "  local DataNode CRUD, s3 export/rotate, and SigV4 S3 test passed on E"
 
 say "A co-locates a local DataNode with IPv6 S3; E encodes a 96 KiB object locally (alpha lacks CapDataNode); B fetches from A over IPv6 S3"
 A6=$(overlay_ip cfx-a)

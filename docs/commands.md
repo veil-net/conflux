@@ -5,7 +5,7 @@ to the embedded `anchorctl` unchanged — not parsed, not rewritten, not validat
 
 ## The split
 
-conflux's: `up`, `proxy`, `seed`, `datanode`, `observe`, `enrol`, `pair`, `start`, `down`, `install`, `reset`,
+conflux's: `up`, `proxy`, `seed`, `datanode`, `s3`, `observe`, `enrol`, `pair`, `start`, `down`, `install`, `reset`,
 `uninstall`, `renew`, `status`, `version`, `update`, `cert`, `help`, plus two hidden
 commands: `anchorctl` (the direct escape hatch) and `serve` (the boot service entry point).
 
@@ -13,7 +13,7 @@ anchorctl's, reached by typing them: `peers`, `nodes`, `route`, `routes`, `conne
 `events`, `metrics`, `refusals`, `export`, `inventory`, `telemetry`, `kill-flows`,
 `rekey`, `snapshot`, `block`, `unblock`, `blocks`, `policy-rules`, `rate-limits`,
 `residency`, `canary`, `active-defense`, `host-defense`, `crypto-gate`, `dns`,
-`data`, `data-acl`, `data-freeze`, `quarantine`, `unquarantine`, `quarantines`,
+`data`, `data-acl`, `data-freeze`, `forward`, `quarantine`, `unquarantine`, `quarantines`,
 `jit`, `revoke-jit`, `jits`, `taints`, `subnets`, `send`, `subscribe`, `keygen`,
 `issue`, `delegate`, `renew-link`, `install-link`, `id`, `inspect`, `config`,
 `mint-realm`, `mint-anchor`. The two `mint-*` verbs exist only in the lockdown build,
@@ -59,9 +59,10 @@ names them:
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
 | `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
-| `data [-start \| -stop \| -create-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects, and key rotation | none (local) |
+| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`), and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
+| `forward [-add LISTEN=TARGET \| -rm LISTEN]` | manages local-to-overlay TCP port forwards on loopback | none (local) |
 
 Orders that act on **another** member of the same realm need their capability in this
 machine's credential. Capabilities are the issuer's to grant, as taints are: an alpha
@@ -167,7 +168,7 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
            [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
            [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-           [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+           [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -285,7 +286,7 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
               [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
               [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-              [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+              [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -325,7 +326,7 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--cred-renewal-lead D | --no-cred-renewal-lead]
              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
              [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-             [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+             [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
@@ -358,7 +359,7 @@ See [modes.md](modes.md#seed--conflux-seed).
 ## `conflux datanode`
 
 ```
-conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port]
+conflux datanode [--tun | --no-tun] [--ipv4 ADDRESS | --no-ipv4] [--yes] [--taint T]... [--port N | --no-port]
                  [--uplink DEV | --no-uplink] [--peers [ANCHORID@]HOST:PORT]... [--no-peers]
                  [--api URL] [--low-latency | --no-low-latency] [--lan-discovery yes|no|auto]
                  [--fallback-peers SPEC]... [--no-fallback-peers] [--fallback-listen ADDR | --no-fallback-listen]
@@ -368,7 +369,7 @@ conflux datanode [--tun | --no-tun] [--yes] [--taint T]... [--port N | --no-port
                  [--cred-renewal-lead D | --no-cred-renewal-lead]
                  [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
                  [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-                 [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
+                 [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
                  [--s3-credentials-file FILE]
                  [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
                  [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
@@ -382,20 +383,25 @@ key rotation.
 | Flag | Description |
 |---|---|
 | `--tun`, `--no-tun` | Attach a TUN interface instead of running in userspace (default: userspace). |
+| `--ipv4 ADDRESS`, `--no-ipv4` | Overlay IPv4 address or CIDR prefix (used for dual-stack `overlay:<port>` S3 binding), or clear it. Never prompts; omitting preserves the saved address. |
 | `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
 | `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
+| `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
-| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` in userspace mode only — in TUN mode bind `[<overlay-ipv6>]:9000` directly; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |
 | `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
 
 `--data`, `--no-data`, and the `--data-*` / `--s3-*` flags above are also available on
 `conflux up`, `conflux proxy`, and `conflux seed` to co-locate a DataNode alongside an anchor.
-`--s3-secret-key` is intentionally omitted from the CLI; pass `--s3-credentials-file FILE` to
-retrieve auto-generated SigV4 credentials, or set `s3AccessKeyId`/`s3SecretAccessKey` in
-`conflux.json` (passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv).
+`--s3-secret-key` is intentionally omitted from the CLI; auto-generated SigV4 credentials persist
+across restarts in `<dataDir>/meta/s3.creds` and can be exported with `conflux s3 export FILE`,
+rotated live with `conflux s3 rotate [--out FILE]`, or written on start with
+`--s3-credentials-file FILE`. Static `s3AccessKeyId`/`s3SecretAccessKey` in `conflux.json` are
+passed to `anchorctl data -start` via `ANCHOR_S3_SECRET_KEY` rather than argv.
+
 `--data-dir` is refused with `--ephemeral`, and any custom `--data-dir` must be outside `<root>`
 (omit `--data-dir` to use conflux's managed data directory). For non-ephemeral service runs,
 `--s3-credentials-file` must also be outside `<root>`, and on Linux outside `/tmp`, `/var/tmp`
@@ -407,6 +413,24 @@ if a hand-edited `conflux.json` names one) any custom `--data-dir` located insid
 local shards, warn with shard count and total bytes, and require confirmation (or `--yes`) even
 when `manifest.b64` is absent. External custom `--data-dir` paths outside `<root>` are left
 untouched.
+
+## `conflux s3`
+
+```
+conflux s3 export [--out] FILE
+conflux s3 rotate [--out FILE]
+```
+
+Exports or rotates the managed DataNode S3 gateway's SigV4 credentials without printing the
+secret access key to stdout or stderr.
+
+- `conflux s3 export [--out] FILE` reads `<dataDir>/meta/s3.creds` safely (rejecting symlinks,
+  hardlinks, and traversal) — refusing to export stale credentials that disagree with static keys
+  or a live daemon — and writes a `0600` AWS INI file atomically.
+- `conflux s3 rotate [--out FILE]` validates `--out` before calling `anchorctl data -rotate-s3-keys`,
+  rotates the live listener's SigV4 keys without restarting, clears any static
+  `s3AccessKeyId`/`s3SecretAccessKey` in `conflux.json` (on non-ephemeral nodes) so restarts keep
+  the rotated credentials, and writes the new `0600` AWS INI file when `--out` is passed.
 
 ## `conflux observe`
 
@@ -784,7 +808,7 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 
 conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
 `fallback peers`, `fallback after`), local security settings (`outbound`, `renew lead`,
-`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled, `telemetry` (export),
+`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled (including `erasure`, `s3 url` endpoints, `quota`, and `disk` free/total), `telemetry` (export),
 `renewal` / `renewed` state, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
@@ -1012,7 +1036,7 @@ other refusal — passes through untouched.
 | Variable | Effect |
 |---|---|
 | `CONFLUX_DEBUG=1` | pass `-v` to anchord. |
-| `CONFLUX_EPHEMERAL=1` | send pass-through to the ephemeral anchor while an installed one runs too, which it otherwise reaches first. See [ephemeral.md](ephemeral.md#reaching-it-from-another-terminal). |
+| `CONFLUX_EPHEMERAL=1` | send pass-through and `conflux s3 export`/`rotate` to the ephemeral anchor while an installed one runs too, which they otherwise reach first. See [ephemeral.md](ephemeral.md#reaching-it-from-another-terminal). |
 | `CONFLUX_ALLOW_INSECURE_API=1` | permit a plain-http API base. For tests only. |
 | `ANCHOR_SOCKET`, `ANCHORD_TOKEN` | if already set, conflux leaves them alone and pass-through uses yours. conflux's own calls — `up`, `status`, `renew`, an ephemeral run's start — always use conflux's daemon, whatever these say. |
 

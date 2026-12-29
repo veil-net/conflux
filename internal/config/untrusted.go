@@ -1,10 +1,13 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 // ReadUntrusted reads a file in a directory another account can write -- anchord's own
@@ -19,13 +22,50 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 	}
 	defer f.Close()
 
+	return readOpenedUntrusted(f, path, max)
+}
+
+// ReadUntrustedIn reads rel under dir without following symlinks or reparse points on any
+// parent directory segment or the leaf file, refusing empty/./.. segments, ':' or raw '\'
+// on non-Windows, hardlinks, non-regular files, and files larger than max bytes.
+func ReadUntrustedIn(dir, rel string, max int64) ([]byte, error) {
+	if rel == "" {
+		return nil, errors.New("relative path must not be empty")
+	}
+
+	if filepath.IsAbs(rel) {
+		return nil, fmt.Errorf("%s must be a relative path", rel)
+	}
+
+	rawCheck := rel
+	if filepath.Separator == '\\' {
+		rawCheck = strings.ReplaceAll(rawCheck, `\`, "/")
+	} else if strings.ContainsRune(rawCheck, '\\') {
+		return nil, fmt.Errorf("%s contains invalid path separator", rel)
+	}
+
+	if strings.ContainsRune(rawCheck, ':') {
+		return nil, fmt.Errorf("%s contains invalid character ':'", rel)
+	}
+
+	segs := strings.Split(rawCheck, "/")
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return nil, fmt.Errorf("%s contains invalid path segment %q", rel, seg)
+		}
+	}
+
+	return readUntrustedIn(dir, segs, max)
+}
+
+func readOpenedUntrusted(f *os.File, display string, max int64) ([]byte, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 
 	if !Untrusted(fi, max) || !oneName(f) {
-		return nil, fmt.Errorf("%s is not a file conflux reads", path)
+		return nil, fmt.Errorf("%s is not a file conflux reads", display)
 	}
 
 	var r io.Reader = f
@@ -39,7 +79,7 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 	}
 
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("%s exceeds %d bytes", path, max)
+		return nil, fmt.Errorf("%s exceeds %d bytes", display, max)
 	}
 
 	return b, nil

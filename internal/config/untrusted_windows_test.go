@@ -4,10 +4,62 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestReadUntrustedRefusesALink: on Windows as on Unix, a file the account could have made
+// anything of is read only when it is one regular file of its own, under the size asked --
+// never through a symbolic link or a junction to something else, and never as a second
+// name of a file the account could name but not read.
+func TestReadUntrustedRefusesALink(t *testing.T) {
+	dir := t.TempDir()
+
+	ok := filepath.Join(dir, "subnets.json")
+	if err := os.WriteFile(ok, []byte(`{"subnets": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err := ReadUntrusted(ok, 1<<20); err != nil || string(b) != `{"subnets": []}` {
+		t.Errorf("ReadUntrusted = %q, %v", b, err)
+	}
+
+	if _, err := ReadUntrusted(ok, 4); err == nil {
+		t.Error("a file past the size asked was read")
+	}
+
+	elsewhere := t.TempDir()
+
+	secret := filepath.Join(elsewhere, "shadow")
+	if err := os.WriteFile(secret, []byte("SYSTEM's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A symbolic link needs SeCreateSymbolicLinkPrivilege, which CI's runners hold.
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatalf("make a symbolic link: %v", err)
+	}
+
+	hard := filepath.Join(dir, "hard")
+	if err := os.Link(secret, hard); err != nil {
+		t.Fatal(err)
+	}
+
+	// A junction needs no privilege at all, which is what makes it the account's way in.
+	junction := filepath.Join(dir, "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, elsewhere).CombinedOutput(); err != nil {
+		t.Fatalf("make a junction: %v\n%s", err, out)
+	}
+
+	for _, path := range []string{link, hard, junction} {
+		if b, err := ReadUntrusted(path, 1<<20); err == nil {
+			t.Errorf("%s was read: %q", path, b)
+		}
+	}
+}
 
 func TestReadUntrustedIn(t *testing.T) {
 	base := t.TempDir()
@@ -65,21 +117,60 @@ func TestReadUntrustedIn(t *testing.T) {
 		t.Error("ReadUntrustedIn accepted directory leaf")
 	}
 
-	// Symlink parent and leaf must be refused when the host allows creating them.
 	outside := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "s3.creds"), []byte("outside"), 0o600); err != nil {
+	outsideFile := filepath.Join(outside, "s3.creds")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	symParent := filepath.Join(base, "symmeta")
-	if err := os.Symlink(outside, symParent); err == nil {
-		if _, err := ReadUntrustedIn(base, filepath.Join("symmeta", "s3.creds"), 64<<10); err == nil {
-			t.Error("ReadUntrustedIn followed symlink parent directory")
-		}
+
+	// Hardlink leaf must be refused.
+	hardLeaf := filepath.Join(meta, "hard.creds")
+	if err := os.Link(outsideFile, hardLeaf); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "hard.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn read hardlinked leaf file")
+	}
+
+	// NTFS junctions (parent pointing outside, intra-root parent, and leaf) need no privilege.
+	juncParent := filepath.Join(base, "juncmeta")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncParent, outside).CombinedOutput(); err != nil {
+		t.Fatalf("make outside junction: %v\n%s", err, out)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("juncmeta", "s3.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed junction parent directory outside root")
+	}
+
+	juncIntra := filepath.Join(base, "juncintra")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncIntra, meta).CombinedOutput(); err != nil {
+		t.Fatalf("make intra-root junction: %v\n%s", err, out)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("juncintra", "s3.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed intra-root junction parent directory")
+	}
+
+	juncLeaf := filepath.Join(meta, "juncleaf")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncLeaf, outside).CombinedOutput(); err != nil {
+		t.Fatalf("make leaf junction: %v\n%s", err, out)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "juncleaf"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed junction leaf")
+	}
+
+	// Symlink parent and leaf must be refused (SeCreateSymbolicLinkPrivilege is held on CI runners).
+	symParent := filepath.Join(base, "symmeta")
+	if err := os.Symlink(outside, symParent); err != nil {
+		t.Fatalf("make parent symbolic link: %v", err)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("symmeta", "s3.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed symlink parent directory")
+	}
+
 	symLeaf := filepath.Join(meta, "sym.creds")
-	if err := os.Symlink(filepath.Join(outside, "s3.creds"), symLeaf); err == nil {
-		if _, err := ReadUntrustedIn(base, filepath.Join("meta", "sym.creds"), 64<<10); err == nil {
-			t.Error("ReadUntrustedIn followed symlink leaf file")
-		}
+	if err := os.Symlink(outsideFile, symLeaf); err != nil {
+		t.Fatalf("make leaf symbolic link: %v", err)
+	}
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "sym.creds"), 64<<10); err == nil {
+		t.Error("ReadUntrustedIn followed symlink leaf file")
 	}
 }

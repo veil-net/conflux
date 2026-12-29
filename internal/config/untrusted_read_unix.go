@@ -28,7 +28,7 @@ func readUntrustedIn(dir string, segs []string, max int64) ([]byte, error) {
 
 		nextFD, err := unix.Openat(curFD, seg, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if err != nil {
-			if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EMLINK) {
 				return nil, fmt.Errorf("%s is not a directory conflux reads: %w", curPath, err)
 			}
 

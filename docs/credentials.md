@@ -347,7 +347,7 @@ prints a hint suggesting `--outbound-only`, because conflux passes `-outbound-on
 explicitly on every start. `install-credential` rejects manifests that carry `outboundOnly`
 (even when set to `false`).
 
-`dataNode` is likewise only a hint: `conflux enrol` prints `Next: sudo conflux datanode`
+`dataNode` is likewise only a hint: `conflux enrol` prints `Next: sudo conflux datanode --s3-listen overlay:9000`
 (or `--data` beside exit/gateway hints) without enabling the DataNode automatically.
 
 ### Renewal, and what a lapse costs

@@ -269,6 +269,9 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 	if m.DataNode() && !cfg.DataEnabled() {
 		ui.Field("dataNode", "commissioned as a PQC RAID data node; conflux runs one only when told to")
 		dataHint = " --data"
+		if outboundHint == "" && !(m.Gateway() && !cfg.Gateway) {
+			dataHint = " --data --s3-listen overlay:9000"
+		}
 	}
 
 	switch {
@@ -289,9 +292,9 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		return nil
 	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "":
 		if m.FixedTerm() && m.ListenPort() > 0 {
-			ui.Printf("\nNext: sudo conflux datanode  (or: sudo conflux seed --data)\n")
+			ui.Printf("\nNext: sudo conflux datanode --s3-listen overlay:9000  (or: sudo conflux seed --data --s3-listen overlay:9000)\n")
 		} else {
-			ui.Printf("\nNext: sudo conflux datanode\n")
+			ui.Printf("\nNext: sudo conflux datanode --s3-listen overlay:9000\n")
 		}
 
 		return nil

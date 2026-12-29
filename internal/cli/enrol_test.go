@@ -889,7 +889,7 @@ func TestEnrolDataNodeIsHintOnly(t *testing.T) {
 		t.Errorf("cfg.DataEnabled() = true, want false (enrol must not auto-enable dataNode)")
 	}
 
-	if !strings.Contains(out.String(), "dataNode") || !strings.Contains(out.String(), "Next: sudo conflux datanode") {
+	if !strings.Contains(out.String(), "dataNode") || !strings.Contains(out.String(), "Next: sudo conflux datanode --s3-listen overlay:9000") {
 		t.Errorf("enrol output missing dataNode hint:\n%s", out.String())
 	}
 }
@@ -908,8 +908,26 @@ func TestEnrolDataNodeHintCombinations(t *testing.T) {
 		if strings.Contains(got, "datanode --outbound-only") {
 			t.Errorf("contradictory hint suggested datanode --outbound-only:\n%s", got)
 		}
-		if !strings.Contains(got, "Next: sudo conflux up --outbound-only --data") {
-			t.Errorf("expected up --outbound-only --data hint, got:\n%s", got)
+		if !strings.Contains(got, "Next: sudo conflux up --outbound-only --data\n") {
+			t.Errorf("expected up --outbound-only --data hint (no overlay S3), got:\n%s", got)
+		}
+	})
+
+	t.Run("dataNode-and-gateway", func(t *testing.T) {
+		doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], "dataNode": true, "gateway": true`, 1)
+		d, path := site(t, doc)
+		out, _ := captureUI(t)
+
+		if err := importCredential(d, path, "", ""); err != nil {
+			t.Fatalf("importCredential: %v", err)
+		}
+
+		got := out.String()
+		if strings.Contains(got, "--s3-listen overlay:9000") {
+			t.Errorf("gateway hint must not suggest --s3-listen overlay:9000:\n%s", got)
+		}
+		if !strings.Contains(got, "--data") {
+			t.Errorf("gateway+dataNode hint missing --data:\n%s", got)
 		}
 	})
 
@@ -925,8 +943,8 @@ func TestEnrolDataNodeHintCombinations(t *testing.T) {
 			t.Fatalf("importCredential: %v", err)
 		}
 
-		if got := out.String(); !strings.Contains(got, "Next: sudo conflux datanode  (or: sudo conflux seed --data)") {
-			t.Errorf("expected datanode/seed hint, got:\n%s", got)
+		if got := out.String(); !strings.Contains(got, "Next: sudo conflux datanode --s3-listen overlay:9000  (or: sudo conflux seed --data --s3-listen overlay:9000)") {
+			t.Errorf("expected datanode/seed hint with --s3-listen overlay:9000, got:\n%s", got)
 		}
 	})
 }

@@ -380,7 +380,9 @@ func TestReportDataNodeOmitsSecrets(t *testing.T) {
 		Mode: config.ModeDataNode,
 		Data: &config.DataNode{
 			Enabled:           true,
-			S3Listen:          "127.0.0.1:9000",
+			DataShards:        4,
+			ParityShards:      2,
+			S3Listen:          "overlay:9000",
 			S3AccessKeyID:     "AKIAEXAMPLE",
 			S3SecretAccessKey: "must-never-appear-in-status",
 		},
@@ -392,7 +394,11 @@ anchor_attached: true
 dir:             /var/lib/conflux/data
 zone:            zone-a
 pqc_suite:       ML-KEM-1024+AES-256-GCM
-s3_listen:       127.0.0.1:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_listen:       overlay:9000  region: veilnet  access_key_id: AKIAEXAMPLE
+s3_endpoint:     http://[fd80::1]:9000
+s3_endpoint:     http://10.128.0.7:9000
+max_bytes:       10737418240  stored_bytes: 2147483648  available_bytes: 8589934592
+disk_free_bytes: 53687091200  disk_total_bytes: 107374182400
 buckets:         2  objects: 7  shards: 14  active_streams: 1
 ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 `,
@@ -400,11 +406,40 @@ ops:             20  refused: 1  repairs: 0  bitrot: 0  canaries: 0
 
 	reportDataNode(cfg, a)
 	s := out.String()
-	if !strings.Contains(s, "running (attached)") || !strings.Contains(s, "127.0.0.1:9000") || !strings.Contains(s, "buckets 2, objects 7, shards 14") {
-		t.Errorf("unexpected reportDataNode output:\n%s", s)
+	for _, want := range []string{
+		"running (attached)",
+		"erasure", "4+2",
+		"overlay:9000",
+		"http://[fd80::1]:9000",
+		"http://10.128.0.7:9000",
+		"2 GiB / 10 GiB (8 GiB available)",
+		"50 GiB free of 100 GiB",
+		"buckets 2, objects 7, shards 14",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("reportDataNode missing %q:\n%s", want, s)
+		}
 	}
 	if strings.Contains(s, "must-never-appear-in-status") {
 		t.Errorf("S3 secret leaked in status output:\n%s", s)
+	}
+
+	// Unlimited quota + auto erasure.
+	out.Reset()
+	cfgAuto := &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{Enabled: true}}
+	aUnlim := &daemonAnswers{
+		asked: true,
+		data: `running: true
+anchor_attached: true
+max_bytes: 0  stored_bytes: 512  available_bytes: 0
+buckets: 1  objects: 1  shards: 2  active_streams: 0
+ops: 1  refused: 0  repairs: 0  bitrot: 0  canaries: 0
+`,
+	}
+	reportDataNode(cfgAuto, aUnlim)
+	s = out.String()
+	if !strings.Contains(s, "auto") || !strings.Contains(s, "512 B used (unlimited)") {
+		t.Errorf("unlimited/auto reportDataNode output unexpected:\n%s", s)
 	}
 }
 

@@ -807,7 +807,7 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 
 conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
 `fallback peers`, `fallback after`), local security settings (`outbound`, `renew lead`,
-`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled, `telemetry` (export),
+`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled (including `erasure`, `s3 url` endpoints, `quota`, and `disk` free/total), `telemetry` (export),
 `renewal` / `renewed` state, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no

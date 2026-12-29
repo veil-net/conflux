@@ -949,28 +949,57 @@ func TestEnrolDataNodeHintCombinations(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name  string
-		cfg   config.Config
-		extra string
+		name      string
+		cfg       config.Config
+		extra     string
+		fixedTerm bool
+		wantSub   string
 	}{
 		{
-			name:  "saved-gateway-manifest-dataNode-exit-gateway",
-			cfg:   config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
-			extra: `"dataNode": true, "exit": true, "gateway": true`,
+			name:    "saved-gateway-manifest-dataNode-exit-gateway",
+			cfg:     config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
+			extra:   `"dataNode": true, "exit": true, "gateway": true`,
+			wantSub: "Next: sudo conflux up --serve-exit --gateway",
 		},
 		{
-			name:  "saved-gateway-manifest-dataNode-exit",
-			cfg:   config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
-			extra: `"dataNode": true, "exit": true`,
+			name:    "saved-gateway-manifest-dataNode-exit",
+			cfg:     config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: false},
+			extra:   `"dataNode": true, "exit": true`,
+			wantSub: "Next: sudo conflux up --serve-exit",
 		},
 		{
-			name:  "saved-outboundOnly-manifest-dataNode-exit",
-			cfg:   config.Config{Mode: config.ModeTUN, OutboundOnly: true},
-			extra: `"dataNode": true, "exit": true`,
+			name:    "saved-outboundOnly-manifest-dataNode-exit",
+			cfg:     config.Config{Mode: config.ModeTUN, OutboundOnly: true},
+			extra:   `"dataNode": true, "exit": true`,
+			wantSub: "Next: sudo conflux up --serve-exit",
+		},
+		{
+			name:      "saved-outboundOnly-manifest-dataNode-fixedTerm",
+			cfg:       config.Config{Mode: config.ModeTUN, OutboundOnly: true},
+			extra:     `"dataNode": true, "listenPort": 4700`,
+			fixedTerm: true,
+			wantSub:   "Next: sudo conflux up --data",
+		},
+		{
+			name:    "saved-gateway-subnets-manifest-dataNode",
+			cfg:     config.Config{Mode: config.ModeTUN, Gateway: true, Subnets: []string{"10.0.0.0/24"}},
+			extra:   `"dataNode": true`,
+			wantSub: "Next: sudo conflux up --data",
+		},
+		{
+			name:    "saved-gateway-serveExit-manifest-dataNode-exit-gateway",
+			cfg:     config.Config{Mode: config.ModeTUN, Gateway: true, ServeExit: true},
+			extra:   `"dataNode": true, "exit": true, "gateway": true`,
+			wantSub: "Next: sudo conflux up --data",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := strings.Replace(guardianDoc, `"taints": []`, `"taints": [], `+tc.extra, 1)
+			if tc.fixedTerm {
+				doc = strings.Replace(doc, `"renewalUrl": "https://guardian.example.gov/nodes/abc/credential",`, "", 1)
+				doc = strings.Replace(doc, `"renewalAuth": "node-secret",`, "", 1)
+				doc = strings.Replace(doc, `"renewalSecret": "abc.c2VjcmV0",`, "", 1)
+			}
 			d, path := site(t, doc)
 			if err := config.Save(d, &tc.cfg); err != nil {
 				t.Fatal(err)
@@ -981,8 +1010,12 @@ func TestEnrolDataNodeHintCombinations(t *testing.T) {
 				t.Fatalf("importCredential: %v", err)
 			}
 
-			if got := out.String(); strings.Contains(got, "--s3-listen overlay:9000") {
+			got := out.String()
+			if strings.Contains(got, "--s3-listen overlay:9000") {
 				t.Errorf("%s: enrol hint must not suggest --s3-listen overlay:9000:\n%s", tc.name, got)
+			}
+			if !strings.Contains(got, "--data") || !strings.Contains(got, tc.wantSub) {
+				t.Errorf("%s: enrol hint missing %q / --data:\n%s", tc.name, tc.wantSub, got)
 			}
 		})
 	}

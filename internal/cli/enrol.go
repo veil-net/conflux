@@ -290,7 +290,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		ui.Printf("\nNext: sudo conflux up --gateway --subnet SUBNET%s%s%s\n", noIPv4Hint, outboundHint, dataHint)
 
 		return nil
-	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "":
+	case m.DataNode() && !cfg.DataEnabled() && outboundHint == "" && !cfg.OutboundOnly && !cfg.Gateway:
 		if m.FixedTerm() && m.ListenPort() > 0 {
 			ui.Printf("\nNext: sudo conflux datanode --s3-listen overlay:9000  (or: sudo conflux seed --data --s3-listen overlay:9000)\n")
 		} else {
@@ -298,7 +298,7 @@ func importCredential(d paths.Dirs, manifestPath, apiBase, ipv4Flag string) erro
 		}
 
 		return nil
-	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0 && outboundHint == "":
+	case m.FixedTerm() && !m.Exit() && !m.Gateway() && m.ListenPort() > 0 && outboundHint == "" && !cfg.OutboundOnly && !cfg.Gateway:
 		ui.Printf("\nNext: sudo conflux seed\n")
 
 		return nil

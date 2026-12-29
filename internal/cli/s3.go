@@ -197,21 +197,46 @@ func runS3Export(ctx context.Context, args []string) int {
 
 	var live *anchorctl.DataStatus
 	if _, err := os.Stat(d.Socket()); err == nil {
-		if ctl, err := runCtl(d); err == nil {
-			if st, err := ctl.DataStatus(ctx); err == nil {
-				live = &st
+		ctl, err := runCtl(d)
+		if err != nil {
+			return fail(err)
+		}
+
+		st, err := ctl.DataStatus(ctx)
+		if err != nil {
+			if ephemeral || !isStaleSocketErr(err) {
+				return fail(err)
 			}
+		} else {
+			live = &st
 		}
 	}
 
-	return exportS3To(ctx, d, cfg, out, evalParent, base, ephemeral, live)
+	return exportS3To(d, cfg, out, evalParent, base, ephemeral, live)
 }
 
-func exportS3To(_ context.Context, d paths.Dirs, cfg *config.Config, out, outDir, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
+func isStaleSocketErr(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+
+	msg := strings.ToLower(err.Error())
+
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such file")
+}
+
+func exportS3To(d paths.Dirs, cfg *config.Config, out, outDir, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
+	if live != nil && live.Running && live.S3AccessKeyID == "" {
+		return fail(errors.New("running DataNode has S3 disabled"))
+	}
+
 	var dataDir string
-	if live != nil && live.Running && live.Dir != "" {
+	switch {
+	case live != nil && live.Running && live.Dir != "":
 		dataDir = live.Dir
-	} else {
+	case ephemeral:
+		dataDir = d.DataDir()
+	default:
 		dataDir = daemon.ActiveDataDir(d, cfg)
 	}
 
@@ -249,16 +274,16 @@ func exportS3To(_ context.Context, d paths.Dirs, cfg *config.Config, out, outDir
 	switch {
 	case live != nil && live.Running && live.S3AccessKeyID != "":
 		switch {
-		case haveFile && fileAK == live.S3AccessKeyID:
-			ak, sk, reg = fileAK, fileSK, fileReg
 		case staticAK != "" && staticSK != "" && staticAK == live.S3AccessKeyID:
 			ak, sk = staticAK, staticSK
+		case haveFile && fileAK == live.S3AccessKeyID:
+			ak, sk, reg = fileAK, fileSK, fileReg
 		default:
 			return fail(fmt.Errorf("active S3 access key %s does not match persisted meta/s3.creds or static keys in conflux.json", live.S3AccessKeyID))
 		}
 	case haveFile:
-		if staticAK != "" && staticAK != fileAK {
-			return fail(errors.New("persisted meta/s3.creds disagrees with static s3AccessKeyId in conflux.json; start the daemon or run 'conflux s3 rotate'"))
+		if staticAK != "" && (staticAK != fileAK || staticSK != fileSK) {
+			return fail(errors.New("persisted meta/s3.creds disagrees with static S3 credentials in conflux.json; start the daemon or run 'conflux s3 rotate'"))
 		}
 
 		ak, sk, reg = fileAK, fileSK, fileReg

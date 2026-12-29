@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/anchorctl"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths/pathstest"
 )
@@ -47,7 +48,7 @@ func TestS3ExportWrites0600INIAndNeverLeaksSecret(t *testing.T) {
 	asRoot(t, true)
 
 	const secret = "export-secret-never-printed-12345"
-	metaDir := filepath.Join(d.RootDataDir(), "meta")
+	metaDir := filepath.Join(d.DataDir(), "meta")
 	if err := os.MkdirAll(metaDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	out, errOut := captureUI(t)
 
 	const secret = "helper-export-secret-123456"
-	metaDir := filepath.Join(d.RootDataDir(), "meta")
+	metaDir := filepath.Join(d.DataDir(), "meta")
 	if err := os.MkdirAll(metaDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	}
 
 	outFile := filepath.Join(t.TempDir(), "exported.ini")
-	code := exportS3To(t.Context(), d, cfg, outFile, filepath.Dir(outFile), filepath.Base(outFile), true, nil)
+	code := exportS3To(d, cfg, outFile, filepath.Dir(outFile), filepath.Base(outFile), true, nil)
 	if code != ExitOK {
 		t.Fatalf("exportS3To exited %d:\n%s", code, errOut.String())
 	}
@@ -248,5 +249,89 @@ func TestS3OutEdgeCases(t *testing.T) {
 	existingDir := t.TempDir()
 	if _, _, err := validateS3OutPath(d, true, existingDir); err == nil || !strings.Contains(err.Error(), "directory") {
 		t.Errorf("validateS3OutPath(existing dir) = %v, want directory error", err)
+	}
+}
+
+func TestS3ExportLiveAndPrecedence(t *testing.T) {
+	d := pathstest.Root(t)
+	const (
+		fileSecret   = "file-secret-value-111111"
+		staticSecret = "static-secret-value-222222"
+	)
+
+	writeCreds := func(dir, ak, sk string) {
+		t.Helper()
+		metaDir := filepath.Join(dir, "meta")
+		if err := os.MkdirAll(metaDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(metaDir, "s3.creds"),
+			[]byte("[default]\naws_access_key_id = "+ak+"\naws_secret_access_key = "+sk+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeCreds(d.RootDataDir(), "VNSAME01", fileSecret)
+
+	// 1. Running DataNode with S3 disabled must refuse even when meta/s3.creds exists.
+	out, errOut := captureUI(t)
+	outFile := filepath.Join(t.TempDir(), "disabled.ini")
+	liveDisabled := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: ""}
+	if code := exportS3To(d, nil, outFile, filepath.Dir(outFile), filepath.Base(outFile), false, liveDisabled); code == ExitOK {
+		t.Errorf("exportS3To with running S3-disabled DataNode succeeded:\nstdout=%s\nstderr=%s", out.String(), errOut.String())
+	}
+
+	// 2. Live static key with same access key ID but differing secret beats stale meta/s3.creds.
+	out.Reset()
+	errOut.Reset()
+	cfgStatic := &config.Config{
+		Mode: config.ModeDataNode,
+		Data: &config.DataNode{
+			Enabled:           true,
+			S3Listen:          "127.0.0.1:9000",
+			S3AccessKeyID:     "VNSAME01",
+			S3SecretAccessKey: staticSecret,
+		},
+	}
+	liveSameAK := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNSAME01", S3Listen: "127.0.0.1:9000"}
+	precFile := filepath.Join(t.TempDir(), "prec.ini")
+	if code := exportS3To(d, cfgStatic, precFile, filepath.Dir(precFile), filepath.Base(precFile), false, liveSameAK); code != ExitOK {
+		t.Fatalf("exportS3To(live static precedence) exited %d:\n%s", code, errOut.String())
+	}
+	raw, err := os.ReadFile(precFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, sk, _, err := config.ParseS3CredentialsINI(raw); err != nil || sk != staticSecret {
+		t.Errorf("live static precedence exported secret = %q (err %v), want static secret", sk, err)
+	}
+
+	// 3. Stopped node with same access key ID but differing static secret must refuse.
+	out.Reset()
+	errOut.Reset()
+	stoppedFile := filepath.Join(t.TempDir(), "stopped.ini")
+	if code := exportS3To(d, cfgStatic, stoppedFile, filepath.Dir(stoppedFile), filepath.Base(stoppedFile), false, nil); code == ExitOK {
+		t.Errorf("exportS3To(stopped differing static secret) succeeded, want refusal")
+	}
+
+	// 4. Ephemeral with Privilege{Account: false} and no live Dir reads d.DataDir() (not d.RootDataDir()).
+	dEph := pathstest.Root(t)
+	if err := os.WriteFile(dEph.PrivilegeFile(), []byte(`{"account":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeCreds(dEph.RootDataDir(), "VNWRONG1", "wrong-root-secret-333333")
+	writeCreds(dEph.DataDir(), "VNEPH001", "eph-data-secret-444444")
+	out.Reset()
+	errOut.Reset()
+	ephFile := filepath.Join(t.TempDir(), "eph.ini")
+	if code := exportS3To(dEph, nil, ephFile, filepath.Dir(ephFile), filepath.Base(ephFile), true, nil); code != ExitOK {
+		t.Fatalf("exportS3To(ephemeral) exited %d:\n%s", code, errOut.String())
+	}
+	raw, err = os.ReadFile(ephFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ak, _, _, err := config.ParseS3CredentialsINI(raw); err != nil || ak != "VNEPH001" {
+		t.Errorf("ephemeral export read ak=%q (err %v), want VNEPH001 from d.DataDir()", ak, err)
 	}
 }

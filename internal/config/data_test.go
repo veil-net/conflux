@@ -167,6 +167,40 @@ func TestModeDataNodeConfigBehavior(t *testing.T) {
 		t.Errorf("active Gateway + host S3 failed Validate(): %v", err)
 	}
 
+	// Active Gateway + disabled DataNode + overlay:9000 is allowed (S3 is not running).
+	activeGWDisabled := &Config{
+		Mode:      ModeTUN,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: false, S3Listen: "overlay:9000"},
+	}
+	if err := activeGWDisabled.Validate(); err != nil {
+		t.Errorf("active Gateway + disabled DataNode + overlay:9000 failed Validate(): %v", err)
+	}
+
+	// ModeProxy + active Gateway + overlay:9000 must be refused.
+	proxyActiveGW := &Config{
+		Mode:      ModeProxy,
+		Gateway:   true,
+		ServeExit: true,
+		Data:      &DataNode{Enabled: true, S3Listen: "overlay:9000"},
+	}
+	if err := proxyActiveGW.Validate(); err == nil || !strings.Contains(err.Error(), "overlay:") {
+		t.Errorf("ModeProxy active Gateway + overlay:9000 Validate() = %v, want error naming overlay:", err)
+	}
+
+	// ModeSeed keeps dormant Gateway and IPv4 unused, so both together remain valid.
+	seedDormantGW := &Config{
+		Mode:      ModeSeed,
+		Port:      4700,
+		Gateway:   true,
+		ServeExit: true,
+		IPv4:      &ip,
+	}
+	if err := seedDormantGW.Validate(); err != nil {
+		t.Errorf("ModeSeed with dormant Gateway and IPv4 failed Validate(): %v", err)
+	}
+
 	cfg.Data = &DataNode{TUN: true}
 	if !cfg.NeedsTUN() {
 		t.Error("ModeDataNode with Data.TUN=true: NeedsTUN() = false, want true")
@@ -399,6 +433,32 @@ region = eu-west-1
 	}
 	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\naws_access_key_id=VN1234\naws_secret_access_key=validsecret123456\nregion=BAD_REGION\n")); err == nil {
 		t.Error("expected bad region error")
+	}
+
+	// Invalid secret in [default] must fail without leaking the secret value.
+	const badSpaceSecret = "bad secret with spaces"
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\naws_access_key_id=VN1234\naws_secret_access_key=" + badSpaceSecret + "\n")); err == nil || strings.Contains(err.Error(), badSpaceSecret) {
+		t.Errorf("ParseS3CredentialsINI invalid secret err = %v", err)
+	}
+
+	// Malformed line without '=' inside [default] fails.
+	if _, _, _, err := ParseS3CredentialsINI([]byte("[default]\nnot-a-key-value-pair\n")); err == nil {
+		t.Error("expected malformed line error")
+	}
+
+	// Alias keys, case-insensitive [DEFAULT], and CRLF line endings parse cleanly.
+	aliasCRLF := "[DEFAULT]\r\naccess_key_id = VNALIAS1\r\nsecret_access_key = aliassecretvalue12345\r\nregion = ap-southeast-2\r\n"
+	ak, sk, reg, err = ParseS3CredentialsINI([]byte(aliasCRLF))
+	if err != nil || ak != "VNALIAS1" || sk != "aliassecretvalue12345" || reg != "ap-southeast-2" {
+		t.Errorf("alias/CRLF parse = (%q, %q, %q, %v)", ak, sk, reg, err)
+	}
+
+	// FormatS3CredentialsINI rejects invalid secret and invalid region without leaking the secret.
+	if _, err := FormatS3CredentialsINI("VN1234", badSpaceSecret, "veilnet"); err == nil || strings.Contains(err.Error(), badSpaceSecret) {
+		t.Errorf("FormatS3CredentialsINI invalid secret err = %v", err)
+	}
+	if _, err := FormatS3CredentialsINI("VN1234", "validsecret123456", "BAD_REGION"); err == nil {
+		t.Error("FormatS3CredentialsINI invalid region succeeded")
 	}
 }
 

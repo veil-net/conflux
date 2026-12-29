@@ -250,7 +250,6 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 		t.Errorf("parsed exported INI = (%q, %q, %q, %v)", ak, sk, reg, err)
 	}
 
-	// Refuse mismatched static keys when live status reports a different access key ID.
 	cfgStatic := &config.Config{
 		Mode: config.ModeDataNode,
 		Data: &config.DataNode{

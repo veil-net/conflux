@@ -67,8 +67,9 @@ const (
 	// ModeDataNode runs a dedicated decentralized PQC RAID data node (anchor/data/1)
 	// attached to an anchor (userspace by default, or TUN when Data.TUN is true).
 	// It preserves IPv4 for dual-stack overlay S3 and host reachability. Like ModeSeed,
-	// it serves no proxies, subnets, exits, gateway, outbound-only, crypto-gate, or DNS
-	// stub; those fields stay in conflux.json unused.
+	// it serves no proxies (dropped/refused), subnets, exits, gateway, outbound-only,
+	// crypto-gate, or DNS stub; subnets, exits, gateway, outbound-only, crypto-gate, and
+	// dnsListen stay in conflux.json unused.
 	ModeDataNode Mode = "datanode"
 )
 

@@ -200,8 +200,9 @@ func TestDataPassesThroughUnchanged(t *testing.T) {
 	anchorctlRun = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
 
-	// Pass-through uses Ctl.PassthroughEnv(); Ctl.Env() stripping of ambient
-	// ANCHOR_S3_SECRET_KEY is covered in internal/anchorctl/ctl_test.go.
+	// Managed pass-through uses Ctl.PassthroughEnv(), while this test sets ANCHOR_SOCKET
+	// and hits anchorctlAside (os.Environ()); both preserve operator env such as
+	// ANCHOR_S3_SECRET_KEY. Ctl.Env() stripping is tested in internal/anchorctl/ctl_test.go.
 	t.Setenv("ANCHOR_S3_SECRET_KEY", "ambient-secret-must-not-leak")
 
 	for _, want := range [][]string{

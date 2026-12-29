@@ -154,8 +154,8 @@ func finishAtomicTemp(tmp *os.File, tmpName string, perm fs.FileMode, uid, gid i
 		}
 	}
 
-	// Explicitly, and before the write: CreateTemp is 0600 before umask, which is
-	// neither reliably what we want nor reliably narrower.
+	// Explicitly, and before the write: os.CreateTemp creates 0600 before umask (not reliably
+	// narrower than perm), and createTempInRoot applies perm before umask (umask may strip bits).
 	if err := tmp.Chmod(perm); err != nil {
 		return fmt.Errorf("chmod %s: %w", tmpName, err)
 	}

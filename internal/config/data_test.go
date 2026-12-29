@@ -222,7 +222,7 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		"nested root": filepath.Join(root, "sub", "s3.ini"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := CheckServiceS3CredentialsFile(root, p)
+			err := CheckServiceS3CredentialsFile(root, p, "data.s3CredentialsFile")
 			if err == nil || !strings.Contains(err.Error(), "must be outside") {
 				t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want 'must be outside'", root, p, err)
 			}
@@ -236,7 +236,7 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		safe = filepath.Join(t.TempDir(), "s3.ini")
 	}
-	if err := CheckServiceS3CredentialsFile(root, safe); err != nil {
+	if err := CheckServiceS3CredentialsFile(root, safe, "data.s3CredentialsFile"); err != nil {
 		t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want nil", root, safe, err)
 	}
 
@@ -252,7 +252,7 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 			"run-user": {path: "/run/user/1000/s3.ini", want: "ProtectHome=read-only"},
 		} {
 			t.Run("linux-"+name, func(t *testing.T) {
-				err := CheckServiceS3CredentialsFile(root, tc.path)
+				err := CheckServiceS3CredentialsFile(root, tc.path, "data.s3CredentialsFile")
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("CheckServiceS3CredentialsFile(%q, %q) = %v, want substring %q", root, tc.path, err, tc.want)
 				}
@@ -270,7 +270,7 @@ func TestCheckServiceS3CredentialsFile(t *testing.T) {
 		if err := os.Symlink("/var/lib/conflux-test", link); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini")); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
+		if err := CheckServiceS3CredentialsFile(root, filepath.Join(link, "s3.ini"), "data.s3CredentialsFile"); err == nil || !strings.Contains(err.Error(), "PrivateTmp=yes") {
 			t.Errorf("symlink under /tmp: err = %v, want PrivateTmp=yes", err)
 		}
 	}
@@ -350,8 +350,8 @@ func TestFormatByteSize(t *testing.T) {
 }
 
 func TestS3CredentialsINI(t *testing.T) {
-	if err := ValidateS3CredentialsFilePath("relative.ini"); err == nil {
-		t.Error("expected relative path error")
+	if err := ValidateS3CredentialsFilePath("--out", "relative.ini"); err == nil || !strings.Contains(err.Error(), "--out") {
+		t.Errorf("expected relative path error naming --out, got %v", err)
 	}
 
 	ini, err := FormatS3CredentialsINI("VN123456", "supersecretkey123456", "", "http://[fd80::1]:9000\r\ninjected", "http://10.128.0.7:9000")

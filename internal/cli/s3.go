@@ -83,7 +83,7 @@ func s3Target(sub string, args []string) (d paths.Dirs, ephemeral bool, code int
 }
 
 func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) error {
-	if err := config.ValidateS3CredentialsFilePath(out); err != nil {
+	if err := config.ValidateS3CredentialsFilePath("--out", out); err != nil {
 		return err
 	}
 
@@ -92,7 +92,7 @@ func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) error {
 			return err
 		}
 	} else {
-		if err := config.CheckServiceS3CredentialsFile(d.Root, out); err != nil {
+		if err := config.CheckServiceS3CredentialsFile(d.Root, out, "--out"); err != nil {
 			return err
 		}
 	}

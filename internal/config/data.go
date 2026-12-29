@@ -155,7 +155,7 @@ func (d *DataNode) Validate() error {
 	}
 
 	if d.S3CredentialsFile != "" {
-		if err := ValidateS3CredentialsFilePath(d.S3CredentialsFile); err != nil {
+		if err := ValidateS3CredentialsFilePath("data.s3CredentialsFile", d.S3CredentialsFile); err != nil {
 			return err
 		}
 	}
@@ -197,22 +197,22 @@ func (d *DataNode) Validate() error {
 }
 
 // ValidateS3CredentialsFilePath checks that p is an absolute path naming a file
-// (no NUL bytes, trailing slash/dot/space, or "."/".." basename).
-func ValidateS3CredentialsFilePath(p string) error {
+// (no NUL bytes, trailing slash/dot/space, or "."/".." basename), reporting label in errors.
+func ValidateS3CredentialsFilePath(label, p string) error {
 	if strings.ContainsRune(p, 0) {
-		return errors.New("data.s3CredentialsFile must not contain NUL bytes")
+		return fmt.Errorf("%s must not contain NUL bytes", label)
 	}
 
 	if !filepath.IsAbs(p) {
-		return fmt.Errorf("data.s3CredentialsFile %q must be an absolute path", p)
+		return fmt.Errorf("%s %q must be an absolute path", label, p)
 	}
 
 	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
-		return fmt.Errorf("data.s3CredentialsFile %q must name a file, not a directory or trailing dot", p)
+		return fmt.Errorf("%s %q must name a file, not a directory or trailing dot", label, p)
 	}
 
 	if base := filepath.Base(p); base == "." || base == ".." {
-		return fmt.Errorf("data.s3CredentialsFile %q must name a file", p)
+		return fmt.Errorf("%s %q must name a file", label, p)
 	}
 
 	return nil
@@ -311,15 +311,15 @@ func ParseS3CredentialsINI(raw []byte) (accessKeyID, secretAccessKey, region str
 }
 
 // CheckServiceS3CredentialsFile checks whether path is safe for a persistent boot-service
-// DataNode's --s3-credentials-file: it must resolve cleanly outside conflux's managed root,
-// and on Linux outside directories isolated or made read-only by systemd's unit hardening
-// (PrivateTmp=yes and ProtectHome=read-only).
-func CheckServiceS3CredentialsFile(root, path string) error {
-	if err := checkSystemdS3CredsPath(path); err != nil {
+// DataNode's --s3-credentials-file (or an exported credentials file named by label): it must
+// resolve cleanly outside conflux's managed root, and on Linux outside directories isolated or
+// made read-only by systemd's unit hardening (PrivateTmp=yes and ProtectHome=read-only).
+func CheckServiceS3CredentialsFile(root, path, label string) error {
+	if err := checkSystemdS3CredsPath(path, label); err != nil {
 		return err
 	}
 
-	return paths.CheckOutsideRootNamed(root, path, "data.s3CredentialsFile", "")
+	return paths.CheckOutsideRootNamed(root, path, label, "")
 }
 
 // ValidateS3Listen validates an S3 HTTP gateway listen address, matching

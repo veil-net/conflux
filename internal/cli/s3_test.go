@@ -129,10 +129,11 @@ func TestS3RotateValidatesOutBeforeRPCAndClearsStaticKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Invalid --out (relative path or inside root) must fail BEFORE attempting any RPC/socket check.
+	// Invalid --out (relative path or inside root) must fail BEFORE attempting any RPC/socket check
+	// and report --out (not data.s3CredentialsFile).
 	_, errOut, code := capture(t, "s3", "rotate", "--out", "relative.ini")
-	if code == ExitOK || !strings.Contains(errOut, "absolute") {
-		t.Errorf("s3 rotate relative --out exited %d:\n%s", code, errOut)
+	if code == ExitOK || !strings.Contains(errOut, "--out") || strings.Contains(errOut, "data.s3CredentialsFile") || !strings.Contains(errOut, "absolute") {
+		t.Errorf("s3 rotate relative --out exited %d (want --out absolute error):\n%s", code, errOut)
 	}
 
 	_, errOut, code = capture(t, "s3", "rotate", "--out", filepath.Join(d.Root, "s3.ini"))
@@ -140,8 +141,8 @@ func TestS3RotateValidatesOutBeforeRPCAndClearsStaticKeys(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		wantInside = "PrivateTmp"
 	}
-	if code == ExitOK || !strings.Contains(errOut, wantInside) {
-		t.Errorf("s3 rotate inside-root --out exited %d (want %q):\n%s", code, wantInside, errOut)
+	if code == ExitOK || !strings.Contains(errOut, wantInside) || !strings.Contains(errOut, "--out") || strings.Contains(errOut, "data.s3CredentialsFile") {
+		t.Errorf("s3 rotate inside-root --out exited %d (want --out and %q):\n%s", code, wantInside, errOut)
 	}
 
 	// Non-existent parent directory must fail before RPC.

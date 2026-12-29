@@ -71,7 +71,10 @@ func WriteFileAtomicIn(root *os.Root, base string, data []byte, perm fs.FileMode
 		return fmt.Errorf("rename %s to %s: %w", tmpPath, filepath.Join(dir, base), err)
 	}
 
-	paths.SyncDir(dir)
+	if d, serr := root.Open("."); serr == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 
 	return nil
 }
@@ -163,7 +166,7 @@ func finishAtomicTemp(tmp *os.File, tmpName string, perm fs.FileMode, uid, gid i
 	// On Windows the chmod above is a no-op. Restrict by ownership and DACL instead,
 	// and do it while the file is still empty and under its temporary name.
 	if perm&0o077 == 0 {
-		if err := paths.Restrict(tmpName, false); err != nil {
+		if err := restrictTempFile(tmp); err != nil {
 			return fmt.Errorf("restrict %s: %w", tmpName, err)
 		}
 	}

@@ -166,6 +166,9 @@ func TestWriteFileAtomicIn(t *testing.T) {
 			t.Errorf("WriteFileAtomicIn(%q) succeeded, want error", bad)
 		}
 	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("after invalid bases, dir has %v (err %v); want empty", entries, err)
+	}
 
 	// Narrow existing 0644 file to 0600 and replace content.
 	target := filepath.Join(dir, "s3.ini")
@@ -256,5 +259,76 @@ func TestProbeWritableIn(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("ProbeWritableIn left files: %v", entries)
+	}
+
+	// Negative control: a read-only directory (non-root Unix) or closed *os.Root must fail.
+	roDir := t.TempDir()
+	if runtime.GOOS != "windows" && unwritable(t, roDir) {
+		roRoot, err := os.OpenRoot(roDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = roRoot.Close() }()
+		if err := ProbeWritableIn(roRoot); err == nil {
+			t.Error("ProbeWritableIn succeeded on a read-only directory")
+		}
+	}
+
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProbeWritableIn(root); err == nil {
+		t.Error("ProbeWritableIn succeeded on a closed *os.Root")
+	}
+}
+
+func TestWriteFileAtomicInAndProbeParentSwap(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	movedDir := filepath.Join(base, "moved")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := os.Rename(realDir, movedDir); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.MkdirAll(realDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		swapTarget := filepath.Join(base, "swap-target")
+		if err := os.MkdirAll(swapTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(swapTarget, realDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := ProbeWritableIn(root); err != nil {
+		t.Fatalf("ProbeWritableIn after parent swap: %v", err)
+	}
+
+	if err := WriteFileAtomicIn(root, "s3.ini", []byte("secret"), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicIn after parent swap: %v", err)
+	}
+
+	movedFile := filepath.Join(movedDir, "s3.ini")
+	b, err := os.ReadFile(movedFile)
+	if err != nil || string(b) != "secret" {
+		t.Fatalf("movedDir/s3.ini = %q, %v; want secret", b, err)
+	}
+	assertOnlyAdmins(t, movedFile)
+
+	if entries, err := os.ReadDir(realDir); err != nil || len(entries) != 0 {
+		t.Errorf("swapped realDir has %v (err %v); want empty", entries, err)
 	}
 }

@@ -22,6 +22,15 @@ import (
 
 const s3CredsMaxBytes = 64 << 10
 
+var rotateS3Keys = func(ctx context.Context, d paths.Dirs) (anchorctl.RotatedS3Credentials, error) {
+	ctl, err := runCtl(d)
+	if err != nil {
+		return anchorctl.RotatedS3Credentials{}, err
+	}
+
+	return ctl.RotateS3Keys(ctx)
+}
+
 func printS3Usage(w io.Writer) {
 	_, _ = io.WriteString(w, "Usage: conflux s3 <command> [flags]\n\n"+
 		"Export or rotate managed DataNode S3 gateway SigV4 credentials.\n\n"+
@@ -372,12 +381,7 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		return code
 	}
 
-	ctl, err := runCtl(d)
-	if err != nil {
-		return fail(err)
-	}
-
-	creds, err := ctl.RotateS3Keys(ctx)
+	creds, err := rotateS3Keys(ctx, d)
 	if err != nil {
 		return fail(err)
 	}

@@ -195,24 +195,24 @@ func TestDataPassesThroughUnchanged(t *testing.T) {
 	t.Cleanup(paths.UseRoot(filepath.Join(t.TempDir(), "conflux")))
 
 	var gotArgs []string
-	var gotEnv []string
 	wasExec, wasRun := anchorctlExec, anchorctlRun
-	anchorctlExec = func(_ string, args, env []string) int { gotArgs = args; gotEnv = env; return ExitOK }
-	anchorctlRun = func(_ string, args, env []string) int { gotArgs = args; gotEnv = env; return ExitOK }
+	anchorctlExec = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
+	anchorctlRun = func(_ string, args, _ []string) int { gotArgs = args; return ExitOK }
 	t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
 
+	// Pass-through uses Ctl.PassthroughEnv(); Ctl.Env() stripping of ambient
+	// ANCHOR_S3_SECRET_KEY is covered in internal/anchorctl/ctl_test.go.
 	t.Setenv("ANCHOR_S3_SECRET_KEY", "ambient-secret-must-not-leak")
 
 	for _, want := range [][]string{
 		{"data", "-put", "-bucket", "logs", "-key", "a/b"},
-		{"data", "-put", "-bucket", "b", "-key", "k", "-in", "/path/big"},
+		{"data", "-put", "-bucket", "b", "-key", "k", "-file", "/path/big"},
 		{"data", "-get", "-bucket", "b", "-key", "k", "-out", "/path/out"},
-		{"data", "-delete-bucket", "-bucket", "b"},
+		{"data", "-delete-bucket", "b"},
 		{"data", "-rotate-s3-keys"},
 		{"forward", "-add", "127.0.0.1:8080=[fd00::1]:80"},
 	} {
 		gotArgs = nil
-		gotEnv = nil
 
 		out, errOut, code := capture(t, want...)
 		if code != ExitOK {
@@ -232,8 +232,6 @@ func TestDataPassesThroughUnchanged(t *testing.T) {
 			strings.Contains(errOut, "ambient-secret-must-not-leak") {
 			t.Errorf("conflux %v leaked ambient secret", want)
 		}
-
-		_ = gotEnv
 	}
 }
 

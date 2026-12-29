@@ -226,7 +226,12 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	}
 
 	outFile := filepath.Join(t.TempDir(), "exported.ini")
-	code := exportS3To(d, cfg, outFile, filepath.Dir(outFile), filepath.Base(outFile), true, nil)
+	outRoot, err := os.OpenRoot(filepath.Dir(outFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = outRoot.Close() }()
+	code := exportS3To(d, cfg, outFile, outRoot, filepath.Base(outFile), true, nil)
 	if code != ExitOK {
 		t.Fatalf("exportS3To exited %d:\n%s", code, errOut.String())
 	}
@@ -292,6 +297,81 @@ func TestS3OutEdgeCases(t *testing.T) {
 	}
 }
 
+func TestS3RotateBackslashAndSymlinkSwap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX backslash-in-basename and parent symlink swap test")
+	}
+
+	eph := setupLiveEphemeral(t)
+	asRoot(t, false)
+	if err := os.MkdirAll(filepath.Dir(eph.Socket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(eph.Socket(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Backslash in basename must fail pre-RPC on Unix.
+	called := false
+	wasRotate := rotateS3Keys
+	rotateS3Keys = func(context.Context, paths.Dirs) (anchorctl.RotatedS3Credentials, error) {
+		called = true
+		return anchorctl.RotatedS3Credentials{
+			AccessKeyID:     "VNBSLASH",
+			SecretAccessKey: "backslash-secret-123456",
+			Region:          "veilnet",
+		}, nil
+	}
+	t.Cleanup(func() { rotateS3Keys = wasRotate })
+
+	backslashOut := filepath.Join(t.TempDir(), `a\b.ini`)
+	_, errOut, code := capture(t, "s3", "rotate", "--out", backslashOut)
+	if code == ExitOK || called || !strings.Contains(errOut, "invalid") {
+		t.Errorf("s3 rotate backslash basename: code=%d called=%v\n%s", code, called, errOut)
+	}
+
+	// 2. Swapping the resolved parent directory to a symlink pointing elsewhere during RotateS3Keys
+	// must still write into the originally pinned directory inode, never the swap target.
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	movedDir := filepath.Join(base, "real-moved")
+	otherDir := filepath.Join(base, "other")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(otherDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	called = false
+	rotateS3Keys = func(context.Context, paths.Dirs) (anchorctl.RotatedS3Credentials, error) {
+		called = true
+		if err := os.Rename(realDir, movedDir); err != nil {
+			return anchorctl.RotatedS3Credentials{}, err
+		}
+		if err := os.Symlink(otherDir, realDir); err != nil {
+			return anchorctl.RotatedS3Credentials{}, err
+		}
+		return anchorctl.RotatedS3Credentials{
+			AccessKeyID:     "VNSWAP01",
+			SecretAccessKey: "swap-secret-value-123456",
+			Region:          "veilnet",
+		}, nil
+	}
+
+	swapOut := filepath.Join(realDir, "s3.ini")
+	_, errOut, code = capture(t, "s3", "rotate", "--out", swapOut)
+	if code != ExitOK || !called {
+		t.Fatalf("s3 rotate symlink swap: code=%d called=%v\n%s", code, called, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(movedDir, "s3.ini")); err != nil {
+		t.Errorf("expected s3.ini in pinned realDir inode (moved to %s): %v", movedDir, err)
+	}
+	if _, err := os.Stat(filepath.Join(otherDir, "s3.ini")); err == nil {
+		t.Errorf("s3.ini was written to swapped symlink target otherDir")
+	}
+}
+
 func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	d := pathstest.Root(t)
 	const (
@@ -313,11 +393,22 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 
 	writeCreds(d.RootDataDir(), "VNSAME01", fileSecret)
 
+	// Helper to open a pinned *os.Root for exportS3To sub-cases.
+	exportVia := func(d paths.Dirs, cfg *config.Config, target string, ephemeral bool, live *anchorctl.DataStatus) int {
+		t.Helper()
+		r, err := os.OpenRoot(filepath.Dir(target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		return exportS3To(d, cfg, target, r, filepath.Base(target), ephemeral, live)
+	}
+
 	// 1. Running DataNode with S3 disabled must refuse even when meta/s3.creds exists.
 	out, errOut := captureUI(t)
 	outFile := filepath.Join(t.TempDir(), "disabled.ini")
 	liveDisabled := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: ""}
-	if code := exportS3To(d, nil, outFile, filepath.Dir(outFile), filepath.Base(outFile), false, liveDisabled); code == ExitOK {
+	if code := exportVia(d, nil, outFile, false, liveDisabled); code == ExitOK {
 		t.Errorf("exportS3To with running S3-disabled DataNode succeeded:\nstdout=%s\nstderr=%s", out.String(), errOut.String())
 	}
 
@@ -335,7 +426,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	}
 	liveSameAK := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNSAME01", S3Listen: "127.0.0.1:9000"}
 	precFile := filepath.Join(t.TempDir(), "prec.ini")
-	if code := exportS3To(d, cfgStatic, precFile, filepath.Dir(precFile), filepath.Base(precFile), false, liveSameAK); code != ExitOK {
+	if code := exportVia(d, cfgStatic, precFile, false, liveSameAK); code != ExitOK {
 		t.Fatalf("exportS3To(live static precedence) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err := os.ReadFile(precFile)
@@ -350,7 +441,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	stoppedFile := filepath.Join(t.TempDir(), "stopped.ini")
-	if code := exportS3To(d, cfgStatic, stoppedFile, filepath.Dir(stoppedFile), filepath.Base(stoppedFile), false, nil); code == ExitOK {
+	if code := exportVia(d, cfgStatic, stoppedFile, false, nil); code == ExitOK {
 		t.Errorf("exportS3To(stopped differing static secret) succeeded, want refusal")
 	}
 
@@ -364,7 +455,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	ephFile := filepath.Join(t.TempDir(), "eph.ini")
-	if code := exportS3To(dEph, nil, ephFile, filepath.Dir(ephFile), filepath.Base(ephFile), true, nil); code != ExitOK {
+	if code := exportVia(dEph, nil, ephFile, true, nil); code != ExitOK {
 		t.Fatalf("exportS3To(ephemeral) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(ephFile)
@@ -380,7 +471,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	errOut.Reset()
 	liveMismatch := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNMISMATCH"}
 	mismatchFile := filepath.Join(t.TempDir(), "mismatch.ini")
-	if code := exportS3To(d, cfgStatic, mismatchFile, filepath.Dir(mismatchFile), filepath.Base(mismatchFile), false, liveMismatch); code == ExitOK {
+	if code := exportVia(d, cfgStatic, mismatchFile, false, liveMismatch); code == ExitOK {
 		t.Errorf("exportS3To(live mismatch) succeeded, want refusal")
 	}
 
@@ -395,7 +486,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		S3Endpoints:   []string{"http://[fd80::1]:9000", "http://10.128.0.7:9000"},
 	}
 	epFile := filepath.Join(t.TempDir(), "ep.ini")
-	if code := exportS3To(d, nil, epFile, filepath.Dir(epFile), filepath.Base(epFile), false, liveFileEP); code != ExitOK {
+	if code := exportVia(d, nil, epFile, false, liveFileEP); code != ExitOK {
 		t.Fatalf("exportS3To(live file + endpoints) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(epFile)
@@ -418,7 +509,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		S3Listen:      "127.0.0.1:9001",
 	}
 	listenFile := filepath.Join(t.TempDir(), "listen.ini")
-	if code := exportS3To(d, nil, listenFile, filepath.Dir(listenFile), filepath.Base(listenFile), false, liveListen); code != ExitOK {
+	if code := exportVia(d, nil, listenFile, false, liveListen); code != ExitOK {
 		t.Fatalf("exportS3To(live listen fallback) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(listenFile)
@@ -442,7 +533,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		},
 	}
 	diffAKFile := filepath.Join(t.TempDir(), "diffak.ini")
-	if code := exportS3To(d, cfgDiffAK, diffAKFile, filepath.Dir(diffAKFile), filepath.Base(diffAKFile), false, nil); code == ExitOK {
+	if code := exportVia(d, cfgDiffAK, diffAKFile, false, nil); code == ExitOK {
 		t.Errorf("exportS3To(stopped differing static access key) succeeded, want refusal")
 	}
 
@@ -467,7 +558,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 			out.Reset()
 			errOut.Reset()
 			lf := filepath.Join(t.TempDir(), name+".ini")
-			if code := exportS3To(dLink, nil, lf, filepath.Dir(lf), filepath.Base(lf), false, nil); code == ExitOK {
+			if code := exportVia(dLink, nil, lf, false, nil); code == ExitOK {
 				t.Errorf("exportS3To accepted %s meta/s3.creds", name)
 			}
 		}

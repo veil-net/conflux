@@ -90,9 +90,14 @@ func s3Target(sub string, args []string) (d paths.Dirs, ephemeral bool, code int
 	return d, true, ExitOK
 }
 
-func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) (evalParent, base string, err error) {
+func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) (outRoot *os.Root, base string, err error) {
 	if err := config.ValidateS3CredentialsFilePath("--out", out); err != nil {
-		return "", "", err
+		return nil, "", err
+	}
+
+	base = filepath.Base(out)
+	if base == "" || base == "." || base == ".." || strings.ContainsRune(base, '/') || strings.ContainsRune(base, '\\') {
+		return nil, "", fmt.Errorf("--out %q has invalid file name %q", out, base)
 	}
 
 	checkContainment := func(p string) error {
@@ -104,42 +109,58 @@ func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) (evalParent, ba
 	}
 
 	if err := checkContainment(out); err != nil {
-		return "", "", err
-	}
-
-	if fi, err := os.Lstat(out); err == nil {
-		if fi.IsDir() {
-			return "", "", fmt.Errorf("output path %s is a directory", out)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", "", fmt.Errorf("cannot stat output path %s: %w", out, err)
+		return nil, "", err
 	}
 
 	parent := filepath.Dir(out)
-	fi, err := os.Stat(parent)
+	fiBefore, err := os.Stat(parent)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", "", fmt.Errorf("output parent directory %s does not exist", parent)
+			return nil, "", fmt.Errorf("output parent directory %s does not exist", parent)
 		}
 
-		return "", "", fmt.Errorf("cannot stat output parent directory %s: %w", parent, err)
+		return nil, "", fmt.Errorf("cannot stat output parent directory %s: %w", parent, err)
 	}
 
-	if !fi.IsDir() {
-		return "", "", fmt.Errorf("output parent %s is not a directory", parent)
+	if !fiBefore.IsDir() {
+		return nil, "", fmt.Errorf("output parent %s is not a directory", parent)
 	}
 
-	evalParent, err = filepath.EvalSymlinks(parent)
+	evalParent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
-		return "", "", fmt.Errorf("cannot resolve output parent directory %s: %w", parent, err)
+		return nil, "", fmt.Errorf("cannot resolve output parent directory %s: %w", parent, err)
 	}
 
-	base = filepath.Base(out)
 	if err := checkContainment(filepath.Join(evalParent, base)); err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 
-	return evalParent, base, nil
+	outRoot, err = os.OpenRoot(evalParent)
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot open output parent directory %s: %w", evalParent, err)
+	}
+
+	rootFI, err := outRoot.Stat(".")
+	if err != nil || !os.SameFile(fiBefore, rootFI) {
+		_ = outRoot.Close()
+		if err != nil {
+			return nil, "", fmt.Errorf("cannot stat opened output parent directory %s: %w", evalParent, err)
+		}
+
+		return nil, "", fmt.Errorf("output parent directory %s changed during validation", parent)
+	}
+
+	if lfi, err := outRoot.Lstat(base); err == nil {
+		if lfi.IsDir() {
+			_ = outRoot.Close()
+			return nil, "", fmt.Errorf("output path %s is a directory", out)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		_ = outRoot.Close()
+		return nil, "", fmt.Errorf("cannot stat output path %s: %w", out, err)
+	}
+
+	return outRoot, base, nil
 }
 
 func runS3Export(ctx context.Context, args []string) int {
@@ -189,10 +210,11 @@ func runS3Export(ctx context.Context, args []string) int {
 		return code
 	}
 
-	evalParent, base, err := validateS3OutPath(d, ephemeral, out)
+	outRoot, base, err := validateS3OutPath(d, ephemeral, out)
 	if err != nil {
 		return fail(err)
 	}
+	defer func() { _ = outRoot.Close() }()
 
 	var cfg *config.Config
 	if !ephemeral {
@@ -221,7 +243,7 @@ func runS3Export(ctx context.Context, args []string) int {
 		}
 	}
 
-	return exportS3To(d, cfg, out, evalParent, base, ephemeral, live)
+	return exportS3To(d, cfg, out, outRoot, base, ephemeral, live)
 }
 
 func isStaleSocketErr(err error) bool {
@@ -234,7 +256,7 @@ func isStaleSocketErr(err error) bool {
 	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such file")
 }
 
-func exportS3To(d paths.Dirs, cfg *config.Config, out, outDir, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
+func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
 	if live != nil && live.Running && live.S3AccessKeyID == "" {
 		return fail(errors.New("running DataNode has S3 disabled"))
 	}
@@ -325,7 +347,7 @@ func exportS3To(d paths.Dirs, cfg *config.Config, out, outDir, outBase string, e
 		return fail(err)
 	}
 
-	if err := config.WriteFileAtomicIn(outDir, outBase, ini, 0o600); err != nil {
+	if err := config.WriteFileAtomicIn(outRoot, outBase, ini, 0o600); err != nil {
 		return fail(err)
 	}
 
@@ -362,18 +384,22 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		return code
 	}
 
-	var outDir, outBase string
+	var (
+		outRoot *os.Root
+		outBase string
+	)
 	if out != "" {
 		// Validate --out and probe parent writability BEFORE calling RotateS3Keys so a bad
 		// or unwritable path never rotates live credentials without being able to save them.
 		var err error
-		outDir, outBase, err = validateS3OutPath(d, ephemeral, out)
+		outRoot, outBase, err = validateS3OutPath(d, ephemeral, out)
 		if err != nil {
 			return fail(err)
 		}
+		defer func() { _ = outRoot.Close() }()
 
-		if err := config.ProbeWritableIn(outDir); err != nil {
-			return fail(fmt.Errorf("--out parent directory %s is not writable: %w", outDir, err))
+		if err := config.ProbeWritableIn(outRoot); err != nil {
+			return fail(fmt.Errorf("--out parent directory %s is not writable: %w", outRoot.Name(), err))
 		}
 	}
 
@@ -411,7 +437,7 @@ func runS3Rotate(ctx context.Context, args []string) int {
 			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
 		}
 
-		if err := config.WriteFileAtomicIn(outDir, outBase, ini, 0o600); err != nil {
+		if err := config.WriteFileAtomicIn(outRoot, outBase, ini, 0o600); err != nil {
 			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
 		}
 	}

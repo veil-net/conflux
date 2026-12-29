@@ -151,3 +151,110 @@ func unwritable(t *testing.T, dir string) bool {
 
 	return true
 }
+
+func TestWriteFileAtomicIn(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	// Invalid base names are refused without creating any files.
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
+		if err := WriteFileAtomicIn(root, bad, []byte("x"), 0o600); err == nil {
+			t.Errorf("WriteFileAtomicIn(%q) succeeded, want error", bad)
+		}
+	}
+
+	// Narrow existing 0644 file to 0600 and replace content.
+	target := filepath.Join(dir, "s3.ini")
+	if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicIn(root, "s3.ini", []byte("new"), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicIn narrow: %v", err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "new" {
+		t.Fatalf("content = %q, %v; want new", b, err)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %o, want 0600", fi.Mode().Perm())
+		}
+	}
+
+	// Replacing a symlinked leaf must unlink/replace the symlink itself without modifying its target.
+	if runtime.GOOS != "windows" {
+		outsideDir := t.TempDir()
+		outside := filepath.Join(outsideDir, "victim")
+		if err := os.WriteFile(outside, []byte("keep-me"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sym := filepath.Join(dir, "sym.ini")
+		if err := os.Symlink(outside, sym); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteFileAtomicIn(root, "sym.ini", []byte("replaced"), 0o600); err != nil {
+			t.Fatalf("WriteFileAtomicIn symlink leaf: %v", err)
+		}
+		lfi, err := os.Lstat(sym)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lfi.Mode()&os.ModeSymlink != 0 {
+			t.Errorf("sym.ini remained a symlink after WriteFileAtomicIn")
+		}
+		if b, err := os.ReadFile(outside); err != nil || string(b) != "keep-me" {
+			t.Errorf("outside target modified: %q, %v", b, err)
+		}
+		if b, err := os.ReadFile(sym); err != nil || string(b) != "replaced" {
+			t.Errorf("sym.ini content = %q, %v; want replaced", b, err)
+		}
+	}
+
+	// Existing directory target fails rename, preserves directory, and cleans up .tmp-* files.
+	subDir := filepath.Join(dir, "existing-dir")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicIn(root, "existing-dir", []byte("nope"), 0o600); err == nil {
+		t.Error("WriteFileAtomicIn succeeded over an existing directory")
+	}
+	if fi, err := os.Stat(subDir); err != nil || !fi.IsDir() {
+		t.Errorf("existing directory not preserved: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if len(e.Name()) >= len(TempPrefix) && e.Name()[:len(TempPrefix)] == TempPrefix {
+			t.Errorf("leaked temp file %s after failed rename", e.Name())
+		}
+	}
+}
+
+func TestProbeWritableIn(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := ProbeWritableIn(root); err != nil {
+		t.Fatalf("ProbeWritableIn: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("ProbeWritableIn left files: %v", entries)
+	}
+}

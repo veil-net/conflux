@@ -41,18 +41,14 @@ func WriteFileAtomicAs(path string, data []byte, perm fs.FileMode, uid, gid int)
 	return writeAtomicAs(path, perm, uid, gid, data)
 }
 
-// WriteFileAtomicIn is WriteFileAtomic anchored to dir via os.OpenRoot so neither the
-// temporary file creation nor the rename can follow a symlinked parent directory or leaf.
-func WriteFileAtomicIn(dir, base string, data []byte, perm fs.FileMode) (err error) {
-	if base == "" || base == "." || base == ".." || strings.ContainsRune(base, '/') || strings.ContainsRune(base, '\\') || strings.ContainsRune(base, filepath.Separator) {
+// WriteFileAtomicIn is WriteFileAtomic anchored to an already-pinned *os.Root so neither
+// temporary file creation nor rename can follow a swapped parent directory or leaf symlink.
+func WriteFileAtomicIn(root *os.Root, base string, data []byte, perm fs.FileMode) (err error) {
+	if base == "" || base == "." || base == ".." || strings.ContainsRune(base, '/') || strings.ContainsRune(base, '\\') {
 		return fmt.Errorf("invalid target file name %q", base)
 	}
 
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return fmt.Errorf("open directory %s: %w", dir, err)
-	}
-	defer func() { _ = root.Close() }()
+	dir := root.Name()
 
 	tmp, tmpBase, err := createTempInRoot(root, dir, perm)
 	if err != nil {
@@ -80,14 +76,10 @@ func WriteFileAtomicIn(dir, base string, data []byte, perm fs.FileMode) (err err
 	return nil
 }
 
-// ProbeWritableIn verifies that dir accepts exclusive temporary file creation and removal
-// through os.OpenRoot using TempPrefix, without touching any existing file.
-func ProbeWritableIn(dir string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return fmt.Errorf("open directory %s: %w", dir, err)
-	}
-	defer func() { _ = root.Close() }()
+// ProbeWritableIn verifies that an already-pinned *os.Root accepts exclusive temporary
+// file creation and removal using TempPrefix, without touching any existing file.
+func ProbeWritableIn(root *os.Root) error {
+	dir := root.Name()
 
 	tmp, tmpBase, err := createTempInRoot(root, dir, 0o600)
 	if err != nil {

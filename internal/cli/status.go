@@ -206,7 +206,7 @@ func reportEphemeralRun(ctx context.Context) bool {
 	reportPrivilege(d, daemon.asked && daemon.statErr == nil)
 	if daemon.asked && daemon.dataErr == nil {
 		if st := anchorctl.ParseDataStatus(daemon.data); st.Running {
-			reportParsedDataNode(nil, daemon, st)
+			reportParsedDataNode(nil, st)
 		}
 	}
 	reportAnchor(daemon)
@@ -507,10 +507,10 @@ func reportDataNode(cfg *config.Config, a *daemonAnswers) {
 		return
 	}
 
-	reportParsedDataNode(cfg, a, anchorctl.ParseDataStatus(a.data))
+	reportParsedDataNode(cfg, anchorctl.ParseDataStatus(a.data))
 }
 
-func reportParsedDataNode(cfg *config.Config, _ *daemonAnswers, st anchorctl.DataStatus) {
+func reportParsedDataNode(cfg *config.Config, st anchorctl.DataStatus) {
 	if !st.Running {
 		ui.Field("datanode", "not running")
 

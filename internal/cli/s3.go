@@ -131,6 +131,10 @@ func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) (outRoot *os.Ro
 		return nil, "", fmt.Errorf("cannot resolve output parent directory %s: %w", parent, err)
 	}
 
+	if err := paths.CheckOutsideRootNamed(d.Root, evalParent, "--out parent directory", ""); err != nil {
+		return nil, "", err
+	}
+
 	if err := checkContainment(filepath.Join(evalParent, base)); err != nil {
 		return nil, "", err
 	}
@@ -479,16 +483,21 @@ func runS3Rotate(ctx context.Context, args []string) int {
 
 func failPostRotateWrite(accessKeyID, out string, ephemeral, cleared bool, err error) int {
 	state := ""
-	if !ephemeral {
-		if cleared {
-			state = " (static keys in conflux.json were cleared)"
-		} else {
-			state = " (static keys in conflux.json were left unchanged)"
+	cmd := typed("conflux", "s3", "export", "--out", out)
+	if ephemeral {
+		prefix := "CONFLUX_EPHEMERAL=1 "
+		if runtime.GOOS == "windows" {
+			prefix = "$env:CONFLUX_EPHEMERAL='1'; "
 		}
+		cmd = prefix + cmd
+	} else if cleared {
+		state = " (static keys in conflux.json were cleared)"
+	} else {
+		state = " (static keys in conflux.json were left unchanged)"
 	}
 
 	ui.Errf("rotation succeeded for access key %s%s, but writing %s failed: %v\n"+
-		"  recover with: %s\n", accessKeyID, state, out, err, typed("conflux", "s3", "export", "--out", out))
+		"  recover with: %s\n", accessKeyID, state, out, err, cmd)
 
 	return ExitError
 }

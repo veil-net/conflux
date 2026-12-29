@@ -303,6 +303,23 @@ func TestS3OutEdgeCases(t *testing.T) {
 	if _, _, err := validateS3OutPath(d, true, existingDir); err == nil || !strings.Contains(err.Error(), "directory") {
 		t.Errorf("validateS3OutPath(existing dir) = %v, want directory error", err)
 	}
+
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(t.TempDir(), "outside.ini")
+		if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(d.Root, "out-link")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		if r, _, err := validateS3OutPath(d, true, link); err == nil || !strings.Contains(err.Error(), "must be outside") {
+			if r != nil {
+				_ = r.Close()
+			}
+			t.Errorf("validateS3OutPath(leaf symlink inside root) = %v, want error containing \"must be outside\"", err)
+		}
+	}
 }
 
 func TestS3RotateBackslashAndSymlinkSwap(t *testing.T) {
@@ -627,8 +644,13 @@ func TestIsStaleSocketErr(t *testing.T) {
 func TestFailPostRotateWriteAndServiceFileDisplay(t *testing.T) {
 	const specialOut = "/var/lib/my dir/s3's.ini"
 	wantCmd := typed("conflux", "s3", "export", "--out", specialOut)
+	wantEphPrefix := "CONFLUX_EPHEMERAL=1 "
+	if runtime.GOOS == "windows" {
+		wantEphPrefix = "$env:CONFLUX_EPHEMERAL='1'; "
+	}
+	wantEphCmd := wantEphPrefix + wantCmd
 
-	// Ephemeral mode omits conflux.json static-keys clause and shell-quotes the recovery command.
+	// Ephemeral mode omits conflux.json static-keys clause and prefixes CONFLUX_EPHEMERAL=1.
 	_, errOut := captureUI(t)
 	if code := failPostRotateWrite("VNROT01", specialOut, true, false, errors.New("disk full")); code != ExitError {
 		t.Fatalf("failPostRotateWrite(ephemeral) exited %d, want %d", code, ExitError)
@@ -637,20 +659,20 @@ func TestFailPostRotateWriteAndServiceFileDisplay(t *testing.T) {
 	if strings.Contains(got, "conflux.json") {
 		t.Errorf("ephemeral failPostRotateWrite mentioned conflux.json:\n%s", got)
 	}
-	if !strings.Contains(got, "recover with: "+wantCmd) {
-		t.Errorf("failPostRotateWrite recovery command not shell-quoted (want %q):\n%s", wantCmd, got)
+	if !strings.Contains(got, "recover with: "+wantEphCmd) {
+		t.Errorf("failPostRotateWrite(ephemeral) recovery command missing env prefix (want %q):\n%s", wantEphCmd, got)
 	}
 
-	// Non-ephemeral cleared vs unchanged wording.
+	// Non-ephemeral cleared vs unchanged wording, without ephemeral env prefix.
 	errOut.Reset()
 	failPostRotateWrite("VNROT02", specialOut, false, true, errors.New("boom"))
-	if !strings.Contains(errOut.String(), "static keys in conflux.json were cleared") || !strings.Contains(errOut.String(), wantCmd) {
+	if !strings.Contains(errOut.String(), "static keys in conflux.json were cleared") || !strings.Contains(errOut.String(), "recover with: "+wantCmd) || strings.Contains(errOut.String(), wantEphPrefix) {
 		t.Errorf("failPostRotateWrite(cleared) unexpected:\n%s", errOut.String())
 	}
 
 	errOut.Reset()
 	failPostRotateWrite("VNROT03", specialOut, false, false, errors.New("boom"))
-	if !strings.Contains(errOut.String(), "static keys in conflux.json were left unchanged") || !strings.Contains(errOut.String(), wantCmd) {
+	if !strings.Contains(errOut.String(), "static keys in conflux.json were left unchanged") || !strings.Contains(errOut.String(), "recover with: "+wantCmd) || strings.Contains(errOut.String(), wantEphPrefix) {
 		t.Errorf("failPostRotateWrite(unchanged) unexpected:\n%s", errOut.String())
 	}
 

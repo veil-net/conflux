@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -360,14 +361,32 @@ func TestRestrictHandle(t *testing.T) {
 	}
 
 	const wantInherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	var sawSystemInherit, sawAdminsInherit bool
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			t.Fatalf("GetAce(%d): %v", i, err)
 		}
-		if ace.Header.AceFlags&wantInherit != wantInherit {
-			t.Errorf("ACE %d AceFlags = 0x%x, want OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE (0x%x)", i, ace.Header.AceFlags, wantInherit)
+		flags := ace.Header.AceFlags
+		if flags&wantInherit == wantInherit {
+			if ace.Header.AceType == windows.ACCESS_ALLOWED_ACE_TYPE {
+				sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+				if sid.Equals(SystemSID()) {
+					sawSystemInherit = true
+				}
+				if sid.Equals(AdministratorsSID()) {
+					sawAdminsInherit = true
+				}
+			}
+		} else if flags != 0 {
+			t.Errorf("ACE %d AceFlags = 0x%x, want 0x0 or OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE (0x%x)", i, flags, wantInherit)
 		}
+	}
+	if !sawSystemInherit {
+		t.Errorf("%s DACL missing inheritable SYSTEM ACE", subDir)
+	}
+	if !sawAdminsInherit {
+		t.Errorf("%s DACL missing inheritable Administrators ACE", subDir)
 	}
 
 	var errno syscall.Errno

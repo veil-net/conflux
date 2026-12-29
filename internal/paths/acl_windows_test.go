@@ -1,9 +1,12 @@
 package paths
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -273,5 +276,83 @@ func TestJunctionsAreRefused(t *testing.T) {
 
 	if err := (Dirs{Root: root}).EnsureAll(); err == nil {
 		t.Error("EnsureAll accepted a widened root containing an NTFS directory junction")
+	}
+}
+
+func TestRestrictHandle(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.OpenFile("orig.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	origPath := filepath.Join(dir, "orig.txt")
+	movedPath := filepath.Join(dir, "moved.txt")
+	if err := os.Rename(origPath, movedPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(origPath, []byte("decoy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RestrictHandle(windows.Handle(f.Fd()), false); err != nil {
+		t.Fatalf("RestrictHandle(file): %v", err)
+	}
+	runtime.KeepAlive(f)
+	runtime.KeepAlive(root)
+
+	if !OnlyAdmins(movedPath) {
+		t.Errorf("OnlyAdmins(%s) = false, want true", movedPath)
+	}
+	if OnlyAdmins(origPath) {
+		t.Errorf("OnlyAdmins(%s) = true, want false", origPath)
+	}
+
+	subDir := filepath.Join(dir, "sub")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	dirPtr, err := windows.UTF16PtrFromString(subDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dirH, err := windows.CreateFile(
+		dirPtr,
+		windows.FILE_GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS,
+		0,
+	)
+	if err != nil {
+		t.Fatalf("CreateFile(%s): %v", subDir, err)
+	}
+
+	err = RestrictHandle(dirH, true)
+	_ = windows.CloseHandle(dirH)
+	if err != nil {
+		t.Fatalf("RestrictHandle(dir): %v", err)
+	}
+
+	if !OnlyAdmins(subDir) {
+		t.Errorf("OnlyAdmins(%s) = false, want true", subDir)
+	}
+
+	var errno syscall.Errno
+	if err := RestrictHandle(windows.InvalidHandle, false); err == nil {
+		t.Error("RestrictHandle(InvalidHandle) succeeded, want error")
+	} else if !errors.As(err, &errno) {
+		t.Errorf("RestrictHandle(InvalidHandle) error = %T (%v), want syscall.Errno", err, err)
 	}
 }

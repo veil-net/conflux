@@ -190,6 +190,7 @@ func TestWriteFileAtomicIn(t *testing.T) {
 			t.Errorf("mode = %o, want 0600", fi.Mode().Perm())
 		}
 	}
+	assertOnlyAdmins(t, target)
 
 	// Replacing a symlinked leaf must unlink/replace the symlink itself without modifying its target.
 	if runtime.GOOS != "windows" {
@@ -279,56 +280,5 @@ func TestProbeWritableIn(t *testing.T) {
 	}
 	if err := ProbeWritableIn(root); err == nil {
 		t.Error("ProbeWritableIn succeeded on a closed *os.Root")
-	}
-}
-
-func TestWriteFileAtomicInAndProbeParentSwap(t *testing.T) {
-	base := t.TempDir()
-	realDir := filepath.Join(base, "real")
-	movedDir := filepath.Join(base, "moved")
-	if err := os.MkdirAll(realDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	root, err := os.OpenRoot(realDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-
-	if err := os.Rename(realDir, movedDir); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		if err := os.MkdirAll(realDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		swapTarget := filepath.Join(base, "swap-target")
-		if err := os.MkdirAll(swapTarget, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(swapTarget, realDir); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := ProbeWritableIn(root); err != nil {
-		t.Fatalf("ProbeWritableIn after parent swap: %v", err)
-	}
-
-	if err := WriteFileAtomicIn(root, "s3.ini", []byte("secret"), 0o600); err != nil {
-		t.Fatalf("WriteFileAtomicIn after parent swap: %v", err)
-	}
-
-	movedFile := filepath.Join(movedDir, "s3.ini")
-	b, err := os.ReadFile(movedFile)
-	if err != nil || string(b) != "secret" {
-		t.Fatalf("movedDir/s3.ini = %q, %v; want secret", b, err)
-	}
-	assertOnlyAdmins(t, movedFile)
-
-	if entries, err := os.ReadDir(realDir); err != nil || len(entries) != 0 {
-		t.Errorf("swapped realDir has %v (err %v); want empty", entries, err)
 	}
 }

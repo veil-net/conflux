@@ -25,10 +25,19 @@ func ReadUntrusted(path string, max int64) ([]byte, error) {
 	return readOpenedUntrusted(f, path, max)
 }
 
-// ReadUntrustedIn reads rel under dir using os.OpenRoot and OpenUntrusted on every parent
-// directory segment and the leaf file, refusing empty/./.. segments, ':' or raw '\' on
-// non-Windows, symlinks, hardlinks, non-regular files, and files larger than max bytes.
+// ReadUntrustedIn reads rel under dir without following symlinks or reparse points on any
+// parent directory segment or the leaf file, refusing empty/./.. segments, ':' or raw '\'
+// on non-Windows, hardlinks, non-regular files, and files larger than max bytes.
 func ReadUntrustedIn(dir, rel string, max int64) ([]byte, error) {
+	segs, err := splitPathInRoot(rel)
+	if err != nil {
+		return nil, err
+	}
+
+	return readUntrustedIn(dir, segs, max)
+}
+
+func splitPathInRoot(rel string) ([]string, error) {
 	if rel == "" {
 		return nil, errors.New("relative path must not be empty")
 	}
@@ -55,53 +64,7 @@ func ReadUntrustedIn(dir, rel string, max int64) ([]byte, error) {
 		}
 	}
 
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-
-	cur := root
-	for _, seg := range segs[:len(segs)-1] {
-		df, err := cur.OpenFile(seg, OpenUntrusted, 0)
-		if err != nil {
-			return nil, err
-		}
-
-		fi, serr := df.Stat()
-		_ = df.Close()
-		if serr != nil {
-			return nil, serr
-		}
-
-		if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%s is not a directory conflux reads", filepath.Join(dir, seg))
-		}
-
-		next, err := cur.OpenRoot(seg)
-		if err != nil {
-			return nil, err
-		}
-
-		if cur != root {
-			_ = cur.Close()
-		}
-
-		cur = next
-	}
-
-	if cur != root {
-		defer func() { _ = cur.Close() }()
-	}
-
-	leaf := segs[len(segs)-1]
-	f, err := cur.OpenFile(leaf, OpenUntrusted, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	return readOpenedUntrusted(f, filepath.Join(dir, rel), max)
+	return segs, nil
 }
 
 func readOpenedUntrusted(f *os.File, display string, max int64) ([]byte, error) {

@@ -251,9 +251,11 @@ func FormatS3CredentialsINI(accessKeyID, secretAccessKey, region string, endpoin
 	return []byte(b.String()), nil
 }
 
-// ParseS3CredentialsINI parses credentials from the [default] section of an S3 credentials
-// INI file (matching Anchor's LoadS3Credentials). Comments starting with '#' or ';' and
-// other sections are ignored. Returned errors never include secret values.
+// ParseS3CredentialsINI parses aws_access_key_id/access_key_id,
+// aws_secret_access_key/secret_access_key, and region from the [default] section of an
+// AWS-style INI credentials file. Comments starting with '#' or ';' and other sections are
+// ignored (unlike Anchor's LoadS3Credentials, which ignores only '#' comments and reads
+// non-[default] sections). Returned errors never include secret values.
 func ParseS3CredentialsINI(raw []byte) (accessKeyID, secretAccessKey, region string, err error) {
 	inDefault := false
 

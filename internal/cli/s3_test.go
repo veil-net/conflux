@@ -185,7 +185,7 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	}
 
 	outFile := filepath.Join(t.TempDir(), "exported.ini")
-	code := exportS3To(t.Context(), d, cfg, outFile, true, nil)
+	code := exportS3To(t.Context(), d, cfg, outFile, filepath.Dir(outFile), filepath.Base(outFile), true, nil)
 	if code != ExitOK {
 		t.Fatalf("exportS3To exited %d:\n%s", code, errOut.String())
 	}
@@ -228,5 +228,25 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	}
 	if reloaded.Data.S3AccessKeyID != "" || reloaded.Data.S3SecretAccessKey != "" {
 		t.Errorf("static S3 keys were not cleared: %+v", reloaded.Data)
+	}
+}
+
+func TestS3OutEdgeCases(t *testing.T) {
+	d := pathstest.Root(t)
+	asRoot(t, true)
+
+	if _, errOut, code := capture(t, "s3", "export", "   "); code != ExitUsage {
+		t.Errorf("s3 export whitespace positional exited %d, want %d:\n%s", code, ExitUsage, errOut)
+	}
+
+	for _, bad := range []string{"", "   "} {
+		if _, errOut, code := capture(t, "s3", "rotate", "--out", bad); code != ExitUsage {
+			t.Errorf("s3 rotate --out %q exited %d, want %d:\n%s", bad, code, ExitUsage, errOut)
+		}
+	}
+
+	existingDir := t.TempDir()
+	if _, _, err := validateS3OutPath(d, true, existingDir); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Errorf("validateS3OutPath(existing dir) = %v, want directory error", err)
 	}
 }

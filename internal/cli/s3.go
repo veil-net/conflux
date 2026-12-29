@@ -81,36 +81,56 @@ func s3Target(sub string, args []string) (d paths.Dirs, ephemeral bool, code int
 	return d, true, ExitOK
 }
 
-func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) error {
+func validateS3OutPath(d paths.Dirs, ephemeral bool, out string) (evalParent, base string, err error) {
 	if err := config.ValidateS3CredentialsFilePath("--out", out); err != nil {
-		return err
+		return "", "", err
 	}
 
-	if ephemeral {
-		if err := paths.CheckOutsideRootNamed(d.Root, out, "--out", ""); err != nil {
-			return err
+	checkContainment := func(p string) error {
+		if ephemeral {
+			return paths.CheckOutsideRootNamed(d.Root, p, "--out", "")
 		}
-	} else {
-		if err := config.CheckServiceS3CredentialsFile(d.Root, out, "--out"); err != nil {
-			return err
+
+		return config.CheckServiceS3CredentialsFile(d.Root, p, "--out")
+	}
+
+	if err := checkContainment(out); err != nil {
+		return "", "", err
+	}
+
+	if fi, err := os.Lstat(out); err == nil {
+		if fi.IsDir() {
+			return "", "", fmt.Errorf("output path %s is a directory", out)
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", "", fmt.Errorf("cannot stat output path %s: %w", out, err)
 	}
 
 	parent := filepath.Dir(out)
 	fi, err := os.Stat(parent)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("output parent directory %s does not exist", parent)
+			return "", "", fmt.Errorf("output parent directory %s does not exist", parent)
 		}
 
-		return fmt.Errorf("cannot stat output parent directory %s: %w", parent, err)
+		return "", "", fmt.Errorf("cannot stat output parent directory %s: %w", parent, err)
 	}
 
 	if !fi.IsDir() {
-		return fmt.Errorf("output parent %s is not a directory", parent)
+		return "", "", fmt.Errorf("output parent %s is not a directory", parent)
 	}
 
-	return nil
+	evalParent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot resolve output parent directory %s: %w", parent, err)
+	}
+
+	base = filepath.Base(out)
+	if err := checkContainment(filepath.Join(evalParent, base)); err != nil {
+		return "", "", err
+	}
+
+	return evalParent, base, nil
 }
 
 func runS3Export(ctx context.Context, args []string) int {
@@ -125,6 +145,10 @@ func runS3Export(ctx context.Context, args []string) int {
 
 	rest := fs.Args()
 	out := strings.TrimSpace(*outFlag)
+	var pos string
+	if len(rest) == 1 {
+		pos = strings.TrimSpace(rest[0])
+	}
 
 	switch {
 	case out != "" && len(rest) > 0:
@@ -132,8 +156,13 @@ func runS3Export(ctx context.Context, args []string) int {
 		usageMistake(fs)
 
 		return ExitUsage
-	case out == "" && len(rest) == 1:
-		out = strings.TrimSpace(rest[0])
+	case out == "" && len(rest) == 1 && pos != "":
+		out = pos
+	case out == "" && len(rest) == 1 && pos == "":
+		ui.Errf("conflux s3 export requires a non-empty output file path\n")
+		usageMistake(fs)
+
+		return ExitUsage
 	case out == "" && len(rest) == 0:
 		ui.Errf("conflux s3 export requires an output file path\n")
 		usageMistake(fs)
@@ -151,7 +180,8 @@ func runS3Export(ctx context.Context, args []string) int {
 		return code
 	}
 
-	if err := validateS3OutPath(d, ephemeral, out); err != nil {
+	evalParent, base, err := validateS3OutPath(d, ephemeral, out)
+	if err != nil {
 		return fail(err)
 	}
 
@@ -174,10 +204,10 @@ func runS3Export(ctx context.Context, args []string) int {
 		}
 	}
 
-	return exportS3To(ctx, d, cfg, out, ephemeral, live)
+	return exportS3To(ctx, d, cfg, out, evalParent, base, ephemeral, live)
 }
 
-func exportS3To(_ context.Context, d paths.Dirs, cfg *config.Config, out string, ephemeral bool, live *anchorctl.DataStatus) int {
+func exportS3To(_ context.Context, d paths.Dirs, cfg *config.Config, out, outDir, outBase string, ephemeral bool, live *anchorctl.DataStatus) int {
 	var dataDir string
 	if live != nil && live.Running && live.Dir != "" {
 		dataDir = live.Dir
@@ -261,7 +291,7 @@ func exportS3To(_ context.Context, d paths.Dirs, cfg *config.Config, out string,
 		return fail(err)
 	}
 
-	if err := config.WriteFileAtomic(out, ini, 0o600); err != nil {
+	if err := config.WriteFileAtomicIn(outDir, outBase, ini, 0o600); err != nil {
 		return fail(err)
 	}
 
@@ -285,17 +315,31 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		return exit
 	}
 
+	out := strings.TrimSpace(*outFlag)
+	if typedFlags(flags)["out"] && out == "" {
+		ui.Errf("conflux s3 rotate: --out requires a non-empty absolute path\n")
+		usageMistake(flags)
+
+		return ExitUsage
+	}
+
 	d, ephemeral, code := s3Target("rotate", args)
 	if code != ExitOK {
 		return code
 	}
 
-	out := strings.TrimSpace(*outFlag)
+	var outDir, outBase string
 	if out != "" {
-		// Validate --out completely BEFORE calling RotateS3Keys so a bad path never
-		// rotates live credentials without being able to save them.
-		if err := validateS3OutPath(d, ephemeral, out); err != nil {
+		// Validate --out and probe parent writability BEFORE calling RotateS3Keys so a bad
+		// or unwritable path never rotates live credentials without being able to save them.
+		var err error
+		outDir, outBase, err = validateS3OutPath(d, ephemeral, out)
+		if err != nil {
 			return fail(err)
+		}
+
+		if err := config.ProbeWritableIn(outDir); err != nil {
+			return fail(fmt.Errorf("--out parent directory %s is not writable: %w", outDir, err))
 		}
 	}
 
@@ -323,13 +367,17 @@ func runS3Rotate(ctx context.Context, args []string) int {
 		region = "veilnet"
 	}
 
-	var serviceFile string
+	var (
+		serviceFile string
+		cleared     bool
+	)
 	if !ephemeral {
 		if cfg, err := config.Load(d); err == nil && cfg.Data != nil {
 			serviceFile = cfg.Data.S3CredentialsFile
 		}
 
-		cleared, warn := clearStaticS3Keys(d)
+		var warn string
+		cleared, warn = clearStaticS3Keys(d)
 		if warn != "" {
 			ui.Errf("warning: %s", warn)
 		} else if cleared {
@@ -340,11 +388,11 @@ func runS3Rotate(ctx context.Context, args []string) int {
 	if out != "" {
 		ini, err := config.FormatS3CredentialsINI(creds.AccessKeyID, creds.SecretAccessKey, region, creds.Endpoints...)
 		if err != nil {
-			return fail(err)
+			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
 		}
 
-		if err := config.WriteFileAtomic(out, ini, 0o600); err != nil {
-			return fail(err)
+		if err := config.WriteFileAtomicIn(outDir, outBase, ini, 0o600); err != nil {
+			return failPostRotateWrite(creds.AccessKeyID, out, cleared, err)
 		}
 	}
 
@@ -363,6 +411,18 @@ func runS3Rotate(ctx context.Context, args []string) int {
 	}
 
 	return ExitOK
+}
+
+func failPostRotateWrite(accessKeyID, out string, cleared bool, err error) int {
+	state := "static keys in conflux.json were left unchanged"
+	if cleared {
+		state = "static keys in conflux.json were cleared"
+	}
+
+	ui.Errf("rotation succeeded for access key %s (%s), but writing %s failed: %v\n"+
+		"  recover with: conflux s3 export --out %s\n", accessKeyID, state, out, err, out)
+
+	return ExitError
 }
 
 // clearStaticS3Keys removes any static S3AccessKeyID/S3SecretAccessKey from conflux.json

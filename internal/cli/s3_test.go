@@ -204,6 +204,18 @@ func TestS3RotateValidatesOutBeforeRPCAndClearsStaticKeys(t *testing.T) {
 	}
 }
 
+func exportVia(t *testing.T, d paths.Dirs, cfg *config.Config, target string, ephemeral bool, live *anchorctl.DataStatus) int {
+	t.Helper()
+
+	r, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+
+	return exportS3To(d, cfg, target, r, filepath.Base(target), ephemeral, live)
+}
+
 func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	d := pathstest.Root(t)
 	out, errOut := captureUI(t)
@@ -228,12 +240,7 @@ func TestS3ExportReadsMetaCredsAndWritesINIHelper(t *testing.T) {
 	}
 
 	outFile := filepath.Join(t.TempDir(), "exported.ini")
-	outRoot, err := os.OpenRoot(filepath.Dir(outFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = outRoot.Close() }()
-	code := exportS3To(d, cfg, outFile, outRoot, filepath.Base(outFile), true, nil)
+	code := exportVia(t, d, cfg, outFile, true, nil)
 	if code != ExitOK {
 		t.Fatalf("exportS3To exited %d:\n%s", code, errOut.String())
 	}
@@ -418,22 +425,11 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 
 	writeCreds(d.RootDataDir(), "VNSAME01", fileSecret)
 
-	// Helper to open a pinned *os.Root for exportS3To sub-cases.
-	exportVia := func(d paths.Dirs, cfg *config.Config, target string, ephemeral bool, live *anchorctl.DataStatus) int {
-		t.Helper()
-		r, err := os.OpenRoot(filepath.Dir(target))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = r.Close() }()
-		return exportS3To(d, cfg, target, r, filepath.Base(target), ephemeral, live)
-	}
-
 	// 1. Running DataNode with S3 disabled must refuse even when meta/s3.creds exists.
 	out, errOut := captureUI(t)
 	outFile := filepath.Join(t.TempDir(), "disabled.ini")
 	liveDisabled := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: ""}
-	if code := exportVia(d, nil, outFile, false, liveDisabled); code == ExitOK || !strings.Contains(errOut.String(), "S3 disabled") {
+	if code := exportVia(t, d, nil, outFile, false, liveDisabled); code == ExitOK || !strings.Contains(errOut.String(), "S3 disabled") {
 		t.Errorf("exportS3To with running S3-disabled DataNode: code=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 
@@ -451,7 +447,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	}
 	liveSameAK := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNSAME01", S3Listen: "127.0.0.1:9000"}
 	precFile := filepath.Join(t.TempDir(), "prec.ini")
-	if code := exportVia(d, cfgStatic, precFile, false, liveSameAK); code != ExitOK {
+	if code := exportVia(t, d, cfgStatic, precFile, false, liveSameAK); code != ExitOK {
 		t.Fatalf("exportS3To(live static precedence) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err := os.ReadFile(precFile)
@@ -466,7 +462,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	stoppedFile := filepath.Join(t.TempDir(), "stopped.ini")
-	if code := exportVia(d, cfgStatic, stoppedFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
+	if code := exportVia(t, d, cfgStatic, stoppedFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
 		t.Errorf("exportS3To(stopped differing static secret): code=%d stderr=%s", code, errOut.String())
 	}
 
@@ -480,7 +476,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	ephFile := filepath.Join(t.TempDir(), "eph.ini")
-	if code := exportVia(dEph, nil, ephFile, true, nil); code != ExitOK {
+	if code := exportVia(t, dEph, nil, ephFile, true, nil); code != ExitOK {
 		t.Fatalf("exportS3To(ephemeral) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(ephFile)
@@ -496,7 +492,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	errOut.Reset()
 	liveMismatch := &anchorctl.DataStatus{Running: true, Dir: d.RootDataDir(), S3AccessKeyID: "VNMISMATCH"}
 	mismatchFile := filepath.Join(t.TempDir(), "mismatch.ini")
-	if code := exportVia(d, cfgStatic, mismatchFile, false, liveMismatch); code == ExitOK || !strings.Contains(errOut.String(), "does not match") {
+	if code := exportVia(t, d, cfgStatic, mismatchFile, false, liveMismatch); code == ExitOK || !strings.Contains(errOut.String(), "does not match") {
 		t.Errorf("exportS3To(live mismatch): code=%d stderr=%s", code, errOut.String())
 	}
 
@@ -511,7 +507,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		S3Endpoints:   []string{"http://[fd80::1]:9000", "http://10.128.0.7:9000"},
 	}
 	epFile := filepath.Join(t.TempDir(), "ep.ini")
-	if code := exportVia(d, nil, epFile, false, liveFileEP); code != ExitOK {
+	if code := exportVia(t, d, nil, epFile, false, liveFileEP); code != ExitOK {
 		t.Fatalf("exportS3To(live file + endpoints) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(epFile)
@@ -534,7 +530,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		S3Listen:      "127.0.0.1:9001",
 	}
 	listenFile := filepath.Join(t.TempDir(), "listen.ini")
-	if code := exportVia(d, nil, listenFile, false, liveListen); code != ExitOK {
+	if code := exportVia(t, d, nil, listenFile, false, liveListen); code != ExitOK {
 		t.Fatalf("exportS3To(live listen fallback) exited %d:\n%s", code, errOut.String())
 	}
 	raw, err = os.ReadFile(listenFile)
@@ -558,7 +554,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		},
 	}
 	diffAKFile := filepath.Join(t.TempDir(), "diffak.ini")
-	if code := exportVia(d, cfgDiffAK, diffAKFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
+	if code := exportVia(t, d, cfgDiffAK, diffAKFile, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "disagrees with static S3 credentials") {
 		t.Errorf("exportS3To(stopped differing static access key): code=%d stderr=%s", code, errOut.String())
 	}
 
@@ -583,7 +579,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 			out.Reset()
 			errOut.Reset()
 			lf := filepath.Join(t.TempDir(), name+".ini")
-			if code := exportVia(dLink, nil, lf, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "reading ") {
+			if code := exportVia(t, dLink, nil, lf, false, nil); code == ExitOK || !strings.Contains(errOut.String(), "reading ") {
 				t.Errorf("exportS3To(%s meta/s3.creds): code=%d stderr=%s", name, code, errOut.String())
 			}
 		}
@@ -602,7 +598,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	skipFile := filepath.Join(t.TempDir(), "skip-corrupt.ini")
-	if code := exportVia(dSkip, cfgStatic, skipFile, false, liveSkip); code != ExitOK {
+	if code := exportVia(t, dSkip, cfgStatic, skipFile, false, liveSkip); code != ExitOK {
 		t.Errorf("exportS3To(live static with corrupt meta/s3.creds): code=%d stderr=%s", code, errOut.String())
 	}
 	if runtime.GOOS != "windows" {
@@ -613,7 +609,7 @@ func TestS3ExportLiveAndPrecedence(t *testing.T) {
 		out.Reset()
 		errOut.Reset()
 		skipSymFile := filepath.Join(t.TempDir(), "skip-sym.ini")
-		if code := exportVia(dSkip, cfgStatic, skipSymFile, false, liveSkip); code != ExitOK {
+		if code := exportVia(t, dSkip, cfgStatic, skipSymFile, false, liveSkip); code != ExitOK {
 			t.Errorf("exportS3To(live static with symlinked meta/s3.creds): code=%d stderr=%s", code, errOut.String())
 		}
 	}
@@ -631,7 +627,7 @@ func TestIsStaleSocketErr(t *testing.T) {
 		{"unix connection refused stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "dial unix /run/conflux/anchor.sock: connect: connection refused"}, true},
 		{"unix no such file stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "dial unix /run/conflux/anchor.sock: connect: no such file or directory"}, true},
 		{"windows actively refused stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "No connection could be made because the target machine actively refused it."}, true},
-		{"windows pipe missing stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "open \\\\.\\pipe\\anchord: The system cannot find the file specified."}, true},
+		{"windows socket missing stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: `dial unix C:\ProgramData\.conflux\run\anchord\sock: connect: The system cannot find the file specified.`}, true},
 		{"other stderr", &anchorctl.Error{Args: []string{"data", "status"}, Stderr: "permission denied"}, false},
 	}
 	for _, tc := range cases {

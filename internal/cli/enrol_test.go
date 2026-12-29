@@ -772,6 +772,26 @@ func TestEnrolNextHintsForNodeShapes(t *testing.T) {
 		t.Errorf("pre-existing gateway printed wrong Next hint:\n%s", out.String())
 	}
 
+	// Non-dataNode fixed-term seed manifest with saved OutboundOnly or Gateway must NOT suggest `conflux seed`.
+	for name, cfg := range map[string]config.Config{
+		"outboundOnly": {Mode: config.ModeTUN, OutboundOnly: true},
+		"gateway":      {Mode: config.ModeTUN, Gateway: true},
+	} {
+		t.Run("seed-guard-"+name, func(t *testing.T) {
+			d, path := site(t, genesisSeedDoc)
+			if err := config.Save(d, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := captureUI(t)
+			if err := importCredential(d, path, "", ""); err != nil {
+				t.Fatalf("importCredential (seed guard %s): %v", name, err)
+			}
+			if strings.Contains(out.String(), "conflux seed") || !strings.Contains(out.String(), "Next: sudo conflux up\n") {
+				t.Errorf("seed guard (%s) printed wrong Next hint:\n%s", name, out.String())
+			}
+		})
+	}
+
 	// Gateway exit manifest when conflux.json already has an IPv4 includes --no-ipv4 in Next:.
 	d, path = site(t, fallbackNodeDoc)
 	ip := "10.128.0.7/24"

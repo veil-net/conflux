@@ -3,6 +3,8 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,10 +12,10 @@ import (
 	"testing"
 )
 
-// TestReadUntrustedRefusesALink: on Windows as on Unix, a file the account could have made
-// anything of is read only when it is one regular file of its own, under the size asked --
-// never through a symbolic link or a junction to something else, and never as a second
-// name of a file the account could name but not read.
+// TestReadUntrustedRefusesALink: on Windows as on Unix, ReadUntrusted refuses a file the
+// account could have made anything of when it is a symbolic link, junction, or hardlink at
+// the leaf itself (or past the size asked), while ReadUntrustedIn refuses parent junctions
+// and symbolic links along the path.
 func TestReadUntrustedRefusesALink(t *testing.T) {
 	dir := t.TempDir()
 
@@ -87,6 +89,13 @@ func TestReadUntrustedIn(t *testing.T) {
 		t.Error("ReadUntrustedIn exceeded max size but succeeded")
 	}
 
+	// Missing leaf and missing parent must satisfy errors.Is(err, fs.ErrNotExist).
+	for _, rel := range []string{`meta\missing.creds`, `nometa\s3.creds`} {
+		if _, err := ReadUntrustedIn(base, rel, 64<<10); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("ReadUntrustedIn(%q) err = %v, want errors.Is(_, fs.ErrNotExist)", rel, err)
+		}
+	}
+
 	// Reject bad segments, backslash traversal, drive-relative paths, and ADS ':'.
 	for _, rel := range []string{
 		"", ".", "..", `..\secret`, "../secret", `meta\..\meta\s3.creds`, `meta\.\s3.creds`,
@@ -108,8 +117,8 @@ func TestReadUntrustedIn(t *testing.T) {
 	}
 	if _, err := ReadUntrustedIn(base, filepath.Join("a", "b", "c"), 64<<10); err == nil {
 		t.Error("ReadUntrustedIn(a\\b\\c) succeeded when b is a file")
-	} else if !strings.Contains(err.Error(), segB) {
-		t.Errorf("ReadUntrustedIn(a\\b\\c) error = %q, want path %q", err.Error(), segB)
+	} else if !strings.Contains(err.Error(), segB) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(a\\b\\c) error = %q, want path %q and not fs.ErrNotExist", err.Error(), segB)
 	}
 
 	// Directory leaf must be refused.
@@ -123,13 +132,13 @@ func TestReadUntrustedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Hardlink leaf must be refused.
+	// Hardlink leaf must be refused without reporting fs.ErrNotExist.
 	hardLeaf := filepath.Join(meta, "hard.creds")
 	if err := os.Link(outsideFile, hardLeaf); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "hard.creds"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn read hardlinked leaf file")
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "hard.creds"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(hardlink leaf) err = %v, want non-ErrNotExist refusal", err)
 	}
 
 	// NTFS junctions (parent pointing outside, intra-root parent, and leaf) need no privilege.
@@ -137,24 +146,24 @@ func TestReadUntrustedIn(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncParent, outside).CombinedOutput(); err != nil {
 		t.Fatalf("make outside junction: %v\n%s", err, out)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("juncmeta", "s3.creds"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn followed junction parent directory outside root")
+	if _, err := ReadUntrustedIn(base, filepath.Join("juncmeta", "s3.creds"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(outside junction parent) err = %v, want non-ErrNotExist refusal", err)
 	}
 
 	juncIntra := filepath.Join(base, "juncintra")
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncIntra, meta).CombinedOutput(); err != nil {
 		t.Fatalf("make intra-root junction: %v\n%s", err, out)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("juncintra", "s3.creds"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn followed intra-root junction parent directory")
+	if _, err := ReadUntrustedIn(base, filepath.Join("juncintra", "s3.creds"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(intra-root junction parent) err = %v, want non-ErrNotExist refusal", err)
 	}
 
 	juncLeaf := filepath.Join(meta, "juncleaf")
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncLeaf, outside).CombinedOutput(); err != nil {
 		t.Fatalf("make leaf junction: %v\n%s", err, out)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "juncleaf"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn followed junction leaf")
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "juncleaf"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(junction leaf) err = %v, want non-ErrNotExist refusal", err)
 	}
 
 	// Symlink parent and leaf must be refused (SeCreateSymbolicLinkPrivilege is held on CI runners).
@@ -162,15 +171,15 @@ func TestReadUntrustedIn(t *testing.T) {
 	if err := os.Symlink(outside, symParent); err != nil {
 		t.Fatalf("make parent symbolic link: %v", err)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("symmeta", "s3.creds"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn followed symlink parent directory")
+	if _, err := ReadUntrustedIn(base, filepath.Join("symmeta", "s3.creds"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(symlink parent) err = %v, want non-ErrNotExist refusal", err)
 	}
 
 	symLeaf := filepath.Join(meta, "sym.creds")
 	if err := os.Symlink(outsideFile, symLeaf); err != nil {
 		t.Fatalf("make leaf symbolic link: %v", err)
 	}
-	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "sym.creds"), 64<<10); err == nil {
-		t.Error("ReadUntrustedIn followed symlink leaf file")
+	if _, err := ReadUntrustedIn(base, filepath.Join("meta", "sym.creds"), 64<<10); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadUntrustedIn(symlink leaf) err = %v, want non-ErrNotExist refusal", err)
 	}
 }

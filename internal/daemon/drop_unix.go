@@ -138,7 +138,18 @@ func (s *Supervisor) grantTraverseAs(p Privilege, uid int) error {
 	if filepath.Dir(libexec) == s.Dirs.Root &&
 		relDirErr == nil && relBinErr == nil &&
 		isSingleChild(relDir) && isSingleChild(relBin) {
-		changed, err = ownToolsAt(int(rootFile.Fd()), filepath.Base(libexec), libexec, relDir, s.tools.Dir, relBin, s.tools.Anchord, uid, p.GID)
+		var binFile, setFile *os.File
+		binFile, err = ownDirChild(int(rootFile.Fd()), filepath.Base(libexec), libexec, uid, p.GID, 0o710)
+		if err != nil {
+			return err
+		}
+		setFile, err = ownDirChild(int(binFile.Fd()), relDir, s.tools.Dir, uid, p.GID, 0o710)
+		_ = binFile.Close()
+		if err != nil {
+			return err
+		}
+		changed, err = ownFileAt(int(setFile.Fd()), relBin, s.tools.Anchord, uid, p.GID, 0o750)
+		_ = setFile.Close()
 	} else {
 		for _, dir := range []string{libexec, s.tools.Dir} {
 			if _, err = ownDirAs(dir, uid, p.GID, 0o710, false); err != nil {
@@ -184,22 +195,6 @@ func ownDirChild(parentFD int, name, fullPath string, uid, gid int, mode fs.File
 	}
 
 	return f, nil
-}
-
-func ownToolsAt(rootFD int, binName, libexec, setName, setDir, anchordName, anchordPath string, uid, gid int) (bool, error) {
-	binFile, err := ownDirChild(rootFD, binName, libexec, uid, gid, 0o710)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = binFile.Close() }()
-
-	setFile, err := ownDirChild(int(binFile.Fd()), setName, setDir, uid, gid, 0o710)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = setFile.Close() }()
-
-	return ownFileAt(int(setFile.Fd()), anchordName, anchordPath, uid, gid, 0o750)
 }
 
 // maxSymlinkHops bounds hop-by-hop symlink resolution in openDirAt.

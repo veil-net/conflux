@@ -98,7 +98,7 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 // memory is no file of the root's: the account runs it through its own descriptor.
 func (s *Supervisor) grantTraverse(p Privilege) error {
 	for _, dir := range []string{s.Dirs.Root, s.Dirs.RunDir()} {
-		if _, err := ownAs(dir, 0, p.GID, 0o710); err != nil {
+		if _, err := ownDirAs(dir, 0, p.GID, 0o710, true); err != nil {
 			return err
 		}
 	}
@@ -122,13 +122,6 @@ func (s *Supervisor) grantTraverse(p Privilege) error {
 	}
 
 	return err
-}
-
-// ownAs gives directory path (or a directory a uid-owned symlink points to) to uid and gid
-// at mode through a single open directory descriptor, changing only what differs, and says
-// whether it changed anything.
-func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
-	return ownDirAs(path, uid, gid, mode, true)
 }
 
 // maxSymlinkHops bounds hop-by-hop symlink resolution in ownDirAs.

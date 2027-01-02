@@ -314,12 +314,12 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		changed, err := ownAs(link, uid, otherGID, 0o710)
+		changed, err := ownDirAs(link, uid, otherGID, 0o710, true)
 		if err != nil {
-			t.Fatalf("ownAs(symlink): %v", err)
+			t.Fatalf("ownDirAs(symlink): %v", err)
 		}
 		if !changed {
-			t.Errorf("ownAs(symlink) changed = false, want true")
+			t.Errorf("ownDirAs(symlink) changed = false, want true")
 		}
 
 		tfi, err := os.Stat(target)
@@ -352,8 +352,8 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if _, err := ownAs(link, uid, otherGID, 0o710); err == nil {
-			t.Fatal("ownAs accepted symlink to regular file, want error")
+		if _, err := ownDirAs(link, uid, otherGID, 0o710, true); err == nil {
+			t.Fatal("ownDirAs accepted symlink to regular file, want error")
 		}
 	})
 }

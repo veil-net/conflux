@@ -395,7 +395,7 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not bind an unspecified wildcard address", raw)
 	}
 
-	if addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
+	if addr.IsMulticast() {
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not be multicast", raw)
 	}
 

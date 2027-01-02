@@ -3,6 +3,8 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -417,6 +419,43 @@ func TestCheckDataDirAccessRemediation(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "chown conflux-test "+dir) || !strings.Contains(err.Error(), "chmod u+rwx "+dir) {
 			t.Errorf("error %q does not suggest both chown and chmod u+rwx", err)
+		}
+	})
+}
+
+func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
+	uid, gid := os.Geteuid(), os.Getegid()
+
+	t.Run("17-hop symlink chain refused with ELOOP", func(t *testing.T) {
+		dir := t.TempDir()
+		prev := filepath.Join(dir, "target")
+		if err := os.Mkdir(prev, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 17 {
+			next := filepath.Join(dir, fmt.Sprintf("link-%d", i))
+			if err := os.Symlink(filepath.Base(prev), next); err != nil {
+				t.Fatal(err)
+			}
+			prev = next
+		}
+		_, err := ownDirAs(prev, uid, gid, 0o710, true)
+		if !errors.Is(err, syscall.ELOOP) {
+			t.Fatalf("ownDirAs(17-hop symlink) err = %v, want ELOOP", err)
+		}
+	})
+
+	t.Run("ownFileAs refuses foreign uid", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "anchord")
+		if err := os.WriteFile(file, []byte("x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ownFileAs(file, uid+1, gid, 0o750)
+		if err == nil {
+			t.Fatal("ownFileAs accepted file owned by another uid, want error")
+		}
+		if !strings.Contains(err.Error(), "belongs to uid") || !strings.Contains(err.Error(), "want uid") {
+			t.Errorf("ownFileAs foreign-uid err = %q, want 'belongs to uid ... want uid ...'", err)
 		}
 	})
 }

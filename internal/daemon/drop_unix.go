@@ -92,9 +92,10 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 
 // grantTraverse lets the account pass through the root and its run directory, which list
 // nothing to it, to the one binary in them it runs and the socket directory it serves.
-// Every one is root's and sits in a directory only root can write, so each is changed by
-// its name. A pair in memory is no file of the root's: the account runs it through its own
-// descriptor.
+// Every directory and binary is verified to belong to root and changed through an open
+// descriptor via ownDirAs and ownFileAs (symlink chains bounded and checked hop-by-hop
+// for the root and run directory; no symlinks followed for libexec or anchord). A pair in
+// memory is no file of the root's: the account runs it through its own descriptor.
 func (s *Supervisor) grantTraverse(p Privilege) error {
 	for _, dir := range []string{s.Dirs.Root, s.Dirs.RunDir()} {
 		if _, err := ownAs(dir, 0, p.GID, 0o710); err != nil {
@@ -130,35 +131,54 @@ func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 	return ownDirAs(path, uid, gid, mode, true)
 }
 
-// ownDirAs gives directory path to uid and gid at mode through a single open directory
-// descriptor. When followSymlink is true, a symlink is followed only if both the symlink and
-// the target directory belong to uid; otherwise a symlink is refused with ELOOP.
-func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (bool, error) {
-	if followSymlink {
-		lfi, err := os.Lstat(path)
-		if err != nil {
-			return false, err
-		}
+// maxSymlinkHops bounds hop-by-hop symlink resolution in ownDirAs.
+const maxSymlinkHops = 16
 
-		if lfi.Mode()&os.ModeSymlink != 0 {
+// ownDirAs gives directory path to uid and gid at mode through a single open directory
+// descriptor. When followSymlink is true, symlinks are resolved hop-by-hop (up to
+// maxSymlinkHops) requiring every intermediate symlink and the final target directory to
+// belong to uid; otherwise a symlink is refused without following it.
+func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (bool, error) {
+	cur := path
+	if followSymlink {
+		for hops := 0; ; hops++ {
+			lfi, err := os.Lstat(cur)
+			if err != nil {
+				return false, err
+			}
+
+			if lfi.Mode()&os.ModeSymlink == 0 {
+				break
+			}
+
+			if hops >= maxSymlinkHops {
+				return false, fmt.Errorf("too many symlinks resolving %s: %w", path, syscall.ELOOP)
+			}
+
 			st, ok := lfi.Sys().(*syscall.Stat_t)
 			if !ok || int(st.Uid) != uid {
-				return false, fmt.Errorf("symlink %s is not owned by uid %d", path, uid)
+				return false, fmt.Errorf("symlink %s is not owned by uid %d", cur, uid)
 			}
+
+			target, err := os.Readlink(cur)
+			if err != nil {
+				return false, err
+			}
+
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(cur), target)
+			}
+
+			cur = target
 		}
 	}
 
-	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
-	if !followSymlink {
-		flags |= unix.O_NOFOLLOW
-	}
-
-	fd, err := unix.Open(path, flags, 0)
+	fd, err := unix.Open(cur, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return false, err
 	}
 
-	f := os.NewFile(uintptr(fd), path)
+	f := os.NewFile(uintptr(fd), cur)
 	defer func() { _ = f.Close() }()
 
 	fi, err := f.Stat()
@@ -168,18 +188,18 @@ func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (
 
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
+		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", cur)
 	}
 
 	if int(st.Uid) != uid {
-		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
+		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", cur, st.Uid, uid)
 	}
 
 	return ownFD(f, fi, uid, gid, mode)
 }
 
 // ownFileAs gives regular file path to uid and gid at mode through a single open descriptor
-// without following symlinks, changing only what differs.
+// without following symlinks, verifying it belongs to uid and changing only what differs.
 func ownFileAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -196,6 +216,15 @@ func ownFileAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 
 	if !fi.Mode().IsRegular() {
 		return false, fmt.Errorf("%s is not a regular file", path)
+	}
+
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
+	}
+
+	if int(st.Uid) != uid {
+		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
 	}
 
 	return ownFD(f, fi, uid, gid, mode)

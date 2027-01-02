@@ -947,4 +947,35 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 			t.Fatalf("ownDirAs(%s -> %s) err = %v, want 'is not owned by uid' without 'belongs to uid'", leafLink, rootLink, err)
 		}
 	})
+
+	t.Run("foreign non-root ancestor symlink is rejected", func(t *testing.T) {
+		if uid == 0 {
+			// Non-Windows CI forbids "--- SKIP" and runs as a non-root user.
+			t.Log("requires non-root uid")
+			return
+		}
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		realDir := filepath.Join(dir, "real")
+		if err := os.MkdirAll(filepath.Join(realDir, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		anc := filepath.Join(dir, "anc")
+		if err := os.Symlink(realDir, anc); err != nil {
+			t.Fatal(err)
+		}
+		sub := filepath.Join(anc, "sub")
+		for _, wantUID := range []int{uid + 1, 0} {
+			_, err = ownDirAs(sub, wantUID, gid, 0o710, true)
+			if err == nil {
+				t.Fatalf("ownDirAs(%s, uid=%d) succeeded, want 'is not owned by uid'", sub, wantUID)
+			}
+			msg := strings.ReplaceAll(err.Error(), sub, "")
+			if !strings.Contains(msg, "is not owned by uid") || strings.Contains(msg, "belongs to uid") {
+				t.Fatalf("ownDirAs(%s, uid=%d) err = %v, want 'is not owned by uid' without 'belongs to uid'", sub, wantUID, err)
+			}
+		}
+	})
 }

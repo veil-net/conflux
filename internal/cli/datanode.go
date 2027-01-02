@@ -160,7 +160,12 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		dn.S3SecretAccessKey = ""
 		dn.S3CredentialsFile = ""
 	case typed["s3-listen"]:
-		dn.S3Listen = strings.TrimSpace(df.s3Listen)
+		v := strings.TrimSpace(df.s3Listen)
+		if v == "" {
+			return errors.New("--s3-listen cannot be empty; pass --no-s3 to disable the S3 gateway")
+		}
+
+		dn.S3Listen = v
 	}
 
 	if typed["s3-region"] {

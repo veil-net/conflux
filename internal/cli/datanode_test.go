@@ -223,6 +223,8 @@ func TestChooseDataFlags(t *testing.T) {
 		"data-zone control rune":        {root: root, args: []string{"--data-zone", "rack\x071"}, want: "invalid rune"},
 		"data-zone over 64 bytes":       {root: root, args: []string{"--data-zone", strings.Repeat("a", 65)}, want: "exceeds 64"},
 		"s3-listen non-loopback port 0": {root: root, args: []string{"--s3-listen", "10.0.0.1:0"}, want: "loopback"},
+		"s3-listen empty":               {root: root, args: []string{"--s3-listen", ""}, want: "--no-s3"},
+		"s3-listen blank":               {root: root, args: []string{"--s3-listen", "   "}, want: "--no-s3"},
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
@@ -273,6 +275,25 @@ func TestChooseDataFlags(t *testing.T) {
 			typed, df := parse(false, "--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(t.TempDir(), "s3.ini"))
 			if err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, true); err != nil {
 				t.Errorf("ephemeral --s3-credentials-file under /tmp refused: %v", err)
+			}
+		})
+	}
+
+	// Empty or blank --s3-listen over an existing S3-enabled config (with no region/keys/credsFile)
+	// must be refused mentioning --no-s3 and leave S3Listen unchanged.
+	for name, val := range map[string]string{"empty": "", "blank": "   "} {
+		t.Run("s3-listen-"+name+"-existing", func(t *testing.T) {
+			existing := &config.Config{
+				Mode: config.ModeDataNode,
+				Data: &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:9000"},
+			}
+			typed, df := parse(true, "--s3-listen", val)
+			err := chooseData(existing, root, typed, df, true, false)
+			if err == nil || !strings.Contains(err.Error(), "--no-s3") {
+				t.Errorf("chooseData --s3-listen %q over existing config: err=%v, want substring \"--no-s3\"", val, err)
+			}
+			if existing.Data.S3Listen != "127.0.0.1:9000" {
+				t.Errorf("existing S3Listen mutated to %q, want 127.0.0.1:9000", existing.Data.S3Listen)
 			}
 		})
 	}

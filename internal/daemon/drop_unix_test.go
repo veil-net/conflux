@@ -280,25 +280,25 @@ func TestCheckDataDirAccessChecksAncestorsAndSupplementaryGroups(t *testing.T) {
 	})
 }
 
-func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
+func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 	gids, err := os.Getgroups()
 	if err != nil {
 		t.Fatalf("os.Getgroups: %v", err)
 	}
 
+	uid := os.Geteuid()
 	egid := os.Getegid()
-	otherGID := -1
-	for _, g := range gids {
-		if g != egid {
-			otherGID = g
-			break
+	wantGID := egid
+	if uid == 0 {
+		wantGID = egid + 1
+	} else {
+		for _, g := range gids {
+			if g != egid {
+				wantGID = g
+				break
+			}
 		}
 	}
-	if otherGID == -1 {
-		t.Fatalf("need a supplementary group different from egid %d; got %v", egid, gids)
-	}
-
-	uid := os.Geteuid()
 
 	t.Run("symlink to directory updates target not symlink", func(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "target")
@@ -314,7 +314,13 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		changed, err := ownDirAs(link, uid, otherGID, 0o710, true)
+		initLinkFI, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initLinkGID := int(initLinkFI.Sys().(*syscall.Stat_t).Gid)
+
+		changed, err := ownDirAs(link, uid, wantGID, 0o710, true)
 		if err != nil {
 			t.Fatalf("ownDirAs(symlink): %v", err)
 		}
@@ -327,8 +333,8 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 		tst := tfi.Sys().(*syscall.Stat_t)
-		if int(tst.Gid) != otherGID || tfi.Mode()&paths.ModeBits != 0o710 {
-			t.Errorf("target = gid %d mode %#o, want gid %d mode 0710", tst.Gid, tfi.Mode()&paths.ModeBits, otherGID)
+		if int(tst.Gid) != wantGID || tfi.Mode()&paths.ModeBits != 0o710 {
+			t.Errorf("target = gid %d mode %#o, want gid %d mode 0710", tst.Gid, tfi.Mode()&paths.ModeBits, wantGID)
 		}
 
 		lfi, err := os.Lstat(link)
@@ -336,8 +342,37 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 		lst := lfi.Sys().(*syscall.Stat_t)
-		if int(lst.Gid) != egid {
-			t.Errorf("symlink gid = %d, want untouched %d", lst.Gid, egid)
+		if int(lst.Gid) != initLinkGID {
+			t.Errorf("symlink gid = %d, want untouched %d", lst.Gid, initLinkGID)
+		}
+	})
+
+	t.Run("followSymlink false refuses symlink to directory", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := ownDirAs(link, uid, wantGID, 0o710, false)
+		// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on BSD/macOS and ENOTDIR on Linux.
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("ownDirAs(symlink, false) err = %v, want ELOOP or ENOTDIR", err)
+		}
+
+		tfi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tfi.Mode()&paths.ModeBits != 0o700 {
+			t.Errorf("target mode = %#o, want untouched 0700", tfi.Mode()&paths.ModeBits)
 		}
 	})
 
@@ -352,8 +387,58 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if _, err := ownDirAs(link, uid, otherGID, 0o710, true); err == nil {
+		if _, err := ownDirAs(link, uid, wantGID, 0o710, true); err == nil {
 			t.Fatal("ownDirAs accepted symlink to regular file, want error")
+		}
+	})
+
+	t.Run("ownFileAs regular file and non-regular refusals", func(t *testing.T) {
+		dir := t.TempDir()
+
+		file := filepath.Join(dir, "anchord")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		changed, err := ownFileAs(file, uid, wantGID, 0o750)
+		if err != nil || !changed {
+			t.Fatalf("ownFileAs(regular): changed=%v err=%v, want true, nil", changed, err)
+		}
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := fi.Sys().(*syscall.Stat_t)
+		if int(st.Gid) != wantGID || fi.Mode()&paths.ModeBits != 0o750 {
+			t.Errorf("regular file = gid %d mode %#o, want gid %d mode 0750", st.Gid, fi.Mode()&paths.ModeBits, wantGID)
+		}
+
+		changed, err = ownFileAs(file, uid, wantGID, 0o750)
+		if err != nil || changed {
+			t.Errorf("ownFileAs(unchanged regular): changed=%v err=%v, want false, nil", changed, err)
+		}
+
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(file, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ownFileAs(link, uid, wantGID, 0o750); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("ownFileAs(symlink) err = %v, want ELOOP", err)
+		}
+
+		fifo := filepath.Join(dir, "pipe")
+		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ownFileAs(fifo, uid, wantGID, 0o750); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("ownFileAs(fifo) err = %v, want 'not a regular file'", err)
+		}
+
+		sub := filepath.Join(dir, "sub")
+		if err := os.Mkdir(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ownFileAs(sub, uid, wantGID, 0o750); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("ownFileAs(dir) err = %v, want 'not a regular file'", err)
 		}
 	})
 }

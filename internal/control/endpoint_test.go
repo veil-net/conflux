@@ -179,8 +179,9 @@ func TestOwnDirRefusesSymlinkToDir(t *testing.T) {
 	}
 
 	err := ownDir(link)
-	if err == nil {
-		t.Fatal("ownDir accepted symlink to directory, want error")
+	// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on BSD/macOS and ENOTDIR on Linux.
+	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("ownDir(symlink) err = %v, want ELOOP or ENOTDIR", err)
 	}
 
 	fi, statErr := os.Stat(target)

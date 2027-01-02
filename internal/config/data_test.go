@@ -32,6 +32,13 @@ func TestDataNodeValidation(t *testing.T) {
 		t.Fatalf("overlay s3Listen failed: %v", err)
 	}
 
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0", "[::ffff:127.0.0.1]:0"} {
+		dn := &DataNode{Enabled: true, S3Listen: addr}
+		if err := dn.Validate(); err != nil {
+			t.Fatalf("loopback ephemeral s3Listen %q failed: %v", addr, err)
+		}
+	}
+
 	for name, mut := range map[string]func(*DataNode){
 		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },
 		"NUL dir":               func(d *DataNode) { d.Dir = "/tmp/a\x00b" },
@@ -56,7 +63,13 @@ func TestDataNodeValidation(t *testing.T) {
 		"wildcard v4 s3Listen":  func(d *DataNode) { d.S3Listen = "0.0.0.0:9000" },
 		"wildcard v6 s3Listen":  func(d *DataNode) { d.S3Listen = "[::]:9000" },
 		"multicast s3Listen":    func(d *DataNode) { d.S3Listen = "224.0.0.1:9000" },
-		"port zero s3Listen":    func(d *DataNode) { d.S3Listen = "127.0.0.1:0" },
+		"port zero non-loopback": func(d *DataNode) { d.S3Listen = "10.0.0.1:0" },
+		"port zero v6 unicast":  func(d *DataNode) { d.S3Listen = "[2001:db8::1]:0" },
+		"port zero wildcard v4": func(d *DataNode) { d.S3Listen = "0.0.0.0:0" },
+		"port zero wildcard v6": func(d *DataNode) { d.S3Listen = "[::]:0" },
+		"port zero multicast":   func(d *DataNode) { d.S3Listen = "224.0.0.1:0" },
+		"link-local multicast":  func(d *DataNode) { d.S3Listen = "[ff02::1]:9000" },
+		"iface-local multicast": func(d *DataNode) { d.S3Listen = "[ff01::1]:9000" },
 		"overlay port zero":     func(d *DataNode) { d.S3Listen = "overlay:0" },
 		"s3Region no listen":    func(d *DataNode) { d.S3Listen, d.S3Region = "", "veilnet" },
 		"s3Keys no listen":      func(d *DataNode) { d.S3Listen = "" },

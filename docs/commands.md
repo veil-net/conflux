@@ -390,7 +390,7 @@ key rotation.
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
 | `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
-| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, `127.0.0.1:0`/`[::1]:0` for ephemeral loopback binding — port `0` is allowed on loopback only — or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |
 | `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
 

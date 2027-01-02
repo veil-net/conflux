@@ -123,7 +123,7 @@ $ conflux datanode --ephemeral --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf \
 
 Listen addresses and credentials:
 
-- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` (requires `datanode`) in either userspace or TUN mode to serve peers in the same taint over the encrypted overlay (dual-stack on overlay IPv6 and `--ipv4` when configured; refused with active `--gateway`). Wildcard binds such as `0.0.0.0` are refused.
+- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` (or `127.0.0.1:0` / `[::1]:0` for ephemeral-port binding; port `0` is allowed on loopback addresses only) to serve only the local host, or `overlay:9000` (requires `datanode`) in either userspace or TUN mode to serve peers in the same taint over the encrypted overlay (dual-stack on overlay IPv6 and `--ipv4` when configured; refused with active `--gateway`). Wildcard binds such as `0.0.0.0` are refused.
 - **Credentials file.** `--s3-credentials-file` writes a `0600` AWS INI file (`[default]` profile, default region `veilnet`) with auto-generated `crypto/rand` keys. Auto-generated keys persist across restarts in `<dataDir>/meta/s3.creds` (exportable with `conflux s3 export FILE` and rotatable live with `conflux s3 rotate [--out FILE]`) unless static `s3AccessKeyId` and `s3SecretAccessKey` are set in `conflux.json`. On Linux service runs, keep the path outside `/var/lib/.conflux`, `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` (systemd runs the service with `PrivateTmp=yes` and `ProtectHome=read-only`).
 
 ### Using the S3 gateway with `aws` CLI

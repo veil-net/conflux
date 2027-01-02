@@ -189,7 +189,7 @@ Key flags:
 - `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
 - `--data-max-size SIZE` / `--no-data-max-size` — optional storage quota for stored shards (e.g. `10GiB` or `500MB`; `0` or `--no-data-max-size` for unlimited).
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.
-- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
+- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, `127.0.0.1:0`/`[::1]:0` for ephemeral loopback binding — port `0` is allowed on loopback only — or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
 - `--s3-region R` — SigV4 signing region (default `veilnet`).
 - `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated and persisted in `<dataDir>/meta/s3.creds` unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`; use `conflux s3 export FILE` to export or `conflux s3 rotate [--out FILE]` to rotate live without printing the secret).
 

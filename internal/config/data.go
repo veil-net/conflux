@@ -360,7 +360,8 @@ func CheckServiceS3CredentialsFile(root, path, label string) error {
 // anchor/internal/dataspec.ValidateS3Listen:
 //   - "overlay:<1..65535>" binds on the attached Anchor's overlay IPv6 address and
 //     configured overlay IPv4 (if any), dual-stack across both userspace and TUN modes;
-//   - "<ip>:<1..65535>" explicit unicast or loopback IP (never wildcard or multicast).
+//   - "<ip>:<port>" explicit unicast or loopback IP (port 1..65535, or port 0 on
+//     loopback addresses only; never 0.0.0.0, ::, or multicast).
 func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -381,16 +382,16 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must be overlay:<port> or <ip>:<port>: %w", raw, err)
 	}
 
-	if ap.Port() == 0 {
-		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must specify a non-zero port", raw)
+	addr := ap.Addr().Unmap()
+	if ap.Port() == 0 && !addr.IsLoopback() {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must specify a non-zero port (port 0 is only allowed on loopback)", raw)
 	}
 
-	addr := ap.Addr().Unmap()
 	if addr.IsUnspecified() {
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not bind an unspecified wildcard address", raw)
 	}
 
-	if addr.IsMulticast() {
+	if addr.IsMulticast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not be multicast", raw)
 	}
 

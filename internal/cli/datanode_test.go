@@ -160,6 +160,18 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("trimmed --data-zone = %+v, want Zone=\"rack-1\"", trimmedCfg.Data)
 	}
 
+	// --s3-listen accepts port 0 on loopback addresses.
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		ephemCfg := &config.Config{Mode: config.ModeProxy}
+		typed, df = parse(false, "--s3-listen", addr)
+		if err := chooseData(ephemCfg, root, typed, df, false, false); err != nil {
+			t.Fatalf("chooseData --s3-listen %q: %v", addr, err)
+		}
+		if ephemCfg.Data == nil || ephemCfg.Data.S3Listen != addr {
+			t.Fatalf("--s3-listen %q = %+v, want S3Listen=%q", addr, ephemCfg.Data, addr)
+		}
+	}
+
 	for name, tc := range map[string]struct {
 		root      string
 		args      []string
@@ -172,6 +184,7 @@ func TestChooseDataFlags(t *testing.T) {
 		"data-zone interior space":      {root: root, args: []string{"--data-zone", "rack 1"}, want: "invalid rune"},
 		"data-zone control rune":        {root: root, args: []string{"--data-zone", "rack\x071"}, want: "invalid rune"},
 		"data-zone over 64 bytes":       {root: root, args: []string{"--data-zone", strings.Repeat("a", 65)}, want: "exceeds 64"},
+		"s3-listen non-loopback port 0": {root: root, args: []string{"--s3-listen", "10.0.0.1:0"}, want: "loopback"},
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},

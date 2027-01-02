@@ -298,6 +298,9 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 				break
 			}
 		}
+		if wantGID == egid {
+			t.Fatalf("need a supplementary group different from egid %d; got %v", egid, gids)
+		}
 	}
 
 	t.Run("symlink to directory updates target not symlink", func(t *testing.T) {
@@ -362,9 +365,9 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 		}
 
 		_, err := ownDirAs(link, uid, wantGID, 0o710, false)
-		// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on BSD/macOS and ENOTDIR on Linux.
-		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
-			t.Fatalf("ownDirAs(symlink, false) err = %v, want ELOOP or ENOTDIR", err)
+		// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on Darwin/OpenBSD/NetBSD, EMLINK on FreeBSD, and ENOTDIR on Linux.
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
+			t.Fatalf("ownDirAs(symlink, false) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
 		}
 
 		tfi, err := os.Stat(target)
@@ -421,8 +424,9 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 		if err := os.Symlink(file, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ownFileAs(link, uid, wantGID, 0o750); !errors.Is(err, syscall.ELOOP) {
-			t.Errorf("ownFileAs(symlink) err = %v, want ELOOP", err)
+		// open(O_NOFOLLOW) returns ELOOP on Linux/Darwin/OpenBSD/NetBSD and EMLINK on FreeBSD.
+		if _, err := ownFileAs(link, uid, wantGID, 0o750); !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.EMLINK) {
+			t.Errorf("ownFileAs(symlink) err = %v, want ELOOP or EMLINK", err)
 		}
 
 		fifo := filepath.Join(dir, "pipe")

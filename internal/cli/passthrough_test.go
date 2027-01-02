@@ -115,18 +115,48 @@ func TestAPassThroughToANamedSocketReplacesConflux(t *testing.T) {
 // TestHelpIsACommandOrAFlag: usage reaches anchorctl with nothing running, and only a
 // request for it does -- not the word help as some flag's value.
 func TestHelpIsACommandOrAFlag(t *testing.T) {
+	anchortest.Require(t)
+
 	for args, want := range map[string]bool{
-		"help":                         true,
-		"help block":                   true,
-		"block -h":                     true,
-		"peers --help":                 true,
-		"peers --h":                    true,
-		"block -h=true":                true,
-		"block -target X -reason help": false,
-		"peers":                        false,
+		"-h":      true,
+		"--help":  true,
+		"--h":     true,
+		"-h=true": true,
+		"help":    false,
+		"peers":   false,
+		"-target": false,
+		"X":       false,
+		"-reason": false,
 	} {
-		if got := wantsUsage(strings.Fields(args)); got != want {
-			t.Errorf("wantsUsage(%q) = %v, want %v", args, got, want)
+		if got := helpFlag(args); got != want {
+			t.Errorf("helpFlag(%q) = %v, want %v", args, got, want)
+		}
+	}
+
+	root := filepath.Join(t.TempDir(), "conflux")
+	t.Cleanup(paths.UseRoot(root))
+	t.Setenv("ANCHOR_SOCKET", "")
+	captureUI(t)
+	ran := stubAnchorctl(t)
+
+	for _, tc := range []struct {
+		args    []string
+		wantOK  bool
+		wantRun bool
+	}{
+		{args: []string{"help"}, wantOK: true, wantRun: true},
+		{args: []string{"help", "block"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-h"}, wantOK: true, wantRun: true},
+		{args: []string{"peers", "--help"}, wantOK: true, wantRun: true},
+		{args: []string{"peers", "--h"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-h=true"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-target", "X", "-reason", "help"}, wantOK: false, wantRun: false},
+		{args: []string{"peers"}, wantOK: false, wantRun: false},
+	} {
+		*ran = ranAnchorctl{}
+		code := passthrough(tc.args)
+		if (code == ExitOK) != tc.wantOK || (ran.bin != "") != tc.wantRun {
+			t.Errorf("passthrough(%q): code=%d ran=%+v, wantOK=%v wantRun=%v", tc.args, code, *ran, tc.wantOK, tc.wantRun)
 		}
 	}
 }

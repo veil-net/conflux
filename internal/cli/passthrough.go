@@ -136,13 +136,6 @@ func connectionDetails(d paths.Dirs, args []string) (string, int) {
 	return token, ExitOK
 }
 
-// wantsUsage reports whether this invocation is only asking what a command takes: help
-// as the command, or a help flag (helpFlag) anywhere. Not help anywhere at all, which is as
-// likely a flag's value -- `block -target X -reason help` -- as a request.
-func wantsUsage(args []string) bool {
-	return len(args) > 0 && args[0] == "help" || slices.ContainsFunc(args, helpFlag)
-}
-
 // namesSocket reports whether the user supplied their own -socket, in any of the
 // spellings Go's flag package accepts (flagName).
 func namesSocket(args []string) bool {

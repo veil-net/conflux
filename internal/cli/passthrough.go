@@ -31,7 +31,7 @@ import (
 // anchorctl that makes nothing of conflux's (anchorctlAside), which is replaced by too, unless
 // it is a temporary copy.
 func passthrough(args []string) int {
-	// `help` reaches no daemon, and a daemon the user named themselves is not conflux's:
+	// `help` or a leading help flag reaches no daemon, and a daemon the user named themselves is not conflux's:
 	// nothing of conflux's is needed for either, so nothing is made, and none of
 	// connectionDetails' checks apply. Usage alone of anchorctl's commands needs nothing
 	// running: keygen, issue and inspect, which it groups under "no anchor needed", need no
@@ -43,7 +43,7 @@ func passthrough(args []string) int {
 
 	d := activeDirs()
 
-	// A help flag anywhere may be a request for usage (`conflux block -h`) or a string
+	// A help flag after the first argument may be a request for usage (`conflux block -h`) or a string
 	// flag's value (`conflux block -target X -reason -h`). Probe silently whether a live
 	// daemon socket and readable token exist (never calling connectionDetails, which prints
 	// stderr errors); if reachable, pass through via anchorctlAside with

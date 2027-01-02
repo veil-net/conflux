@@ -415,6 +415,7 @@ func TestHelpFlagValuesPassThroughToLiveDaemon(t *testing.T) {
 		}{
 			{name: "block -h", args: []string{"block", "-h"}, wantToken: true},
 			{name: "help block", args: []string{"help", "block"}, wantToken: false},
+			{name: "help anchorctl", args: []string{"help", "anchorctl"}, wantToken: false},
 			{name: "reason -h", args: []string{"block", "-target", "X", "-reason", "-h"}, wantToken: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

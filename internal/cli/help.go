@@ -74,6 +74,8 @@ func runHelp(ctx context.Context, args []string) int {
 		switch {
 		case !ours:
 			return anchorctlAside(paths.Default(), []string{args[0], "-h"}, os.Environ())
+		case args[0] == "anchorctl":
+			return anchorctlAside(paths.Default(), []string{"-h"}, os.Environ())
 		case args[0] != "help" && args[0] != "status":
 			return v.run(ctx, []string{"-h"})
 		}

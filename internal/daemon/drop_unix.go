@@ -94,8 +94,10 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 // nothing to it, to the one binary in them it runs and the socket directory it serves.
 // The root is traversed once and every directory and binary beneath it is opened relative
 // to that descriptor without following symlinks for libexec, the tool set, or anchord
-// (symlink chains bounded and checked hop-by-hop for the root and run directory). A pair
-// in memory is no file of the root's: the account runs it through its own descriptor.
+// (symlink chains bounded and checked hop-by-hop for the root and run directory). uid is
+// the expected existing owner UID of the root, directories, and binary (0 in production;
+// tests pass their own euid), distinct from p.UID. A pair in memory is no file of the
+// root's: the account runs it through its own descriptor.
 func (s *Supervisor) grantTraverse(p Privilege, uid int) error {
 	rootFile, rootInfo, err := openDirAt(-1, s.Dirs.Root, uid, true)
 	if err != nil {

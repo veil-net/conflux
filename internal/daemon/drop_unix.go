@@ -291,7 +291,7 @@ func openDirAt(startFD int, path string, uid int, followSymlink bool) (*os.File,
 		}
 
 		strictUID := len(rest) == 0
-		if int(st.Uid) != uid && (strictUID || uid == 0 || st.Uid != 0) {
+		if int(st.Uid) != uid && (strictUID || st.Uid != 0) {
 			return nil, nil, fmt.Errorf("symlink %s (%s) is not owned by uid %d", path, name, uid)
 		}
 

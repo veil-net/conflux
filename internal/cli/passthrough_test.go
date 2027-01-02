@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -396,14 +397,15 @@ func TestHelpFlagValuesPassThroughToLiveDaemon(t *testing.T) {
 		}
 
 		var gotEnv []string
+		var gotArgs []string
 		var ranBin string
 		wasExec, wasRun := anchorctlExec, anchorctlRun
-		anchorctlExec = func(bin string, _, env []string) int {
-			ranBin, gotEnv = bin, env
+		anchorctlExec = func(bin string, args, env []string) int {
+			ranBin, gotArgs, gotEnv = bin, args, env
 			return ExitOK
 		}
-		anchorctlRun = func(bin string, _, env []string) int {
-			ranBin, gotEnv = bin, env
+		anchorctlRun = func(bin string, args, env []string) int {
+			ranBin, gotArgs, gotEnv = bin, args, env
 			return ExitOK
 		}
 		t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
@@ -412,17 +414,22 @@ func TestHelpFlagValuesPassThroughToLiveDaemon(t *testing.T) {
 			name      string
 			args      []string
 			wantToken bool
+			wantArgs  []string
 		}{
-			{name: "block -h", args: []string{"block", "-h"}, wantToken: true},
-			{name: "help block", args: []string{"help", "block"}, wantToken: false},
-			{name: "help anchorctl", args: []string{"help", "anchorctl"}, wantToken: false},
-			{name: "reason -h", args: []string{"block", "-target", "X", "-reason", "-h"}, wantToken: true},
+			{name: "block -h", args: []string{"block", "-h"}, wantToken: true, wantArgs: []string{"block", "-h"}},
+			{name: "help block", args: []string{"help", "block"}, wantToken: false, wantArgs: []string{"block", "-h"}},
+			{name: "help anchorctl", args: []string{"help", "anchorctl"}, wantToken: false, wantArgs: []string{"-h"}},
+			{name: "anchorctl -h", args: []string{"anchorctl", "-h"}, wantToken: false, wantArgs: []string{"-h"}},
+			{name: "reason -h", args: []string{"block", "-target", "X", "-reason", "-h"}, wantToken: true, wantArgs: []string{"block", "-target", "X", "-reason", "-h"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				gotEnv, ranBin = nil, ""
+				gotEnv, gotArgs, ranBin = nil, nil, ""
 				out, errOut, code := capture(t, tc.args...)
 				if code != ExitOK || ranBin == "" || out != "" || errOut != "" {
 					t.Fatalf("conflux %v: code=%d ranBin=%q stdout=%q stderr=%q", tc.args, code, ranBin, out, errOut)
+				}
+				if !slices.Equal(gotArgs, tc.wantArgs) {
+					t.Errorf("conflux %v: gotArgs=%v, want %v", tc.args, gotArgs, tc.wantArgs)
 				}
 				if _, err := os.Stat(d.Libexec()); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("conflux %v created %s (%v); must not extract", tc.args, d.Libexec(), err)

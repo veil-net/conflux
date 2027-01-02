@@ -37,7 +37,7 @@ func passthrough(args []string) int {
 	// running: keygen, issue and inspect, which it groups under "no anchor needed", need no
 	// *anchor*, but are still RPCs to the daemon, which mints the identity and derives the
 	// id; help is answered by Go's flag package before anything dials.
-	if (len(args) > 0 && args[0] == "help") || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
+	if (len(args) > 0 && (args[0] == "help" || helpFlag(args[0]))) || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
 		return anchorctlAside(paths.Default(), args, os.Environ())
 	}
 

@@ -35,23 +35,23 @@ const nodeCommands = `Node & Realm Commands:
   kill-flows      Terminate active L4 flows on a peer (requires policy capability)
   rekey           Force ML-KEM session rotation on a peer (requires policy capability)
   snapshot        Pull a live forensic snapshot from a peer (requires telemetry capability)
-  policy-rules    List, publish, or delete L3/L4 policy rules
-  rate-limits     List, publish, or delete per-identity L3 rate limits
-  residency       List, publish, or delete path-residency policies
+  policy-rules    List, publish, or delete L3/L4 policy rules (requires policy capability)
+  rate-limits     List, publish, or delete per-identity L3 rate limits (requires policy capability)
+  residency       List, publish, or delete path-residency policies (requires policy capability)
   canary          List, publish, or delete L3/L4 canary decoys (requires defense capability)
   active-defense  List, publish, or delete TTL-bounded active defenses (requires defense capability)
   host-defense    Manage host/underlay active-defense decoys
-  crypto-gate     List, publish, or delete inline cryptographic policy gates
+  crypto-gate     List, publish, or delete inline cryptographic policy gates (requires policy capability)
   dns             List, publish, or delete split-DNS zones, names, and sinkholes (requires policy; defense for canary)
   data            Manage the decentralized PQC RAID data node and objects
-  data-acl        List, publish, or delete data-node bucket ACL rules
-  data-freeze     List, publish, or delete data-node WORM/decoy-bucket freezes
+  data-acl        List, publish, or delete data-node bucket ACL rules (requires data or policy capability)
+  data-freeze     List, publish, or delete data-node WORM/decoy-bucket freezes (requires data or policy capability)
   forward         Manage local-to-overlay TCP port forwards
-  quarantine      Soft-quarantine a peer (control plane stays up)
-  unquarantine    Lift a soft quarantine on a peer
+  quarantine      Soft-quarantine a peer (control plane stays up) (requires policy capability)
+  unquarantine    Lift a soft quarantine on a peer (requires policy capability)
   quarantines     List active soft quarantines
-  jit             Grant time-bounded JIT access on a peer
-  revoke-jit      Revoke an active JIT grant on a peer
+  jit             Grant time-bounded JIT access on a peer (requires policy capability)
+  revoke-jit      Revoke an active JIT grant on a peer (requires policy capability)
   jits            List active JIT grants
 
 Run 'conflux help <command>' or 'conflux <command> -h' for command flags and details.

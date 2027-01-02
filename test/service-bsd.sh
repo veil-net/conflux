@@ -11,8 +11,8 @@
 # and answers nothing, so anchord stays up while the enrolment waits. Before all of it,
 # install.sh installs the published release with the base system's own tools, as the
 # platforms legs install it elsewhere: `latest`, or the release CONFLUX_VERSION names.
-# CONFLUX_VERSION is install.sh's own setting, and CI gives it `dev-latest` for a hand-run with
-# channel=dev-latest. POSIX sh, which is what both have.
+# CONFLUX_VERSION is install.sh's own setting, and CI gives it `dev-latest` with the anchor-dev
+# PR label or for a hand-run with channel=dev-latest. POSIX sh, which is what both have.
 set -eu
 
 CONFLUX=${1:?usage: test/service-bsd.sh CONFLUX}

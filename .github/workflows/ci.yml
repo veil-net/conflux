@@ -206,7 +206,7 @@ jobs:
           bin/conflux pair --raw --ascii >/dev/null 2>&1 || pair_mutex_code=$?
           [ "$pair_mutex_code" = 2 ]
 
-      # Live GitHub check for update channels: latest by default, dev-latest only when CONFLUX_VERSION=dev-latest (hits api.github.com).
+      # Live GitHub check: always checks latest, and dev-latest when CONFLUX_VERSION=dev-latest (hits api.github.com).
       - name: live conflux update --check against GitHub
         run: |
           set -euo pipefail

@@ -347,12 +347,13 @@ it in place of the configured one from every start, a reboot included. Unlike th
 configured list, an entry in it that matches nothing on the host is withheld until it
 does rather than stopping the anchor.
 
-A plain re-run of `up`, `proxy` or `datanode`, `conflux start` and a reboot all keep the order's
+A plain re-run of `up` or `proxy`, `conflux start` and a reboot all keep the order's
 list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, and so does
-every `seed`, which sets it to nothing: conflux removes the order's file before it restarts
-the anchor, and says whose order it replaced. While an order's list is served,
+every `seed` or `datanode`, which sets it to nothing: conflux removes the order's file before
+it restarts the anchor, and says whose order it replaced. While an order's list is served,
 `conflux status` and the report after `up` or `proxy` say so (on a seed, `status`, its
-line ending `where a seed forwards nothing of its own; conflux seed run again drops it`):
+line ending `where a seed forwards nothing of its own; conflux seed run again drops it`,
+and on a datanode, `where a datanode forwards nothing of its own; conflux datanode run again drops it`):
 
 ```
   forwarding   10.9.0.0/24@lab — set by an order from anchor… at 2026-10-06T09:00:00Z, in place of conflux.json's; --subnet or --no-subnet sets it again

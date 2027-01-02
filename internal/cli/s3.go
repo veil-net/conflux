@@ -298,7 +298,7 @@ func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, 
 		staticSK = cfg.Data.S3SecretAccessKey
 	}
 
-	// Anchor serves static keys ahead of meta/s3.creds (s3/gateway.go:246-267), so when
+	// Anchor serves static keys ahead of meta/s3.creds (s3/gateway.go:249-275), so when
 	// the running listener reports the static access key ID, skip reading meta/s3.creds.
 	liveStaticMatch := live != nil && live.Running && live.S3AccessKeyID != "" &&
 		staticAK != "" && staticSK != "" && staticAK == live.S3AccessKeyID

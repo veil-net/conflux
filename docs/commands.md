@@ -840,7 +840,7 @@ A seed's mode line gives the `--peers` entry machines bootstrap from it with,
 `ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
 kept for `up` and `proxy`, unused. A list a member's Subnets order set is shown, since the seed
 forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`
-(and similarly for `datanode`, which also serves no subnets of its own).
+(and similarly for `datanode`, which also serves no subnets of its own and drops the order on re-run, keeping it on `conflux start` or reboot).
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued

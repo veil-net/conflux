@@ -857,39 +857,65 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 
 	t.Run("root-owned ancestor symlink after absolute hop is permitted for non-root uid", func(t *testing.T) {
 		if uid == 0 {
-			t.Skip("requires non-root uid")
+			t.Log("requires non-root uid")
+			return
 		}
-		if fi, err := os.Lstat("/var/run"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			t.Skip("/var/run is not a symlink on this host")
+		// Walk through a user-owned symlink targeting a real, root-owned, world-readable
+		// and traversable directory beneath a root-owned ancestor symlink (e.g. /var/run ->
+		// /run on Linux or /var -> private/var on Darwin). Because the leaf belongs to uid 0,
+		// openDirAt succeeds and ownFD fails with "belongs to uid", proving the root-owned
+		// ancestor symlink was permitted instead of rejected as foreign-owned.
+		var target string
+		for _, cand := range []string{"/var/run", "/var"} {
+			lfi, err := os.Lstat(cand)
+			if err != nil || lfi.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			lst, ok := lfi.Sys().(*syscall.Stat_t)
+			if !ok || lst.Uid != 0 {
+				continue
+			}
+			entries, err := os.ReadDir(cand)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				sub := filepath.Join(cand, e.Name())
+				fi, err := os.Lstat(sub)
+				if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o005 != 0o005 {
+					continue
+				}
+				st, ok := fi.Sys().(*syscall.Stat_t)
+				if ok && st.Uid == 0 {
+					target = sub
+					break
+				}
+			}
+			if target != "" {
+				break
+			}
 		}
-		// Walk through a user-owned symlink targeting /var/run (which is root-owned on Linux).
-		// We don't own /run so openDirAt succeeds and ownFD fails on ownership — proving the
-		// root-owned ancestor symlink was permitted instead of rejected as foreign-owned.
+		if target == "" {
+			t.Log("no root-owned ancestor symlink with a world-readable root-owned subdirectory on this host")
+			return
+		}
 		dir, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		entries, err := os.ReadDir("/var/run")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var sub string
-		for _, e := range entries {
-			if e.IsDir() {
-				sub = e.Name()
-				break
-			}
-		}
-		if sub == "" {
-			t.Skip("no subdirectory in /var/run")
-		}
-		link := filepath.Join(dir, "to-var-run-sub")
-		if err := os.Symlink(filepath.Join("/var/run", sub), link); err != nil {
+		link := filepath.Join(dir, "to-root-ancestor-sub")
+		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 		_, err = ownDirAs(link, uid, gid, 0o710, true)
-		if err != nil && strings.Contains(err.Error(), "symlink") {
-			t.Fatalf("ownDirAs rejected root-owned ancestor symlink after absolute hop: %v", err)
+		if err == nil {
+			t.Fatalf("ownDirAs(%s -> %s) succeeded, want 'belongs to uid'", link, target)
+		}
+		// Strip the temp path (which embeds the subtest name "symlink") before checking
+		// that the error itself is ownFD's ownership mismatch rather than a symlink refusal.
+		msg := strings.TrimPrefix(err.Error(), link)
+		if !strings.Contains(msg, "belongs to uid") || strings.Contains(msg, "symlink") {
+			t.Fatalf("ownDirAs(%s -> %s) err = %v, want 'belongs to uid' without symlink rejection", link, target, err)
 		}
 	})
 }

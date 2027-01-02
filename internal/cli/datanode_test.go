@@ -77,6 +77,44 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("--no-data-max-size on disabled Data: got %+v, want Enabled=false MaxBytes=0", disabledMax.Data)
 	}
 
+	// --data-max-object-size sets MaxObjectBytes.
+	typed, df = parse(false, "--data-max-object-size", "1GiB")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --data-max-object-size: %v", err)
+	}
+	if cfg.Data.MaxObjectBytes != 1<<30 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxObjectBytes=1GiB and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-object-size clears MaxObjectBytes without turning off S3 or DataNode.
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size: %v", err)
+	}
+	if cfg.Data.MaxObjectBytes != 0 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxObjectBytes cleared and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-object-size alone must NOT enable DataNode when cfg.Data is nil.
+	emptyMaxObj := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(emptyMaxObj, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size on nil Data: %v", err)
+	}
+	if emptyMaxObj.Data != nil {
+		t.Fatalf("--no-data-max-object-size alone enabled DataNode: %+v", emptyMaxObj.Data)
+	}
+
+	// --no-data-max-object-size alone must NOT flip a disabled cfg.Data to Enabled=true.
+	disabledMaxObj := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, MaxObjectBytes: 1 << 30}}
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(disabledMaxObj, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size on disabled Data: %v", err)
+	}
+	if disabledMaxObj.Data.Enabled || disabledMaxObj.Data.MaxObjectBytes != 0 {
+		t.Fatalf("--no-data-max-object-size on disabled Data: got %+v, want Enabled=false MaxObjectBytes=0", disabledMaxObj.Data)
+	}
+
 	// --no-s3 clears all S3 fields.
 	typed, df = parse(false, "--no-s3")
 	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
@@ -188,9 +226,13 @@ func TestChooseDataFlags(t *testing.T) {
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"no-data with no-data-max-size": {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
-		"data-max-size and no-max-size": {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
-		"bad data-max-size":             {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
+		"no-data with no-data-max-size":            {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
+		"no-data with data-max-object-size":        {root: root, args: []string{"--no-data", "--data-max-object-size", "1GiB"}, want: "contradicts"},
+		"no-data with no-data-max-object-size":     {root: root, args: []string{"--no-data", "--no-data-max-object-size"}, want: "contradicts"},
+		"data-max-size and no-max-size":            {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
+		"data-max-object-size and no-max-obj-size": {root: root, args: []string{"--data-max-object-size", "1GiB", "--no-data-max-object-size"}, want: "contradict"},
+		"bad data-max-size":                        {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
+		"bad data-max-object-size":                 {root: root, args: []string{"--data-max-object-size", "10XB"}, want: "unknown unit"},
 		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
 		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
 		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},

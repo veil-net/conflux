@@ -34,6 +34,7 @@ type DataNode struct {
 	DataShards        uint32 `json:"dataShards,omitempty"`
 	ParityShards      uint32 `json:"parityShards,omitempty"`
 	MaxBytes          uint64 `json:"maxBytes,omitempty"`
+	MaxObjectBytes    uint64 `json:"maxObjectBytes,omitempty"`
 	ScrubInterval     string `json:"scrubInterval,omitempty"`
 	S3Listen          string `json:"s3Listen,omitempty"`
 	S3Region          string `json:"s3Region,omitempty"`
@@ -50,6 +51,7 @@ var dataNodeNames = map[string]string{
 	"dataShards":        "dataShards",
 	"parityShards":      "parityShards",
 	"maxBytes":          "maxBytes",
+	"maxObjectBytes":    "maxObjectBytes",
 	"scrubInterval":     "scrubInterval",
 	"s3Listen":          "s3Listen",
 	"s3Region":          "s3Region",
@@ -65,8 +67,8 @@ func (d DataNode) String() string {
 		secret = "<redacted>"
 	}
 
-	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
-		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.ScrubInterval,
+	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d maxObjectBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
+		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.MaxObjectBytes, d.ScrubInterval,
 		d.S3Listen, d.S3Region, d.S3AccessKeyID, secret, d.S3CredentialsFile)
 }
 
@@ -100,6 +102,8 @@ func (d *DataNode) UnmarshalJSON(b []byte) error {
 			err = json.Unmarshal(raw, &d.ParityShards)
 		case "maxBytes":
 			err = json.Unmarshal(raw, &d.MaxBytes)
+		case "maxObjectBytes":
+			err = json.Unmarshal(raw, &d.MaxObjectBytes)
 		case "scrubInterval":
 			err = json.Unmarshal(raw, &d.ScrubInterval)
 		case "s3Listen":

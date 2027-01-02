@@ -188,6 +188,7 @@ Key flags:
 - `--data-zone ZONE` — failure-domain label propagated cluster-wide for deterministic zone-aware HRW placement (`<= 64` bytes of valid UTF-8 printable non-whitespace characters; leading/trailing whitespace trimmed on the CLI flag).
 - `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
 - `--data-max-size SIZE` / `--no-data-max-size` — optional storage quota for stored shards (e.g. `10GiB` or `500MB`; `0` or `--no-data-max-size` for unlimited).
+- `--data-max-object-size SIZE` / `--no-data-max-object-size` — optional single-object size cap (e.g. `1GiB` or `500MB`; `0` or `--no-data-max-object-size` for unlimited).
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.
 - `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, `127.0.0.1:0`/`[::1]:0` for ephemeral loopback binding — port `0` is allowed on loopback only — or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
 - `--s3-region R` — SigV4 signing region (default `veilnet`).

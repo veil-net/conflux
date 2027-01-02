@@ -342,6 +342,7 @@ s3_listen:       overlay:9000  region: veilnet  access_key_id: AKIAEXAMPLE
 s3_endpoint:     http://[fd80::1]:9000
 s3_endpoint:     http://10.128.0.7:9000
 max_bytes:       10737418240  stored_bytes: 2147483648  available_bytes: 8589934592
+max_object_bytes: 1073741824
 disk_free_bytes: 53687091200  disk_total_bytes: 107374182400
 buckets:         2  objects: 10  shards: 40  active_streams: 3
 ops:             55  refused: 2  repairs: 1  bitrot: 4  canaries: 5
@@ -362,6 +363,9 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 	if st.MaxBytes != 10<<30 || st.StoredBytes != 2<<30 || st.AvailableBytes != 8<<30 {
 		t.Fatalf("unexpected quota fields: max=%d stored=%d avail=%d", st.MaxBytes, st.StoredBytes, st.AvailableBytes)
 	}
+	if st.MaxObjectBytes != 1<<30 {
+		t.Fatalf("MaxObjectBytes = %d, want %d", st.MaxObjectBytes, uint64(1<<30))
+	}
 	if st.DiskFreeBytes != 50<<30 || st.DiskTotalBytes != 100<<30 {
 		t.Fatalf("unexpected disk fields: free=%d total=%d", st.DiskFreeBytes, st.DiskTotalBytes)
 	}
@@ -370,6 +374,11 @@ s3_credentials:  auto-generated via crypto/rand (shown once)
 	}
 	if st.TotalOps != 55 || st.TotalRefused != 2 || st.TotalRepairs != 1 || st.TotalBitrot != 4 || st.TotalCanaries != 5 {
 		t.Fatalf("unexpected op counts: %+v", st)
+	}
+
+	unlimited := ParseDataStatus("running: true\nzone: rack-b\nmax_object_bytes: unlimited\n")
+	if unlimited.Zone != "rack-b" || unlimited.MaxObjectBytes != 0 {
+		t.Errorf("unlimited parse = zone=%q maxObjectBytes=%d, want zone=rack-b maxObjectBytes=0", unlimited.Zone, unlimited.MaxObjectBytes)
 	}
 
 	stopped := ParseDataStatus("running:         false\nanchor_attached: false\nbuckets:         0  objects: 0  shards: 0  active_streams: 0\n")

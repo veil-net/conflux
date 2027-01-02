@@ -142,13 +142,22 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		t.Error("expected error for duplicate/case-folded field")
 	}
 
+	if err := json.Unmarshal([]byte(`{"enabled":true,"gatewayOnly":true}`), &d); err == nil {
+		t.Error("expected error for unknown field gatewayOnly")
+	} else if !strings.Contains(err.Error(), "is not a known field") {
+		t.Errorf("unexpected gatewayOnly error %q", err)
+	}
+
 	const secret = "very-secret-s3-value-123456"
-	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
+	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"maxObjectBytes":1073741824,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		t.Fatalf("unmarshal valid: %v", err)
 	}
 	if d.MaxBytes != 10<<30 {
 		t.Errorf("MaxBytes = %d, want %d", d.MaxBytes, uint64(10<<30))
+	}
+	if d.MaxObjectBytes != 1<<30 {
+		t.Errorf("MaxObjectBytes = %d, want %d", d.MaxObjectBytes, uint64(1<<30))
 	}
 
 	for _, formatted := range []string{d.String(), d.GoString(), fmt.Sprintf("%v", d), fmt.Sprintf("%+v", &d), fmt.Sprintf("%#v", d)} {
@@ -160,6 +169,9 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		}
 		if !strings.Contains(formatted, "maxBytes:10737418240") {
 			t.Errorf("expected maxBytes in formatted output: %s", formatted)
+		}
+		if !strings.Contains(formatted, "maxObjectBytes:1073741824") {
+			t.Errorf("expected maxObjectBytes in formatted output: %s", formatted)
 		}
 	}
 }

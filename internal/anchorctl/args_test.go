@@ -455,3 +455,16 @@ func TestDataStartArgsMaxSize(t *testing.T) {
 		t.Errorf("MaxBytes=10GiB args = %v, want -max-size 10737418240", with)
 	}
 }
+
+func TestDataStartArgsMaxObjectSize(t *testing.T) {
+	without := DataStartArgs("/tmp/data", &config.DataNode{Enabled: true})
+	if slices.Contains(without, "-max-object-size") {
+		t.Errorf("MaxObjectBytes=0 emitted -max-object-size: %v", without)
+	}
+
+	with := DataStartArgs("/tmp/data", &config.DataNode{Enabled: true, MaxObjectBytes: 1 << 30})
+	i := slices.Index(with, "-max-object-size")
+	if i < 0 || i+1 >= len(with) || with[i+1] != "1073741824" {
+		t.Errorf("MaxObjectBytes=1GiB args = %v, want -max-object-size 1073741824", with)
+	}
+}

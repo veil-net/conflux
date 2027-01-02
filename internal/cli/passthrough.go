@@ -49,7 +49,7 @@ func passthrough(args []string) int {
 	// stderr errors); if reachable, pass through via anchorctlAside with
 	// ANCHOR_SOCKET/ANCHORD_TOKEN so value uses reach the daemon without extracting into
 	// d.Libexec() when it is absent or incomplete. Otherwise fall back cleanly to
-	// anchorctlAside against os.Environ(), which writes nothing on disk.
+	// anchorctlAside against os.Environ(), which writes nothing into d.Libexec().
 	if slices.ContainsFunc(args, helpFlag) {
 		if d.Root != paths.EphemeralRoot() || daemon.IsLiveReady(d) {
 			if _, err := os.Stat(d.Socket()); err == nil {

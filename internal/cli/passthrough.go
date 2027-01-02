@@ -31,17 +31,39 @@ import (
 // anchorctl that makes nothing of conflux's (anchorctlAside), which is replaced by too, unless
 // it is a temporary copy.
 func passthrough(args []string) int {
-	// Usage reaches no daemon, and a daemon the user named themselves is not conflux's:
+	// `help` reaches no daemon, and a daemon the user named themselves is not conflux's:
 	// nothing of conflux's is needed for either, so nothing is made, and none of
 	// connectionDetails' checks apply. Usage alone of anchorctl's commands needs nothing
 	// running: keygen, issue and inspect, which it groups under "no anchor needed", need no
 	// *anchor*, but are still RPCs to the daemon, which mints the identity and derives the
 	// id; help is answered by Go's flag package before anything dials.
-	if wantsUsage(args) || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
+	if (len(args) > 0 && args[0] == "help") || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
 		return anchorctlAside(args)
 	}
 
 	d := activeDirs()
+
+	// A help flag anywhere may be a request for usage (`conflux block -h`) or a string
+	// flag's value (`conflux block -target X -reason -h`). Probe silently whether a live
+	// daemon socket and readable token exist (never calling connectionDetails, which prints
+	// stderr errors); if reachable, pass through with ANCHOR_SOCKET/ANCHORD_TOKEN so value
+	// uses reach the daemon while real help flags are answered before dialing. Otherwise
+	// fall back cleanly to anchorctlAside, which writes nothing on disk.
+	if slices.ContainsFunc(args, helpFlag) {
+		if d.Root != paths.EphemeralRoot() || daemon.IsLiveReady(d) {
+			if _, err := os.Stat(d.Socket()); err == nil {
+				if token, err := readToken(d); err == nil {
+					if tools, err := toolsFor(d); err == nil {
+						env := (&anchorctl.Ctl{Socket: d.Socket(), Token: token}).PassthroughEnv()
+
+						return anchorctlExec(tools.Anchorctl, args, env)
+					}
+				}
+			}
+		}
+
+		return anchorctlAside(args)
+	}
 
 	if d.Root == paths.EphemeralRoot() && !daemon.IsLiveReady(d) {
 		return fail(errEphemeralStarting)

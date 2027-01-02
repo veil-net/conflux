@@ -474,8 +474,16 @@ func checkDataDirAccess(dir string, p Privilege) error {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		mode := fi.Mode().Perm()
 		if modePermFor(st, fi.Mode(), p)&0o7 != 0o7 {
-			return fmt.Errorf("is not accessible (rwx) to %s (mode %04o, owner %d:%d); run 'chown %s %s' or choose another --data-dir",
-				p.As, mode, st.Uid, st.Gid, p.As, dir)
+			remedy := fmt.Sprintf("chown %s %s", p.As, dir)
+			switch {
+			case int(st.Uid) == p.UID:
+				remedy = fmt.Sprintf("chmod u+rwx %s", dir)
+			case (mode>>6)&0o7 != 0o7:
+				remedy = fmt.Sprintf("chown %s %s && chmod u+rwx %s", p.As, dir, dir)
+			}
+
+			return fmt.Errorf("is not accessible (rwx) to %s (mode %04o, owner %d:%d); run '%s' or choose another --data-dir",
+				p.As, mode, st.Uid, st.Gid, remedy)
 		}
 	}
 

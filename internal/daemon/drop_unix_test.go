@@ -355,3 +355,68 @@ func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckDataDirAccessRemediation(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "conflux-data-remedy-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fi, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("unexpected Stat_t for %s", base)
+	}
+	uid, gid := int(st.Uid), int(st.Gid)
+
+	t.Run("owned by account lacking rwx suggests chmod not chown", func(t *testing.T) {
+		dir := filepath.Join(base, "owned-no-write")
+		if err := os.Mkdir(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+		p := Privilege{Account: true, As: "conflux-test", UID: uid, GID: gid}
+		err := checkDataDirAccess(dir, p)
+		if err == nil {
+			t.Fatal("checkDataDirAccess succeeded on 0500 dir owned by account, want error")
+		}
+		if !strings.Contains(err.Error(), "chmod u+rwx "+dir) {
+			t.Errorf("error %q does not suggest chmod u+rwx %s", err, dir)
+		}
+		if strings.Contains(err.Error(), "chown") {
+			t.Errorf("error %q unexpectedly suggests chown for dir already owned by account", err)
+		}
+	})
+
+	t.Run("owned by other lacking owner rwx suggests chown and chmod", func(t *testing.T) {
+		dir := filepath.Join(base, "other-no-owner-rwx")
+		if err := os.Mkdir(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+		p := Privilege{Account: true, As: "conflux-test", UID: uid + 10000, GID: gid + 10000}
+		err := checkDataDirAccess(dir, p)
+		if err == nil {
+			t.Fatal("checkDataDirAccess succeeded on 0500 dir owned by other uid, want error")
+		}
+		if !strings.Contains(err.Error(), "chown conflux-test "+dir) || !strings.Contains(err.Error(), "chmod u+rwx "+dir) {
+			t.Errorf("error %q does not suggest both chown and chmod u+rwx", err)
+		}
+	})
+}

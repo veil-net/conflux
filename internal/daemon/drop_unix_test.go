@@ -421,6 +421,27 @@ func TestCheckDataDirAccessRemediation(t *testing.T) {
 			t.Errorf("error %q does not suggest both chown and chmod u+rwx", err)
 		}
 	})
+
+	t.Run("directory with spaces is shell-quoted in remediation", func(t *testing.T) {
+		dir := filepath.Join(base, "my data")
+		if err := os.Mkdir(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+		quoted := "'" + dir + "'"
+		p := Privilege{Account: true, As: "conflux-test", UID: uid + 10000, GID: gid + 10000}
+		err := checkDataDirAccess(dir, p)
+		if err == nil {
+			t.Fatal("checkDataDirAccess succeeded on 0500 dir owned by other uid, want error")
+		}
+		if !strings.Contains(err.Error(), "chown conflux-test "+quoted) || !strings.Contains(err.Error(), "chmod u+rwx "+quoted) {
+			t.Errorf("error %q does not shell-quote path %s", err, quoted)
+		}
+	})
 }
 
 func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {

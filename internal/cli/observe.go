@@ -85,28 +85,40 @@ func runObserve(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if _, err := checkTaints(cfg, f.taints, held); err != nil {
+	given, err := checkTaints(cfg, f.taints, held)
+	if err != nil {
 		return fail(err)
 	}
 
-	if cfg.Anchor() && cfg.Mode != "" && !confirmObserving(cfg, *f.yes) {
+	prev := *cfg
+	cfg.Mode = config.ModeObserve
+	cfg.Observer = &config.Observer{Loopback: *f.loopback, HideNames: *f.hideNames}
+	cfg.Proxies = nil
+
+	if *f.api != "" {
+		cfg.APIBaseURL = *f.api
+	}
+
+	switch {
+	case held != nil:
+		cfg.Taints = unique(held.Taints())
+	case len(given) > 0:
+		cfg.Taints = given
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return fail(err)
+	}
+
+	if prev.Anchor() && prev.Mode != "" && !confirmObserving(&prev, *f.yes) {
 		return ExitUsage
 	}
 
 	// What only an anchor in userspace serves, and the next `conflux proxy` names again; up
 	// drops them the same way.
-	if len(cfg.Proxies) > 0 {
+	if len(prev.Proxies) > 0 {
 		ui.Errf("the %d proxied service(s) this machine served are dropped: a reverse proxy is an anchor's,\n"+
-			"  and this machine runs none. conflux proxy publishes them again.", len(cfg.Proxies))
-
-		cfg.Proxies = nil
-	}
-
-	cfg.Mode = config.ModeObserve
-	cfg.Observer = &config.Observer{Loopback: *f.loopback, HideNames: *f.hideNames}
-
-	if *f.api != "" {
-		cfg.APIBaseURL = *f.api
+			"  and this machine runs none. conflux proxy publishes them again.", len(prev.Proxies))
 	}
 
 	if err := chooseTaints(cfg, f.taints, held); err != nil {
@@ -214,7 +226,7 @@ func (f *observeFlags) anchorctls(args []string) string {
 	return fmt.Sprintf("unknown flag %q for 'conflux observe'. Run 'conflux observe -h' for valid flags.", a)
 }
 
-// The export flags' help, shared by observe, up, proxy and seed.
+// The export flags' help, shared by observe, up, proxy, seed and datanode.
 const (
 	exportUsage         = "export telemetry and observer records to OTLP/gRPC collector at `HOST:PORT` (TLS/headers from conflux.json)"
 	exportInsecureUsage = "connect to the --export collector without TLS"

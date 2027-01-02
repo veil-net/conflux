@@ -32,39 +32,100 @@ func TestDataNodeValidation(t *testing.T) {
 		t.Fatalf("overlay s3Listen failed: %v", err)
 	}
 
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0", "[::ffff:127.0.0.1]:0"} {
+		dn := &DataNode{Enabled: true, S3Listen: addr}
+		if err := dn.Validate(); err != nil {
+			t.Fatalf("loopback ephemeral s3Listen %q failed: %v", addr, err)
+		}
+	}
+
 	for name, mut := range map[string]func(*DataNode){
-		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },
-		"NUL dir":               func(d *DataNode) { d.Dir = "/tmp/a\x00b" },
-		"unpaired dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 4, 0 },
-		"unpaired parityShards": func(d *DataNode) { d.DataShards, d.ParityShards = 0, 2 },
-		"too many dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 17, 2 },
-		"too many parityShards": func(d *DataNode) { d.DataShards, d.ParityShards = 4, 17 },
-		"negative scrub":        func(d *DataNode) { d.ScrubInterval = "-1m" },
-		"bad scrub":             func(d *DataNode) { d.ScrubInterval = "often" },
-		"blank s3Listen":        func(d *DataNode) { d.S3Listen = "   " },
-		"wildcard v4 s3Listen":  func(d *DataNode) { d.S3Listen = "0.0.0.0:9000" },
-		"wildcard v6 s3Listen":  func(d *DataNode) { d.S3Listen = "[::]:9000" },
-		"multicast s3Listen":    func(d *DataNode) { d.S3Listen = "224.0.0.1:9000" },
-		"port zero s3Listen":    func(d *DataNode) { d.S3Listen = "127.0.0.1:0" },
-		"overlay port zero":     func(d *DataNode) { d.S3Listen = "overlay:0" },
-		"s3Region no listen":    func(d *DataNode) { d.S3Listen, d.S3Region = "", "veilnet" },
-		"s3Keys no listen":      func(d *DataNode) { d.S3Listen = "" },
-		"s3CredsFile no listen": func(d *DataNode) { d.S3Listen, d.S3Region, d.S3AccessKeyID, d.S3SecretAccessKey = "", "", "", "" },
-		"bad s3Region":          func(d *DataNode) { d.S3Region = "US_EAST" },
-		"only access key":       func(d *DataNode) { d.S3SecretAccessKey = "" },
-		"only secret key":       func(d *DataNode) { d.S3AccessKeyID = "" },
-		"short access key":      func(d *DataNode) { d.S3AccessKeyID = "abc" },
-		"bad access key char":   func(d *DataNode) { d.S3AccessKeyID = "bad key!" },
-		"short secret key":      func(d *DataNode) { d.S3SecretAccessKey = "tooshort" },
-		"space in secret key":   func(d *DataNode) { d.S3SecretAccessKey = "has space inside key" },
-		"relative creds file":   func(d *DataNode) { d.S3CredentialsFile = "s3.ini" },
-		"NUL creds file":        func(d *DataNode) { d.S3CredentialsFile = "/tmp/a\x00b" },
+		"relative dir":           func(d *DataNode) { d.Dir = "rel/data" },
+		"NUL dir":                func(d *DataNode) { d.Dir = "/tmp/a\x00b" },
+		"zone too long":          func(d *DataNode) { d.Zone = strings.Repeat("a", 65) },
+		"zone invalid utf8":      func(d *DataNode) { d.Zone = "bad\x80zone" },
+		"zone leading space":     func(d *DataNode) { d.Zone = " rack-a" },
+		"zone trailing space":    func(d *DataNode) { d.Zone = "rack-a " },
+		"zone interior space":    func(d *DataNode) { d.Zone = "rack a" },
+		"zone tab":               func(d *DataNode) { d.Zone = "rack\ta" },
+		"zone newline":           func(d *DataNode) { d.Zone = "rack\na" },
+		"zone spaces only":       func(d *DataNode) { d.Zone = "   " },
+		"zone bell control":      func(d *DataNode) { d.Zone = "rack\x07a" },
+		"zone NUL control":       func(d *DataNode) { d.Zone = "rack\x00a" },
+		"zone DEL control":       func(d *DataNode) { d.Zone = "rack\x7fa" },
+		"unpaired dataShards":    func(d *DataNode) { d.DataShards, d.ParityShards = 4, 0 },
+		"unpaired parityShards":  func(d *DataNode) { d.DataShards, d.ParityShards = 0, 2 },
+		"too many dataShards":    func(d *DataNode) { d.DataShards, d.ParityShards = 17, 2 },
+		"too many parityShards":  func(d *DataNode) { d.DataShards, d.ParityShards = 4, 17 },
+		"negative scrub":         func(d *DataNode) { d.ScrubInterval = "-1m" },
+		"bad scrub":              func(d *DataNode) { d.ScrubInterval = "often" },
+		"blank s3Listen":         func(d *DataNode) { d.S3Listen = "   " },
+		"wildcard v4 s3Listen":   func(d *DataNode) { d.S3Listen = "0.0.0.0:9000" },
+		"wildcard v6 s3Listen":   func(d *DataNode) { d.S3Listen = "[::]:9000" },
+		"multicast s3Listen":     func(d *DataNode) { d.S3Listen = "224.0.0.1:9000" },
+		"port zero non-loopback": func(d *DataNode) { d.S3Listen = "10.0.0.1:0" },
+		"port zero v6 unicast":   func(d *DataNode) { d.S3Listen = "[2001:db8::1]:0" },
+		"port zero wildcard v4":  func(d *DataNode) { d.S3Listen = "0.0.0.0:0" },
+		"port zero wildcard v6":  func(d *DataNode) { d.S3Listen = "[::]:0" },
+		"port zero multicast":    func(d *DataNode) { d.S3Listen = "224.0.0.1:0" },
+		"link-local multicast":   func(d *DataNode) { d.S3Listen = "[ff02::1]:9000" },
+		"iface-local multicast":  func(d *DataNode) { d.S3Listen = "[ff01::1]:9000" },
+		"overlay port zero":      func(d *DataNode) { d.S3Listen = "overlay:0" },
+		"s3Region no listen":     func(d *DataNode) { d.S3Listen, d.S3Region = "", "veilnet" },
+		"s3Keys no listen":       func(d *DataNode) { d.S3Listen = "" },
+		"s3CredsFile no listen":  func(d *DataNode) { d.S3Listen, d.S3Region, d.S3AccessKeyID, d.S3SecretAccessKey = "", "", "", "" },
+		"bad s3Region":           func(d *DataNode) { d.S3Region = "US_EAST" },
+		"only access key":        func(d *DataNode) { d.S3SecretAccessKey = "" },
+		"only secret key":        func(d *DataNode) { d.S3AccessKeyID = "" },
+		"short access key":       func(d *DataNode) { d.S3AccessKeyID = "abc" },
+		"bad access key char":    func(d *DataNode) { d.S3AccessKeyID = "bad key!" },
+		"short secret key":       func(d *DataNode) { d.S3SecretAccessKey = "tooshort" },
+		"space in secret key":    func(d *DataNode) { d.S3SecretAccessKey = "has space inside key" },
+		"relative creds file":    func(d *DataNode) { d.S3CredentialsFile = "s3.ini" },
+		"NUL creds file":         func(d *DataNode) { d.S3CredentialsFile = "/tmp/a\x00b" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := *valid
 			mut(&d)
 			if err := d.Validate(); err == nil {
 				t.Errorf("%s: expected error, got nil (%s)", name, d)
+			}
+		})
+	}
+}
+
+func TestValidateZone(t *testing.T) {
+	for name, zone := range map[string]string{
+		"empty":           "",
+		"ascii":           "eu-west-1a",
+		"max 64 ascii":    strings.Repeat("a", 64),
+		"valid multibyte": strings.Repeat("é", 32), // 64 bytes of valid UTF-8
+	} {
+		t.Run("ok-"+name, func(t *testing.T) {
+			if err := ValidateZone(zone); err != nil {
+				t.Errorf("ValidateZone(%q) unexpected error: %v", zone, err)
+			}
+		})
+	}
+
+	for name, zone := range map[string]string{
+		"65 ascii":       strings.Repeat("a", 65),
+		"66 multibyte":   strings.Repeat("é", 33),
+		"raw 0xff":       "\xff",
+		"bad utf8":       "bad\x80zone",
+		"leading space":  " rack-a",
+		"trailing space": "rack-a ",
+		"interior space": "rack a",
+		"tab":            "rack\ta",
+		"newline":        "rack\na",
+		"spaces only":    "   ",
+		"bell control":   "rack\x07a",
+		"NUL control":    "rack\x00a",
+		"DEL control":    "rack\x7fa",
+	} {
+		t.Run("bad-"+name, func(t *testing.T) {
+			if err := ValidateZone(zone); err == nil {
+				t.Errorf("ValidateZone(%q) = nil, want error", zone)
 			}
 		})
 	}
@@ -81,13 +142,22 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		t.Error("expected error for duplicate/case-folded field")
 	}
 
+	if err := json.Unmarshal([]byte(`{"enabled":true,"gatewayOnly":true}`), &d); err == nil {
+		t.Error("expected error for unknown field gatewayOnly")
+	} else if !strings.Contains(err.Error(), "is not a known field") {
+		t.Errorf("unexpected gatewayOnly error %q", err)
+	}
+
 	const secret = "very-secret-s3-value-123456"
-	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
+	raw := fmt.Sprintf(`{"enabled":true,"maxBytes":10737418240,"maxObjectBytes":1073741824,"s3Listen":"127.0.0.1:9000","s3AccessKeyId":"AKIA1234","s3SecretAccessKey":%q}`, secret)
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		t.Fatalf("unmarshal valid: %v", err)
 	}
 	if d.MaxBytes != 10<<30 {
 		t.Errorf("MaxBytes = %d, want %d", d.MaxBytes, uint64(10<<30))
+	}
+	if d.MaxObjectBytes != 1<<30 {
+		t.Errorf("MaxObjectBytes = %d, want %d", d.MaxObjectBytes, uint64(1<<30))
 	}
 
 	for _, formatted := range []string{d.String(), d.GoString(), fmt.Sprintf("%v", d), fmt.Sprintf("%+v", &d), fmt.Sprintf("%#v", d)} {
@@ -99,6 +169,9 @@ func TestDataNodeStrictJSONAndRedaction(t *testing.T) {
 		}
 		if !strings.Contains(formatted, "maxBytes:10737418240") {
 			t.Errorf("expected maxBytes in formatted output: %s", formatted)
+		}
+		if !strings.Contains(formatted, "maxObjectBytes:1073741824") {
+			t.Errorf("expected maxObjectBytes in formatted output: %s", formatted)
 		}
 	}
 }

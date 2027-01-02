@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/veil-net/conflux/internal/paths"
 )
@@ -17,6 +19,7 @@ import (
 // Anchor's bounds for local DataNode and S3 gateway configuration
 // (internal/dataspec and cmd/anchorctl/data.go).
 const (
+	MaxZoneLen    = 64
 	MaxDataShards = 16
 	MaxS3Region   = 64
 )
@@ -31,6 +34,7 @@ type DataNode struct {
 	DataShards        uint32 `json:"dataShards,omitempty"`
 	ParityShards      uint32 `json:"parityShards,omitempty"`
 	MaxBytes          uint64 `json:"maxBytes,omitempty"`
+	MaxObjectBytes    uint64 `json:"maxObjectBytes,omitempty"`
 	ScrubInterval     string `json:"scrubInterval,omitempty"`
 	S3Listen          string `json:"s3Listen,omitempty"`
 	S3Region          string `json:"s3Region,omitempty"`
@@ -47,6 +51,7 @@ var dataNodeNames = map[string]string{
 	"dataShards":        "dataShards",
 	"parityShards":      "parityShards",
 	"maxBytes":          "maxBytes",
+	"maxObjectBytes":    "maxObjectBytes",
 	"scrubInterval":     "scrubInterval",
 	"s3Listen":          "s3Listen",
 	"s3Region":          "s3Region",
@@ -62,8 +67,8 @@ func (d DataNode) String() string {
 		secret = "<redacted>"
 	}
 
-	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
-		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.ScrubInterval,
+	return fmt.Sprintf("DataNode{enabled:%t tun:%t dir:%q zone:%q shards:%d/%d maxBytes:%d maxObjectBytes:%d scrub:%q s3Listen:%q s3Region:%q s3AccessKeyId:%q s3SecretAccessKey:%q s3CredentialsFile:%q}",
+		d.Enabled, d.TUN, d.Dir, d.Zone, d.DataShards, d.ParityShards, d.MaxBytes, d.MaxObjectBytes, d.ScrubInterval,
 		d.S3Listen, d.S3Region, d.S3AccessKeyID, secret, d.S3CredentialsFile)
 }
 
@@ -97,6 +102,8 @@ func (d *DataNode) UnmarshalJSON(b []byte) error {
 			err = json.Unmarshal(raw, &d.ParityShards)
 		case "maxBytes":
 			err = json.Unmarshal(raw, &d.MaxBytes)
+		case "maxObjectBytes":
+			err = json.Unmarshal(raw, &d.MaxObjectBytes)
 		case "scrubInterval":
 			err = json.Unmarshal(raw, &d.ScrubInterval)
 		case "s3Listen":
@@ -133,6 +140,10 @@ func (d *DataNode) Validate() error {
 		if !filepath.IsAbs(d.Dir) {
 			return fmt.Errorf("data.dir %q must be an absolute path", d.Dir)
 		}
+	}
+
+	if err := ValidateZone(d.Zone); err != nil {
+		return err
 	}
 
 	if (d.DataShards == 0) != (d.ParityShards == 0) {
@@ -191,6 +202,32 @@ func (d *DataNode) Validate() error {
 
 	if err := ValidateS3Credentials(d.S3AccessKeyID, d.S3SecretAccessKey); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// ValidateZone checks an optional failure-domain zone label (e.g. "eu-west-1a"),
+// matching anchor/internal/dataspec.ValidateZone. Empty means unset; non-empty
+// must be at most MaxZoneLen bytes of valid UTF-8 containing only printable
+// graphic runes with no whitespace or control bytes.
+func ValidateZone(zone string) error {
+	if zone == "" {
+		return nil
+	}
+
+	if len(zone) > MaxZoneLen {
+		return fmt.Errorf("zone length %d exceeds %d", len(zone), MaxZoneLen)
+	}
+
+	if !utf8.ValidString(zone) {
+		return errors.New("zone is not valid UTF-8")
+	}
+
+	for _, r := range zone {
+		if unicode.IsSpace(r) || !unicode.IsGraphic(r) {
+			return fmt.Errorf("zone %q contains invalid rune %q", zone, r)
+		}
 	}
 
 	return nil
@@ -327,7 +364,8 @@ func CheckServiceS3CredentialsFile(root, path, label string) error {
 // anchor/internal/dataspec.ValidateS3Listen:
 //   - "overlay:<1..65535>" binds on the attached Anchor's overlay IPv6 address and
 //     configured overlay IPv4 (if any), dual-stack across both userspace and TUN modes;
-//   - "<ip>:<1..65535>" explicit unicast or loopback IP (never wildcard or multicast).
+//   - "<ip>:<port>" explicit unicast or loopback IP (port 1..65535, or port 0 on
+//     loopback addresses only; never 0.0.0.0, ::, or multicast).
 func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -348,11 +386,11 @@ func ValidateS3Listen(raw string) (overlayPort uint16, addrPort netip.AddrPort, 
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must be overlay:<port> or <ip>:<port>: %w", raw, err)
 	}
 
-	if ap.Port() == 0 {
-		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must specify a non-zero port", raw)
+	addr := ap.Addr().Unmap()
+	if ap.Port() == 0 && !addr.IsLoopback() {
+		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must specify a non-zero port (port 0 is only allowed on loopback)", raw)
 	}
 
-	addr := ap.Addr().Unmap()
 	if addr.IsUnspecified() {
 		return 0, netip.AddrPort{}, fmt.Errorf("data.s3Listen %q must not bind an unspecified wildcard address", raw)
 	}

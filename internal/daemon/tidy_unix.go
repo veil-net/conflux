@@ -5,6 +5,9 @@ package daemon
 import (
 	"errors"
 	"os"
+	"syscall"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // restoreModes gives the root's own files (rootFiles) back to the supervisor, at their modes --
@@ -22,8 +25,18 @@ func (s *Supervisor) restoreModes() error {
 			continue
 		}
 
-		if _, err := ownStat(f.path, fi, uid, gid, f.mode); err != nil {
-			errs = append(errs, err)
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
+			if err := os.Lchown(f.path, uid, gid); err != nil {
+				errs = append(errs, err)
+
+				continue
+			}
+		}
+
+		if fi.Mode()&paths.ModeBits != f.mode {
+			if err := os.Chmod(f.path, f.mode); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 

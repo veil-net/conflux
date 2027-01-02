@@ -185,11 +185,12 @@ Key flags:
 - `--ipv4 ADDRESS` / `--no-ipv4` — set or clear the overlay IPv4 address without prompting (omitted preserves the saved value; enables dual-stack `overlay:<port>` S3 binding).
 - `--yes` — skip interactive confirmation when switching off a configured `up` or `proxy` node.
 - `--data-dir DIR` — external storage directory (outside `<root>`; refused with `--ephemeral`).
-- `--data-zone ZONE` — failure-domain label for multi-node placement.
+- `--data-zone ZONE` — failure-domain label propagated cluster-wide for deterministic zone-aware HRW placement (`<= 64` bytes of valid UTF-8 printable non-whitespace characters; leading/trailing whitespace trimmed on the CLI flag).
 - `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
 - `--data-max-size SIZE` / `--no-data-max-size` — optional storage quota for stored shards (e.g. `10GiB` or `500MB`; `0` or `--no-data-max-size` for unlimited).
+- `--data-max-object-size SIZE` / `--no-data-max-object-size` — optional single-object size cap (e.g. `1GiB` or `500MB`; `0` or `--no-data-max-object-size` for unlimited).
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.
-- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
+- `--s3-listen ADDR` / `--no-s3` — enable or disable the AWS SigV4 S3-compatible HTTP gateway (`127.0.0.1:9000`, `127.0.0.1:0`/`[::1]:0` for ephemeral loopback binding — port `0` is allowed on loopback only — or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` is refused).
 - `--s3-region R` — SigV4 signing region (default `veilnet`).
 - `--s3-credentials-file FILE` — write a `0600` AWS INI credentials file (keys are auto-generated and persisted in `<dataDir>/meta/s3.creds` unless static `s3AccessKeyId`/`s3SecretAccessKey` are set in `conflux.json`; use `conflux s3 export FILE` to export or `conflux s3 rotate [--out FILE]` to rotate live without printing the secret).
 
@@ -346,12 +347,13 @@ it in place of the configured one from every start, a reboot included. Unlike th
 configured list, an entry in it that matches nothing on the host is withheld until it
 does rather than stopping the anchor.
 
-A plain re-run of `up`, `proxy` or `datanode`, `conflux start` and a reboot all keep the order's
+A plain re-run of `up` or `proxy`, `conflux start` and a reboot all keep the order's
 list. An `up` or `proxy` with `--subnet` or `--no-subnet` sets the list again, and so does
-every `seed`, which sets it to nothing: conflux removes the order's file before it restarts
-the anchor, and says whose order it replaced. While an order's list is served,
+every `seed` or `datanode`, which sets it to nothing: conflux removes the order's file before
+it restarts the anchor, and says whose order it replaced. While an order's list is served,
 `conflux status` and the report after `up` or `proxy` say so (on a seed, `status`, its
-line ending `where a seed forwards nothing of its own; conflux seed run again drops it`):
+line ending `where a seed forwards nothing of its own; conflux seed run again drops it`,
+and on a datanode, `where a data node forwards nothing of its own; conflux datanode run again drops it`):
 
 ```
   forwarding   10.9.0.0/24@lab — set by an order from anchor… at 2026-10-06T09:00:00Z, in place of conflux.json's; --subnet or --no-subnet sets it again

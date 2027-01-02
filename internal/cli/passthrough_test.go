@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,18 +116,48 @@ func TestAPassThroughToANamedSocketReplacesConflux(t *testing.T) {
 // TestHelpIsACommandOrAFlag: usage reaches anchorctl with nothing running, and only a
 // request for it does -- not the word help as some flag's value.
 func TestHelpIsACommandOrAFlag(t *testing.T) {
+	anchortest.Require(t)
+
 	for args, want := range map[string]bool{
-		"help":                         true,
-		"help block":                   true,
-		"block -h":                     true,
-		"peers --help":                 true,
-		"peers --h":                    true,
-		"block -h=true":                true,
-		"block -target X -reason help": false,
-		"peers":                        false,
+		"-h":      true,
+		"--help":  true,
+		"--h":     true,
+		"-h=true": true,
+		"help":    false,
+		"peers":   false,
+		"-target": false,
+		"X":       false,
+		"-reason": false,
 	} {
-		if got := wantsUsage(strings.Fields(args)); got != want {
-			t.Errorf("wantsUsage(%q) = %v, want %v", args, got, want)
+		if got := helpFlag(args); got != want {
+			t.Errorf("helpFlag(%q) = %v, want %v", args, got, want)
+		}
+	}
+
+	root := filepath.Join(t.TempDir(), "conflux")
+	t.Cleanup(paths.UseRoot(root))
+	t.Setenv("ANCHOR_SOCKET", "")
+	captureUI(t)
+	ran := stubAnchorctl(t)
+
+	for _, tc := range []struct {
+		args    []string
+		wantOK  bool
+		wantRun bool
+	}{
+		{args: []string{"help"}, wantOK: true, wantRun: true},
+		{args: []string{"help", "block"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-h"}, wantOK: true, wantRun: true},
+		{args: []string{"peers", "--help"}, wantOK: true, wantRun: true},
+		{args: []string{"peers", "--h"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-h=true"}, wantOK: true, wantRun: true},
+		{args: []string{"block", "-target", "X", "-reason", "help"}, wantOK: false, wantRun: false},
+		{args: []string{"peers"}, wantOK: false, wantRun: false},
+	} {
+		*ran = ranAnchorctl{}
+		code := passthrough(tc.args)
+		if (code == ExitOK) != tc.wantOK || (ran.bin != "") != tc.wantRun {
+			t.Errorf("passthrough(%q): code=%d ran=%+v, wantOK=%v wantRun=%v", tc.args, code, *ran, tc.wantOK, tc.wantRun)
 		}
 	}
 }
@@ -248,4 +279,202 @@ func TestHelpListsForwardPassThrough(t *testing.T) {
 	if !strings.Contains(out, "\n  forward ") {
 		t.Errorf("conflux help does not list forward:\n%s", out)
 	}
+}
+
+func envValue(env []string, key string) (string, bool) {
+	prefix := key + "="
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, prefix); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// TestHelpFlagValuesPassThroughToLiveDaemon ensures help-like flag values reach a live
+// daemon with ANCHOR_SOCKET and ANCHORD_TOKEN, while nothing-running usage and user-named
+// -socket invocations still go through anchorctlAside without leaking ANCHORD_TOKEN.
+func TestHelpFlagValuesPassThroughToLiveDaemon(t *testing.T) {
+	anchortest.Require(t)
+
+	// 1. Live daemon socket + readable token: help-like flag values pass through to anchorctlExec
+	// with ANCHOR_SOCKET and ANCHORD_TOKEN set.
+	t.Run("live daemon receives help-like flag values", func(t *testing.T) {
+		d := pathstest.Root(t)
+		t.Setenv("ANCHOR_SOCKET", "")
+		t.Setenv("ANCHORD_TOKEN", "")
+
+		if err := os.MkdirAll(filepath.Dir(d.Socket()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.Socket(), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.TokenFile(), []byte("live-secret-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		tools, err := libexec.Ensure(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var gotBin string
+		var gotEnv []string
+		var gotArgs []string
+		var inPlace bool
+
+		wasExec, wasRun := anchorctlExec, anchorctlRun
+		anchorctlExec = func(bin string, args, env []string) int {
+			gotBin, gotArgs, gotEnv, inPlace = bin, args, env, true
+			return ExitOK
+		}
+		anchorctlRun = func(bin string, args, env []string) int {
+			gotBin, gotArgs, gotEnv, inPlace = bin, args, env, false
+			return ExitOK
+		}
+		t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+		for _, args := range [][]string{
+			{"block", "-target", "X", "-reason", "-h"},
+			{"send", "-to", "X", "-protocol", "chat", "-data", "--help"},
+		} {
+			gotBin, gotEnv, gotArgs, inPlace = "", nil, nil, false
+			out, errOut, code := capture(t, args...)
+			if code != ExitOK || out != "" || errOut != "" {
+				t.Fatalf("conflux %v: code=%d stdout=%q stderr=%q", args, code, out, errOut)
+			}
+			if !inPlace || gotBin != tools.Anchorctl {
+				t.Errorf("conflux %v: gotBin=%q inPlace=%v, want %q inPlace=true", args, gotBin, inPlace, tools.Anchorctl)
+			}
+			if strings.Join(gotArgs, " ") != strings.Join(args, " ") {
+				t.Errorf("conflux %v: gotArgs=%v", args, gotArgs)
+			}
+			if sock, ok := envValue(gotEnv, "ANCHOR_SOCKET"); !ok || sock != d.Socket() {
+				t.Errorf("conflux %v: ANCHOR_SOCKET=%q (ok=%v), want %q", args, sock, ok, d.Socket())
+			}
+			if tok, ok := envValue(gotEnv, "ANCHORD_TOKEN"); !ok || tok != "live-secret-token" {
+				t.Errorf("conflux %v: ANCHORD_TOKEN=%q (ok=%v), want live-secret-token", args, tok, ok)
+			}
+		}
+
+		// User-supplied -socket (or -socket as a value) must still go through anchorctlAside
+		// and never leak ANCHORD_TOKEN even when a live daemon exists.
+		for _, args := range [][]string{
+			{"block", "-target", "X", "-reason", "-socket"},
+			{"block", "-socket", "/other", "-h"},
+		} {
+			gotEnv = nil
+			out, errOut, code := capture(t, args...)
+			if code != ExitOK || out != "" || errOut != "" {
+				t.Fatalf("conflux %v: code=%d stdout=%q stderr=%q", args, code, out, errOut)
+			}
+			if tok, ok := envValue(gotEnv, "ANCHORD_TOKEN"); ok && tok == "live-secret-token" {
+				t.Errorf("conflux %v leaked live ANCHORD_TOKEN via anchorctlAside", args)
+			}
+			if sock, ok := envValue(gotEnv, "ANCHOR_SOCKET"); ok && sock == d.Socket() {
+				t.Errorf("conflux %v injected live ANCHOR_SOCKET via anchorctlAside", args)
+			}
+		}
+	})
+
+	// 2. Live daemon socket + readable token with Libexec absent: -h probe and `help <cmd>`
+	// must NEVER extract into d.Libexec(), `help <cmd>` must not leak ANCHORD_TOKEN, and
+	// help-like flag values still forward ANCHOR_SOCKET/ANCHORD_TOKEN via anchorctlAside.
+	t.Run("help probe and help command with libexec absent never extract", func(t *testing.T) {
+		d := pathstest.Root(t)
+		t.Setenv("ANCHOR_SOCKET", "")
+		t.Setenv("ANCHORD_TOKEN", "")
+
+		if err := os.MkdirAll(filepath.Dir(d.Socket()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.Socket(), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.TokenFile(), []byte("live-secret-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var gotEnv []string
+		var gotArgs []string
+		var ranBin string
+		wasExec, wasRun := anchorctlExec, anchorctlRun
+		anchorctlExec = func(bin string, args, env []string) int {
+			ranBin, gotArgs, gotEnv = bin, args, env
+			return ExitOK
+		}
+		anchorctlRun = func(bin string, args, env []string) int {
+			ranBin, gotArgs, gotEnv = bin, args, env
+			return ExitOK
+		}
+		t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+		for _, tc := range []struct {
+			name      string
+			args      []string
+			wantToken bool
+			wantArgs  []string
+		}{
+			{name: "block -h", args: []string{"block", "-h"}, wantToken: true, wantArgs: []string{"block", "-h"}},
+			{name: "help block", args: []string{"help", "block"}, wantToken: false, wantArgs: []string{"block", "-h"}},
+			{name: "help anchorctl", args: []string{"help", "anchorctl"}, wantToken: false, wantArgs: []string{"-h"}},
+			{name: "anchorctl -h", args: []string{"anchorctl", "-h"}, wantToken: false, wantArgs: []string{"-h"}},
+			{name: "reason -h", args: []string{"block", "-target", "X", "-reason", "-h"}, wantToken: true, wantArgs: []string{"block", "-target", "X", "-reason", "-h"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gotEnv, gotArgs, ranBin = nil, nil, ""
+				out, errOut, code := capture(t, tc.args...)
+				if code != ExitOK || ranBin == "" || out != "" || errOut != "" {
+					t.Fatalf("conflux %v: code=%d ranBin=%q stdout=%q stderr=%q", tc.args, code, ranBin, out, errOut)
+				}
+				if !slices.Equal(gotArgs, tc.wantArgs) {
+					t.Errorf("conflux %v: gotArgs=%v, want %v", tc.args, gotArgs, tc.wantArgs)
+				}
+				if _, err := os.Stat(d.Libexec()); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("conflux %v created %s (%v); must not extract", tc.args, d.Libexec(), err)
+				}
+				tok, hasTok := envValue(gotEnv, "ANCHORD_TOKEN")
+				sock, hasSock := envValue(gotEnv, "ANCHOR_SOCKET")
+				if tc.wantToken {
+					if !hasTok || tok != "live-secret-token" {
+						t.Errorf("conflux %v: ANCHORD_TOKEN=%q (ok=%v), want live-secret-token", tc.args, tok, hasTok)
+					}
+					if !hasSock || sock != d.Socket() {
+						t.Errorf("conflux %v: ANCHOR_SOCKET=%q (ok=%v), want %q", tc.args, sock, hasSock, d.Socket())
+					}
+				} else {
+					if hasTok && tok == "live-secret-token" {
+						t.Errorf("conflux %v leaked live ANCHORD_TOKEN", tc.args)
+					}
+					if hasSock && sock == d.Socket() {
+						t.Errorf("conflux %v injected live ANCHOR_SOCKET", tc.args)
+					}
+				}
+			})
+		}
+	})
+
+	// 3. Nothing running: `block -h` and `help block` fall back to anchorctlAside and create no files.
+	t.Run("nothing running falls back to anchorctlAside", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "conflux")
+		t.Cleanup(paths.UseRoot(root))
+		t.Setenv("ANCHOR_SOCKET", "")
+		t.Setenv("ANCHORD_TOKEN", "")
+
+		ran := stubAnchorctl(t)
+		for _, args := range [][]string{
+			{"block", "-h"},
+			{"help", "block"},
+		} {
+			*ran = ranAnchorctl{}
+			_, errOut, code := capture(t, args...)
+			if code != ExitOK || ran.bin == "" {
+				t.Errorf("conflux %v with nothing running: code=%d ran=%+v stderr=%s", args, code, *ran, errOut)
+			}
+			if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("conflux %v created %s (%v); nothing should be on disk", args, root, err)
+			}
+		}
+	})
 }

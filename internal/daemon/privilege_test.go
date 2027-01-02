@@ -328,6 +328,8 @@ func TestS3ListenPortAndDataNodePrivilege(t *testing.T) {
 		want int
 	}{
 		{"datanode host :80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:80"}}, 80},
+		{"datanode loopback v4 :0", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:0"}}, 0},
+		{"datanode loopback v6 :0", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "[::1]:0"}}, 0},
 		{"datanode overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "overlay:80"}}, 0},
 		{"datanode tun overlay:80", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true, S3Listen: "overlay:80"}}, 80},
 		{"up tun overlay:443", &config.Config{Mode: config.ModeTUN, Data: &config.DataNode{Enabled: true, S3Listen: "overlay:443"}}, 443},
@@ -343,6 +345,13 @@ func TestS3ListenPortAndDataNodePrivilege(t *testing.T) {
 	p := decide("linux", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: "127.0.0.1:443"}}, 4700, roomy())
 	if !p.Account || !slices.Equal(p.Caps, []string{capNetBindService}) || !p.NoNewPrivs {
 		t.Errorf("linux userspace datanode s3:443 = %+v, want account+capNetBindService+NoNewPrivs", p)
+	}
+
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		lp := decide("linux", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{S3Listen: addr}}, 4700, roomy())
+		if !lp.Account || slices.Contains(lp.Caps, capNetBindService) || !lp.NoNewPrivs {
+			t.Errorf("linux userspace datanode s3 %s = %+v, want account without %s and NoNewPrivs", addr, lp, capNetBindService)
+		}
 	}
 
 	tun := decide("linux", &config.Config{Mode: config.ModeDataNode, Data: &config.DataNode{TUN: true}}, 4700, roomy())

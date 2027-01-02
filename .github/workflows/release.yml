@@ -51,7 +51,7 @@ permissions:
 # and the last one wins. Cancelling could interrupt a publish between deleting a release and
 # releasing it again.
 concurrency:
-  group: release-${{ inputs.branch != '' && 'dev' || 'release' }}
+  group: release-${{ inputs.release && 'release' || 'dev' }}
   cancel-in-progress: false
 
 jobs:

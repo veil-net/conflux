@@ -16,7 +16,7 @@ All you need to build and test `conflux` is **Go 1.27.5 or newer**. No anchor ch
 
    `make build` automatically fetches the host platform's pinned `anchord` and `anchorctl` binaries from the public [`veil-net/anchor-public-releases`](https://github.com/veil-net/anchor-public-releases) release and verifies their SHA-256 digests before embedding them into `bin/conflux`.
 
-4. For offline formatting, linting, and unit tests that do not need the real embedded binaries, you can write zero-byte placeholders instead:
+4. For offline formatting, linting, and unit tests that do not need the real embedded binaries, you can write two-line placeholder text files instead:
 
    ```console
    $ make anchor-bins FETCH=0

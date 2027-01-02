@@ -47,7 +47,7 @@ names them:
 | `jits` | lists active JIT grants | none |
 | `taints -peer ID [-set A,B] [-timeout D]` | reads another member's compartments, or moves it to others | `taint` |
 | `subnets -peer ID [-set A,B \| -clear] [-timeout D]` | reads what another member forwards for the realm, or replaces its list | `subnets` |
-| `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` |
+| `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` or `data` |
 | `kill-flows -target ID [-peer ID] [-proto P] [-port N] [-grant ID] [-timeout D]` | terminates active L4 flows on a member | `policy` |
 | `rekey -target ID [-peer ID] [-timeout D]` | forces immediate ML-KEM session rotation on a member | `policy` |
 | `snapshot -target ID [-cbom] [-max-entries N] [-timeout D]` | pulls a live forensic flow/session/observer snapshot from a member | `telemetry` |
@@ -59,7 +59,7 @@ names them:
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
 | `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
-| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`), and key rotation | none (local) |
+| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch \| -seed-lures]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`; `data -get -out FILE` prints `degraded=true\|false` from Anchor's `x-veilnet-degraded` trailer), and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
 | `forward [-add LISTEN=TARGET \| -rm LISTEN]` | manages local-to-overlay TCP port forwards on loopback | none (local) |
@@ -82,7 +82,7 @@ order moves. A Taints order's grant is kept there and reapplied over the credent
 set at every start; conflux still starts from the credential's set, and `conflux status`
 shows the credential's taints, since anchor reports no live set locally. A Subnets
 order's list is served in place of `conflux.json`'s until `up` or `proxy` sets the list
-again, or a `seed` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
+again, or a `seed` or `datanode` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
 
 ### The five collisions
 
@@ -168,7 +168,8 @@ conflux up [--taint T]... [--ipv4 ADDRESS | --no-ipv4] [--subnet CIDR... | --no-
            [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
            [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
            [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-           [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+           [--data-max-size SIZE | --no-data-max-size] [--data-max-object-size SIZE | --no-data-max-object-size]
+           [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
            [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -286,7 +287,8 @@ conflux proxy PORT[/NETWORK]=BACKEND ... [--taint T]... [--ipv4 ADDRESS | --no-i
               [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
               [--crypto-gate-mode audit|enforce ...] [--no-crypto-gate] [--dns-listen IP:PORT | --no-dns-listen]
               [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-              [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+              [--data-max-size SIZE | --no-data-max-size] [--data-max-object-size SIZE | --no-data-max-object-size]
+              [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
               [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
 
@@ -326,7 +328,8 @@ conflux seed [--port N | --no-port] [--uplink DEV | --no-uplink] [--taint T]...
              [--cred-renewal-lead D | --no-cred-renewal-lead]
              [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
              [--data | --no-data] [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-             [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
+             [--data-max-size SIZE | --no-data-max-size] [--data-max-object-size SIZE | --no-data-max-object-size]
+             [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R] [--s3-credentials-file FILE]
              [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
              [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
 ```
@@ -369,7 +372,8 @@ conflux datanode [--tun | --no-tun] [--ipv4 ADDRESS | --no-ipv4] [--yes] [--tain
                  [--cred-renewal-lead D | --no-cred-renewal-lead]
                  [--rate-limit-pps N] [--rate-limit-flows N] [--rate-limit-syns N] [--no-rate-limit]
                  [--data-dir DIR] [--data-zone ZONE] [--data-shards K --data-parity-shards M]
-                 [--data-max-size SIZE | --no-data-max-size] [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
+                 [--data-max-size SIZE | --no-data-max-size] [--data-max-object-size SIZE | --no-data-max-object-size]
+                 [--data-scrub-interval D] [--s3-listen ADDR | --no-s3] [--s3-region R]
                  [--s3-credentials-file FILE]
                  [--observe | --no-observe] [--observe-loopback] [--observe-hide-names]
                  [--export HOST:PORT [--export-insecure]] [--ephemeral [--manifest FILE|-]]
@@ -386,11 +390,12 @@ key rotation.
 | `--ipv4 ADDRESS`, `--no-ipv4` | Overlay IPv4 address or CIDR prefix (used for dual-stack `overlay:<port>` S3 binding), or clear it. Never prompts; omitting preserves the saved address. |
 | `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
-| `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
+| `--data-zone ZONE` | Optional failure-domain label propagated cluster-wide for deterministic zone-aware HRW shard placement (`<= 64` bytes of valid UTF-8 printable non-whitespace characters; leading/trailing whitespace trimmed on the CLI flag). |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
 | `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
+| `--data-max-object-size SIZE`, `--no-data-max-object-size` | Optional single-object size cap (e.g. `1GiB`, `500MB`; `0` or `--no-data-max-object-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |
-| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
+| `--s3-listen ADDR`, `--no-s3` | Enable (`127.0.0.1:9000`, `127.0.0.1:0`/`[::1]:0` for ephemeral loopback binding — port `0` is allowed on loopback only — or `overlay:9000` dual-stack across userspace and TUN modes; refused with active `--gateway`; wildcard `0.0.0.0` refused) or disable the AWS SigV4 S3-compatible HTTP gateway. |
 | `--s3-region R` | SigV4 signing region (default `veilnet`). |
 | `--s3-credentials-file FILE` | Absolute path to write a `0600` AWS INI credentials file (outside `<root>`; on Linux outside `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` on service runs). |
 
@@ -808,7 +813,7 @@ account goes too. On a machine holding no credential it asks nothing and exits 0
 
 conflux's state — service, mode, exit or gateway, taint, stream fallback (`fallback`,
 `fallback peers`, `fallback after`), local security settings (`outbound`, `renew lead`,
-`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled (including `erasure`, `s3 url` endpoints, `quota`, and `disk` free/total), `telemetry` (export),
+`rate limit`, `crypto gate`, `dns stub`), DataNode / S3 rows when enabled (including `erasure`, `s3 url` endpoints, `quota`, `max object` when capped, and `disk` free/total), `telemetry` (export),
 `renewal` / `renewed` state, AnchorID, credential expiry, API, the
 uplink reopen tally if there is one, and while it runs, who `anchord` runs as and with
 what — and then `anchorctl status` beneath it. Exits 78 when the machine has no
@@ -835,7 +840,7 @@ A seed's mode line gives the `--peers` entry machines bootstrap from it with,
 `ANCHORID@HOST:PORT`, and its address, configured subnets and exits are left out the same way:
 kept for `up` and `proxy`, unused. A list a member's Subnets order set is shown, since the seed
 forwards it, ending `where a seed forwards nothing of its own; conflux seed run again drops it`
-(and similarly for `datanode`, which also serves no subnets of its own).
+(and similarly for `datanode`, which also serves no subnets of its own and drops the order on re-run, keeping it on `conflux start` or reboot).
 
 The `taint` line is the set `conflux.json` names, which after enrolment mirrors the one
 the credential grants — `none: the realm's default compartment` for an issued

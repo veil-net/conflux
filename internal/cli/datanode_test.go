@@ -77,6 +77,44 @@ func TestChooseDataFlags(t *testing.T) {
 		t.Fatalf("--no-data-max-size on disabled Data: got %+v, want Enabled=false MaxBytes=0", disabledMax.Data)
 	}
 
+	// --data-max-object-size sets MaxObjectBytes.
+	typed, df = parse(false, "--data-max-object-size", "1GiB")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --data-max-object-size: %v", err)
+	}
+	if cfg.Data.MaxObjectBytes != 1<<30 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxObjectBytes=1GiB and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-object-size clears MaxObjectBytes without turning off S3 or DataNode.
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size: %v", err)
+	}
+	if cfg.Data.MaxObjectBytes != 0 || cfg.Data.S3Listen != "127.0.0.1:9000" {
+		t.Fatalf("expected MaxObjectBytes cleared and S3 kept: %+v", cfg.Data)
+	}
+
+	// --no-data-max-object-size alone must NOT enable DataNode when cfg.Data is nil.
+	emptyMaxObj := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(emptyMaxObj, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size on nil Data: %v", err)
+	}
+	if emptyMaxObj.Data != nil {
+		t.Fatalf("--no-data-max-object-size alone enabled DataNode: %+v", emptyMaxObj.Data)
+	}
+
+	// --no-data-max-object-size alone must NOT flip a disabled cfg.Data to Enabled=true.
+	disabledMaxObj := &config.Config{Mode: config.ModeProxy, Data: &config.DataNode{Enabled: false, MaxObjectBytes: 1 << 30}}
+	typed, df = parse(false, "--no-data-max-object-size")
+	if err := chooseData(disabledMaxObj, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData --no-data-max-object-size on disabled Data: %v", err)
+	}
+	if disabledMaxObj.Data.Enabled || disabledMaxObj.Data.MaxObjectBytes != 0 {
+		t.Fatalf("--no-data-max-object-size on disabled Data: got %+v, want Enabled=false MaxObjectBytes=0", disabledMaxObj.Data)
+	}
+
 	// --no-s3 clears all S3 fields.
 	typed, df = parse(false, "--no-s3")
 	if err := chooseData(cfg, root, typed, df, false, false); err != nil {
@@ -150,26 +188,58 @@ func TestChooseDataFlags(t *testing.T) {
 		svcRoot = root
 	}
 
+	// --data-zone trims leading and trailing whitespace on the CLI flag.
+	trimmedCfg := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--data-zone", "  rack-1  ")
+	if err := chooseData(trimmedCfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData trimmed --data-zone: %v", err)
+	}
+	if trimmedCfg.Data == nil || trimmedCfg.Data.Zone != "rack-1" {
+		t.Fatalf("trimmed --data-zone = %+v, want Zone=\"rack-1\"", trimmedCfg.Data)
+	}
+
+	// --s3-listen accepts port 0 on loopback addresses.
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		ephemCfg := &config.Config{Mode: config.ModeProxy}
+		typed, df = parse(false, "--s3-listen", addr)
+		if err := chooseData(ephemCfg, root, typed, df, false, false); err != nil {
+			t.Fatalf("chooseData --s3-listen %q: %v", addr, err)
+		}
+		if ephemCfg.Data == nil || ephemCfg.Data.S3Listen != addr {
+			t.Fatalf("--s3-listen %q = %+v, want S3Listen=%q", addr, ephemCfg.Data, addr)
+		}
+	}
+
 	for name, tc := range map[string]struct {
 		root      string
 		args      []string
 		ephemeral bool
 		want      string
 	}{
-		"data-dir ephemeral":            {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
-		"data-dir inside root":          {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
-		"data-dir dangling":             {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
-		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
-		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
-		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
-		"no-data with no-data-max-size": {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
-		"data-max-size and no-max-size": {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
-		"bad data-max-size":             {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
-		"s3-listen and no-s3":           {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
-		"no-s3 and s3-region":           {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
-		"no-s3 and s3-credentials-file": {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},
-		"no-s3 and empty s3-region":     {root: root, args: []string{"--no-s3", "--s3-region", ""}, want: "contradict"},
-		"shards overflow":               {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
+		"data-dir ephemeral":                       {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
+		"data-dir inside root":                     {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
+		"data-dir dangling":                        {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
+		"data-zone interior space":                 {root: root, args: []string{"--data-zone", "rack 1"}, want: "invalid rune"},
+		"data-zone control rune":                   {root: root, args: []string{"--data-zone", "rack\x071"}, want: "invalid rune"},
+		"data-zone over 64 bytes":                  {root: root, args: []string{"--data-zone", strings.Repeat("a", 65)}, want: "exceeds 64"},
+		"s3-listen non-loopback port 0":            {root: root, args: []string{"--s3-listen", "10.0.0.1:0"}, want: "loopback"},
+		"s3-listen empty":                          {root: root, args: []string{"--s3-listen", ""}, want: "--no-s3"},
+		"s3-listen blank":                          {root: root, args: []string{"--s3-listen", "   "}, want: "--no-s3"},
+		"creds inside root":                        {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
+		"no-data with data":                        {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
+		"no-data with zone":                        {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},
+		"no-data with no-data-max-size":            {root: root, args: []string{"--no-data", "--no-data-max-size"}, want: "contradicts"},
+		"no-data with data-max-object-size":        {root: root, args: []string{"--no-data", "--data-max-object-size", "1GiB"}, want: "contradicts"},
+		"no-data with no-data-max-object-size":     {root: root, args: []string{"--no-data", "--no-data-max-object-size"}, want: "contradicts"},
+		"data-max-size and no-max-size":            {root: root, args: []string{"--data-max-size", "1GiB", "--no-data-max-size"}, want: "contradict"},
+		"data-max-object-size and no-max-obj-size": {root: root, args: []string{"--data-max-object-size", "1GiB", "--no-data-max-object-size"}, want: "contradict"},
+		"bad data-max-size":                        {root: root, args: []string{"--data-max-size", "10XB"}, want: "unknown unit"},
+		"bad data-max-object-size":                 {root: root, args: []string{"--data-max-object-size", "10XB"}, want: "unknown unit"},
+		"s3-listen and no-s3":                      {root: root, args: []string{"--s3-listen", "127.0.0.1:9000", "--no-s3"}, want: "contradict"},
+		"no-s3 and s3-region":                      {root: root, args: []string{"--no-s3", "--s3-region", "us-east-1"}, want: "contradict"},
+		"no-s3 and s3-credentials-file":            {root: root, args: []string{"--no-s3", "--s3-credentials-file", "/tmp/s3.ini"}, want: "contradict"},
+		"no-s3 and empty s3-region":                {root: root, args: []string{"--no-s3", "--s3-region", ""}, want: "contradict"},
+		"shards overflow":                          {root: root, args: []string{"--data-shards", "17", "--data-parity-shards", "1"}, want: "16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			typed, df := parse(false, tc.args...)
@@ -205,6 +275,25 @@ func TestChooseDataFlags(t *testing.T) {
 			typed, df := parse(false, "--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(t.TempDir(), "s3.ini"))
 			if err := chooseData(&config.Config{Mode: config.ModeProxy}, root, typed, df, false, true); err != nil {
 				t.Errorf("ephemeral --s3-credentials-file under /tmp refused: %v", err)
+			}
+		})
+	}
+
+	// Empty or blank --s3-listen over an existing S3-enabled config (with no region/keys/credsFile)
+	// must be refused mentioning --no-s3 and leave S3Listen unchanged.
+	for name, val := range map[string]string{"empty": "", "blank": "   "} {
+		t.Run("s3-listen-"+name+"-existing", func(t *testing.T) {
+			existing := &config.Config{
+				Mode: config.ModeDataNode,
+				Data: &config.DataNode{Enabled: true, S3Listen: "127.0.0.1:9000"},
+			}
+			typed, df := parse(true, "--s3-listen", val)
+			err := chooseData(existing, root, typed, df, true, false)
+			if err == nil || !strings.Contains(err.Error(), "--no-s3") {
+				t.Errorf("chooseData --s3-listen %q over existing config: err=%v, want substring \"--no-s3\"", val, err)
+			}
+			if existing.Data.S3Listen != "127.0.0.1:9000" {
+				t.Errorf("existing S3Listen mutated to %q, want 127.0.0.1:9000", existing.Data.S3Listen)
 			}
 		})
 	}
@@ -533,6 +622,55 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 				}
 				if strings.Contains(errOut, "Pass --yes to confirm") || strings.Contains(errOut, "switching") {
 					t.Errorf("confirmDataNodeSwitch ran before validating --peers:\n%s", errOut)
+				}
+			})
+		}
+	})
+
+	t.Run("mismatched taint against bound subnet refused before confirm and notices", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{name: "without yes", args: []string{"datanode", "--taint", "team-b"}},
+			{name: "with yes and s3", args: []string{"datanode", "--yes", "--taint", "team-b", "--s3-listen", "127.0.0.1:9000"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d := pathstest.Root(t)
+				asRoot(t, true)
+				was := atTerminal
+				atTerminal = func() bool { return false }
+				t.Cleanup(func() { atTerminal = was })
+
+				orig := &config.Config{
+					Mode:    config.ModeProxy,
+					Taints:  []string{"team-a"},
+					Subnets: []string{"10.0.0.0/24@team-a"},
+					Proxies: []string{"8080=127.0.0.1:3000"},
+				}
+				if err := config.Save(d, orig); err != nil {
+					t.Fatal(err)
+				}
+
+				_, errOut, code := capture(t, tc.args...)
+				if code == ExitOK {
+					t.Fatalf("%v exited 0, want failure", tc.args)
+				}
+				if !strings.Contains(errOut, "team-a") {
+					t.Errorf("%v stderr = %q, want mention of bound taint team-a", tc.args, errOut)
+				}
+				for _, forbid := range []string{"Pass --yes", "dropped", "note: --s3-listen"} {
+					if strings.Contains(errOut, forbid) {
+						t.Errorf("%v stderr unexpectedly contained %q:\n%s", tc.args, forbid, errOut)
+					}
+				}
+
+				after, err := config.Load(d)
+				if err != nil {
+					t.Fatalf("config.Load: %v", err)
+				}
+				if after.Mode != config.ModeProxy || len(after.Proxies) != 1 || len(after.Taints) != 1 || after.Taints[0] != "team-a" {
+					t.Errorf("saved config mutated on refusal: %+v", after)
 				}
 			})
 		}

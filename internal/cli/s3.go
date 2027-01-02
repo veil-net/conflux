@@ -173,11 +173,11 @@ func runS3Export(ctx context.Context, args []string) int {
 		"The secret access key is never printed to stdout or stderr.\n\n")
 	outFlag := fs.String("out", "", "absolute destination path for the 0600 AWS INI credentials file")
 
-	if err := fs.Parse(args); err != nil {
+	flags, rest, _ := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
 		return usageExit(err)
 	}
 
-	rest := fs.Args()
 	out := strings.TrimSpace(*outFlag)
 	if typedFlags(fs)["out"] && out == "" {
 		ui.Errf("conflux s3 export: --out requires a non-empty absolute path\n")
@@ -298,7 +298,7 @@ func exportS3To(d paths.Dirs, cfg *config.Config, out string, outRoot *os.Root, 
 		staticSK = cfg.Data.S3SecretAccessKey
 	}
 
-	// Anchor serves static keys ahead of meta/s3.creds (s3/gateway.go:246-267), so when
+	// Anchor serves static keys ahead of meta/s3.creds (s3/gateway.go:249-277), so when
 	// the running listener reports the static access key ID, skip reading meta/s3.creds.
 	liveStaticMatch := live != nil && live.Running && live.S3AccessKeyID != "" &&
 		staticAK != "" && staticSK != "" && staticAK == live.S3AccessKeyID

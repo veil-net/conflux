@@ -18,6 +18,7 @@ type dataFlags struct {
 	dataShards    uint
 	parityShards  uint
 	maxSize       string
+	maxObjectSize string
 	scrubInterval string
 	s3Listen      string
 	s3Region      string
@@ -35,6 +36,8 @@ func registerData(fs *flag.FlagSet) *dataFlags {
 	fs.UintVar(&d.parityShards, "data-parity-shards", 0, "Reed-Solomon parity shard count m (0 = auto; pair with --data-shards)")
 	fs.StringVar(&d.maxSize, "data-max-size", "", "storage quota for stored shards, e.g. 10GiB or 500MB (0 for unlimited)")
 	fs.Bool("no-data-max-size", false, "clear the DataNode storage quota (unlimited)")
+	fs.StringVar(&d.maxObjectSize, "data-max-object-size", "", "single object size cap, e.g. 1GiB or 500MB (0 for unlimited)")
+	fs.Bool("no-data-max-object-size", false, "clear the DataNode single object size cap (unlimited)")
 	fs.StringVar(&d.scrubInterval, "data-scrub-interval", "", "periodic local shard scrub interval (Go duration, e.g. 1h)")
 	fs.StringVar(&d.s3Listen, "s3-listen", "", "S3 HTTP gateway listen address: overlay:<port> or <ip>:<port>")
 	fs.Bool("no-s3", false, "disable the S3 HTTP gateway")
@@ -55,7 +58,8 @@ func registerCoLocatedData(fs *flag.FlagSet) *dataFlags {
 
 func chooseData(cfg *config.Config, root string, typed map[string]bool, df *dataFlags, dedicated, ephemeral bool) error {
 	subSet := typed["data-dir"] || typed["data-zone"] || typed["data-shards"] ||
-		typed["data-parity-shards"] || typed["data-max-size"] || typed["data-scrub-interval"] ||
+		typed["data-parity-shards"] || typed["data-max-size"] || typed["data-max-object-size"] ||
+		typed["data-scrub-interval"] ||
 		typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]
 
 	if ephemeral && typed["data-dir"] {
@@ -63,7 +67,7 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 	}
 
 	if !dedicated {
-		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"] || typed["no-data-max-size"]) {
+		if typed["no-data"] && (typed["data"] || subSet || typed["no-s3"] || typed["no-data-max-size"] || typed["no-data-max-object-size"]) {
 			return errors.New("--no-data contradicts --data and --data-*/--s3-* flags")
 		}
 
@@ -73,13 +77,17 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 			return nil
 		}
 
-		if !typed["data"] && !subSet && !((typed["no-s3"] || typed["no-data-max-size"]) && cfg.Data != nil) {
+		if !typed["data"] && !subSet && !((typed["no-s3"] || typed["no-data-max-size"] || typed["no-data-max-object-size"]) && cfg.Data != nil) {
 			return nil
 		}
 	}
 
 	if typed["data-max-size"] && typed["no-data-max-size"] {
 		return errors.New("--data-max-size and --no-data-max-size contradict each other")
+	}
+
+	if typed["data-max-object-size"] && typed["no-data-max-object-size"] {
+		return errors.New("--data-max-object-size and --no-data-max-object-size contradict each other")
 	}
 
 	if typed["no-s3"] && (typed["s3-listen"] || typed["s3-region"] || typed["s3-credentials-file"]) {
@@ -128,6 +136,18 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		dn.MaxBytes = n
 	}
 
+	switch {
+	case typed["no-data-max-object-size"]:
+		dn.MaxObjectBytes = 0
+	case typed["data-max-object-size"]:
+		n, err := config.ParseByteSize(df.maxObjectSize)
+		if err != nil {
+			return fmt.Errorf("--data-max-object-size: %w", err)
+		}
+
+		dn.MaxObjectBytes = n
+	}
+
 	if typed["data-scrub-interval"] {
 		dn.ScrubInterval = strings.TrimSpace(df.scrubInterval)
 	}
@@ -140,7 +160,12 @@ func chooseData(cfg *config.Config, root string, typed map[string]bool, df *data
 		dn.S3SecretAccessKey = ""
 		dn.S3CredentialsFile = ""
 	case typed["s3-listen"]:
-		dn.S3Listen = strings.TrimSpace(df.s3Listen)
+		v := strings.TrimSpace(df.s3Listen)
+		if v == "" {
+			return errors.New("--s3-listen cannot be empty; pass --no-s3 to disable the S3 gateway")
+		}
+
+		dn.S3Listen = v
 	}
 
 	if typed["s3-region"] {
@@ -284,7 +309,8 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if _, err := checkTaints(cfg, taints, held); err != nil {
+	given, err := checkTaints(cfg, taints, held)
+	if err != nil {
 		return fail(err)
 	}
 
@@ -322,6 +348,13 @@ func runDataNode(ctx context.Context, args []string) int {
 		if err := checkEphemeral(cfg); err != nil {
 			return fail(err)
 		}
+	}
+
+	switch {
+	case held != nil:
+		cfg.Taints = unique(held.Taints())
+	case len(given) > 0:
+		cfg.Taints = given
 	}
 
 	if err := cfg.Validate(); err != nil {

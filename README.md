@@ -123,7 +123,7 @@ $ conflux datanode --ephemeral --taint brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf \
 
 Listen addresses and credentials:
 
-- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` to serve only the local host, or `overlay:9000` (requires `datanode`) in either userspace or TUN mode to serve peers in the same taint over the encrypted overlay (dual-stack on overlay IPv6 and `--ipv4` when configured; refused with active `--gateway`). Wildcard binds such as `0.0.0.0` are refused.
+- **`127.0.0.1:9000` vs `overlay:9000`.** Bind to `127.0.0.1:9000` (or `127.0.0.1:0` / `[::1]:0` for ephemeral-port binding; port `0` is allowed on loopback addresses only) to serve only the local host, or `overlay:9000` (requires `datanode`) in either userspace or TUN mode to serve peers in the same taint over the encrypted overlay (dual-stack on overlay IPv6 and `--ipv4` when configured; refused with active `--gateway`). Wildcard binds such as `0.0.0.0` are refused.
 - **Credentials file.** `--s3-credentials-file` writes a `0600` AWS INI file (`[default]` profile, default region `veilnet`) with auto-generated `crypto/rand` keys. Auto-generated keys persist across restarts in `<dataDir>/meta/s3.creds` (exportable with `conflux s3 export FILE` and rotatable live with `conflux s3 rotate [--out FILE]`) unless static `s3AccessKeyId` and `s3SecretAccessKey` are set in `conflux.json`. On Linux service runs, keep the path outside `/var/lib/.conflux`, `/tmp`, `/var/tmp`, `/home`, `/root`, and `/run/user` (systemd runs the service with `PrivateTmp=yes` and `ProtectHome=read-only`).
 
 ### Using the S3 gateway with `aws` CLI
@@ -151,7 +151,9 @@ $ sudo conflux data -list -bucket backups
 $ sudo conflux data -get -bucket backups -key hello.txt
 ```
 
-For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>`, `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
+When streaming to a file with `conflux data -get -out FILE`, the command prints `degraded=true|false` from Anchor's `x-veilnet-degraded` trailer so callers can tell when an object was reconstructed from parity shards.
+
+For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>` (propagated cluster-wide for deterministic zone-aware HRW placement; `<= 64` bytes of valid UTF-8 printable non-whitespace characters, with leading/trailing whitespace trimmed on the CLI flag), `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
 
 ## Active defense
 
@@ -315,7 +317,7 @@ Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privil
 | `conflux update [--dev [--yes]] [--check]` | Check for or install the latest verified release (`latest` or `dev-latest`) |
 | `conflux cert <subcommand>` | Certificate toolkit (`genkey`, `req`, `selfsign`, `sign`, `verify`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, `probe`, `serve`) |
 | `conflux peers`, `routes`, `events`, `metrics`, `inventory`, `send`, `inspect`, `keygen`, `data`, `host-defense` | Node inspection, storage, host active defense, and diagnostics |
-| `conflux block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry`, `active-defense`, `canary` | Realm administration and in-overlay active-defense commands |
+| `conflux block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry`, `active-defense`, `canary` | Realm administration and in-overlay active-defense commands (`telemetry` accepts `telemetry` or `data` capability) |
 
 Run `conflux help` or `conflux help <command>` for full flag references.
 

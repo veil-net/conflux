@@ -161,6 +161,38 @@ func TestOwnDirClearsSpecialModeBitsAndRepairsGID(t *testing.T) {
 	}
 }
 
+// TestOwnDirRefusesSymlinkToDir: ownDir opens with O_NOFOLLOW|O_DIRECTORY and refuses a symlink
+// even when it points at an existing directory, leaving the target untouched.
+func TestOwnDirRefusesSymlinkToDir(t *testing.T) {
+	base := reachable(t)
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	err := ownDir(link)
+	// Under linux || darwin, open(O_DIRECTORY|O_NOFOLLOW) returns ENOTDIR on Linux and ELOOP on Darwin.
+	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("ownDir(symlink) err = %v, want ELOOP or ENOTDIR", err)
+	}
+
+	fi, statErr := os.Stat(target)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("target mode = %#o, want untouched 0700", fi.Mode().Perm())
+	}
+}
+
 // TestRemoveEndpointRemovesSocketAndEmptyDirOnly: RemoveEndpoint deletes the socket and its
 // parent directory when empty, is idempotent when either is already gone, and refuses to delete
 // a directory that holds other entries.

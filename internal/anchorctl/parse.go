@@ -445,6 +445,7 @@ type DataStatus struct {
 	S3AccessKeyID  string
 	S3Endpoints    []string
 	MaxBytes       uint64
+	MaxObjectBytes uint64
 	StoredBytes    uint64
 	AvailableBytes uint64
 	DiskFreeBytes  uint64
@@ -500,6 +501,12 @@ func ParseDataStatus(stdout string) DataStatus {
 					st.AvailableBytes = n
 				}
 			})
+		} else if v, ok := cutRow(line, "max_object_bytes:"); ok {
+			if strings.EqualFold(v, "unlimited") {
+				st.MaxObjectBytes = 0
+			} else if n, err := strconv.ParseUint(v, 10, 64); err == nil {
+				st.MaxObjectBytes = n
+			}
 		} else if v, ok := cutRow(line, "disk_free_bytes:"); ok {
 			parseRowCounts(v, &st.DiskFreeBytes, func(key string, n uint64) {
 				if key == "disk_total_bytes:" {

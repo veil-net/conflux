@@ -330,8 +330,9 @@ func choosePort(cfg *config.Config, typed map[string]bool, value uint) error {
 	return nil
 }
 
-// Flag help shared by up and proxy, which take the same routing settings: with an
-// interface the host forwards, and in userspace the anchor does from its own process.
+// subnetUsage and subnetOffUsage are shared by up and proxy, which take the same routing
+// settings: with an interface the host forwards, and in userspace the anchor does from its
+// own process. taintUsage is also shared by seed, datanode and observe.
 const (
 	subnetUsage    = "subnet CIDR, interface name, or '*' to forward for the realm (optional taint binding SPEC@a+b; repeatable)"
 	subnetOffUsage = "stop forwarding subnets for the realm"
@@ -403,8 +404,8 @@ func loadOrNew(d paths.Dirs) (*config.Config, error) {
 	return nil, err
 }
 
-// ipv4Usage and noIPv4Usage are the IPv4 flags' help, shared by up and proxy.
-// The port's help is up's and proxy's; seed's, which needs a port that stays, is its own.
+// ipv4Usage, noIPv4Usage, portUsage and noPortUsage are shared by up, proxy and datanode.
+// seed's port help, which needs a port that stays, is its own.
 const (
 	portUsage   = "UDP port to bind on all interfaces (persisted unless --ephemeral; defaults to credential listenPort or OS-assigned)"
 	noPortUsage = "clear saved UDP port override"

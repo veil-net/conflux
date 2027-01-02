@@ -17,6 +17,8 @@ The ones that need them are:
 - `internal/cli`: the collision and realm-control checks (`TestTheCollisionsAreTheDocumentedOnes`),
   the `conflux data` pass-through check (`TestDataPassesThroughUnchanged`),
   help exit-code propagation (`TestHelpReturnsVerbsExitCode`),
+  help flag and pass-through checks (`TestHelpIsACommandOrAFlag`,
+  `TestHelpFlagValuesPassThroughToLiveDaemon`),
   the three ephemeral-reader tests (`TestStatusWritesNothingIntoAStartingEphemeralRun`,
   `TestAKilledRunsMarkerIsNotTheNextRuns`, `TestAReaderTakesAnEphemeralRunsPairAsItIs`) and a
   pass-through to a named socket (`TestAPassThroughToANamedSocketMakesNothing`,
@@ -293,8 +295,8 @@ a userspace `anchord` running as `conflux` or `_conflux` (the record, and the pr
 itself), port 80 and a TUN keeping it root with their reasons, and `uninstall` leaving no
 script, no `rc.conf` line, no directory, no account and no `/usr/local/bin/conflux`. Before
 the service, `install.sh` installs the published release as root with curl and wget set aside
-— `latest`, or the one `CONFLUX_VERSION` names, which CI sets to `dev-latest` for a hand-run
-with `channel=dev-latest` — so the base system's own `fetch` or `ftp` downloads it and its own tool
+— `latest`, or the one `CONFLUX_VERSION` names, which CI sets to `dev-latest` with the
+`anchor-dev` PR label or for a hand-run with `channel=dev-latest` — so the base system's own `fetch` or `ftp` downloads it and its own tool
 checks the digest; `conflux` must then resolve to `/usr/local/bin/conflux`, and a second run
 must find the release already there. The first run is asked again, twenty tries at most and
 fifteen seconds apart, while it says it could not download the release: a dev build
@@ -443,7 +445,7 @@ API rate limits — see [build.md](build.md).
 
 | job | machine | what it runs |
 |---|---|---|
-| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; an offline smoke across all 14 `conflux cert` subcommands (`genkey --encrypt`, `req`, `selfsign`, `sign`, `verify --require-pq`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, and `serve --once` + `probe` on loopback), offline `conflux pair` help/usage/stray-arg/mutex checks, and offline `conflux update --yes` refusal (exit 2); live GitHub `conflux update --check` and `--dev --check` checks; `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
+| `linux` | veilnet-dev | the whole suite under `-race` and `fips140=only` with the real binaries, nothing skipped and every test the source declares for Linux passing; a minute of fuzzing of the control channel's request parser (`FuzzControlRequest`), which reads what a group member sends as root; `make cross`; `make buildcheck`: the digests `make build` stamps are the pair's own, and the built conflux runs in FIPS 140-3 mode, its integrity check passing, and refuses to run with the mode off; an offline smoke across all 14 `conflux cert` subcommands (`genkey --encrypt`, `req`, `selfsign`, `sign`, `verify --require-pq`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, and `serve --once` + `probe` on loopback), offline `conflux pair` help/usage/stray-arg/mutex checks, and offline `conflux update --yes` refusal (exit 2); live GitHub `conflux update --check` (and `--dev --check` only when `CONFLUX_VERSION=dev-latest`); `conflux cert probe` handshaking, in that mode, with every host conflux reaches (`api.veilnet.com.au`, GitHub's API, web and asset hosts, `wintun.net`) |
 | `integration` | GitHub Ubuntu | `test/preflight.sh`, then `make -j4 -O service-test integration container-test uplink-test` — `dist` with the size gate for every target, once, then the boot service, the integration suite (discovery, DataNode/S3 SigV4, local erasure coding, TLS/HTTPS stream fallback, host-defense decoys, proxy ACL/PROXY v2/UDP, userspace gateway forwarding, DNS stub/`--outbound-only`, seed, reset, and ephemeral), the published image, and two `--network none` nodes over a shared PTY uplink with drop/reopen, against `$VEILNET_API` (`https://api.veilnet.com.au`) side by side |
 | `bsd` | FreeBSD 15.1 and OpenBSD 8.0, each a VM on GitHub Ubuntu | `install.sh` against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), with the base system's own download and digest tools, run twice, the first run asked again while it says it could not download the release; then `test/service-bsd.sh` against `rc.subr`, with that platform's own pair; FreeBSD's conflux in FIPS 140-3 mode, its integrity check verified and exit 70 with the mode off (`scripts/fips-check.sh`, the half of `make buildcheck` that needs no Go, which the VM has none of), making and verifying an ML-DSA certificate; OpenBSD's without the module, its `conflux cert` refusing with 70 |
 | `platforms` | GitHub macOS, Windows and Linux arm64 | the suite under `fips140=only` with that platform's own pair, built as a release is (`CGO_ENABLED=0`, `-trimpath`), the tests that need the pair included and every test the source declares for that platform run; `make buildcheck` on that platform's own build; on macOS and Windows, `test/service-host.sh` with that build, against the real service manager; on Windows, that the pinned wintun digest is the published one; then the install scripts against the published release of the channel being tested (`latest` for a pull request, `dev-latest` with the `anchor-dev` label or when dispatched with `channel=dev-latest`), run as a person runs them, the first run that installs asked again while it says it could not download the release, and then run again: `install.sh` on macOS and Linux arm64, `install.ps1` refusing 32-bit Windows PowerShell, then under Windows PowerShell 5.1 and then PowerShell 7 |
@@ -456,7 +458,7 @@ the files the fetcher already holds rather than some 493 MiB. For the same
 reason the Go build and module caches are not restored or saved there: the machine keeps
 its own on disk, and round-tripping them through the Actions cache cost ten minutes a
 run where the suite itself takes seconds. The hosted jobs start empty and do use it,
-`integration` and each BSD job under a key of its own, since they build different things on the
+`integration`, `fork-check` and each BSD job under a key of its own, since they build different things on the
 same runner image and would otherwise share setup-go's one. The container
 suites run on a hosted runner instead, because the third integration node reaches the
 realm through its manifest's bootstrap node over UDP, and from veilnet-dev no handshake

@@ -432,6 +432,10 @@ func DataStartArgs(dir string, d *config.DataNode) []string {
 		args = append(args, "-max-size", strconv.FormatUint(d.MaxBytes, 10))
 	}
 
+	if d.MaxObjectBytes > 0 {
+		args = append(args, "-max-object-size", strconv.FormatUint(d.MaxObjectBytes, 10))
+	}
+
 	if d.ScrubInterval != "" {
 		args = append(args, "-scrub-interval", d.ScrubInterval)
 	}

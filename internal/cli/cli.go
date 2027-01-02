@@ -254,8 +254,9 @@ func flagName(arg string) (name string, ok bool) {
 
 // splitFlags reads args as fs reads them, but with flags and arguments in any order, where the
 // flag package alone ends the flags at the first argument. It is the one way a verb tells its
-// flags from its arguments ahead of its flag set: proxy's, and cert's commands', which take both
-// in any order, and the flag checks of start, renew and observe, which take flags alone.
+// flags from its arguments ahead of its flag set: proxy's, s3 export's, and cert's
+// commands', which take both in any order, and the flag checks of start, renew, seed and
+// observe, which take flags alone.
 //
 // A word with a leading dash is a flag, but for a dash alone, which is an argument, and the "--"
 // that ends the flags, after which every word is an argument, whatever it looks like. A flag fs

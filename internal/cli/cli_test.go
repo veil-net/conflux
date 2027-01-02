@@ -909,7 +909,7 @@ func TestTheCollisionsAreTheDocumentedOnes(t *testing.T) {
 
 	for _, name := range []string{
 		"nodes",
-		"block", "unblock", "blocks", "taints", "subnets", "telemetry",
+		"block", "unblock", "blocks", "refusals", "taints", "subnets", "telemetry",
 		"kill-flows", "rekey", "snapshot",
 		"policy-rules", "rate-limits", "residency", "canary",
 		"active-defense", "host-defense", "crypto-gate", "dns",

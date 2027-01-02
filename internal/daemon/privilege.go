@@ -508,9 +508,9 @@ func ActiveDataDir(d paths.Dirs, cfg *config.Config) string {
 	return d.RootDataDir()
 }
 
-// sameGrant reports whether two decisions start the same anchord: the same identity, the
-// same capabilities and groups, the same directory.
+// sameGrant reports whether two decisions (from decision, before dropTo populates UID, GID,
+// or Dir) ask for the same account mode, capabilities, groups, NoNewPrivs, and BPF mode.
 func sameGrant(a, b Privilege) bool {
-	return a.Account == b.Account && a.UID == b.UID && a.GID == b.GID && a.NoNewPrivs == b.NoNewPrivs &&
-		slices.Equal(a.Caps, b.Caps) && slices.Equal(a.Groups, b.Groups) && a.BPF == b.BPF && a.Dir == b.Dir
+	return a.Account == b.Account && a.NoNewPrivs == b.NoNewPrivs &&
+		slices.Equal(a.Caps, b.Caps) && slices.Equal(a.Groups, b.Groups) && a.BPF == b.BPF
 }

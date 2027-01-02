@@ -31,17 +31,38 @@ import (
 // anchorctl that makes nothing of conflux's (anchorctlAside), which is replaced by too, unless
 // it is a temporary copy.
 func passthrough(args []string) int {
-	// Usage reaches no daemon, and a daemon the user named themselves is not conflux's:
+	// `help` or a leading help flag reaches no daemon, and a daemon the user named themselves is not conflux's:
 	// nothing of conflux's is needed for either, so nothing is made, and none of
 	// connectionDetails' checks apply. Usage alone of anchorctl's commands needs nothing
 	// running: keygen, issue and inspect, which it groups under "no anchor needed", need no
 	// *anchor*, but are still RPCs to the daemon, which mints the identity and derives the
 	// id; help is answered by Go's flag package before anything dials.
-	if wantsUsage(args) || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
-		return anchorctlAside(args)
+	if (len(args) > 0 && (args[0] == "help" || helpFlag(args[0]))) || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
+		return anchorctlAside(paths.Default(), args, os.Environ())
 	}
 
 	d := activeDirs()
+
+	// A help flag after the first argument may be a request for usage (`conflux block -h`) or a string
+	// flag's value (`conflux block -target X -reason -h`). Probe silently whether a live
+	// daemon socket and readable token exist (never calling connectionDetails, which prints
+	// stderr errors); if reachable, pass through via anchorctlAside with
+	// ANCHOR_SOCKET/ANCHORD_TOKEN so value uses reach the daemon without extracting into
+	// d.Libexec() when it is absent or incomplete. Otherwise fall back cleanly to
+	// anchorctlAside against os.Environ(), which writes nothing into d.Libexec().
+	if slices.ContainsFunc(args, helpFlag) {
+		if d.Root != paths.EphemeralRoot() || daemon.IsLiveReady(d) {
+			if _, err := os.Stat(d.Socket()); err == nil {
+				if token, err := readToken(d); err == nil {
+					env := (&anchorctl.Ctl{Socket: d.Socket(), Token: token}).PassthroughEnv()
+
+					return anchorctlAside(d, args, env)
+				}
+			}
+		}
+
+		return anchorctlAside(paths.Default(), args, os.Environ())
+	}
 
 	if d.Root == paths.EphemeralRoot() && !daemon.IsLiveReady(d) {
 		return fail(errEphemeralStarting)
@@ -65,23 +86,24 @@ func passthrough(args []string) int {
 	return anchorctlExec(tools.Anchorctl, args, env)
 }
 
-// anchorctlAside hands over to anchorctl for what needs nothing of conflux's -- usage, and a
-// daemon the user named -- from libexec.ForUsage, which makes nothing of the installation's.
-// In place of conflux, as every pass-through is, where that anchorctl outlasts this process: a
-// whole extraction, or one in memory. A temporary copy is removed once anchorctl has finished
-// with it, so that one alone runs as a child, which is passed what conflux is sent.
-func anchorctlAside(args []string) int {
-	bin, done, temporary, err := libexec.ForUsage(paths.Default())
+// anchorctlAside hands over to anchorctl via libexec.ForUsage against d, which makes
+// nothing of the installation's: an intact extraction where one exists, else an in-memory
+// copy on Linux, else a temporary copy removed after. In place of conflux, as every
+// pass-through is, where that anchorctl outlasts this process: a whole extraction, or one
+// in memory. A temporary copy is removed once anchorctl has finished with it, so that one
+// alone runs as a child, which is passed env.
+func anchorctlAside(d paths.Dirs, args, env []string) int {
+	bin, done, temporary, err := libexec.ForUsage(d)
 	if err != nil {
 		return fail(err)
 	}
 	defer done()
 
 	if !temporary {
-		return anchorctlExec(bin, args, os.Environ())
+		return anchorctlExec(bin, args, env)
 	}
 
-	return anchorctlRun(bin, args, os.Environ())
+	return anchorctlRun(bin, args, env)
 }
 
 // connectionDetails reads the token, and intercepts the one failure anchorctl
@@ -112,13 +134,6 @@ func connectionDetails(d paths.Dirs, args []string) (string, int) {
 	// Any other failure is a daemon that is up with its token gone. Let anchorctl
 	// produce the error; it may still work from the user's own environment.
 	return token, ExitOK
-}
-
-// wantsUsage reports whether this invocation is only asking what a command takes: help
-// as the command, or a help flag (helpFlag) anywhere. Not help anywhere at all, which is as
-// likely a flag's value -- `block -target X -reason help` -- as a request.
-func wantsUsage(args []string) bool {
-	return len(args) > 0 && args[0] == "help" || slices.ContainsFunc(args, helpFlag)
 }
 
 // namesSocket reports whether the user supplied their own -socket, in any of the

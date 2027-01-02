@@ -569,6 +569,10 @@ func reportParsedDataNode(cfg *config.Config, st anchorctl.DataStatus) {
 		ui.Field("quota", config.FormatByteSize(st.StoredBytes)+" used (unlimited)")
 	}
 
+	if st.MaxObjectBytes > 0 {
+		ui.Field("max object", config.FormatByteSize(st.MaxObjectBytes))
+	}
+
 	if st.DiskTotalBytes > 0 {
 		ui.Field("disk", config.FormatByteSize(st.DiskFreeBytes)+" free of "+config.FormatByteSize(st.DiskTotalBytes))
 	}

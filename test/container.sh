@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The published image (container/Dockerfile), run as docs/container.md says to run it.
 #
-# Five checks, each against the live API in a random taint of its own, as integration.sh
-# enrols: that the image reports the version `make dist` built; that `proxy --ephemeral`,
+# Five checks — the first comparing `version` offline against `$DIST`, and the other four against
+# the live API in random taints of their own, as integration.sh enrols: that the image reports the
+# version `make dist` built; that `proxy --ephemeral`,
 # `seed --ephemeral` and `datanode --ephemeral` come up as an ordinary user with every
 # capability dropped and a read-only root; and that `up --ephemeral` comes up with a TUN given
 # CAP_NET_ADMIN and /dev/net/tun alone — and that each, stopped as Docker stops a container,

@@ -3,6 +3,7 @@
 package control
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
+	"golang.org/x/sys/unix"
 )
 
 // Listen serves the channel at path, a socket owned by this process's account (root, under the
@@ -64,23 +66,31 @@ func ownDir(dir string) error {
 		return err
 	}
 
-	fi, err := os.Lstat(dir)
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+			return fmt.Errorf("%s is not a directory: %w", dir, err)
+		}
+
+		return err
+	}
+
+	f := os.NewFile(uintptr(fd), dir)
+	defer func() { _ = f.Close() }()
+
+	fi, err := f.Stat()
 	if err != nil {
 		return err
 	}
 
-	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-
 	if st := fi.Sys().(*syscall.Stat_t); int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid() {
-		if err := os.Lchown(dir, os.Geteuid(), os.Getegid()); err != nil {
+		if err := f.Chown(os.Geteuid(), os.Getegid()); err != nil {
 			return fmt.Errorf("take back %s, which another account owns: %w", dir, err)
 		}
 	}
 
 	if fi.Mode()&paths.ModeBits != 0o755 {
-		return os.Chmod(dir, 0o755)
+		return f.Chmod(0o755)
 	}
 
 	return nil

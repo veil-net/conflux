@@ -494,9 +494,6 @@ func placeFormatInfo(grid, isFunc []bool, size, mask int) {
 	for i := 8; i < 15; i++ {
 		setFunc(grid, isFunc, size, 8, size-15+i, bit(i))
 	}
-
-	// Fixed dark module at (8, size-8).
-	setFunc(grid, isFunc, size, 8, size-8, true)
 }
 
 func placeDataBits(grid, isFunc []bool, size int, bits []bool) {

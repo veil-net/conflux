@@ -347,7 +347,77 @@ func TestHelpFlagValuesPassThroughToLiveDaemon(t *testing.T) {
 		}
 	})
 
-	// 2. Nothing running: `block -h` and `help block` fall back to anchorctlAside and create no files.
+	// 2. Live daemon socket + readable token with Libexec absent: -h probe and `help <cmd>`
+	// must NEVER extract into d.Libexec(), `help <cmd>` must not leak ANCHORD_TOKEN, and
+	// help-like flag values still forward ANCHOR_SOCKET/ANCHORD_TOKEN via anchorctlAside.
+	t.Run("help probe and help command with libexec absent never extract", func(t *testing.T) {
+		d := pathstest.Root(t)
+		t.Setenv("ANCHOR_SOCKET", "")
+		t.Setenv("ANCHORD_TOKEN", "")
+
+		if err := os.MkdirAll(filepath.Dir(d.Socket()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.Socket(), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.TokenFile(), []byte("live-secret-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var gotEnv []string
+		var ranBin string
+		wasExec, wasRun := anchorctlExec, anchorctlRun
+		anchorctlExec = func(bin string, _, env []string) int {
+			ranBin, gotEnv = bin, env
+			return ExitOK
+		}
+		anchorctlRun = func(bin string, _, env []string) int {
+			ranBin, gotEnv = bin, env
+			return ExitOK
+		}
+		t.Cleanup(func() { anchorctlExec, anchorctlRun = wasExec, wasRun })
+
+		for _, tc := range []struct {
+			name      string
+			args      []string
+			wantToken bool
+		}{
+			{name: "block -h", args: []string{"block", "-h"}, wantToken: true},
+			{name: "help block", args: []string{"help", "block"}, wantToken: false},
+			{name: "reason -h", args: []string{"block", "-target", "X", "-reason", "-h"}, wantToken: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gotEnv, ranBin = nil, ""
+				out, errOut, code := capture(t, tc.args...)
+				if code != ExitOK || ranBin == "" || out != "" || errOut != "" {
+					t.Fatalf("conflux %v: code=%d ranBin=%q stdout=%q stderr=%q", tc.args, code, ranBin, out, errOut)
+				}
+				if _, err := os.Stat(d.Libexec()); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("conflux %v created %s (%v); must not extract", tc.args, d.Libexec(), err)
+				}
+				tok, hasTok := envValue(gotEnv, "ANCHORD_TOKEN")
+				sock, hasSock := envValue(gotEnv, "ANCHOR_SOCKET")
+				if tc.wantToken {
+					if !hasTok || tok != "live-secret-token" {
+						t.Errorf("conflux %v: ANCHORD_TOKEN=%q (ok=%v), want live-secret-token", tc.args, tok, hasTok)
+					}
+					if !hasSock || sock != d.Socket() {
+						t.Errorf("conflux %v: ANCHOR_SOCKET=%q (ok=%v), want %q", tc.args, sock, hasSock, d.Socket())
+					}
+				} else {
+					if hasTok && tok == "live-secret-token" {
+						t.Errorf("conflux %v leaked live ANCHORD_TOKEN", tc.args)
+					}
+					if hasSock && sock == d.Socket() {
+						t.Errorf("conflux %v injected live ANCHOR_SOCKET", tc.args)
+					}
+				}
+			})
+		}
+	})
+
+	// 3. Nothing running: `block -h` and `help block` fall back to anchorctlAside and create no files.
 	t.Run("nothing running falls back to anchorctlAside", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "conflux")
 		t.Cleanup(paths.UseRoot(root))

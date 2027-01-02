@@ -38,7 +38,7 @@ func passthrough(args []string) int {
 	// *anchor*, but are still RPCs to the daemon, which mints the identity and derives the
 	// id; help is answered by Go's flag package before anything dials.
 	if (len(args) > 0 && args[0] == "help") || namesSocket(args) || os.Getenv(anchorctl.SocketEnv) != "" {
-		return anchorctlAside(args)
+		return anchorctlAside(paths.Default(), args, os.Environ())
 	}
 
 	d := activeDirs()
@@ -46,23 +46,22 @@ func passthrough(args []string) int {
 	// A help flag anywhere may be a request for usage (`conflux block -h`) or a string
 	// flag's value (`conflux block -target X -reason -h`). Probe silently whether a live
 	// daemon socket and readable token exist (never calling connectionDetails, which prints
-	// stderr errors); if reachable, pass through with ANCHOR_SOCKET/ANCHORD_TOKEN so value
-	// uses reach the daemon while real help flags are answered before dialing. Otherwise
-	// fall back cleanly to anchorctlAside, which writes nothing on disk.
+	// stderr errors); if reachable, pass through via anchorctlAside with
+	// ANCHOR_SOCKET/ANCHORD_TOKEN so value uses reach the daemon without extracting into
+	// d.Libexec() when it is absent or incomplete. Otherwise fall back cleanly to
+	// anchorctlAside against os.Environ(), which writes nothing on disk.
 	if slices.ContainsFunc(args, helpFlag) {
 		if d.Root != paths.EphemeralRoot() || daemon.IsLiveReady(d) {
 			if _, err := os.Stat(d.Socket()); err == nil {
 				if token, err := readToken(d); err == nil {
-					if tools, err := toolsFor(d); err == nil {
-						env := (&anchorctl.Ctl{Socket: d.Socket(), Token: token}).PassthroughEnv()
+					env := (&anchorctl.Ctl{Socket: d.Socket(), Token: token}).PassthroughEnv()
 
-						return anchorctlExec(tools.Anchorctl, args, env)
-					}
+					return anchorctlAside(d, args, env)
 				}
 			}
 		}
 
-		return anchorctlAside(args)
+		return anchorctlAside(paths.Default(), args, os.Environ())
 	}
 
 	if d.Root == paths.EphemeralRoot() && !daemon.IsLiveReady(d) {
@@ -87,23 +86,24 @@ func passthrough(args []string) int {
 	return anchorctlExec(tools.Anchorctl, args, env)
 }
 
-// anchorctlAside hands over to anchorctl for what needs nothing of conflux's -- usage, and a
-// daemon the user named -- from libexec.ForUsage, which makes nothing of the installation's.
-// In place of conflux, as every pass-through is, where that anchorctl outlasts this process: a
-// whole extraction, or one in memory. A temporary copy is removed once anchorctl has finished
-// with it, so that one alone runs as a child, which is passed what conflux is sent.
-func anchorctlAside(args []string) int {
-	bin, done, temporary, err := libexec.ForUsage(paths.Default())
+// anchorctlAside hands over to anchorctl via libexec.ForUsage against d, which makes
+// nothing of the installation's: an intact extraction where one exists, else an in-memory
+// copy on Linux, else a temporary copy removed after. In place of conflux, as every
+// pass-through is, where that anchorctl outlasts this process: a whole extraction, or one
+// in memory. A temporary copy is removed once anchorctl has finished with it, so that one
+// alone runs as a child, which is passed env.
+func anchorctlAside(d paths.Dirs, args, env []string) int {
+	bin, done, temporary, err := libexec.ForUsage(d)
 	if err != nil {
 		return fail(err)
 	}
 	defer done()
 
 	if !temporary {
-		return anchorctlExec(bin, args, os.Environ())
+		return anchorctlExec(bin, args, env)
 	}
 
-	return anchorctlRun(bin, args, os.Environ())
+	return anchorctlRun(bin, args, env)
 }
 
 // connectionDetails reads the token, and intercepts the one failure anchorctl

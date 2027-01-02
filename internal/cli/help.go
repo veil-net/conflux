@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"os"
 	"slices"
 
+	"github.com/veil-net/conflux/internal/paths"
 	"github.com/veil-net/conflux/internal/ui"
 	"github.com/veil-net/conflux/internal/version"
 )
@@ -71,7 +73,7 @@ func runHelp(ctx context.Context, args []string) int {
 
 		switch {
 		case !ours:
-			return passthrough([]string{args[0], "-h"})
+			return anchorctlAside(paths.Default(), []string{args[0], "-h"}, os.Environ())
 		case args[0] != "help" && args[0] != "status":
 			return v.run(ctx, []string{"-h"})
 		}

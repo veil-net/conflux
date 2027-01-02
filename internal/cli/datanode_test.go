@@ -150,6 +150,16 @@ func TestChooseDataFlags(t *testing.T) {
 		svcRoot = root
 	}
 
+	// --data-zone trims leading and trailing whitespace on the CLI flag.
+	trimmedCfg := &config.Config{Mode: config.ModeProxy}
+	typed, df = parse(false, "--data-zone", "  rack-1  ")
+	if err := chooseData(trimmedCfg, root, typed, df, false, false); err != nil {
+		t.Fatalf("chooseData trimmed --data-zone: %v", err)
+	}
+	if trimmedCfg.Data == nil || trimmedCfg.Data.Zone != "rack-1" {
+		t.Fatalf("trimmed --data-zone = %+v, want Zone=\"rack-1\"", trimmedCfg.Data)
+	}
+
 	for name, tc := range map[string]struct {
 		root      string
 		args      []string
@@ -159,6 +169,9 @@ func TestChooseDataFlags(t *testing.T) {
 		"data-dir ephemeral":            {root: root, args: []string{"--data-dir", "/tmp/data"}, ephemeral: true, want: "--ephemeral"},
 		"data-dir inside root":          {root: root, args: []string{"--data-dir", filepath.Join(root, "custom")}, want: "must be outside"},
 		"data-dir dangling":             {root: root, args: []string{"--data-dir", dangling}, want: "cannot be safely checked"},
+		"data-zone interior space":      {root: root, args: []string{"--data-zone", "rack 1"}, want: "invalid rune"},
+		"data-zone control rune":        {root: root, args: []string{"--data-zone", "rack\x071"}, want: "invalid rune"},
+		"data-zone over 64 bytes":       {root: root, args: []string{"--data-zone", strings.Repeat("a", 65)}, want: "exceeds 64"},
 		"creds inside root":             {root: svcRoot, args: []string{"--s3-listen", "127.0.0.1:9000", "--s3-credentials-file", filepath.Join(svcRoot, "s3.ini")}, want: "must be outside"},
 		"no-data with data":             {root: root, args: []string{"--no-data", "--data"}, want: "contradicts"},
 		"no-data with zone":             {root: root, args: []string{"--no-data", "--data-zone", "z1"}, want: "contradicts"},

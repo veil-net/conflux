@@ -386,7 +386,7 @@ key rotation.
 | `--ipv4 ADDRESS`, `--no-ipv4` | Overlay IPv4 address or CIDR prefix (used for dual-stack `overlay:<port>` S3 binding), or clear it. Never prompts; omitting preserves the saved address. |
 | `--yes` | Skip interactive confirmation when switching off a configured `up` or `proxy` node. |
 | `--data-dir DIR` | Custom storage directory outside `<root>`; refused with `--ephemeral`. |
-| `--data-zone ZONE` | Optional failure-domain label for multi-node shard placement. |
+| `--data-zone ZONE` | Optional failure-domain label propagated cluster-wide for deterministic zone-aware HRW shard placement (`<= 64` bytes of valid UTF-8 printable non-whitespace characters; leading/trailing whitespace trimmed on the CLI flag). |
 | `--data-shards K`, `--data-parity-shards M` | Reed-Solomon data and parity shard counts (`0` = auto). |
 | `--data-max-size SIZE`, `--no-data-max-size` | Optional storage quota for stored shards (e.g. `10GiB`, `500MB`; `0` or `--no-data-max-size` for unlimited). |
 | `--data-scrub-interval D` | Periodic local shard integrity scrub interval. |

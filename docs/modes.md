@@ -185,7 +185,7 @@ Key flags:
 - `--ipv4 ADDRESS` / `--no-ipv4` — set or clear the overlay IPv4 address without prompting (omitted preserves the saved value; enables dual-stack `overlay:<port>` S3 binding).
 - `--yes` — skip interactive confirmation when switching off a configured `up` or `proxy` node.
 - `--data-dir DIR` — external storage directory (outside `<root>`; refused with `--ephemeral`).
-- `--data-zone ZONE` — failure-domain label for multi-node placement.
+- `--data-zone ZONE` — failure-domain label propagated cluster-wide for deterministic zone-aware HRW placement (`<= 64` bytes of valid UTF-8 printable non-whitespace characters; leading/trailing whitespace trimmed on the CLI flag).
 - `--data-shards K` / `--data-parity-shards M` — Reed-Solomon data and parity shard counts.
 - `--data-max-size SIZE` / `--no-data-max-size` — optional storage quota for stored shards (e.g. `10GiB` or `500MB`; `0` or `--no-data-max-size` for unlimited).
 - `--data-scrub-interval D` — periodic local shard integrity scrub interval.

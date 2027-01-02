@@ -35,6 +35,17 @@ func TestDataNodeValidation(t *testing.T) {
 	for name, mut := range map[string]func(*DataNode){
 		"relative dir":          func(d *DataNode) { d.Dir = "rel/data" },
 		"NUL dir":               func(d *DataNode) { d.Dir = "/tmp/a\x00b" },
+		"zone too long":         func(d *DataNode) { d.Zone = strings.Repeat("a", 65) },
+		"zone invalid utf8":     func(d *DataNode) { d.Zone = "bad\x80zone" },
+		"zone leading space":    func(d *DataNode) { d.Zone = " rack-a" },
+		"zone trailing space":   func(d *DataNode) { d.Zone = "rack-a " },
+		"zone interior space":   func(d *DataNode) { d.Zone = "rack a" },
+		"zone tab":              func(d *DataNode) { d.Zone = "rack\ta" },
+		"zone newline":          func(d *DataNode) { d.Zone = "rack\na" },
+		"zone spaces only":      func(d *DataNode) { d.Zone = "   " },
+		"zone bell control":     func(d *DataNode) { d.Zone = "rack\x07a" },
+		"zone NUL control":      func(d *DataNode) { d.Zone = "rack\x00a" },
+		"zone DEL control":      func(d *DataNode) { d.Zone = "rack\x7fa" },
 		"unpaired dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 4, 0 },
 		"unpaired parityShards": func(d *DataNode) { d.DataShards, d.ParityShards = 0, 2 },
 		"too many dataShards":   func(d *DataNode) { d.DataShards, d.ParityShards = 17, 2 },
@@ -65,6 +76,43 @@ func TestDataNodeValidation(t *testing.T) {
 			mut(&d)
 			if err := d.Validate(); err == nil {
 				t.Errorf("%s: expected error, got nil (%s)", name, d)
+			}
+		})
+	}
+}
+
+func TestValidateZone(t *testing.T) {
+	for name, zone := range map[string]string{
+		"empty":          "",
+		"ascii":          "eu-west-1a",
+		"max 64 ascii":   strings.Repeat("a", 64),
+		"valid multibyte": strings.Repeat("é", 32), // 64 bytes of valid UTF-8
+	} {
+		t.Run("ok-"+name, func(t *testing.T) {
+			if err := ValidateZone(zone); err != nil {
+				t.Errorf("ValidateZone(%q) unexpected error: %v", zone, err)
+			}
+		})
+	}
+
+	for name, zone := range map[string]string{
+		"65 ascii":       strings.Repeat("a", 65),
+		"66 multibyte":   strings.Repeat("é", 33),
+		"raw 0xff":       "\xff",
+		"bad utf8":       "bad\x80zone",
+		"leading space":  " rack-a",
+		"trailing space": "rack-a ",
+		"interior space": "rack a",
+		"tab":            "rack\ta",
+		"newline":        "rack\na",
+		"spaces only":    "   ",
+		"bell control":   "rack\x07a",
+		"NUL control":    "rack\x00a",
+		"DEL control":    "rack\x7fa",
+	} {
+		t.Run("bad-"+name, func(t *testing.T) {
+			if err := ValidateZone(zone); err == nil {
+				t.Errorf("ValidateZone(%q) = nil, want error", zone)
 			}
 		})
 	}

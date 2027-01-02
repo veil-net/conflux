@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/veil-net/conflux/internal/paths"
 )
@@ -17,6 +19,7 @@ import (
 // Anchor's bounds for local DataNode and S3 gateway configuration
 // (internal/dataspec and cmd/anchorctl/data.go).
 const (
+	MaxZoneLen    = 64
 	MaxDataShards = 16
 	MaxS3Region   = 64
 )
@@ -135,6 +138,10 @@ func (d *DataNode) Validate() error {
 		}
 	}
 
+	if err := ValidateZone(d.Zone); err != nil {
+		return err
+	}
+
 	if (d.DataShards == 0) != (d.ParityShards == 0) {
 		return errors.New("data.dataShards and data.parityShards must both be 0 or both be non-zero")
 	}
@@ -191,6 +198,32 @@ func (d *DataNode) Validate() error {
 
 	if err := ValidateS3Credentials(d.S3AccessKeyID, d.S3SecretAccessKey); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// ValidateZone checks an optional failure-domain zone label (e.g. "eu-west-1a"),
+// matching anchor/internal/dataspec.ValidateZone. Empty means unset; non-empty
+// must be at most MaxZoneLen bytes of valid UTF-8 containing only printable
+// graphic runes with no whitespace or control bytes.
+func ValidateZone(zone string) error {
+	if zone == "" {
+		return nil
+	}
+
+	if len(zone) > MaxZoneLen {
+		return fmt.Errorf("zone length %d exceeds %d", len(zone), MaxZoneLen)
+	}
+
+	if !utf8.ValidString(zone) {
+		return errors.New("zone is not valid UTF-8")
+	}
+
+	for _, r := range zone {
+		if unicode.IsSpace(r) || !unicode.IsGraphic(r) {
+			return fmt.Errorf("zone %q contains invalid rune %q", zone, r)
+		}
 	}
 
 	return nil

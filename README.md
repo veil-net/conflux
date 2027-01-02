@@ -151,7 +151,7 @@ $ sudo conflux data -list -bucket backups
 $ sudo conflux data -get -bucket backups -key hello.txt
 ```
 
-For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>`, `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
+For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>` (propagated cluster-wide for deterministic zone-aware HRW placement; `<= 64` bytes of valid UTF-8 printable non-whitespace characters, with leading/trailing whitespace trimmed on the CLI flag), `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
 
 ## Active defense
 

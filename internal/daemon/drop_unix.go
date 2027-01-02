@@ -218,24 +218,6 @@ func splitDirComponents(path string) []string {
 	return out
 }
 
-func readlinkAt(dirFD int, name string) (string, error) {
-	for size := 256; ; size *= 2 {
-		buf := make([]byte, size)
-		n, err := unix.Readlinkat(dirFD, name, buf)
-		if err != nil {
-			return "", err
-		}
-
-		if n < len(buf) {
-			return string(buf[:n]), nil
-		}
-
-		if size >= 1<<16 {
-			return "", syscall.ENAMETOOLONG
-		}
-	}
-}
-
 // openDirAt opens directory path relative to startFD (or "/" when absolute, "." when
 // startFD < 0) component-by-component with openat(O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC).
 // When followSymlink is true, symlinks are resolved hop-by-hop relative to the current
@@ -325,9 +307,23 @@ func openDirAt(startFD int, path string, uid int, followSymlink bool) (*os.File,
 			return nil, nil, fmt.Errorf("too many symlinks resolving %s: %w", path, syscall.ELOOP)
 		}
 
-		target, err := readlinkAt(curFD, name)
-		if err != nil {
-			return nil, nil, err
+		var target string
+		for size := 256; ; size *= 2 {
+			buf := make([]byte, size)
+			n, err := unix.Readlinkat(curFD, name, buf)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			if n < len(buf) {
+				target = string(buf[:n])
+
+				break
+			}
+
+			if size >= 1<<16 {
+				return nil, nil, syscall.ENAMETOOLONG
+			}
 		}
 
 		if strings.HasPrefix(target, "/") {
@@ -434,30 +430,6 @@ func ownFD(f *os.File, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, er
 
 	if fi.Mode()&paths.ModeBits != mode {
 		if err := f.Chmod(mode); err != nil {
-			return changed, err
-		}
-
-		return true, nil
-	}
-
-	return changed, nil
-}
-
-// ownStat gives a regular file the caller already Lstat'd to uid and gid at mode, changing
-// only what differs.
-func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
-	changed := false
-
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
-		if err := os.Lchown(path, uid, gid); err != nil {
-			return false, err
-		}
-
-		changed = true
-	}
-
-	if fi.Mode()&paths.ModeBits != mode {
-		if err := os.Chmod(path, mode); err != nil {
 			return changed, err
 		}
 

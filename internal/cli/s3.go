@@ -173,11 +173,11 @@ func runS3Export(ctx context.Context, args []string) int {
 		"The secret access key is never printed to stdout or stderr.\n\n")
 	outFlag := fs.String("out", "", "absolute destination path for the 0600 AWS INI credentials file")
 
-	if err := fs.Parse(args); err != nil {
+	flags, rest, _ := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
 		return usageExit(err)
 	}
 
-	rest := fs.Args()
 	out := strings.TrimSpace(*outFlag)
 	if typedFlags(fs)["out"] && out == "" {
 		ui.Errf("conflux s3 export: --out requires a non-empty absolute path\n")

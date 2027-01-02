@@ -823,3 +823,32 @@ func TestS3RotateSuccessAndReadOnlyAndAppInstalled(t *testing.T) {
 		t.Errorf("rotated INI invalid: ak=%q reg=%q err=%v", ak, reg, err)
 	}
 }
+
+func TestS3ExportTrailingFlags(t *testing.T) {
+	pathstest.Root(t)
+	asRoot(t, true)
+
+	// Trailing -h after positional path prints usage on stdout and exits 0.
+	out, errOut, code := capture(t, "s3", "export", "/var/lib/s3/creds.ini", "-h")
+	if code != ExitOK || !strings.Contains(out, "Usage: conflux s3 export") {
+		t.Errorf("s3 export FILE -h: code=%d stdout=%q stderr=%q, want ExitOK with usage on stdout", code, out, errOut)
+	}
+
+	// Trailing --out after positional path reports conflict ("not both").
+	_, errOut, code = capture(t, "s3", "export", "/var/lib/s3/creds.ini", "--out", "/var/lib/s3/other.ini")
+	if code != ExitUsage || !strings.Contains(errOut, "not both") {
+		t.Errorf("s3 export FILE --out OTHER: code=%d stderr=%q, want ExitUsage containing \"not both\"", code, errOut)
+	}
+
+	// Trailing unknown flag reports unknown-flag error.
+	_, errOut, code = capture(t, "s3", "export", "/var/lib/s3/creds.ini", "--bogus")
+	if code != ExitUsage || !strings.Contains(errOut, "flag provided but not defined: -bogus") {
+		t.Errorf("s3 export FILE --bogus: code=%d stderr=%q, want ExitUsage unknown flag error", code, errOut)
+	}
+
+	// -- stops flag parsing so -weird is treated as the positional path (failing path validation, not flag parsing).
+	_, errOut, code = capture(t, "s3", "export", "--", "-weird")
+	if code == ExitOK || strings.Contains(errOut, "flag provided but not defined") || !strings.Contains(errOut, "absolute") {
+		t.Errorf("s3 export -- -weird: code=%d stderr=%q, want absolute-path error (not flag error)", code, errOut)
+	}
+}

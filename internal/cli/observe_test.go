@@ -300,9 +300,13 @@ func TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies(t *tes
 	t.Cleanup(func() { hostOS, atTerminal = wasOS, wasTTY })
 
 	for name, tc := range map[string]struct {
-		hold bool
-		args []string
-		want string
+		hold      bool
+		subnets   []string
+		taints    []string
+		serveExit bool
+		useExit   bool
+		args      []string
+		want      string
 	}{
 		"bad api without --yes": {
 			args: []string{"observe", "--api", "http://insecure.example"},
@@ -326,14 +330,46 @@ func TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies(t *tes
 			args: []string{"observe", "--yes", "--taint", "wrong-taint"},
 			want: "wrong-taint",
 		},
+		"subnet bound to removed taint without --yes": {
+			taints:  []string{"team-a"},
+			subnets: []string{"10.0.0.0/24@team-a"},
+			args:    []string{"observe", "--taint", "team-b"},
+			want:    "team-a",
+		},
+		"subnet bound to removed taint with --yes": {
+			taints:  []string{"team-a"},
+			subnets: []string{"10.0.0.0/24@team-a"},
+			args:    []string{"observe", "--yes", "--taint", "team-b"},
+			want:    "team-a",
+		},
+		"serveExit and useExit conflict without --yes": {
+			serveExit: true,
+			useExit:   true,
+			args:      []string{"observe"},
+			want:      "serveExit and useExit",
+		},
+		"serveExit and useExit conflict with --yes": {
+			serveExit: true,
+			useExit:   true,
+			args:      []string{"observe", "--yes"},
+			want:      "serveExit and useExit",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := seedRoot(t)
-			if err := config.Save(d, &config.Config{
-				Mode:    config.ModeProxy,
-				Proxies: []string{"8080=127.0.0.1:3000"},
-				Taints:  []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"},
-			}); err != nil {
+			taints := tc.taints
+			if len(taints) == 0 {
+				taints = []string{"brhk-2mq9-tzva-6pjs-k4xe-nw7d-qf"}
+			}
+			orig := &config.Config{
+				Mode:      config.ModeProxy,
+				Proxies:   []string{"8080=127.0.0.1:3000"},
+				Taints:    taints,
+				Subnets:   tc.subnets,
+				ServeExit: tc.serveExit,
+				UseExit:   tc.useExit,
+			}
+			if err := config.Save(d, orig); err != nil {
 				t.Fatal(err)
 			}
 
@@ -356,6 +392,14 @@ func TestObservePreValidatesAPIAndTaintsBeforeConfirmingOrDroppingProxies(t *tes
 
 			if !strings.Contains(errOut, tc.want) {
 				t.Errorf("%v stderr should mention %q:\n%s", tc.args, tc.want, errOut)
+			}
+
+			got, err := config.Load(d)
+			if err != nil {
+				t.Fatalf("reload config: %v", err)
+			}
+			if got.Mode != config.ModeProxy || len(got.Proxies) != 1 {
+				t.Errorf("%v modified saved config on failure: mode=%s proxies=%v", tc.args, got.Mode, got.Proxies)
 			}
 		})
 	}

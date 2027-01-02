@@ -785,8 +785,8 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 			},
 		}
 
-		if err := s.grantTraverseAs(Privilege{GID: gid}, uid); err != nil {
-			t.Fatalf("grantTraverseAs(symlinked root): %v", err)
+		if err := s.grantTraverse(Privilege{GID: gid}, uid); err != nil {
+			t.Fatalf("grantTraverse(symlinked root): %v", err)
 		}
 
 		for _, d := range []string{realRoot, runDir, binDir, setDir} {
@@ -842,9 +842,9 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 			},
 		}
 
-		err = s.grantTraverseAs(Privilege{GID: gid}, uid)
+		err = s.grantTraverse(Privilege{GID: gid}, uid)
 		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
-			t.Fatalf("grantTraverseAs(symlinked bin) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
+			t.Fatalf("grantTraverse(symlinked bin) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
 		}
 		fi, statErr := os.Stat(realBin)
 		if statErr != nil {

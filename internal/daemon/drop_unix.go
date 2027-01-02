@@ -63,7 +63,7 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 
 	p.As, p.UID, p.GID = a.Name, a.UID, a.GID
 
-	if err := s.grantTraverse(*p); err != nil {
+	if err := s.grantTraverse(*p, 0); err != nil {
 		s.report().Warn("%v", err)
 
 		return "could not let " + a.Name + " reach anchord: " + firstLine(err)
@@ -96,11 +96,7 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 // to that descriptor without following symlinks for libexec, the tool set, or anchord
 // (symlink chains bounded and checked hop-by-hop for the root and run directory). A pair
 // in memory is no file of the root's: the account runs it through its own descriptor.
-func (s *Supervisor) grantTraverse(p Privilege) error {
-	return s.grantTraverseAs(p, 0)
-}
-
-func (s *Supervisor) grantTraverseAs(p Privilege, uid int) error {
+func (s *Supervisor) grantTraverse(p Privilege, uid int) error {
 	rootFile, rootInfo, err := openDirAt(-1, s.Dirs.Root, uid, true)
 	if err != nil {
 		return err

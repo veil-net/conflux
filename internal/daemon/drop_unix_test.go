@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
 )
 
@@ -351,7 +352,12 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 	})
 
 	t.Run("followSymlink false refuses symlink to directory", func(t *testing.T) {
-		target := filepath.Join(t.TempDir(), "target")
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		target := filepath.Join(dir, "target")
 		if err := os.Mkdir(target, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -359,12 +365,12 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		link := filepath.Join(t.TempDir(), "link")
+		link := filepath.Join(dir, "link")
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 
-		_, err := ownDirAs(link, uid, wantGID, 0o710, false)
+		_, err = ownDirAs(link, uid, wantGID, 0o710, false)
 		// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on Darwin/OpenBSD/NetBSD, EMLINK on FreeBSD, and ENOTDIR on Linux.
 		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
 			t.Fatalf("ownDirAs(symlink, false) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
@@ -379,19 +385,67 @@ func TestOwnDirAsOperatesOnOpenDirectoryFD(t *testing.T) {
 		}
 	})
 
+	t.Run("followSymlink false allows owned ancestor symlink but refuses symlink leaf", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		realRoot := filepath.Join(dir, "real-root")
+		sub := filepath.Join(realRoot, "sub")
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		symlinkToDir := filepath.Join(dir, "root-link")
+		if err := os.Symlink(realRoot, symlinkToDir); err != nil {
+			t.Fatal(err)
+		}
+
+		leafLink := filepath.Join(realRoot, "leaf-link")
+		if err := os.Symlink(sub, leafLink); err != nil {
+			t.Fatal(err)
+		}
+
+		changed, err := ownDirAs(filepath.Join(symlinkToDir, "sub"), uid, wantGID, 0o710, false)
+		if err != nil || !changed {
+			t.Fatalf("ownDirAs(ancestor-symlink/sub, false): changed=%v err=%v, want true, nil", changed, err)
+		}
+		sfi, err := os.Stat(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sfi.Mode()&paths.ModeBits != 0o710 {
+			t.Errorf("sub mode = %#o, want 0710", sfi.Mode()&paths.ModeBits)
+		}
+
+		_, err = ownDirAs(filepath.Join(symlinkToDir, "leaf-link"), uid, wantGID, 0o700, false)
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
+			t.Fatalf("ownDirAs(ancestor-symlink/leaf-link, false) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
+		}
+	})
+
 	t.Run("symlink to regular file is refused", func(t *testing.T) {
-		file := filepath.Join(t.TempDir(), "file")
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		file := filepath.Join(dir, "file")
 		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		link := filepath.Join(t.TempDir(), "link")
+		link := filepath.Join(dir, "link")
 		if err := os.Symlink(file, link); err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err := ownDirAs(link, uid, wantGID, 0o710, true); err == nil {
-			t.Fatal("ownDirAs accepted symlink to regular file, want error")
+		if _, err := ownDirAs(link, uid, wantGID, 0o710, true); !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("ownDirAs(symlink to regular file) err = %v, want ENOTDIR", err)
 		}
 	})
 
@@ -537,7 +591,10 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 	uid, gid := os.Geteuid(), os.Getegid()
 
 	t.Run("16-hop symlink chain succeeds and sets mode", func(t *testing.T) {
-		dir := t.TempDir()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		target := filepath.Join(dir, "target")
 		if err := os.Mkdir(target, 0o700); err != nil {
 			t.Fatal(err)
@@ -567,7 +624,10 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 	})
 
 	t.Run("17-hop symlink chain refused with ELOOP", func(t *testing.T) {
-		dir := t.TempDir()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		prev := filepath.Join(dir, "target")
 		if err := os.Mkdir(prev, 0o700); err != nil {
 			t.Fatal(err)
@@ -579,14 +639,17 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 			}
 			prev = next
 		}
-		_, err := ownDirAs(prev, uid, gid, 0o710, true)
+		_, err = ownDirAs(prev, uid, gid, 0o710, true)
 		if !errors.Is(err, syscall.ELOOP) {
 			t.Fatalf("ownDirAs(17-hop symlink) err = %v, want ELOOP", err)
 		}
 	})
 
 	t.Run("trailing-slash absolute symlink chain past hop 16 refused with ELOOP", func(t *testing.T) {
-		dir := t.TempDir()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		target := filepath.Join(dir, "target")
 		if err := os.Mkdir(target, 0o700); err != nil {
 			t.Fatal(err)
@@ -599,7 +662,7 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 			}
 			prev = next
 		}
-		_, err := ownDirAs(prev, uid, gid, 0o710, true)
+		_, err = ownDirAs(prev, uid, gid, 0o710, true)
 		if !errors.Is(err, syscall.ELOOP) {
 			t.Fatalf("ownDirAs(trailing-slash 17-hop symlink) err = %v, want ELOOP", err)
 		}
@@ -679,6 +742,154 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "belongs to uid") || !strings.Contains(err.Error(), "want uid") {
 			t.Errorf("ownFileAs foreign-uid err = %q, want 'belongs to uid ... want uid ...'", err)
+		}
+	})
+}
+
+func TestGrantTraverseSymlinkedRoot(t *testing.T) {
+	uid, gid := os.Geteuid(), os.Getegid()
+
+	t.Run("symlinked root with real bin/set/anchord succeeds", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		realRoot := filepath.Join(dir, "real-root")
+		runDir := filepath.Join(realRoot, "run")
+		binDir := filepath.Join(realRoot, "bin")
+		setDir := filepath.Join(binDir, "set-abc")
+		anchord := filepath.Join(setDir, "anchord")
+		for _, d := range []string{realRoot, runDir, binDir, setDir} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(anchord, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		linkRoot := filepath.Join(dir, "root-link")
+		if err := os.Symlink(realRoot, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+
+		s := &Supervisor{
+			Dirs: paths.Dirs{Root: linkRoot},
+			tools: &libexec.Tools{
+				Dir:     filepath.Join(linkRoot, "bin", "set-abc"),
+				Anchord: filepath.Join(linkRoot, "bin", "set-abc", "anchord"),
+			},
+		}
+
+		if err := s.grantTraverseAs(Privilege{GID: gid}, uid); err != nil {
+			t.Fatalf("grantTraverseAs(symlinked root): %v", err)
+		}
+
+		for _, d := range []string{realRoot, runDir, binDir, setDir} {
+			fi, err := os.Stat(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode() & paths.ModeBits; got != 0o710 {
+				t.Errorf("%s mode = %#o, want 0710", d, got)
+			}
+		}
+		fi, err := os.Stat(anchord)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode() & paths.ModeBits; got != 0o750 {
+			t.Errorf("anchord mode = %#o, want 0750", got)
+		}
+	})
+
+	t.Run("symlinked bin under symlinked root is refused", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		realRoot := filepath.Join(dir, "real-root")
+		realBin := filepath.Join(dir, "real-bin")
+		setDir := filepath.Join(realBin, "set-abc")
+		anchord := filepath.Join(setDir, "anchord")
+		for _, d := range []string{filepath.Join(realRoot, "run"), setDir} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(anchord, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realBin, filepath.Join(realRoot, "bin")); err != nil {
+			t.Fatal(err)
+		}
+
+		linkRoot := filepath.Join(dir, "root-link")
+		if err := os.Symlink(realRoot, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+
+		s := &Supervisor{
+			Dirs: paths.Dirs{Root: linkRoot},
+			tools: &libexec.Tools{
+				Dir:     filepath.Join(linkRoot, "bin", "set-abc"),
+				Anchord: filepath.Join(linkRoot, "bin", "set-abc", "anchord"),
+			},
+		}
+
+		err = s.grantTraverseAs(Privilege{GID: gid}, uid)
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
+			t.Fatalf("grantTraverseAs(symlinked bin) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
+		}
+		fi, statErr := os.Stat(realBin)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if got := fi.Mode() & paths.ModeBits; got != 0o700 {
+			t.Errorf("realBin mode = %#o, want untouched 0700", got)
+		}
+	})
+
+	t.Run("root-owned ancestor symlink after absolute hop is permitted for non-root uid", func(t *testing.T) {
+		if uid == 0 {
+			t.Skip("requires non-root uid")
+		}
+		if fi, err := os.Lstat("/var/run"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Skip("/var/run is not a symlink on this host")
+		}
+		// Walk through a user-owned symlink targeting /var/run (which is root-owned on Linux).
+		// We don't own /run so openDirAt succeeds and ownFD fails on ownership — proving the
+		// root-owned ancestor symlink was permitted instead of rejected as foreign-owned.
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir("/var/run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sub string
+		for _, e := range entries {
+			if e.IsDir() {
+				sub = e.Name()
+				break
+			}
+		}
+		if sub == "" {
+			t.Skip("no subdirectory in /var/run")
+		}
+		link := filepath.Join(dir, "to-var-run-sub")
+		if err := os.Symlink(filepath.Join("/var/run", sub), link); err != nil {
+			t.Fatal(err)
+		}
+		_, err = ownDirAs(link, uid, gid, 0o710, true)
+		if err != nil && strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("ownDirAs rejected root-owned ancestor symlink after absolute hop: %v", err)
 		}
 	})
 }

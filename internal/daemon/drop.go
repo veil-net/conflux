@@ -401,11 +401,11 @@ func anchordEnv(p Privilege, token string) []string {
 	return env
 }
 
-// redecided reports whether anchord would now be started with something other than what
-// it was: the cycle's cue to start it again. Asked only after a start or a rebuild failed,
-// of the decision alone, which it compares with the one the running anchord was started
-// from: nothing is done again to give it -- the account's directories, the BPF devices
-// re-owned on macOS, a LOCAL SERVICE logon on Windows -- for a start that may not follow.
+// redecided reports whether anchord's decision now differs from the last one made by
+// privilegeFor (s.decided): the cycle's cue to start it again. Asked only after a start or a
+// rebuild failed, of the decision alone, before anything is done again to give it -- the
+// account's directories, the BPF devices re-owned on macOS, a LOCAL SERVICE logon on Windows --
+// for a start that may not follow.
 func (s *Supervisor) redecided(ctx context.Context) bool {
 	cfg, _, err := loadConfig(s.Dirs)
 	if err != nil {

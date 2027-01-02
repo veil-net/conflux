@@ -179,9 +179,9 @@ func TestOwnDirRefusesSymlinkToDir(t *testing.T) {
 	}
 
 	err := ownDir(link)
-	// open(O_DIRECTORY|O_NOFOLLOW) returns ELOOP on Darwin/OpenBSD/NetBSD, EMLINK on FreeBSD, and ENOTDIR on Linux.
-	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EMLINK) {
-		t.Fatalf("ownDir(symlink) err = %v, want ELOOP, ENOTDIR, or EMLINK", err)
+	// Under linux || darwin, open(O_DIRECTORY|O_NOFOLLOW) returns ENOTDIR on Linux and ELOOP on Darwin.
+	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("ownDir(symlink) err = %v, want ELOOP or ENOTDIR", err)
 	}
 
 	fi, statErr := os.Stat(target)

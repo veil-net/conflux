@@ -708,24 +708,19 @@ func localDataSummary(d paths.Dirs, customDir string) (dataSummary, bool) {
 		}
 	}
 
+	// Count regular shard files under base/shards without following symlinks (matching daemon.hasShards).
 	for _, base := range bases {
-		walkShardDir(base, &sum)
+		config.WalkShards(base, func(e os.DirEntry) bool {
+			if fi, err := e.Info(); err == nil {
+				sum.shards++
+				sum.bytes += fi.Size()
+			}
+
+			return true
+		})
 	}
 
 	return sum, external
-}
-
-// walkShardDir counts regular shard files under base/shards without following symlinks
-// (matching daemon.hasShards).
-func walkShardDir(base string, sum *dataSummary) {
-	config.WalkShards(base, func(e os.DirEntry) bool {
-		if fi, err := e.Info(); err == nil {
-			sum.shards++
-			sum.bytes += fi.Size()
-		}
-
-		return true
-	})
 }
 
 // confirmRemoval makes the irreversible parts of verb explicit before they happen:

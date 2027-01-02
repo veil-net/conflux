@@ -151,6 +151,8 @@ $ sudo conflux data -list -bucket backups
 $ sudo conflux data -get -bucket backups -key hello.txt
 ```
 
+When streaming to a file with `conflux data -get -out FILE`, the command prints `degraded=true|false` from Anchor's `x-veilnet-degraded` trailer so callers can tell when an object was reconstructed from parity shards.
+
 For multi-node erasure coding across failure domains (requires `datanode`), pass `--data-zone <ZONE>` (propagated cluster-wide for deterministic zone-aware HRW placement; `<= 64` bytes of valid UTF-8 printable non-whitespace characters, with leading/trailing whitespace trimmed on the CLI flag), `--data-shards <K>`, and `--data-parity-shards <M>` when starting the data node. See [modes.md](docs/modes.md#datanode--conflux-datanode).
 
 ## Active defense
@@ -315,7 +317,7 @@ Adding `--observe` to `up`, `proxy`, `seed`, or `datanode` grants capture privil
 | `conflux update [--dev [--yes]] [--check]` | Check for or install the latest verified release (`latest` or `dev-latest`) |
 | `conflux cert <subcommand>` | Certificate toolkit (`genkey`, `req`, `selfsign`, `sign`, `verify`, `show`, `convert`, `match`, `fingerprint`, `crl`, `ca`, `p12`, `probe`, `serve`) |
 | `conflux peers`, `routes`, `events`, `metrics`, `inventory`, `send`, `inspect`, `keygen`, `data`, `host-defense` | Node inspection, storage, host active defense, and diagnostics |
-| `conflux block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry`, `active-defense`, `canary` | Realm administration and in-overlay active-defense commands |
+| `conflux block`, `unblock`, `blocks`, `taints`, `subnets`, `telemetry`, `active-defense`, `canary` | Realm administration and in-overlay active-defense commands (`telemetry` accepts `telemetry` or `data` capability) |
 
 Run `conflux help` or `conflux help <command>` for full flag references.
 

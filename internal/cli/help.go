@@ -29,18 +29,18 @@ const nodeCommands = `Node & Realm Commands:
   refusals        Show recent connection refusals (while flows are exported)
   taints          Inspect or update a peer's realm taints (requires realm capability)
   subnets         Inspect or update a peer's realm subnets (requires realm capability)
-  telemetry       Query telemetry from a peer in the realm (requires realm capability)
+  telemetry       Query telemetry from a peer in the realm (requires telemetry or data capability)
   kill-flows      Terminate active L4 flows on a peer (requires policy capability)
   rekey           Force ML-KEM session rotation on a peer (requires policy capability)
   snapshot        Pull a live forensic snapshot from a peer (requires telemetry capability)
   policy-rules    List, publish, or delete L3/L4 policy rules
   rate-limits     List, publish, or delete per-identity L3 rate limits
   residency       List, publish, or delete path-residency policies
-  canary          List, publish, or delete L3/L4 canary decoys
-  active-defense  List, publish, or delete TTL-bounded active defenses
+  canary          List, publish, or delete L3/L4 canary decoys (requires defense capability)
+  active-defense  List, publish, or delete TTL-bounded active defenses (requires defense capability)
   host-defense    Manage host/underlay active-defense decoys
   crypto-gate     List, publish, or delete inline cryptographic policy gates
-  dns             List, publish, or delete split-DNS zones, names, and sinkholes
+  dns             List, publish, or delete split-DNS zones, names, and sinkholes (requires policy; defense for canary)
   data            Manage the decentralized PQC RAID data node and objects
   data-acl        List, publish, or delete data-node bucket ACL rules
   data-freeze     List, publish, or delete data-node WORM/decoy-bucket freezes

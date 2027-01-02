@@ -47,7 +47,7 @@ names them:
 | `jits` | lists active JIT grants | none |
 | `taints -peer ID [-set A,B] [-timeout D]` | reads another member's compartments, or moves it to others | `taint` |
 | `subnets -peer ID [-set A,B \| -clear] [-timeout D]` | reads what another member forwards for the realm, or replaces its list | `subnets` |
-| `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` |
+| `telemetry -from ID [-timeout D]` | asks another member how it is | `telemetry` or `data` |
 | `kill-flows -target ID [-peer ID] [-proto P] [-port N] [-grant ID] [-timeout D]` | terminates active L4 flows on a member | `policy` |
 | `rekey -target ID [-peer ID] [-timeout D]` | forces immediate ML-KEM session rotation on a member | `policy` |
 | `snapshot -target ID [-cbom] [-max-entries N] [-timeout D]` | pulls a live forensic flow/session/observer snapshot from a member | `telemetry` |
@@ -59,7 +59,7 @@ names them:
 | `host-defense [-add \| -remove \| -watch]` | manages opt-in host/underlay active-defense decoys | none (local) |
 | `crypto-gate [-target ID] [...]` | lists, publishes, or deletes inline cryptographic policy gates | `policy` (write) |
 | `dns [-target ID] [...]` | lists, publishes, or deletes split-DNS zones, signed names, and sinkholes | `policy` (write) (canary entries also require `defense`) |
-| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`), and key rotation | none (local) |
+| `data [-start \| -stop \| -create-bucket \| -delete-bucket \| -put \| -get \| -delete \| -list \| -rotate-key \| -rotate-s3-keys \| -scrub \| -watch \| -seed-lures]` | manages the PQC RAID data node (`anchor/data/1`), buckets, objects (unlimited-size streaming via `-file`/`-out`; `data -get -out FILE` prints `degraded=true\|false` from Anchor's `x-veilnet-degraded` trailer), and key rotation | none (local) |
 | `data-acl [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataACL` bucket rules | `data` or `policy` (write) |
 | `data-freeze [-publish \| -delete] [...]` | lists, publishes, or deletes `PolicyDataFreeze` WORM/decoy-bucket freezes | `data` or `policy` (write) |
 | `forward [-add LISTEN=TARGET \| -rm LISTEN]` | manages local-to-overlay TCP port forwards on loopback | none (local) |

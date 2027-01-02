@@ -226,7 +226,7 @@ func (f *observeFlags) anchorctls(args []string) string {
 	return fmt.Sprintf("unknown flag %q for 'conflux observe'. Run 'conflux observe -h' for valid flags.", a)
 }
 
-// The export flags' help, shared by observe, up, proxy and seed.
+// The export flags' help, shared by observe, up, proxy, seed and datanode.
 const (
 	exportUsage         = "export telemetry and observer records to OTLP/gRPC collector at `HOST:PORT` (TLS/headers from conflux.json)"
 	exportInsecureUsage = "connect to the --export collector without TLS"

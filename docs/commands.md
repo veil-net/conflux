@@ -82,7 +82,7 @@ order moves. A Taints order's grant is kept there and reapplied over the credent
 set at every start; conflux still starts from the credential's set, and `conflux status`
 shows the credential's taints, since anchor reports no live set locally. A Subnets
 order's list is served in place of `conflux.json`'s until `up` or `proxy` sets the list
-again, or a `seed` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
+again, or a `seed` or `datanode` sets it to nothing; see [modes.md](modes.md#the-last-set-wins).
 
 ### The five collisions
 

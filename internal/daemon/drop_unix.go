@@ -127,51 +127,137 @@ func (s *Supervisor) grantTraverse(p Privilege) error {
 // maxSymlinkHops bounds hop-by-hop symlink resolution in ownDirAs.
 const maxSymlinkHops = 16
 
-// ownDirAs gives directory path to uid and gid at mode through a single open directory
-// descriptor. When followSymlink is true, symlinks are resolved hop-by-hop (up to
-// maxSymlinkHops) requiring every intermediate symlink and the final target directory to
-// belong to uid; otherwise a symlink is refused without following it.
-func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (bool, error) {
-	cur := path
-	if followSymlink {
-		for hops := 0; ; hops++ {
-			lfi, err := os.Lstat(cur)
-			if err != nil {
-				return false, err
-			}
+const dirOpenFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
-			if lfi.Mode()&os.ModeSymlink == 0 {
-				break
-			}
-
-			if hops >= maxSymlinkHops {
-				return false, fmt.Errorf("too many symlinks resolving %s: %w", path, syscall.ELOOP)
-			}
-
-			st, ok := lfi.Sys().(*syscall.Stat_t)
-			if !ok || int(st.Uid) != uid {
-				return false, fmt.Errorf("symlink %s is not owned by uid %d", cur, uid)
-			}
-
-			target, err := os.Readlink(cur)
-			if err != nil {
-				return false, err
-			}
-
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(cur), target)
-			}
-
-			cur = target
+func splitDirComponents(path string) []string {
+	var out []string
+	for part := range strings.SplitSeq(path, "/") {
+		if part != "" && part != "." {
+			out = append(out, part)
 		}
 	}
 
-	fd, err := unix.Open(cur, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	return out
+}
+
+func readlinkAt(dirFD int, name string) (string, error) {
+	for size := 256; ; size *= 2 {
+		buf := make([]byte, size)
+		n, err := unix.Readlinkat(dirFD, name, buf)
+		if err != nil {
+			return "", err
+		}
+
+		if n < len(buf) {
+			return string(buf[:n]), nil
+		}
+
+		if size >= 1<<16 {
+			return "", syscall.ENAMETOOLONG
+		}
+	}
+}
+
+// ownDirAs gives directory path to uid and gid at mode through a single open directory
+// descriptor walked component-by-component with openat(O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC).
+// When followSymlink is true, symlinks are resolved hop-by-hop (up to maxSymlinkHops)
+// relative to the current directory descriptor so trailing slashes and ".." across
+// symlinked parents follow kernel semantics. Target and post-hop symlinks must belong
+// to uid; pre-existing root-owned ancestor symlinks (e.g. /var -> /private/var) are
+// permitted when uid != 0. When followSymlink is false, symlinks are refused without
+// following them.
+func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (bool, error) {
+	if path == "" {
+		return false, syscall.ENOENT
+	}
+
+	var (
+		curFD int
+		err   error
+	)
+
+	if filepath.IsAbs(path) {
+		curFD, err = unix.Open("/", dirOpenFlags, 0)
+	} else {
+		curFD, err = unix.Open(".", dirOpenFlags, 0)
+	}
+
 	if err != nil {
 		return false, err
 	}
 
-	f := os.NewFile(uintptr(fd), cur)
+	defer func() {
+		if curFD >= 0 {
+			_ = unix.Close(curFD)
+		}
+	}()
+
+	rest := splitDirComponents(path)
+	hops := 0
+	sawHop := false
+
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+
+		nextFD, openErr := unix.Openat(curFD, name, dirOpenFlags, 0)
+		if openErr == nil {
+			_ = unix.Close(curFD)
+			curFD = nextFD
+
+			continue
+		}
+
+		if name == ".." || (!errors.Is(openErr, syscall.ELOOP) && !errors.Is(openErr, syscall.ENOTDIR) && !errors.Is(openErr, syscall.EMLINK)) {
+			return false, openErr
+		}
+
+		if !followSymlink && len(rest) == 0 {
+			return false, openErr
+		}
+
+		var st unix.Stat_t
+		if err := unix.Fstatat(curFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return false, openErr
+		}
+
+		if st.Mode&unix.S_IFMT != unix.S_IFLNK || !followSymlink {
+			return false, openErr
+		}
+
+		strictUID := len(rest) == 0 || sawHop
+		if int(st.Uid) != uid && (strictUID || uid == 0 || st.Uid != 0) {
+			return false, fmt.Errorf("symlink %s (%s) is not owned by uid %d", path, name, uid)
+		}
+
+		sawHop = true
+		hops++
+
+		if hops > maxSymlinkHops {
+			return false, fmt.Errorf("too many symlinks resolving %s: %w", path, syscall.ELOOP)
+		}
+
+		target, err := readlinkAt(curFD, name)
+		if err != nil {
+			return false, err
+		}
+
+		if strings.HasPrefix(target, "/") {
+			rootFD, err := unix.Open("/", dirOpenFlags, 0)
+			if err != nil {
+				return false, err
+			}
+
+			_ = unix.Close(curFD)
+			curFD = rootFD
+		}
+
+		rest = append(splitDirComponents(target), rest...)
+	}
+
+	f := os.NewFile(uintptr(curFD), path)
+	curFD = -1
+
 	defer func() { _ = f.Close() }()
 
 	fi, err := f.Stat()
@@ -181,11 +267,11 @@ func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (
 
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", cur)
+		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
 	}
 
 	if int(st.Uid) != uid {
-		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", cur, st.Uid, uid)
+		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
 	}
 
 	return ownFD(f, fi, uid, gid, mode)

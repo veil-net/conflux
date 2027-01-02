@@ -532,6 +532,36 @@ func TestCheckDataDirAccessRemediation(t *testing.T) {
 func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 	uid, gid := os.Geteuid(), os.Getegid()
 
+	t.Run("16-hop symlink chain succeeds and sets mode", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		prev := target
+		for i := range maxSymlinkHops {
+			next := filepath.Join(dir, fmt.Sprintf("link-%d", i))
+			if err := os.Symlink(filepath.Base(prev), next); err != nil {
+				t.Fatal(err)
+			}
+			prev = next
+		}
+		changed, err := ownDirAs(prev, uid, gid, 0o710, true)
+		if err != nil || !changed {
+			t.Fatalf("ownDirAs(16-hop symlink): changed=%v err=%v, want true, nil", changed, err)
+		}
+		tfi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tfi.Mode()&paths.ModeBits != 0o710 {
+			t.Errorf("target mode = %#o, want 0710", tfi.Mode()&paths.ModeBits)
+		}
+	})
+
 	t.Run("17-hop symlink chain refused with ELOOP", func(t *testing.T) {
 		dir := t.TempDir()
 		prev := filepath.Join(dir, "target")
@@ -548,6 +578,89 @@ func TestOwnDirAsBoundsSymlinkChainAndOwnFileAsChecksUID(t *testing.T) {
 		_, err := ownDirAs(prev, uid, gid, 0o710, true)
 		if !errors.Is(err, syscall.ELOOP) {
 			t.Fatalf("ownDirAs(17-hop symlink) err = %v, want ELOOP", err)
+		}
+	})
+
+	t.Run("trailing-slash absolute symlink chain past hop 16 refused with ELOOP", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		prev := target
+		for i := range maxSymlinkHops + 1 {
+			next := filepath.Join(dir, fmt.Sprintf("tlink-%d", i))
+			if err := os.Symlink(prev+"/", next); err != nil {
+				t.Fatal(err)
+			}
+			prev = next
+		}
+		_, err := ownDirAs(prev, uid, gid, 0o710, true)
+		if !errors.Is(err, syscall.ELOOP) {
+			t.Fatalf("ownDirAs(trailing-slash 17-hop symlink) err = %v, want ELOOP", err)
+		}
+	})
+
+	t.Run("relative parent traversal across symlinked parent follows kernel target", func(t *testing.T) {
+		base := t.TempDir()
+		realRoot := filepath.Join(base, "srv", "root")
+		realRun := filepath.Join(base, "srv", "run")
+		decoyRun := filepath.Join(base, "run")
+		for _, d := range []string{realRoot, realRun, decoyRun} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink("srv/root", filepath.Join(base, "dot-conflux")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../run", filepath.Join(realRoot, "run")); err != nil {
+			t.Fatal(err)
+		}
+
+		changed, err := ownDirAs(filepath.Join(base, "dot-conflux", "run"), uid, gid, 0o710, true)
+		if err != nil || !changed {
+			t.Fatalf("ownDirAs(dot-conflux/run): changed=%v err=%v, want true, nil", changed, err)
+		}
+		rfi, err := os.Stat(realRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rfi.Mode()&paths.ModeBits != 0o710 {
+			t.Errorf("realRun mode = %#o, want 0710", rfi.Mode()&paths.ModeBits)
+		}
+		dfi, err := os.Stat(decoyRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dfi.Mode()&paths.ModeBits != 0o700 {
+			t.Errorf("decoyRun mode = %#o, want untouched 0700", dfi.Mode()&paths.ModeBits)
+		}
+	})
+
+	t.Run("ownDirAs refuses foreign uid on symlink and plain directory", func(t *testing.T) {
+		dir := t.TempDir()
+		plain := filepath.Join(dir, "plain")
+		if err := os.Mkdir(plain, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ownDirAs(plain, uid+1, gid, 0o710, true); err == nil {
+			t.Fatal("ownDirAs accepted plain directory owned by another uid, want error")
+		} else if !strings.Contains(err.Error(), "belongs to uid") || !strings.Contains(err.Error(), "want uid") {
+			t.Errorf("ownDirAs plain foreign-uid err = %q, want 'belongs to uid ... want uid ...'", err)
+		}
+
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(plain, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ownDirAs(link, uid+1, gid, 0o710, true); err == nil {
+			t.Fatal("ownDirAs accepted symlink owned by another uid, want error")
+		} else if !strings.Contains(err.Error(), "is not owned by uid") {
+			t.Errorf("ownDirAs symlink foreign-uid err = %q, want 'is not owned by uid'", err)
 		}
 	})
 

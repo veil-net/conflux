@@ -217,8 +217,9 @@ func splitDirComponents(path string) []string {
 // it, while ancestor symlinks are still verified and traversed. All symlinks (including
 // root-owned ancestors) count toward maxSymlinkHops to prevent cycles. On non-final
 // components, root-owned ancestor symlinks (e.g. /var -> private/var) are permitted when
-// uid != 0; the final target symlink and directory must belong to uid. startFD is borrowed
-// and never closed by openDirAt.
+// uid != 0; openDirAt verifies symlink ownership only (the final target symlink must belong
+// to uid) and leaves final directory ownership verification to the caller (ownFD). startFD is
+// borrowed and never closed by openDirAt.
 func openDirAt(startFD int, path string, uid int, followSymlink bool) (*os.File, fs.FileInfo, error) {
 	if path == "" {
 		return nil, nil, syscall.ENOENT

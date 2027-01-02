@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/veil-net/conflux/internal/libexec"
 	"github.com/veil-net/conflux/internal/paths"
+	"golang.org/x/sys/unix"
 )
 
 // TestCopyTreeTakesOnlyTheAnchorsFiles: what the account left in its directory is copied
@@ -857,15 +859,19 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 
 	t.Run("root-owned ancestor symlink after absolute hop is permitted for non-root uid", func(t *testing.T) {
 		if uid == 0 {
+			// Non-Windows CI forbids "--- SKIP" and runs as a non-root user.
 			t.Log("requires non-root uid")
 			return
 		}
-		// Walk through a user-owned symlink targeting a real, root-owned, world-readable
-		// and traversable directory beneath a root-owned ancestor symlink (e.g. /var/run ->
-		// /run on Linux or /var -> private/var on Darwin). Because the leaf belongs to uid 0,
-		// openDirAt succeeds and ownFD fails with "belongs to uid", proving the root-owned
-		// ancestor symlink was permitted instead of rejected as foreign-owned.
-		var target string
+		// Walk through a user-owned symlink targeting a real, root-owned subdirectory
+		// beneath a root-owned ancestor symlink (e.g. /var/run -> /run on Linux or
+		// /var -> private/var on Darwin), probing openability with unix.Open so ACLs or
+		// group permissions work accurately. Because the leaf belongs to uid 0, openDirAt
+		// succeeds and ownFD fails with "belongs to uid", proving the root-owned ancestor
+		// symlink was permitted instead of rejected as foreign-owned. A second symlink
+		// pointing straight at the root-owned symlink itself provides the strictUID
+		// negative control, which must be rejected with "is not owned by uid".
+		var rootLink, target string
 		for _, cand := range []string{"/var/run", "/var"} {
 			lfi, err := os.Lstat(cand)
 			if err != nil || lfi.Mode()&os.ModeSymlink == 0 {
@@ -882,21 +888,31 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 			for _, e := range entries {
 				sub := filepath.Join(cand, e.Name())
 				fi, err := os.Lstat(sub)
-				if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o005 != 0o005 {
+				if err != nil || !fi.IsDir() {
 					continue
 				}
 				st, ok := fi.Sys().(*syscall.Stat_t)
-				if ok && st.Uid == 0 {
-					target = sub
-					break
+				if !ok || st.Uid != 0 {
+					continue
 				}
+				fd, oerr := unix.Open(sub, dirOpenFlags, 0)
+				if oerr != nil {
+					continue
+				}
+				_ = unix.Close(fd)
+				rootLink = cand
+				target = sub
+				break
 			}
 			if target != "" {
 				break
 			}
 		}
 		if target == "" {
-			t.Log("no root-owned ancestor symlink with a world-readable root-owned subdirectory on this host")
+			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+				t.Fatalf("no root-owned ancestor symlink with an openable root-owned subdirectory on %s", runtime.GOOS)
+			}
+			t.Log("no root-owned ancestor symlink with an openable root-owned subdirectory on this host")
 			return
 		}
 		dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -916,6 +932,19 @@ func TestGrantTraverseSymlinkedRoot(t *testing.T) {
 		msg := strings.TrimPrefix(err.Error(), link)
 		if !strings.Contains(msg, "belongs to uid") || strings.Contains(msg, "symlink") {
 			t.Fatalf("ownDirAs(%s -> %s) err = %v, want 'belongs to uid' without symlink rejection", link, target, err)
+		}
+
+		leafLink := filepath.Join(dir, "to-root-leaf")
+		if err := os.Symlink(rootLink, leafLink); err != nil {
+			t.Fatal(err)
+		}
+		_, err = ownDirAs(leafLink, uid, gid, 0o710, true)
+		if err == nil {
+			t.Fatalf("ownDirAs(%s -> %s) succeeded, want 'is not owned by uid'", leafLink, rootLink)
+		}
+		leafMsg := strings.ReplaceAll(err.Error(), leafLink, "")
+		if !strings.Contains(leafMsg, "is not owned by uid") || strings.Contains(leafMsg, "belongs to uid") {
+			t.Fatalf("ownDirAs(%s -> %s) err = %v, want 'is not owned by uid' without 'belongs to uid'", leafLink, rootLink, err)
 		}
 	})
 }

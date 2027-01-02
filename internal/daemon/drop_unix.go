@@ -265,15 +265,6 @@ func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (
 		return false, err
 	}
 
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
-	}
-
-	if int(st.Uid) != uid {
-		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
-	}
-
 	return ownFD(f, fi, uid, gid, mode)
 }
 
@@ -297,23 +288,24 @@ func ownFileAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
 		return false, fmt.Errorf("%s is not a regular file", path)
 	}
 
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
-	}
-
-	if int(st.Uid) != uid {
-		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
-	}
-
 	return ownFD(f, fi, uid, gid, mode)
 }
 
-// ownFD gives an open descriptor to uid and gid at mode, changing only what differs.
+// ownFD verifies an open descriptor belongs to uid, then gives it to uid and gid at mode,
+// changing only what differs.
 func ownFD(f *os.File, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", f.Name())
+	}
+
+	if int(st.Uid) != uid {
+		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", f.Name(), st.Uid, uid)
+	}
+
 	changed := false
 
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
+	if int(st.Gid) != gid {
 		if err := f.Chown(uid, gid); err != nil {
 			return false, err
 		}

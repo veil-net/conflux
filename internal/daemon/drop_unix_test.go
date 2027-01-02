@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/veil-net/conflux/internal/paths"
 )
 
 // TestCopyTreeTakesOnlyTheAnchorsFiles: what the account left in its directory is copied
@@ -272,6 +274,84 @@ func TestCheckDataDirAccessChecksAncestorsAndSupplementaryGroups(t *testing.T) {
 
 		if err := checkDataDirAccess(leaf, p); err != nil {
 			t.Fatalf("checkDataDirAccess rejected leaf accessible via supplementary group: %v", err)
+		}
+	})
+}
+
+func TestOwnAsOperatesOnOpenDirectoryFD(t *testing.T) {
+	gids, err := os.Getgroups()
+	if err != nil {
+		t.Fatalf("os.Getgroups: %v", err)
+	}
+
+	egid := os.Getegid()
+	otherGID := -1
+	for _, g := range gids {
+		if g != egid {
+			otherGID = g
+			break
+		}
+	}
+	if otherGID == -1 {
+		t.Fatalf("need a supplementary group different from egid %d; got %v", egid, gids)
+	}
+
+	uid := os.Geteuid()
+
+	t.Run("symlink to directory updates target not symlink", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		link := filepath.Join(t.TempDir(), "root")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+
+		changed, err := ownAs(link, uid, otherGID, 0o710)
+		if err != nil {
+			t.Fatalf("ownAs(symlink): %v", err)
+		}
+		if !changed {
+			t.Errorf("ownAs(symlink) changed = false, want true")
+		}
+
+		tfi, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tst := tfi.Sys().(*syscall.Stat_t)
+		if int(tst.Gid) != otherGID || tfi.Mode()&paths.ModeBits != 0o710 {
+			t.Errorf("target = gid %d mode %#o, want gid %d mode 0710", tst.Gid, tfi.Mode()&paths.ModeBits, otherGID)
+		}
+
+		lfi, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lst := lfi.Sys().(*syscall.Stat_t)
+		if int(lst.Gid) != egid {
+			t.Errorf("symlink gid = %d, want untouched %d", lst.Gid, egid)
+		}
+	})
+
+	t.Run("symlink to regular file is refused", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(file, link); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := ownAs(link, uid, otherGID, 0o710); err == nil {
+			t.Fatal("ownAs accepted symlink to regular file, want error")
 		}
 	})
 }

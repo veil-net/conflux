@@ -18,6 +18,7 @@ import (
 	"github.com/veil-net/conflux/internal/account"
 	"github.com/veil-net/conflux/internal/config"
 	"github.com/veil-net/conflux/internal/paths"
+	"golang.org/x/sys/unix"
 )
 
 // dropState is what the platform keeps between starts: the grants anchord -h has run under.
@@ -95,12 +96,7 @@ func (s *Supervisor) dropTo(ctx context.Context, p *Privilege) string {
 // its name. A pair in memory is no file of the root's: the account runs it through its own
 // descriptor.
 func (s *Supervisor) grantTraverse(p Privilege) error {
-	dirs := []string{s.Dirs.Root, s.Dirs.RunDir()}
-	if s.tools.Dir != "" {
-		dirs = append(dirs, s.Dirs.Libexec(), s.tools.Dir)
-	}
-
-	for _, dir := range dirs {
+	for _, dir := range []string{s.Dirs.Root, s.Dirs.RunDir()} {
 		if _, err := ownAs(dir, 0, p.GID, 0o710); err != nil {
 			return err
 		}
@@ -110,7 +106,13 @@ func (s *Supervisor) grantTraverse(p Privilege) error {
 		return nil
 	}
 
-	changed, err := ownAs(s.tools.Anchord, 0, p.GID, 0o750)
+	for _, dir := range []string{s.Dirs.Libexec(), s.tools.Dir} {
+		if _, err := ownDirAs(dir, 0, p.GID, 0o710, false); err != nil {
+			return err
+		}
+	}
+
+	changed, err := ownFileAs(s.tools.Anchord, 0, p.GID, 0o750)
 
 	// Its owner and mode are in the record of the pair held to this build's bytes, which Intact
 	// took this start: recorded again, so the next start takes the pair on a stat as well.
@@ -121,18 +123,109 @@ func (s *Supervisor) grantTraverse(p Privilege) error {
 	return err
 }
 
-// ownAs gives path to uid and gid at mode, changing only what differs, and says whether it
-// changed anything.
+// ownAs gives directory path (or a directory a uid-owned symlink points to) to uid and gid
+// at mode through a single open directory descriptor, changing only what differs, and says
+// whether it changed anything.
 func ownAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
-	fi, err := os.Lstat(path)
+	return ownDirAs(path, uid, gid, mode, true)
+}
+
+// ownDirAs gives directory path to uid and gid at mode through a single open directory
+// descriptor. When followSymlink is true, a symlink is followed only if both the symlink and
+// the target directory belong to uid; otherwise a symlink is refused with ELOOP.
+func ownDirAs(path string, uid, gid int, mode fs.FileMode, followSymlink bool) (bool, error) {
+	if followSymlink {
+		lfi, err := os.Lstat(path)
+		if err != nil {
+			return false, err
+		}
+
+		if lfi.Mode()&os.ModeSymlink != 0 {
+			st, ok := lfi.Sys().(*syscall.Stat_t)
+			if !ok || int(st.Uid) != uid {
+				return false, fmt.Errorf("symlink %s is not owned by uid %d", path, uid)
+			}
+		}
+	}
+
+	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
+	if !followSymlink {
+		flags |= unix.O_NOFOLLOW
+	}
+
+	fd, err := unix.Open(path, flags, 0)
 	if err != nil {
 		return false, err
 	}
 
-	return ownStat(path, fi, uid, gid, mode)
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, fmt.Errorf("read ownership of %s: no ownership on this filesystem", path)
+	}
+
+	if int(st.Uid) != uid {
+		return false, fmt.Errorf("%s belongs to uid %d, want uid %d", path, st.Uid, uid)
+	}
+
+	return ownFD(f, fi, uid, gid, mode)
 }
 
-// ownStat is ownAs for a path the caller already Lstat'd.
+// ownFileAs gives regular file path to uid and gid at mode through a single open descriptor
+// without following symlinks, changing only what differs.
+func ownFileAs(path string, uid, gid int, mode fs.FileMode) (bool, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, err
+	}
+
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+
+	if !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is not a regular file", path)
+	}
+
+	return ownFD(f, fi, uid, gid, mode)
+}
+
+// ownFD gives an open descriptor to uid and gid at mode, changing only what differs.
+func ownFD(f *os.File, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
+	changed := false
+
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
+		if err := f.Chown(uid, gid); err != nil {
+			return false, err
+		}
+
+		changed = true
+	}
+
+	if fi.Mode()&paths.ModeBits != mode {
+		if err := f.Chmod(mode); err != nil {
+			return changed, err
+		}
+
+		return true, nil
+	}
+
+	return changed, nil
+}
+
+// ownStat gives a regular file the caller already Lstat'd to uid and gid at mode, changing
+// only what differs.
 func ownStat(path string, fi fs.FileInfo, uid, gid int, mode fs.FileMode) (bool, error) {
 	changed := false
 

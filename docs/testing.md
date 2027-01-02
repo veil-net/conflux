@@ -17,6 +17,8 @@ The ones that need them are:
 - `internal/cli`: the collision and realm-control checks (`TestTheCollisionsAreTheDocumentedOnes`),
   the `conflux data` pass-through check (`TestDataPassesThroughUnchanged`),
   help exit-code propagation (`TestHelpReturnsVerbsExitCode`),
+  help flag and pass-through checks (`TestHelpIsACommandOrAFlag`,
+  `TestHelpFlagValuesPassThroughToLiveDaemon`),
   the three ephemeral-reader tests (`TestStatusWritesNothingIntoAStartingEphemeralRun`,
   `TestAKilledRunsMarkerIsNotTheNextRuns`, `TestAReaderTakesAnEphemeralRunsPairAsItIs`) and a
   pass-through to a named socket (`TestAPassThroughToANamedSocketMakesNothing`,

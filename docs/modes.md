@@ -353,7 +353,7 @@ every `seed` or `datanode`, which sets it to nothing: conflux removes the order'
 it restarts the anchor, and says whose order it replaced. While an order's list is served,
 `conflux status` and the report after `up` or `proxy` say so (on a seed, `status`, its
 line ending `where a seed forwards nothing of its own; conflux seed run again drops it`,
-and on a datanode, `where a datanode forwards nothing of its own; conflux datanode run again drops it`):
+and on a datanode, `where a data node forwards nothing of its own; conflux datanode run again drops it`):
 
 ```
   forwarding   10.9.0.0/24@lab — set by an order from anchor… at 2026-10-06T09:00:00Z, in place of conflux.json's; --subnet or --no-subnet sets it again

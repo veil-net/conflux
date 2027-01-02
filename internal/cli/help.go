@@ -25,12 +25,12 @@ const nodeCommands = `Node & Realm Commands:
   send            Send a message to a peer
   inspect         Inspect a credential chain
   keygen          Generate an identity key
-  block           Block a peer in the realm (requires realm capability)
-  unblock         Unblock a peer in the realm
+  block           Block a peer in the realm (requires block capability)
+  unblock         Unblock a peer in the realm (requires block capability)
   blocks          List active realm blocks
   refusals        Show recent connection refusals (while flows are exported)
-  taints          Inspect or update a peer's realm taints (requires realm capability)
-  subnets         Inspect or update a peer's realm subnets (requires realm capability)
+  taints          Inspect or update a peer's realm taints (requires taint capability)
+  subnets         Inspect or update a peer's realm subnets (requires subnets capability)
   telemetry       Query telemetry from a peer in the realm (requires telemetry or data capability)
   kill-flows      Terminate active L4 flows on a peer (requires policy capability)
   rekey           Force ML-KEM session rotation on a peer (requires policy capability)

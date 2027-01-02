@@ -309,7 +309,8 @@ func runDataNode(ctx context.Context, args []string) int {
 		return fail(err)
 	}
 
-	if _, err := checkTaints(cfg, taints, held); err != nil {
+	given, err := checkTaints(cfg, taints, held)
+	if err != nil {
 		return fail(err)
 	}
 
@@ -347,6 +348,13 @@ func runDataNode(ctx context.Context, args []string) int {
 		if err := checkEphemeral(cfg); err != nil {
 			return fail(err)
 		}
+	}
+
+	switch {
+	case held != nil:
+		cfg.Taints = unique(held.Taints())
+	case len(given) > 0:
+		cfg.Taints = given
 	}
 
 	if err := cfg.Validate(); err != nil {

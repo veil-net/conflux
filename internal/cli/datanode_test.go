@@ -626,6 +626,55 @@ func TestRunDataNodeS3NoteOrderingAndDroppedProxiesNotice(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("mismatched taint against bound subnet refused before confirm and notices", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{name: "without yes", args: []string{"datanode", "--taint", "team-b"}},
+			{name: "with yes and s3", args: []string{"datanode", "--yes", "--taint", "team-b", "--s3-listen", "127.0.0.1:9000"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d := pathstest.Root(t)
+				asRoot(t, true)
+				was := atTerminal
+				atTerminal = func() bool { return false }
+				t.Cleanup(func() { atTerminal = was })
+
+				orig := &config.Config{
+					Mode:    config.ModeProxy,
+					Taints:  []string{"team-a"},
+					Subnets: []string{"10.0.0.0/24@team-a"},
+					Proxies: []string{"8080=127.0.0.1:3000"},
+				}
+				if err := config.Save(d, orig); err != nil {
+					t.Fatal(err)
+				}
+
+				_, errOut, code := capture(t, tc.args...)
+				if code == ExitOK {
+					t.Fatalf("%v exited 0, want failure", tc.args)
+				}
+				if !strings.Contains(errOut, "team-a") {
+					t.Errorf("%v stderr = %q, want mention of bound taint team-a", tc.args, errOut)
+				}
+				for _, forbid := range []string{"Pass --yes", "dropped", "note: --s3-listen"} {
+					if strings.Contains(errOut, forbid) {
+						t.Errorf("%v stderr unexpectedly contained %q:\n%s", tc.args, forbid, errOut)
+					}
+				}
+
+				after, err := config.Load(d)
+				if err != nil {
+					t.Fatalf("config.Load: %v", err)
+				}
+				if after.Mode != config.ModeProxy || len(after.Proxies) != 1 || len(after.Taints) != 1 || after.Taints[0] != "team-a" {
+					t.Errorf("saved config mutated on refusal: %+v", after)
+				}
+			})
+		}
+	})
 }
 
 func TestRunDataNode(t *testing.T) {
